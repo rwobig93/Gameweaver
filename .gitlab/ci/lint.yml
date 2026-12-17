@@ -1,0 +1,9 @@
+# Lint stage. Runs on merge requests, main and develop pushes and web runs.
+
+lint:ci-config:
+  extends: [.linux, .interruptible, .mr-and-protected]
+  stage: lint
+  needs: []
+  timeout: 5m
+  script:
+    - bash scripts/ci/check-yaml.sh

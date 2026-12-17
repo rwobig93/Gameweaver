@@ -1,0 +1,51 @@
+# Root pipeline definition: workflow rules, stages, shared variables and includes only.
+# Jobs live in .gitlab/ci/*.yml, one file per concern.
+#
+# Pipelines:
+#   - merge request: one MR pipeline per push to a branch with an open MR
+#   - push to main or develop without an open MR: branch pipeline
+#   - schedule: scheduled audits only (jobs opt in with .schedule-only)
+#   - web (Run pipeline button): any branch
+# A branch with an open MR never gets a second branch pipeline. New commits cancel
+# running pipelines but only jobs marked interruptible.
+
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+stages:
+  - lint
+  - test
+  - build
+  - package
+  - publish
+
+variables:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "5"
+  CARGO_HOME: $CI_PROJECT_DIR/.cache/cargo
+  PNPM_STORE_DIR: $CI_PROJECT_DIR/.cache/pnpm
+  pnpm_config_store_dir: $CI_PROJECT_DIR/.cache/pnpm
+  GIT_DEPTH: "20"
+  # MR and develop jobs use the moving tag; release jobs pin a digest or version tag.
+  PIPELINE_IMAGE: registry.gitlab.wobig.tech/public-registry/pipeline-web:latest
+
+default:
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+  timeout: 30m
+
+include:
+  - local: .gitlab/ci/templates.yml
+  - local: .gitlab/ci/lint.yml

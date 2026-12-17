@@ -53,3 +53,6 @@ release/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# CI cache directories (cargo, pnpm)
+.cache/

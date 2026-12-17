@@ -11,7 +11,7 @@ Audience: contributors and maintainers.
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
 | Setup | [setup.md](setup.md) |
-| CI | ci (coming soon) |
+| CI | [ci.md](ci.md) |
 | Release | release (coming soon) |
 | Security | security (coming soon) |
 | Testing | testing (coming soon) |

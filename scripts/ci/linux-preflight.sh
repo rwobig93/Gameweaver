@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Cheap presence and version check for the tools a CI job needs on the linux runner.
+#
+# Usage: scripts/ci/linux-preflight.sh <tool>...
+#   Tools: rust cargo node pnpm just cargo-nextest cargo-deny cargo-llvm-cov git-cliff
+#          cargo-zigbuild zig cargo-auditable cargo-cyclonedx osv-scanner nfpm makensis
+#          minisign yq git
+#   No arguments checks nothing and exits 0.
+#
+# Pins: ci/tool-versions.env (cargo tools, zig, just, ...), rust-toolchain.toml (rust),
+#   .node-version (node, major only), web/package.json packageManager (pnpm).
+#
+# Env:
+#   PIPELINE_IMAGE          image name quoted in error messages
+#   GW_PREFLIGHT_STRICT     1 = version mismatch fails, 0 = warns; default 1 on the
+#                           main branch pipeline (release), otherwise 0
+#
+# Exit: 0 all tools present (mismatches warn unless strict); 1 a tool is missing, its
+#   probe failed, or a mismatch occurred in strict mode. Makes no network requests.
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+cd "$GW_ROOT"
+
+# shellcheck source=../../ci/tool-versions.env
+source ci/tool-versions.env
+
+readonly IMAGE="${PIPELINE_IMAGE:-the pipeline image}"
+if [[ -z "${GW_PREFLIGHT_STRICT:-}" ]]; then
+    if [[ "${CI_COMMIT_BRANCH:-}" == "main" ]]; then GW_PREFLIGHT_STRICT=1; else GW_PREFLIGHT_STRICT=0; fi
+fi
+
+first_version() { grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true; }
+
+# Sets BIN (command that must exist), PROBE (command printing the version) and
+# WANT (expected version, empty when unpinned) for a tool name.
+describe_tool() {
+    BIN="$1" PROBE="" WANT=""
+    case "$1" in
+        rust | rustc)
+            BIN=rustc PROBE="rustc --version"
+            WANT="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+            ;;
+        cargo) PROBE="cargo --version" ;;
+        node)
+            PROBE="node --version"
+            WANT="$(tr -d '[:space:]' <.node-version)"
+            ;;
+        pnpm)
+            PROBE="pnpm --version"
+            WANT="$(sed -n 's/.*"packageManager" *: *"pnpm@\([^"+]*\).*/\1/p' web/package.json)"
+            ;;
+        just) PROBE="just --version" WANT="$JUST_VERSION" ;;
+        cargo-nextest) PROBE="cargo-nextest nextest --version" WANT="$NEXTEST_VERSION" ;;
+        cargo-deny) PROBE="cargo-deny --version" WANT="$DENY_VERSION" ;;
+        cargo-llvm-cov) PROBE="cargo-llvm-cov --version" WANT="$LLVM_COV_VERSION" ;;
+        git-cliff) PROBE="git-cliff --version" WANT="$GIT_CLIFF_VERSION" ;;
+        cargo-zigbuild) PROBE="cargo-zigbuild --version" WANT="$ZIGBUILD_VERSION" ;;
+        zig) PROBE="zig version" WANT="$ZIG_VERSION" ;;
+        cargo-auditable) PROBE="cargo-auditable --version" WANT="$AUDITABLE_VERSION" ;;
+        cargo-cyclonedx) PROBE="cargo-cyclonedx --version" WANT="$CYCLONEDX_VERSION" ;;
+        osv-scanner) PROBE="osv-scanner --version" WANT="$OSV_SCANNER_VERSION" ;;
+        nfpm) PROBE="nfpm --version" WANT="$NFPM_VERSION" ;;
+        makensis) PROBE="makensis -VERSION" WANT="$NSIS_VERSION" ;;
+        minisign) PROBE="minisign -v" WANT="$MINISIGN_VERSION" ;;
+        *) PROBE="" ;;
+    esac
+}
+
+failures=0
+mismatches=0
+
+check_tool() {
+    local tool="$1" got="" want_cmp
+
+    describe_tool "$tool"
+    if ! command -v "$BIN" >/dev/null 2>&1; then
+        log_error "tool '$tool' ($BIN) is not available in $IMAGE; rebuild or update the image to include it"
+        failures=$((failures + 1))
+        return
+    fi
+
+    if [[ -z "$PROBE" ]]; then
+        log_ok "$tool present"
+        return
+    fi
+
+    if ! got="$($PROBE 2>&1 | first_version)" || [[ -z "$got" ]]; then
+        # A probe that prints nothing parseable still proves the tool runs when it exits 0.
+        if ! $PROBE >/dev/null 2>&1; then
+            log_error "tool '$tool' is present but '$PROBE' failed"
+            failures=$((failures + 1))
+            return
+        fi
+        log_warn "tool '$tool' present, version not detected"
+        return
+    fi
+
+    want_cmp="$WANT"
+    if [[ "$tool" == "node" ]]; then
+        # Node is matched on the major version; the image ships the distro build.
+        want_cmp="${WANT#v}"
+        want_cmp="${want_cmp%%.*}"
+        local got_cmp="${got%%.*}"
+        [[ "$got_cmp" == "$want_cmp" ]] && { log_ok "$tool $got"; return; }
+        WANT="$want_cmp.x"
+    elif [[ -z "$WANT" || "$got" == "$WANT" ]]; then
+        log_ok "$tool $got"
+        return
+    fi
+
+    mismatches=$((mismatches + 1))
+    if [[ "$GW_PREFLIGHT_STRICT" == "1" ]]; then
+        log_error "tool '$tool' is $got in $IMAGE, expected $WANT"
+        failures=$((failures + 1))
+    else
+        log_warn "tool '$tool' is $got in $IMAGE, expected $WANT"
+    fi
+}
+
+for tool in "$@"; do
+    check_tool "$tool"
+done
+
+if ((failures > 0)); then
+    die "preflight failed: $failures problem(s) with tools in $IMAGE"
+fi
+if ((mismatches > 0)); then
+    log_warn "preflight passed with $mismatches version mismatch(es)"
+fi

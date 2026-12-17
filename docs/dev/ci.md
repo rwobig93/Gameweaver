@@ -1,0 +1,83 @@
+# CI
+
+GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only workflow rules, stages, shared variables and includes; jobs live in `.gitlab/ci/*.yml`, one file per concern. Job scripts call `scripts/ci/*.sh` so the same checks run locally and in CI.
+
+## Pipeline map
+
+| File | Contents |
+| --- | --- |
+| `.gitlab-ci.yml` | `workflow:rules`, `stages`, global `variables`, `default`, `include` list |
+| `.gitlab/ci/templates.yml` | Hidden job templates (see Templates) |
+| `.gitlab/ci/lint.yml` | Lint stage jobs |
+| `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
+| `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
+| `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
+
+Later pipeline files (test, guards, security, windows, build, package, release) are added to the `include:` list by the change that creates them.
+
+Stages in order: `lint`, `test`, `build`, `package`, `publish`. Jobs use `needs` for a DAG where it helps rather than waiting for whole stages.
+
+## When pipelines run
+
+| Event | Pipeline |
+| --- | --- |
+| Push to a branch with an open merge request | One merge request pipeline; the branch pipeline is suppressed |
+| Push to `main` or `develop` with no open merge request | Branch pipeline |
+| Push to any other branch with no open merge request | None |
+| Schedule | Scheduled pipeline; only jobs using `.schedule-only` run |
+| Run pipeline button (`web`) | Pipeline on the chosen branch |
+
+Notes:
+
+- While a `develop` to `main` merge request is open, pushes to `develop` get the merge request pipeline instead of a branch pipeline
+- The suppression rule only matches `push` events, so schedules and web runs on a branch with an open merge request still run
+- Tags do not start pipelines; the release flow tags from a job on `main`
+- `workflow:auto_cancel:on_new_commit: interruptible` cancels running pipelines on a new commit, but only jobs marked `interruptible: true`; release and secret-holding jobs are never cancelled
+
+## Global variables
+
+| Variable | Value | Purpose |
+| --- | --- | --- |
+| `CARGO_INCREMENTAL` | `0` | No incremental builds in CI |
+| `CARGO_TERM_COLOR` | `always` | Coloured logs |
+| `CARGO_NET_RETRY` | `5` | Retry registry fetches |
+| `CARGO_HOME` | `$CI_PROJECT_DIR/.cache/cargo` | Project-local registry so it can be cached; installed cargo tools stay on `PATH` from the image |
+| `PNPM_STORE_DIR`, `pnpm_config_store_dir` | `$CI_PROJECT_DIR/.cache/pnpm` | Project-local pnpm store so it can be cached |
+| `GIT_DEPTH` | `20` | Shallow clones; jobs that need history (versioning, commit lint) fetch more |
+| `PIPELINE_IMAGE` | `registry.gitlab.wobig.tech/public-registry/pipeline-web:latest` | Build image; release jobs pin a version tag or digest |
+
+No secrets are defined in YAML. Signing variables are protected, masked and scoped to the `production` environment, and only the consuming release job references them.
+
+Defaults: `timeout: 30m` and one retry on `runner_system_failure` or `stuck_or_timeout_failure`.
+
+## Templates
+
+Defined in `.gitlab/ci/templates.yml`. `extends` replaces arrays such as `rules` and `script` instead of merging them; reuse another template's rules with `!reference [.name, rules]`.
+
+| Template | Effect |
+| --- | --- |
+| `.linux` | `tags: [linux]`, image `$PIPELINE_IMAGE`, `before_script` runs `linux-preflight.sh $PREFLIGHT_TOOLS`; set `PREFLIGHT_TOOLS` per job |
+| `.windows` | `tags: [windows]` (PowerShell shell executor) |
+| `.interruptible` | `interruptible: true` |
+| `.not-schedule` | Skip in scheduled pipelines |
+| `.schedule-only` | Run only in scheduled pipelines |
+| `.mr-and-protected` | Run on merge requests, `main` and `develop` pushes, and web runs |
+| `.cargo-cache` | Registry cache keyed on `Cargo.lock`; `target/` cache keyed on `CARGO_TARGET_KEY` and the ref, falling back to `develop` then `main`; pull-only unless `CARGO_CACHE_POLICY: pull-push` |
+| `.pnpm-cache` | pnpm store cache keyed on `web/pnpm-lock.yaml`; pull-only unless `PNPM_CACHE_POLICY: pull-push` |
+
+A job that overrides `before_script` drops the preflight; include it again with `!reference [.linux, before_script]`.
+
+## Preflight
+
+`scripts/ci/linux-preflight.sh <tool>...` checks each tool with `command -v` and a version probe, with no downloads and in well under a second.
+
+- Missing tool: fails and names the tool and `$PIPELINE_IMAGE`
+- Version mismatch: warns on merge request and `develop` pipelines, fails on the `main` pipeline (override with `GW_PREFLIGHT_STRICT=1` or `0`)
+- Pins: `ci/tool-versions.env`, `rust-toolchain.toml`, `.node-version` (major only) and the `packageManager` field in `web/package.json`
+- The cargo tool pins in `ci/tool-versions.env` must equal those in `scripts/setup-dev.sh`
+
+Run it locally to see what a machine has, for example `bash scripts/ci/linux-preflight.sh rust cargo-nextest`.
+
+## Validating the configuration
+
+GitLab CI Lint needs a token on the API, so validate in the UI: CI/CD > Editor > Validate (or Lint). `lint:ci-config` additionally runs `yq` over the CI YAML when the image provides it and skips otherwise.

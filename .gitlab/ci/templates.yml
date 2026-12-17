@@ -1,0 +1,82 @@
+# Hidden job templates shared by every pipeline file. No jobs run from this file.
+#
+# Compose with extends. Note that extends replaces arrays (script, rules, tags), it
+# does not merge them; reuse rules from another template with
+# `rules: !reference [.mr-and-protected, rules]` and prepend before_script steps with
+# `before_script: [!reference [.linux, before_script], ...]`.
+
+# Linux runner (docker executor). Set PREFLIGHT_TOOLS per job to the tools it needs,
+# for example `PREFLIGHT_TOOLS: "rust cargo-nextest"`.
+.linux:
+  tags: [linux]
+  image: $PIPELINE_IMAGE
+  variables:
+    PREFLIGHT_TOOLS: ""
+  before_script:
+    - bash scripts/ci/linux-preflight.sh $PREFLIGHT_TOOLS
+
+# Windows runner (PowerShell shell executor, no image).
+.windows:
+  tags: [windows]
+
+# Validation jobs that a newer commit may cancel. Secret-holding and publishing jobs
+# must not use this.
+.interruptible:
+  interruptible: true
+
+# Run everywhere except scheduled pipelines.
+.not-schedule:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - when: on_success
+
+# Run only in scheduled pipelines.
+.schedule-only:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+# Run on merge requests, on main and develop pushes, and on manual web runs.
+.mr-and-protected:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+# Cargo registry cache keyed on Cargo.lock and a target cache keyed per target and ref,
+# falling back to develop then main. Pull-only by default; the job that should refresh
+# the cache sets CARGO_CACHE_POLICY: pull-push. Set CARGO_TARGET_KEY per build target.
+.cargo-cache:
+  variables:
+    CARGO_CACHE_POLICY: pull
+    CARGO_TARGET_KEY: host
+  cache:
+    - key:
+        files:
+          - Cargo.lock
+        prefix: cargo-registry
+      paths:
+        - .cache/cargo/registry
+        - .cache/cargo/git
+      policy: $CARGO_CACHE_POLICY
+    - key: cargo-target-${CARGO_TARGET_KEY}-${CI_COMMIT_REF_SLUG}
+      fallback_keys:
+        - cargo-target-${CARGO_TARGET_KEY}-develop
+        - cargo-target-${CARGO_TARGET_KEY}-main
+      paths:
+        - target/
+      policy: $CARGO_CACHE_POLICY
+
+# pnpm store cache keyed on the web lockfile. Pull-only by default; set
+# PNPM_CACHE_POLICY: pull-push on the job that should refresh it.
+.pnpm-cache:
+  variables:
+    PNPM_CACHE_POLICY: pull
+  cache:
+    key:
+      files:
+        - web/pnpm-lock.yaml
+      prefix: pnpm-store
+    paths:
+      - .cache/pnpm
+    policy: $PNPM_CACHE_POLICY
