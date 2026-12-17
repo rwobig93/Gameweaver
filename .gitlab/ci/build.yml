@@ -1,0 +1,63 @@
+# Build stage: toolchain smoke builds for the four release targets. Release builds replace
+# the smoke section later.
+#
+# Runs:
+#   - build:linux-smoke: merge requests, main and develop pushes, web runs; one job per musl
+#     target through parallel:matrix, the x86_64 binary is also run
+#   - build:windows-tls-smoke: manual on merge requests, main and develop pushes and web runs;
+#     builds both Windows MSVC targets and runs the x64 binary
+#
+# Both build gw-testkit's tls_smoke binary, which pins the aws-lc-rs crypto provider, completes
+# an in-process mutual TLS handshake and opens a bundled in-memory SQLite database (see
+# docs/dev/adr/0001-tls-crypto-provider.md). AWS_LC_SYS_USE_SYSTEM=0 keeps aws-lc-sys from
+# linking an AWS-LC it finds on the runner. Timeouts are initial estimates for a cold build.
+
+#region smoke
+build:linux-smoke:
+  extends: [.rust-host-toolchain, .interruptible]
+  stage: build
+  needs: []
+  timeout: 45m
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild"
+    RUST_COMPONENTS: ""
+    CARGO_TARGET_KEY: smoke-$TARGET
+    AWS_LC_SYS_USE_SYSTEM: "0"
+  parallel:
+    matrix:
+      - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        CARGO_CACHE_POLICY: pull-push
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/tls-smoke.sh "$TARGET"
+
+# Manual because the cold build compiles AWS-LC and SQLite twice on the shared windows runner.
+# AWS_LC_SYS_PREBUILT_NASM=0 makes a missing NASM fail the x64 build instead of falling back to
+# the object files shipped in aws-lc-sys.
+build:windows-tls-smoke:
+  extends: [.windows-preflight, .interruptible]
+  stage: build
+  needs: []
+  timeout: 60m
+  resource_group: windows-build
+  variables:
+    PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"
+    AWS_LC_SYS_USE_SYSTEM: "0"
+    AWS_LC_SYS_PREBUILT_NASM: "0"
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+      when: manual
+      allow_failure: true
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+      allow_failure: true
+  script:
+    - ./scripts/ci/tls-smoke.ps1
+#endregion

@@ -13,6 +13,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/test.yml` | Test stage jobs |
 | `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit |
 | `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, maintenance sweep |
+| `.gitlab/ci/build.yml` | Build stage: TLS and SQLite toolchain smoke builds for the four release targets (see Build) |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
@@ -210,6 +211,17 @@ Compensating controls:
 
 Offline signing is the stronger option (`temp/backlog.md`, "Offline release signing"). If external contributors are ever accepted, revisit protected runners and runner separation before merging their first MR.
 
+## Build
+
+Defined in `.gitlab/ci/build.yml`, stage `build`. Both jobs build the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database. Provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md).
+
+| Job | Runs | Notes |
+| --- | --- | --- |
+| `build:linux-smoke` | MR, `main` and `develop` pushes, web | `parallel:matrix` over `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`; `scripts/ci/tls-smoke.sh <target>` adds the target, runs `cargo zigbuild` and runs the x86_64 binary. Target cache key `smoke-<target>`, refreshed on `develop` |
+| `build:windows-tls-smoke` | Manual on MR, `main` and `develop` pushes, web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; shares `resource_group: windows-build` |
+
+Both jobs set `AWS_LC_SYS_USE_SYSTEM=0` so aws-lc-sys never links an AWS-LC found on the runner; the Windows job also sets `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
+
 ## Windows runner
 
 Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell executor, persistent workspace). Every job extends `.windows-preflight`, which runs `scripts/ci/windows-preflight.ps1` before the job script. The scripts are compatible with Windows PowerShell 5.1; `pwsh` 7 is only installed when a job asks for it (the `just` Windows shell).
@@ -236,7 +248,8 @@ All jobs use `GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/` and `CARGO_INCREMENT
 | `pnpm` | GitHub release zip (standalone binary; Node 26 no longer ships corepack) | `web/package.json` `packageManager` |
 | `pwsh` | PowerShell zip | `windows-tools.psd1` |
 | `cargo-nextest`, `cargo-auditable` | GitHub release zips | `ci/tool-versions.env` |
-| `llvm`, `cmake`, `nasm` | Portable archives, installed only for the `aws-lc-rs` feature (`-Require aws-lc-rs`) | `windows-tools.psd1` |
+| `llvm`, `nasm` | Portable archives, installed for the `aws-lc-rs` feature (`-Require aws-lc-rs`): clang-cl for `aarch64-pc-windows-msvc`, NASM for x64 | `windows-tools.psd1` |
+| `cmake` | Portable archive, requested by name; only a FIPS build of aws-lc-rs needs it | `windows-tools.psd1` |
 
 Behaviour:
 

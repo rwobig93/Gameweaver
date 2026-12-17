@@ -14,6 +14,8 @@
 | `gw-woven` | Woven host service binary |
 | `gw-testkit` | Shared test fixtures and helpers |
 
+TLS uses rustls with aws-lc-rs as the only crypto provider: [ADR 0001](adr/0001-tls-crypto-provider.md).
+
 Unsafe code is denied workspace-wide. Only `gw-woven`, `gw-shim` and `gw-common` may opt in, using `#[allow(unsafe_code)]` on dedicated FFI modules and a `// SAFETY:` comment on every `unsafe` block.
 
 ## Data flow

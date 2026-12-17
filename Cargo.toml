@@ -40,6 +40,18 @@ toml = { version = "1.2.3", default-features = false }
 uuid = { version = "1.29.3", default-features = false }
 time = { version = "0.3.55", default-features = false }
 
+# TLS and certificates. aws-lc-rs is the only crypto provider in the workspace
+# (docs/dev/adr/0001-tls-crypto-provider.md): never enable the ring features, and
+# keep default-features off because rcgen defaults to ring. custom-provider disables the
+# implicit default, so every binary must call CryptoProvider::install_default at start-up.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "custom-provider"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+# Database. sqlite-bundled compiles SQLite from source; the sqlite umbrella feature is
+# avoided because it also enables extension loading.
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
+
 # FFI crates (features are added by the items that use them)
 windows-sys = { version = "0.101.0", default-features = false }
 windows-service = { version = "0.8.1", default-features = false }

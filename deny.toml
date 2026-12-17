@@ -27,10 +27,26 @@ allow = [
 
 [bans]
 multiple-versions = "warn"
+# aws-lc-rs is the only TLS crypto provider (docs/dev/adr/0001-tls-crypto-provider.md).
+deny = [
+  { crate = "ring", reason = "second crypto provider; use the aws-lc-rs features instead" },
+]
 
 [bans.build]
 executables = "deny"
 interpreted = "deny"
+
+# aws-lc-sys ships the perlasm generators and helper scripts next to the pre-generated
+# assembly it compiles; the build script runs none of them (non-FIPS cc builder).
+# Re-check these globs when bumping the crate.
+[[bans.build.bypass]]
+crate = "aws-lc-sys"
+allow-globs = ["aws-lc/crypto/**/*.pl", "builder/prebuilt-nasm.sh"]
+
+# Maintainer scripts packaged with aws-lc-rs; not used by its build script.
+[[bans.build.bypass]]
+crate = "aws-lc-rs"
+allow-globs = ["scripts/*.sh", "util/*.rs"]
 
 [sources]
 unknown-registry = "deny"

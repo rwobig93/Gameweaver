@@ -25,7 +25,7 @@ Exit: 0 all requested tools available; 1 a tool is missing, a hash did not match
 .PARAMETER Require
 Tools or features to ensure, separated by commas or spaces. Tools: rust, msvc-x64, msvc-arm64,
 node, pnpm, pwsh, cargo-nextest, cargo-auditable, llvm, cmake, nasm. Feature: aws-lc-rs (llvm,
-cmake, nasm). Defaults to $env:PREFLIGHT_TOOLS.
+nasm). Defaults to $env:PREFLIGHT_TOOLS.
 
 .PARAMETER Check
 Report what is missing without downloading or installing; exits 1 when anything is missing.

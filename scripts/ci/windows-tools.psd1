@@ -157,7 +157,6 @@
 			# Source: cmake-<version>-SHA-256.txt published with the release
 			Name = "cmake"
 			Kind = "zip"
-			RequiredIf = "aws-lc-rs"
 			VersionSource = "psd1"
 			Version = "4.5.1"
 			Url = "https://github.com/Kitware/CMake/releases/download/v{version}/cmake-{version}-windows-{arch}.zip"
