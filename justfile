@@ -1,0 +1,59 @@
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+
+export CARGO_INCREMENTAL := "0"
+export CARGO_TERM_COLOR := "always"
+
+# List recipes
+default:
+    @just --list
+
+# Install or validate the developer toolchain
+setup:
+    {{ if os_family() == "windows" { "./scripts/setup-dev.ps1" } else { "bash scripts/setup-dev.sh" } }}
+
+# Run gw-server and the web dev server
+dev:
+    {{ if os_family() == "windows" { "./scripts/dev.ps1" } else { "bash scripts/dev.sh" } }}
+
+# Format Rust and web code
+fmt:
+    cargo fmt --all
+    cd web; pnpm format
+
+# Static checks for Rust and web
+lint:
+    bash scripts/ci/check-rust.sh
+    bash scripts/ci/check-web.sh
+
+# Unit tests for Rust and web
+test:
+    bash scripts/ci/test-rust.sh
+    bash scripts/ci/test-web.sh
+
+# Build the Rust workspace and the web app
+build:
+    cargo build --workspace --locked
+    cd web; pnpm build
+
+# Generate protocol bindings (placeholder)
+gen:
+    echo "gen: not implemented yet"
+
+# Reset the local development database (placeholder)
+db-reset:
+    echo "db-reset: not implemented yet"
+
+# Install the git hooks
+hooks:
+    git config core.hooksPath .githooks
+
+# Lint commit subjects in base..head
+lint-commits base="origin/develop" head="HEAD":
+    bash scripts/ci/lint-commits.sh {{ base }} {{ head }}
+
+# Regenerate documentation screenshots (placeholder)
+screenshots:
+    echo "screenshots: not implemented yet"
+
+# Lint and test
+verify: lint test

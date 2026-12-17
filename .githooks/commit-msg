@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Validates the commit message subject. Installed with `just hooks`.
+exec "$(git rev-parse --show-toplevel)/scripts/ci/lint-commits.sh" --file "$1"
