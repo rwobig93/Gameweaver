@@ -1,0 +1,11 @@
+[package]
+name = "gw-woven"
+description = "Woven host service binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

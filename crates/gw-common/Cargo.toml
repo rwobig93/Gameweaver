@@ -1,0 +1,14 @@
+[package]
+name = "gw-common"
+description = "Shared helpers and service hosting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service.workspace = true
