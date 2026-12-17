@@ -1,0 +1,118 @@
+# Windows runner jobs (PowerShell shell executor, persistent workspace). Every job runs
+# scripts/ci/windows-preflight.ps1 first, which installs the pinned tools it lists in
+# PREFLIGHT_TOOLS into the runner account's tool cache and puts them on PATH.
+#
+# Runs:
+#   - lint:rust-windows, test:rust-windows: required, merge requests and main/develop pushes
+#   - build:windows-smoke: merge requests and main/develop pushes
+#   - build:windows-arm64-smoke: develop pushes; manual on merge requests
+#   - maintenance:windows-sweep: scheduled pipelines only
+#
+# The jobs share the runner's checkout between runs, so GIT_CLEAN_FLAGS keeps .cache/ and
+# target/ and resource_group serializes jobs that write the same target/ directory.
+# Timeouts are initial estimates for a cold build; record the healthy duration here once
+# the first pipelines have run.
+
+#region template
+# Hidden base for every Windows job. Set PREFLIGHT_TOOLS to the tools the job needs (see the
+# header of scripts/ci/windows-preflight.ps1); extends replaces before_script, so a job that
+# adds steps repeats the preflight line through !reference.
+.windows-preflight:
+  extends: [.windows]
+  variables:
+    PREFLIGHT_TOOLS: ""
+    CARGO_INCREMENTAL: "0"
+    GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/
+  before_script:
+    - ./scripts/ci/windows-preflight.ps1
+#endregion
+
+#region smoke
+build:windows-smoke:
+  extends: [.windows-preflight, .interruptible]
+  stage: build
+  needs: []
+  timeout: 45m
+  resource_group: windows-build
+  variables:
+    PREFLIGHT_TOOLS: "rust msvc-x64"
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - !reference [.mr-and-protected, rules]
+  script:
+    - ./scripts/ci/rust-windows.ps1 -Task build -Target x86_64-pc-windows-msvc
+
+build:windows-arm64-smoke:
+  extends: [.windows-preflight, .interruptible]
+  stage: build
+  needs: []
+  timeout: 45m
+  resource_group: windows-build
+  variables:
+    PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64"
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+  script:
+    - ./scripts/ci/rust-windows.ps1 -Task build -Target aarch64-pc-windows-msvc
+#endregion
+
+#region rust-checks
+# Required on merge requests so "pipelines must succeed" blocks a merge that breaks
+# cfg(windows) code. Whole workspace; see scripts/ci/rust-windows.ps1 to narrow it.
+lint:rust-windows:
+  extends: [.windows-preflight, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 45m
+  resource_group: windows-rust-checks
+  variables:
+    PREFLIGHT_TOOLS: "rust msvc-x64"
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - !reference [.mr-and-protected, rules]
+  script:
+    - ./scripts/ci/rust-windows.ps1 -Task lint
+
+test:rust-windows:
+  extends: [.windows-preflight, .interruptible]
+  stage: test
+  needs: []
+  timeout: 45m
+  resource_group: windows-rust-checks
+  variables:
+    PREFLIGHT_TOOLS: "rust msvc-x64 cargo-nextest"
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - !reference [.mr-and-protected, rules]
+  script:
+    - ./scripts/ci/rust-windows.ps1 -Task test
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - target/nextest/ci/junit.xml
+    reports:
+      junit: target/nextest/ci/junit.xml
+#endregion
+
+#region maintenance
+# Scheduled housekeeping: cargo sweep when installed, old target/ subtrees in this checkout
+# and tool versions the manifest no longer references.
+maintenance:windows-sweep:
+  extends: [.windows-preflight, .schedule-only]
+  stage: build
+  needs: []
+  timeout: 30m
+  resource_group: windows-build
+  script:
+    - ./scripts/ci/rust-windows.ps1 -Task sweep
+#endregion
+
+#region release
+# Windows release and packaging jobs are added here by the release pipeline work. They
+# extend .windows-preflight and must not use .interruptible.
+#endregion

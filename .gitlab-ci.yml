@@ -52,3 +52,4 @@ include:
   - local: .gitlab/ci/guards.yml
   - local: .gitlab/ci/test.yml
   - local: .gitlab/ci/security.yml
+  - local: .gitlab/ci/windows.yml

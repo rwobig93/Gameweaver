@@ -12,6 +12,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/guards.yml` | Merge request guards (commit lint, main source) |
 | `.gitlab/ci/test.yml` | Test stage jobs |
 | `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit |
+| `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, maintenance sweep |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
@@ -208,3 +209,54 @@ Compensating controls:
 - supply-chain checks: cargo-deny sources, bans and build-script rules, review of new `build.rs` and proc-macro dependencies in the MR template, pnpm minimum release age and script allowlist
 
 Offline signing is the stronger option (`temp/backlog.md`, "Offline release signing"). If external contributors are ever accepted, revisit protected runners and runner separation before merging their first MR.
+
+## Windows runner
+
+Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell executor, persistent workspace). Every job extends `.windows-preflight`, which runs `scripts/ci/windows-preflight.ps1` before the job script. The scripts are compatible with Windows PowerShell 5.1; `pwsh` 7 is only installed when a job asks for it (the `just` Windows shell).
+
+| Job | Runs | Notes |
+| --- | --- | --- |
+| `lint:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo clippy --locked --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` |
+| `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
+| `build:windows-smoke` | MR, `main` and `develop` pushes, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc` |
+| `build:windows-arm64-smoke` | `develop` pushes; manual on MR | Same build for `aarch64-pc-windows-msvc` |
+| `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
+
+All jobs use `GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/` and `CARGO_INCREMENTAL=0`; the build and check jobs use `resource_group` (`windows-build`, `windows-rust-checks`) so jobs sharing a `target/` directory run one at a time. `scripts/ci/rust-windows.ps1 -Task lint|test|build|sweep` holds the cargo commands; it lints and tests the whole workspace and has a switch to narrow both to the crates with `cfg(windows)` code.
+
+### Preflight
+
+`windows-preflight.ps1 -Require "<tool> ..."` (default `$env:PREFLIGHT_TOOLS`) ensures the listed tools and prepends them to `PATH` for the current process. Invoke it with `&` or `./`, not in a child process.
+
+| Tool | Source | Pin |
+| --- | --- | --- |
+| `rust` | `rustup`: toolchain, `rustfmt`, `clippy` and both Windows MSVC targets | `rust-toolchain.toml` |
+| `msvc-x64`, `msvc-arm64` | Detect only through `vswhere` (`VC.Tools.x86.x64`, `VC.Tools.ARM64`) | - |
+| `node` | nodejs.org zip | `.node-version` |
+| `pnpm` | GitHub release zip (standalone binary; Node 26 no longer ships corepack) | `web/package.json` `packageManager` |
+| `pwsh` | PowerShell zip | `windows-tools.psd1` |
+| `cargo-nextest`, `cargo-auditable` | GitHub release zips | `ci/tool-versions.env` |
+| `llvm`, `cmake`, `nasm` | Portable archives, installed only for the `aws-lc-rs` feature (`-Require aws-lc-rs`) | `windows-tools.psd1` |
+
+Behaviour:
+
+- Fast path: the stamp in `GW_TOOLS_DIR` (the SHA256 of the manifest and every pin file) matches and each requested tool is present. Nothing is downloaded or spawned; about 1 s including PowerShell start-up.
+- Slow path: each missing tool is downloaded to a temporary directory, its SHA256 is compared with the hash pinned in `windows-tools.psd1`, and only then extracted to `GW_TOOLS_DIR\<tool>\<version>`. A mismatch aborts before extraction. A version with no pinned hash fails before any download.
+- It never installs machine-wide, never edits the system `PATH` and never runs a downloaded installer.
+- `-Check` reports what is missing without installing; `-Prune` removes cached versions the manifest no longer references (used by the sweep job).
+- The cache defaults to `%LOCALAPPDATA%\gameweaver-ci\tools` of the runner account and is shared by every job that runs as that account, including other projects. Run the runner under an account used only for trusted projects.
+
+### One-time owner steps
+
+Run once on each Windows runner machine, as an administrator (the preflight cannot elevate):
+
+1. Install the Visual Studio Build Tools with the x64 and ARM64 C++ tools:
+   `vs_buildtools.exe --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --includeRecommended --passive --norestart`
+2. Make sure `rustup` is installed for the runner account. The preflight installs the pinned toolchain and targets itself.
+3. `build:windows-arm64-smoke` and any job that needs `llvm` need roughly 3 GB extra under the tool cache; enable long paths (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`) if an archive fails to extract.
+
+### Bumping a tool
+
+1. Change the pin: `ci/tool-versions.env` (nextest, auditable), `.node-version`, the `packageManager` field in `web/package.json`, or the `Version` field in `scripts/ci/windows-tools.psd1` (`pwsh`, `llvm`, `cmake`, `nasm`).
+2. Add the new version to that tool's `Sha256` table in `windows-tools.psd1`, using the hash the publisher lists (the `Source` comment on each tool says where) and never a hash computed from an untrusted mirror.
+3. Run `./scripts/ci/windows-preflight.ps1 -Require <tool> -Check` locally to confirm the entry is found, then let the first job install it. Remove the old `Sha256` entry once nothing references it; `maintenance:windows-sweep` deletes the old cached version.
