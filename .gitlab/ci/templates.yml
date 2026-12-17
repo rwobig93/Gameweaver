@@ -80,3 +80,12 @@
     paths:
       - .cache/pnpm
     policy: $PNPM_CACHE_POLICY
+
+# Defence in depth for windows jobs: never run for a merge request whose source project is
+# a fork. Fork pipelines in the parent project are also disabled in the project settings.
+# Put it first in a windows job's rules, because the first matching rule wins:
+# `rules: [!reference [.no-fork-mr, rules], !reference [.mr-and-protected, rules]]`.
+.no-fork-mr:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID
+      when: never

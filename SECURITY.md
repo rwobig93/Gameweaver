@@ -25,3 +25,7 @@ Only the latest minor release receives security fixes.
 - disclosure of stored secrets or credentials
 
 Not in scope: issues that need an already-compromised host or administrator account, missing hardening on a deployment you configured, and findings in unsupported versions.
+
+## CI trust model
+
+The GitLab instance has only trusted accounts and external merge requests are not accepted, so CI jobs run code from trusted members only. Fork pipelines in the parent project are disabled, job logs and artifacts are visible to project members only, and release secrets are protected, masked, hidden and scoped to the `production` environment. Branch jobs and release jobs share the same runners; this and the other accepted residual risks are listed in [docs/dev/ci.md](docs/dev/ci.md). If external contributions are ever accepted, runner separation and protected runners are reviewed before the first external merge request is merged.

@@ -13,7 +13,8 @@
 # Sections (each ensures settings and is safe to re-run):
 #   merge checks   pipelines must succeed, discussions must resolve; verifies ff merges
 #                  and squash never are unchanged
-#   hardening      reserved
+#   hardening      fork pipelines disabled, job logs members-only, job token allowlist limited
+#                  to this project, container registry cleanup policy, keep latest artifact
 #
 # Exit: 0 settings match or were applied; 1 an API error, missing input or a verified
 #   setting has drifted. The token is never printed or placed on a command line.
@@ -43,10 +44,10 @@ PENDING='{}'
 DRIFT=0
 
 # Calls the project API. The token header goes through a curl config on stdin so it never
-# appears in the process list. Usage: api <method> [json-body]
+# appears in the process list. Usage: api <method> [json-body] [sub-path, e.g. /job_token_scope]
 api() {
-    local method="$1" body="${2:-}"
-    local args=(--fail --silent --show-error --request "$method" --config - "$API")
+    local method="$1" body="${2:-}" sub="${3:-}"
+    local args=(--fail --silent --show-error --request "$method" --config - "$API$sub")
     if [[ -n "$body" ]]; then
         args+=(--header "Content-Type: application/json" --data "$body")
     fi
@@ -91,7 +92,75 @@ section_merge_checks() {
 
 # ---- section: hardening ----
 section_hardening() {
-    :
+    log_info "section: hardening"
+    ensure ci_allow_fork_pipelines_to_run_in_parent_project false
+    ensure public_jobs false
+    ensure keep_latest_artifact true
+    ensure_registry_cleanup
+    ensure_job_token_scope
+}
+
+# Registry cleanup policy: keep 10 newest tags per image plus release, branch and cache tags,
+# remove the rest after 14 days, run daily. Compared field by field against the
+# container_expiration_policy object; any difference queues the whole attributes hash.
+ensure_registry_cleanup() {
+    local keep_re='^(v\d+\.\d+\.\d+|latest|develop|main|buildcache)$'
+    local want have
+    want="$(jq -nc --arg re "$keep_re" \
+        '{enabled: true, cadence: "1d", keep_n: 10, older_than: "14d", name_regex_keep: $re}')"
+    have="$(jq -c '.container_expiration_policy
+        | {enabled, cadence, keep_n, older_than, name_regex_keep}' <<<"$PROJECT_JSON")"
+    if [[ "$have" == "$want" ]]; then
+        log_skip "container_expiration_policy already $have"
+    else
+        log_info "container_expiration_policy: $have -> $want"
+        PENDING="$(jq -c --argjson v "$want" \
+            '.container_expiration_policy_attributes = $v' <<<"$PENDING")"
+    fi
+}
+
+# Job token access: the allowlist must be enforced and hold no project other than this one
+# and no group. Changes go straight to the job token scope API, not the project PUT.
+ensure_job_token_scope() {
+    local project_id inbound extra groups id
+    project_id="$(jq -r '.id' <<<"$PROJECT_JSON")"
+    inbound="$(api GET "" /job_token_scope | jq -r '.inbound_enabled')" ||
+        die "cannot read job token scope"
+    if [[ "$inbound" == "true" ]]; then
+        log_skip "job token allowlist already enforced"
+    elif ((DRY_RUN)); then
+        log_info "dry run, would enable the job token allowlist"
+    else
+        log_info "job token allowlist: disabled -> enabled"
+        api PATCH '{"enabled": true}' /job_token_scope >/dev/null ||
+            die "cannot enable the job token allowlist"
+    fi
+
+    extra="$(api GET "" /job_token_scope/allowlist | jq -r --argjson p "$project_id" \
+        '.[] | select(.id != $p) | .id')" || die "cannot read the job token allowlist"
+    for id in $extra; do
+        if ((DRY_RUN)); then
+            log_info "dry run, would remove project $id from the job token allowlist"
+        else
+            log_info "removing project $id from the job token allowlist"
+            api DELETE "" "/job_token_scope/allowlist/$id" >/dev/null ||
+                die "cannot remove project $id from the allowlist"
+        fi
+    done
+    [[ -n "$extra" ]] || log_skip "job token project allowlist holds only this project"
+
+    groups="$(api GET "" /job_token_scope/groups_allowlist | jq -r '.[].id')" ||
+        die "cannot read the job token group allowlist"
+    for id in $groups; do
+        if ((DRY_RUN)); then
+            log_info "dry run, would remove group $id from the job token allowlist"
+        else
+            log_info "removing group $id from the job token allowlist"
+            api DELETE "" "/job_token_scope/groups_allowlist/$id" >/dev/null ||
+                die "cannot remove group $id from the allowlist"
+        fi
+    done
+    [[ -n "$groups" ]] || log_skip "job token group allowlist is empty"
 }
 # ---- end sections ----
 

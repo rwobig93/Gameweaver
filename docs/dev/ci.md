@@ -156,3 +156,55 @@ Run the audit locally with `bash scripts/ci/audit.sh [deny|osv|all]`.
 - Advisory (cargo-deny): add `{ id = "RUSTSEC-...", reason = "why", expiry = "YYYY-MM-DD" }` to `[advisories] ignore` in `deny.toml`
 - Advisory (osv-scanner): add a `[[IgnoredVulns]]` table with `id`, `effectiveUntil` and `reason` to `osv-scanner.toml`
 - Pick an expiry no more than a few months out and review the entry when it lapses
+
+## Runner and project hardening
+
+The "hardening" section of `scripts/setup-gitlab-project.sh` verifies the settings below and enforces them when they drift. It reads the project, compares, and sends one `PUT` for project fields plus direct calls to the job token scope API. `--dry-run` prints the intended changes without sending them. A second run reports no changes.
+
+| Setting | Value | Applied through |
+| --- | --- | --- |
+| `ci_allow_fork_pipelines_to_run_in_parent_project` | `false` | Projects API `PUT` (API-only setting); applied 2026-12-17 |
+| `public_jobs` | `false` (job logs and artifacts visible to members only) | Projects API `PUT`; applied 2026-12-17 |
+| `keep_latest_artifact` | `true` | Projects API `PUT`; pending first script run |
+| Job token allowlist | enforced (`inbound_enabled=true`), allowlist holds only this project, no groups | `PATCH /job_token_scope`, `DELETE` on `allowlist` and `groups_allowlist`; pending first script run |
+| Registry cleanup policy | enabled, cadence `1d`, keep 10 tags, remove older than `14d`, keep tags matching `^(v\d+\.\d+\.\d+\|latest\|develop\|main\|buildcache)$` | `container_expiration_policy_attributes` on the Projects API `PUT`; pending first script run |
+
+The cleanup policy uses RE2 and anchors the pattern itself; `latest` is always kept. Verify with `GET /projects/:id`: `ci_allow_fork_pipelines_to_run_in_parent_project`, `public_jobs`, `keep_latest_artifact` and `container_expiration_policy` show the values above, and `GET /projects/:id/job_token_scope` shows `inbound_enabled: true`.
+
+Run record: not yet run. The owner runs the script and records the date and outcome here.
+
+### Manual admin steps
+
+The API script cannot change runner settings. A GitLab admin sets `run_untagged=false` on every runner (Admin > CI/CD > Runners > edit) so a job without tags never lands on the privileged linux or the windows shell runner. Runners are deliberately not protected.
+
+Recommended owner action, not enforced here: place the privileged linux runner on a dedicated VM or VLAN, because privileged dind is root-equivalent on the runner host.
+
+### Windows jobs and forks
+
+`.no-fork-mr` in `.gitlab/ci/templates.yml` skips a job for merge requests whose source project is not this project. Windows jobs list it first in `rules`: `rules: [!reference [.no-fork-mr, rules], !reference [.mr-and-protected, rules]]`.
+
+### Variable policy
+
+- Every secret is Protected, Masked and hidden, never echoed, and used only in jobs on protected refs.
+- Release secrets (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`) are additionally scoped to environment `production`.
+- Generated secrets use hex so the value fits the masking charset.
+
+### Accepted residual risks
+
+The accepted risks rest on the trusted-accounts-only policy plus the compensating controls below.
+
+- MR and release jobs share the same unprotected runners, so a malicious branch job could poison runner caches or the shell runner workspace.
+- Protected environments are not available on GitLab Free.
+- The signing key is used on a privileged dind linux runner that cannot be changed or split.
+- Release jobs share the persistent Windows tool cache (`GW_TOOLS_DIR`) with MR jobs.
+- Any pipeline job token in the project can overwrite the `gameweaver-latest` generic package pointer; integrity still holds through signatures and the clients' highest-seen version.
+
+Compensating controls:
+
+- release jobs use digest-pinned images, no caches from unprotected refs and clean workspaces
+- signing is main-only and `environment: production`, and a release happens only through a reviewed develop to main merge
+- manifests carry a version floor and clients reject older manifests
+- a next-key slot and the compromise playbook allow key rotation
+- supply-chain checks: cargo-deny sources, bans and build-script rules, review of new `build.rs` and proc-macro dependencies in the MR template, pnpm minimum release age and script allowlist
+
+Offline signing is the stronger option (`temp/backlog.md`, "Offline release signing"). If external contributors are ever accepted, revisit protected runners and runner separation before merging their first MR.
