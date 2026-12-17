@@ -17,6 +17,8 @@ include:
 # template extends.
 
 semgrep-sast:
+  # The linux runners do not take untagged jobs.
+  tags: [linux]
   interruptible: true
   needs: []
   rules:
@@ -25,6 +27,8 @@ semgrep-sast:
     - !reference [.mr-and-protected, rules]
 
 secret_detection:
+  # The linux runners do not take untagged jobs.
+  tags: [linux]
   interruptible: true
   needs: []
   rules:
@@ -54,17 +58,17 @@ security:gate:
     - bash scripts/ci/gate-report.sh gl-secret-detection-report.json Info
 
 # --- Scheduled advisory audits ---------------------------------------------------
-# RUSTUP_TOOLCHAIN bypasses rust-toolchain.toml so rustup does not download the pinned
-# toolchain and four cross targets; cargo-deny only needs cargo metadata.
+# cargo-deny only needs cargo metadata, so the pinned host toolchain is used without
+# extra components or the cross targets listed in rust-toolchain.toml.
 
 .audit:
-  extends: [.linux, .cargo-cache, .schedule-only]
+  extends: [.rust-host-toolchain, .schedule-only]
   stage: test
   needs: []
   allow_failure: false
   timeout: 15m
   variables:
-    RUSTUP_TOOLCHAIN: stable
+    RUST_COMPONENTS: ""
 
 audit:cargo-deny:
   extends: .audit
