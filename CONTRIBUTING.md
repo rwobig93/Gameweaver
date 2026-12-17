@@ -24,7 +24,7 @@ Read [AGENTS.md](AGENTS.md) and [docs/dev/conventions.md](docs/dev/conventions.m
 The project uses fast-forward merges only. Squash is never used, so every commit that lands is the commit that was reviewed.
 
 - Rebase your branch onto `develop` before merging; a branch that cannot fast-forward is not merged.
-- Every commit in the merge request must follow the commit format below, not only the merge request title. Each commit is linted individually.
+- Every commit in the merge request must follow the commit format below, not only the merge request title. Each commit is linted individually. See [docs/dev/ci.md](docs/dev/ci.md) for the merge request guards and how to fix a failed commit lint.
 
 ## Commit format
 

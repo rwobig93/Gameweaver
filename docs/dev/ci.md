@@ -81,3 +81,48 @@ Run it locally to see what a machine has, for example `bash scripts/ci/linux-pre
 ## Validating the configuration
 
 GitLab CI Lint needs a token on the API, so validate in the UI: CI/CD > Editor > Validate (or Lint). `lint:ci-config` additionally runs `yq` over the CI YAML when the image provides it and skips otherwise.
+
+## Merge request guards
+
+Defined in `.gitlab/ci/guards.yml`. All run in merge request pipelines only, in the `lint` stage.
+
+| Job | Runs when | Fails when |
+| --- | --- | --- |
+| `lint:commits` | every merge request | any commit subject in the merge request, or the merge request title, does not match the Conventional Commits pattern in [CONTRIBUTING.md](../../CONTRIBUTING.md) |
+| `guard:main-source` | merge request into `main` | the source branch is not `develop` |
+| `guard:main-source-project` | merge request into `main` | the source project differs from this project (fork) |
+
+GitLab Free has no push rules, so these jobs are the enforcement. Once "Pipelines must succeed" is enabled (via `scripts/setup-gitlab-project.sh`), a failed guard blocks the merge.
+
+A leading `Draft: ` on the merge request title is ignored by the title check.
+
+### Fixing a failed commit lint
+
+The job log names each invalid subject. Rewrite them locally and force-push the branch:
+
+```bash
+git fetch origin
+git rebase -i origin/develop      # mark each bad commit as "reword", save, edit the subject
+git push --force-with-lease
+```
+
+The merge request title is edited in GitLab and needs no rebase.
+
+### Fixing a failed main source guard
+
+Retarget the merge request to `develop`. Only `develop` merges into `main`.
+
+## Project settings script
+
+`scripts/setup-gitlab-project.sh` applies settings YAML cannot enforce. It is human-run and idempotent.
+
+```bash
+GITLAB_TOKEN=... scripts/setup-gitlab-project.sh --dry-run   # print intended changes
+scripts/setup-gitlab-project.sh                              # prompts for the token
+```
+
+Env: `GITLAB_URL` (default `https://gitlab.wobig.tech`), `PROJECT_PATH` (default `applications/gameweaver`), `GITLAB_TOKEN` (token with `api` scope and Maintainer role; prompted when unset). Requires `curl` and `jq`.
+
+The "merge checks" section sets `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` to true and verifies `merge_method` is `ff` and `squash_option` is `never`. A second run reports no changes.
+
+Run record: not yet run.

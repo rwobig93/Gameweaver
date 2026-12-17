@@ -1,0 +1,42 @@
+# Merge request guards. Run only in merge request pipelines.
+#
+# GitLab Free has no push rules or merge request approval rules for source branches, so
+# commit format and the develop-only source for main are enforced here. Once "Pipelines
+# must succeed" is enabled these jobs block the merge.
+
+lint:commits:
+  extends: [.linux, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 5m
+  variables:
+    # Full history so the diff base commit is present for git log.
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    # The title is untrusted: it is passed only as one quoted argument, never evaluated.
+    # GitLab prefixes draft merge requests with "Draft: ", which is not part of the title.
+    - 'bash scripts/ci/lint-commits.sh "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA" "${CI_MERGE_REQUEST_TITLE#Draft: }"'
+
+guard:main-source:
+  extends: [.linux, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 2m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME != "develop"
+  script:
+    - echo "guard:main-source - only develop may be merged into main; retarget this merge request to develop" >&2
+    - exit 1
+
+guard:main-source-project:
+  extends: [.linux, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 2m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID != $CI_PROJECT_ID
+  script:
+    - echo "guard:main-source-project - merge requests into main must come from this project, not a fork" >&2
+    - exit 1
