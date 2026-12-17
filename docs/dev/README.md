@@ -13,7 +13,7 @@ Audience: contributors and maintainers.
 | Setup | [setup.md](setup.md) |
 | CI | [ci.md](ci.md) |
 | Release | release (coming soon) |
-| Security | security (coming soon) |
+| Security | [security.md](security.md) |
 | Testing | [testing.md](testing.md) |
 
 Security vulnerability reporting is described in [SECURITY.md](../../SECURITY.md).

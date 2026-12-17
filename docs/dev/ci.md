@@ -11,6 +11,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/lint.yml` | Lint stage jobs |
 | `.gitlab/ci/guards.yml` | Merge request guards (commit lint, main source) |
 | `.gitlab/ci/test.yml` | Test stage jobs |
+| `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
@@ -135,3 +136,23 @@ Run record: not yet run.
 The pipeline image ships rustup with a different stable release than `rust-toolchain.toml` pins, and the file lists four cross targets. Linux Rust jobs extend `.rust-host-toolchain` (in `lint.yml`), which exports `RUSTUP_TOOLCHAIN` to the pinned channel and runs `rustup toolchain install` for the host target and the components in `RUST_COMPONENTS` only. This avoids downloading the cross targets on every job and is a no-op once the image ships the pinned release. Build jobs that need a cross target run `rustup target add` themselves.
 
 Cache policy: merge request jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`) and `lint:web` (pnpm) refresh their cache with `pull-push`.
+
+## Security jobs
+
+Defined in `.gitlab/ci/security.yml`, stage `test`. Details and coverage: [security.md](security.md).
+
+| Job | Runs | Purpose |
+|---|---|---|
+| `semgrep-sast` | MR, main and develop pushes, web | GitLab SAST template, JSON report artifact `gl-sast-report.json` |
+| `secret_detection` | MR, main and develop pushes, web | GitLab Secret Detection template, `gl-secret-detection-report.json` |
+| `security:gate` | MR, main and develop pushes, web | `scripts/ci/gate-report.sh`; fails on SAST findings at High or above and on any secret |
+| `audit:cargo-deny` | schedule only | `scripts/ci/audit.sh deny` |
+| `audit:osv` | schedule only | `scripts/ci/audit.sh osv` |
+
+Run the audit locally with `bash scripts/ci/audit.sh [deny|osv|all]`.
+
+### Adding an ignore with an expiry
+
+- Advisory (cargo-deny): add `{ id = "RUSTSEC-...", reason = "why", expiry = "YYYY-MM-DD" }` to `[advisories] ignore` in `deny.toml`
+- Advisory (osv-scanner): add a `[[IgnoredVulns]]` table with `id`, `effectiveUntil` and `reason` to `osv-scanner.toml`
+- Pick an expiry no more than a few months out and review the entry when it lapses

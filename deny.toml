@@ -8,6 +8,8 @@ targets = [
 
 [advisories]
 yanked = "deny"
+unmaintained = "all"
+unused-ignored-advisory = "deny"
 
 [licenses]
 # MPL-2.0 is file-level copyleft and acceptable for MIT distribution.

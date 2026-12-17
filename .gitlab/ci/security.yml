@@ -1,0 +1,83 @@
+# Security stage jobs.
+#   - merge request, main and develop pushes, web runs: SAST, secret detection and the
+#     severity gate (GitLab Free has no merge request security widget)
+#   - schedule only: advisory audits (cargo-deny, osv-scanner); the daily schedule
+#     fails when a security update is needed
+# Jobs here run in the `test` stage, which the GitLab templates also use.
+
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+# --- SAST and secret detection ---------------------------------------------------
+# The templates only create MR-pipeline jobs when AST_ENABLE_MR_PIPELINES is set, so
+# the rules are replaced with the repository rules. Rust is not covered by Free SAST;
+# see docs/dev/security.md. Both analyzers use allow_failure: true by default, so the
+# gate below decides pass or fail. Do not add extends here: it would replace the
+# template extends.
+
+semgrep-sast:
+  interruptible: true
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - !reference [.mr-and-protected, rules]
+
+secret_detection:
+  interruptible: true
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - !reference [.mr-and-protected, rules]
+
+# Fails on SAST findings at High or above and on any secret finding. Logs list rule,
+# file and line only, never the matched text.
+security:gate:
+  extends: [.linux, .interruptible]
+  stage: test
+  needs:
+    - job: semgrep-sast
+      artifacts: true
+    - job: secret_detection
+      artifacts: true
+  timeout: 5m
+  variables:
+    PREFLIGHT_TOOLS: "node"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/gate-report.sh gl-sast-report.json High
+    - bash scripts/ci/gate-report.sh gl-secret-detection-report.json Info
+
+# --- Scheduled advisory audits ---------------------------------------------------
+# RUSTUP_TOOLCHAIN bypasses rust-toolchain.toml so rustup does not download the pinned
+# toolchain and four cross targets; cargo-deny only needs cargo metadata.
+
+.audit:
+  extends: [.linux, .cargo-cache, .schedule-only]
+  stage: test
+  needs: []
+  allow_failure: false
+  timeout: 15m
+  variables:
+    RUSTUP_TOOLCHAIN: stable
+
+audit:cargo-deny:
+  extends: .audit
+  variables:
+    PREFLIGHT_TOOLS: "cargo cargo-deny"
+  script:
+    - bash scripts/ci/audit.sh deny
+
+audit:osv:
+  extends: .audit
+  variables:
+    PREFLIGHT_TOOLS: "osv-scanner"
+  script:
+    - bash scripts/ci/audit.sh osv
+
+# --- Fuzzing and property tests (added with the fuzzing work) --------------------

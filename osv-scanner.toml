@@ -1,0 +1,8 @@
+# osv-scanner ignore list, passed with --config by scripts/ci/audit.sh.
+# Every entry needs a reason and an expiry (effectiveUntil); review it when it lapses.
+# Ignoring an id also ignores its aliases.
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2027-03-31
+# reason = "Not reachable: <why>. Tracked in <issue>."
