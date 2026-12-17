@@ -6,11 +6,11 @@ Audience: contributors and maintainers.
 | --- | --- |
 | Contributing and merge flow | [CONTRIBUTING.md](../../CONTRIBUTING.md) |
 | Agent and repository index | [AGENTS.md](../../AGENTS.md) |
-| Conventions | [conventions.md](conventions.md) (coming soon) |
+| Conventions | [conventions.md](conventions.md) |
 | Architecture | [architecture.md](architecture.md) |
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
-| Setup | setup (coming soon) |
+| Setup | [setup.md](setup.md) |
 | CI | ci (coming soon) |
 | Release | release (coming soon) |
 | Security | security (coming soon) |

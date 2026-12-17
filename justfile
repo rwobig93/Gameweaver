@@ -57,3 +57,7 @@ screenshots:
 
 # Lint and test
 verify: lint test
+
+# Check repository file structure against docs/dev/conventions.md
+check-structure:
+    bash scripts/ci/check-structure.sh
