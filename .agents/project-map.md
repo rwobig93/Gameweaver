@@ -1,0 +1,37 @@
+# Project map
+
+Where things live, so agents find what they need without re-scanning the tree.
+Keep it current: one line per significant area, `path - what lives here / when to look here`. Update it in the same change that adds, moves or repurposes a path.
+
+## Areas
+
+- AGENTS.md - read-first index for developers and coding agents
+- .agents/ - this map and non-commit-specific memories/
+- Cargo.toml, Cargo.lock, rust-toolchain.toml - Rust workspace manifest, lockfile and pinned toolchain
+- rustfmt.toml, clippy.toml, deny.toml, cliff.toml, osv-scanner.toml - formatter, lint, dependency policy, changelog and vulnerability scan config
+- justfile - development entry point; run `just --list`
+- .editorconfig, .node-version - editor settings and pinned Node version
+- crates/gw-protocol - Woven <-> server and browser WS wire types (serde, ts-rs)
+- crates/gw-common - confined paths, atomic writes, hashing, safe archive extraction
+- crates/gw-gamedef - game definitions, profile layering, placeholders, config formats (INI/XML/JSON/raw)
+- crates/gw-query - A2S and Minecraft SLP query clients
+- crates/gw-update - signed manifest, minisign verification, verified download, swap primitives, update records and trust state
+- crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
+- crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
+- crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
+- crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update
+- crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven
+- crates/gw-testkit - fake Woven, helper binaries, test fixtures (dev only)
+- fuzz/ - cargo-fuzz targets (separate workspace)
+- web/ - React SPA (pnpm, Vite, TanStack Router/Query): src/{app,routes,features,components,lib,styles,test}, e2e/
+- keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
+- packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs)
+- scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, setup-gitlab-project, verify-release)
+- scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release)
+- scripts/lib/ - shared shell and PowerShell helpers
+- .gitlab-ci.yml, .gitlab/ci/ - pipeline split by concern
+- .gitlab/merge_request_templates/ - merge request templates
+- ci/image-pins.env - digest-pinned images for release jobs
+- ci/tool-versions.env - pinned CI tool versions shared by the linux and windows preflights
+- docs/ - human-only docs: user/, dev/ (conventions.md, adr/, security/), images/screenshots/, screenshots.md
+- temp/ - agent scratch, plans, never committed
