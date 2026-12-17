@@ -1,0 +1,24 @@
+# User guide
+
+Audience: people who install and run Gameweaver. Pages marked "coming soon" are not written yet.
+
+## Install
+
+- Install the server with Docker - install-server-docker (coming soon)
+- Install the server on Linux - install-server-linux (coming soon)
+- Install the server on Windows - install-server-windows (coming soon)
+- Install Woven on a game host - install-woven (coming soon)
+
+## Use
+
+- Create your first game server - first-game-server (coming soon)
+- Run manual (non-Steam) games - manual-games (coming soon)
+- Update Gameweaver and game servers - updates (coming soon)
+- Back up and restore - backups (coming soon)
+
+## Operate
+
+- Secure your installation - security (coming soon)
+- Fix common problems - troubleshooting (coming soon)
+
+Back to the [documentation index](../README.md).
