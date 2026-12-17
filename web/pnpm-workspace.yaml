@@ -1,0 +1,11 @@
+# Supply-chain settings (pnpm 11+ names)
+minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+    - vite@8.4.4
+    - msw@3.0.11
+strictDepBuilds: true
+blockExoticSubdeps: true
+trustPolicy: no-downgrade
+allowBuilds: {}
+overrides:
+    "eslint-plugin-jsx-a11y>eslint:peer": "^9.0.0 || ^10.0.0"
