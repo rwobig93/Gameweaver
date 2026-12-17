@@ -8,7 +8,7 @@ require_cmd pnpm
 log_info "pnpm install --frozen-lockfile"
 pnpm install --frozen-lockfile
 
-log_info "pnpm test"
-pnpm test
+log_info "pnpm test $*"
+pnpm test "$@"
 
 log_ok "web tests passed"

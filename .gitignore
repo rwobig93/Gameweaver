@@ -56,3 +56,5 @@ desktop.ini
 
 # CI cache directories (cargo, pnpm)
 .cache/
+# Test reports
+junit.xml

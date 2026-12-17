@@ -9,6 +9,9 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab-ci.yml` | `workflow:rules`, `stages`, global `variables`, `default`, `include` list |
 | `.gitlab/ci/templates.yml` | Hidden job templates (see Templates) |
 | `.gitlab/ci/lint.yml` | Lint stage jobs |
+| `.gitlab/ci/guards.yml` | Merge request guards (commit lint, main source) |
+| `.gitlab/ci/test.yml` | Test stage jobs |
+| `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
@@ -126,3 +129,9 @@ Env: `GITLAB_URL` (default `https://gitlab.wobig.tech`), `PROJECT_PATH` (default
 The "merge checks" section sets `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` to true and verifies `merge_method` is `ff` and `squash_option` is `never`. A second run reports no changes.
 
 Run record: not yet run.
+
+## Rust toolchain on linux jobs
+
+The pipeline image ships rustup with a different stable release than `rust-toolchain.toml` pins, and the file lists four cross targets. Linux Rust jobs extend `.rust-host-toolchain` (in `lint.yml`), which exports `RUSTUP_TOOLCHAIN` to the pinned channel and runs `rustup toolchain install` for the host target and the components in `RUST_COMPONENTS` only. This avoids downloading the cross targets on every job and is a no-op once the image ships the pinned release. Build jobs that need a cross target run `rustup target add` themselves.
+
+Cache policy: merge request jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`) and `lint:web` (pnpm) refresh their cache with `pull-push`.

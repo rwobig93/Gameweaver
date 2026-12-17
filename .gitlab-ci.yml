@@ -50,3 +50,4 @@ include:
   - local: .gitlab/ci/templates.yml
   - local: .gitlab/ci/lint.yml
   - local: .gitlab/ci/guards.yml
+  - local: .gitlab/ci/test.yml

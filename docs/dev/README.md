@@ -14,7 +14,7 @@ Audience: contributors and maintainers.
 | CI | [ci.md](ci.md) |
 | Release | release (coming soon) |
 | Security | security (coming soon) |
-| Testing | testing (coming soon) |
+| Testing | [testing.md](testing.md) |
 
 Security vulnerability reporting is described in [SECURITY.md](../../SECURITY.md).
 

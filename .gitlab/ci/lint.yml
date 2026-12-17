@@ -7,3 +7,58 @@ lint:ci-config:
   timeout: 5m
   script:
     - bash scripts/ci/check-yaml.sh
+
+# Linux Rust jobs install the toolchain pinned in rust-toolchain.toml for the host
+# target only. The pipeline image ships rustup with a different stable release, so
+# rustup would otherwise download the pinned release plus every target listed in
+# rust-toolchain.toml (four cross targets) on each job. Setting RUSTUP_TOOLCHAIN
+# bypasses the file's targets, and an already installed release is reused.
+# Set RUST_COMPONENTS per job to add components such as llvm-tools.
+.rust-host-toolchain:
+  extends: [.linux, .cargo-cache]
+  variables:
+    RUST_COMPONENTS: "rustfmt clippy"
+  before_script:
+    - export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+    - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update $(for c in $RUST_COMPONENTS; do printf -- '--component %s ' "$c"; done)
+    - !reference [.linux, before_script]
+
+lint:rust:
+  extends: [.rust-host-toolchain, .not-schedule, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 20m
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo cargo-deny"
+    CARGO_TARGET_KEY: clippy
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        CARGO_CACHE_POLICY: pull-push
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/check-rust.sh
+
+lint:web:
+  extends: [.linux, .pnpm-cache, .not-schedule, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 10m
+  variables:
+    PREFLIGHT_TOOLS: "node pnpm"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        PNPM_CACHE_POLICY: pull-push
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/check-web.sh
+
+lint:structure:
+  extends: [.linux, .not-schedule, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 5m
+  rules: !reference [.mr-and-protected, rules]
+  script:
+    - sh scripts/ci/check-structure.sh

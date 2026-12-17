@@ -1,0 +1,11 @@
+# cargo-nextest profiles. The default profile is for local runs; `ci` is used by
+# scripts/ci/test-rust.sh on every machine.
+
+[profile.default]
+fail-fast = true
+
+[profile.ci]
+retries = 1
+fail-fast = false
+# Relative to target/nextest/ci, so the report lands at target/nextest/ci/junit.xml.
+junit.path = "junit.xml"
