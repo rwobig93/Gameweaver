@@ -30,7 +30,7 @@ Later starts do not print a new token. While setup is still pending they print w
 
 `gw-server admin` commands change accounts directly in the database. Run them on the server host, as a user that can read the config file and the data directory. They work while the server is running or stopped.
 
-Every command signs the account out of all its sessions and writes an audit line with actor `local-cli` to standard error.
+Every command signs the account out of all its sessions and writes an audit line with actor `local-cli` to standard error and to the [audit log](audit.md).
 
 Pass `--config <path>` when the config file is not in its default location.
 

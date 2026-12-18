@@ -6,9 +6,12 @@
 use crate::error::ApiError;
 use crate::rbac::Routes;
 
+pub mod audit;
 pub mod auth;
 pub mod grants;
 pub mod health;
+pub mod jobs;
+pub mod notifications;
 pub mod roles;
 
 /// Every route with its policy; handlers get `AppState`.
@@ -17,6 +20,10 @@ pub fn router() -> Routes {
         .merge(auth::routes())
         .merge(roles::routes())
         .merge(grants::routes())
+        .merge(jobs::routes())
+        .merge(audit::routes())
+        .merge(notifications::routes())
+        .merge(crate::ws::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

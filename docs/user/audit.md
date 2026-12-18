@@ -1,0 +1,52 @@
+# Audit log
+
+Audience: people who install and run Gameweaver.
+
+The server keeps an append-only record of security-relevant and state-changing actions: who did what, to what, from where and with what result. Only holders of the `audit.read` permission can read it, and nobody can edit or delete entries through the server.
+
+## What is recorded
+
+Each entry has:
+
+- the time, the actor (an account, a service account, a Woven host, the server itself or the recovery command line) and the actor's address
+- an action name such as `role.create`, the target it affected and the request id, which also appears in the server log
+- an outcome: `success`, `denied` or `error`
+- a short summary and, for edits, the fields that changed with their old and new values
+
+Secrets never appear. Passwords, hashes, tokens, RCON passwords and other sealed values are shown as `[redacted]`, and only when they changed. Control characters in names and summaries are escaped.
+
+These actions are recorded:
+
+| Area | Actions |
+| --- | --- |
+| Sign-in | `auth.login`, `auth.logout`, `auth.logout_all`, `auth.setup`, `auth.setup_token` |
+| Accounts | `user.password_change`, `user.password_set`, `user.password_reset_issued`, `user.password_reset`, `user.disable`, `user.enable`, `user.mfa_reset` |
+| Roles | `role.create`, `role.update`, `role.require_mfa`, `role.delete`, `role.assign`, `role.unassign` |
+| Grants | `grant.create`, `grant.delete`, `grant.owner_transfer` |
+| Refusals | `authz.denied` for a request the caller's permissions do not allow, and the refused variant of the actions above |
+| Housekeeping | `audit.purge` when retention deletes old entries |
+
+Actions run with `gw-server admin ...` on the host are recorded with actor `local-cli` straight into the database, even when the server is stopped.
+
+## Read the log
+
+`GET /api/v1/audit` returns the newest entries first. Filters, all optional:
+
+| Parameter | Matches |
+| --- | --- |
+| `actor` | the actor's id or display name |
+| `action` | one action name |
+| `target_type`, `target_id` | the affected entity |
+| `from`, `to` | a time range in UTC, `from` inclusive and `to` exclusive, for example `2026-12-18T00:00:00Z` |
+| `limit` | entries per page, 1 to 200, default 50 |
+| `cursor` | the `next_cursor` of the previous page |
+
+The response holds `items` and `next_cursor`, which is absent on the last page.
+
+## Retention
+
+Entries older than `audit.retention_days` (default 365) are deleted automatically by the `audit.retention` job, which runs daily at `jobs.daily_time` and can be started by hand from the jobs page. Set it to `0` to keep everything. See [configuration](configuration.md).
+
+When the server is under extreme load, routine entries can be dropped before they are stored; refusals and account, role and grant changes are not. The server log carries every entry as well, under the `gw_audit` target.
+
+Back to the [user guide](README.md).

@@ -3,8 +3,10 @@
 //! Grants are resolved from the database once per request and the result is kept for at
 //! most [`MAX_TTL`], so a change made outside this process (another server instance, a
 //! restore) takes effect within that time. Changes made through this process call
-//! [`invalidate`], which takes effect at once. The event bus subscribes to grant changes and
-//! calls the same hook.
+//! [`invalidate`], which takes effect at once. The event bus calls the same hook for changes
+//! announced by other components. Every invalidation is also published on a change feed
+//! ([`GrantCache::subscribe`]), so long-lived connections re-check their access at once
+//! instead of waiting for their next periodic check.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gw_db::{Db, DbError};
+use tokio::sync::broadcast;
 
 use super::principal::EffectiveGrants;
 
@@ -19,6 +22,8 @@ use super::principal::EffectiveGrants;
 pub const MAX_TTL: Duration = Duration::from_secs(30);
 /// Entries kept before the cache starts over; bounds memory on large installations.
 const MAX_ENTRIES: usize = 10_000;
+/// Invalidations the change feed buffers for a slow subscriber.
+const FEED_CAPACITY: usize = 256;
 
 /// What to drop from the cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +40,7 @@ pub struct GrantCache {
     ttl: Duration,
     entries: Mutex<HashMap<String, (Instant, Arc<EffectiveGrants>)>>,
     generation: AtomicU64,
+    changes: broadcast::Sender<Invalidation>,
 }
 
 impl Default for GrantCache {
@@ -50,7 +56,14 @@ impl GrantCache {
             ttl: ttl.min(MAX_TTL),
             entries: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
+            changes: broadcast::channel(FEED_CAPACITY).0,
         }
+    }
+
+    /// Receive every invalidation from now on. A receiver that lags must treat it as
+    /// [`Invalidation::All`].
+    pub fn subscribe(&self) -> broadcast::Receiver<Invalidation> {
+        self.changes.subscribe()
     }
 
     fn entries(
@@ -87,13 +100,18 @@ impl GrantCache {
     /// Drop cached entries; see [`invalidate`].
     pub fn invalidate(&self, what: &Invalidation) {
         self.generation.fetch_add(1, Ordering::AcqRel);
-        let mut entries = self.entries();
-        match what {
-            Invalidation::User(id) => {
-                entries.remove(id);
+        {
+            let mut entries = self.entries();
+            match what {
+                Invalidation::User(id) => {
+                    entries.remove(id);
+                }
+                Invalidation::All => entries.clear(),
             }
-            Invalidation::All => entries.clear(),
         }
+        // Announced after the entries are gone, so a subscriber that re-checks on receipt
+        // loads fresh grants. Having no subscribers is not an error.
+        let _ = self.changes.send(what.clone());
     }
 }
 
@@ -132,5 +150,23 @@ mod tests {
         invalidate(&cache, &Invalidation::All);
         assert!(cache.entries().is_empty());
         assert_eq!(cache.generation.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn every_invalidation_is_published_after_the_entries_are_gone() {
+        let cache = GrantCache::default();
+        let mut feed = cache.subscribe();
+        cache.entries().insert(
+            "a".into(),
+            (Instant::now(), Arc::new(EffectiveGrants::none())),
+        );
+        invalidate(&cache, &Invalidation::User("a".into()));
+        assert_eq!(feed.try_recv().unwrap(), Invalidation::User("a".into()));
+        assert!(!cache.entries().contains_key("a"));
+        invalidate(&cache, &Invalidation::All);
+        assert_eq!(feed.try_recv().unwrap(), Invalidation::All);
+        // With no subscriber nothing fails.
+        drop(feed);
+        invalidate(&cache, &Invalidation::All);
     }
 }

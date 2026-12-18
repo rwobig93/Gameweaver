@@ -17,6 +17,7 @@ use super::password::{MAX_PASSWORD_CHARS, check_policy};
 use super::session::{ClientInfo, CurrentSession, IssuedSession, SessionKey, Sessions};
 use super::throttle::Scope;
 use super::{AuthError, AuthState, OpaqueToken, now, timestamp};
+use crate::audit::diff::{self, secret_changed};
 use crate::audit::{AuditActor, AuditEvent, AuditOutcome};
 
 /// Lifetime of a reset link issued by an admin or the recovery CLI.
@@ -247,6 +248,7 @@ impl<'a> Accounts<'a> {
         self.auth.audit(
             AuditEvent::new("user.password_change", actor(user))
                 .target("user", &user.id)
+                .changes(secret_changed("password_hash"))
                 .ip(ip),
         );
         Ok(rotated)
@@ -264,6 +266,7 @@ impl<'a> Accounts<'a> {
         self.auth.audit(
             AuditEvent::new("user.password_set", by)
                 .target("user", user_id)
+                .changes(secret_changed("password_hash"))
                 .summary("password set; sessions revoked"),
         );
         Ok(())
@@ -349,7 +352,12 @@ impl<'a> Accounts<'a> {
                 },
                 by,
             )
-            .target("user", user_id),
+            .target("user", user_id)
+            .changes(diff::diff(
+                "user",
+                &serde_json::json!({ "disabled": !disabled }),
+                &serde_json::json!({ "disabled": disabled }),
+            )),
         );
         Ok(())
     }
@@ -453,6 +461,7 @@ impl<'a> Accounts<'a> {
             AuditEvent::new("user.password_reset", AuditActor::Anonymous)
                 .target("user", &user_id)
                 .ip(client.ip)
+                .changes(secret_changed("password_hash"))
                 .summary("password reset with a one-time link"),
         );
         Ok(())

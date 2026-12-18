@@ -57,21 +57,42 @@ impl CsrfPolicy {
         {
             return Err("cross-site request refused");
         }
-        if let Some(origin) = headers.get(header::ORIGIN) {
-            let origin = origin.to_str().ok().and_then(origin_of);
-            let allowed = match (&self.expected_origin, origin) {
-                (Some(expected), Some(origin)) => *expected == origin,
-                (None, Some(origin)) => host_matches(&origin, headers),
-                (_, None) => false,
-            };
-            if !allowed {
-                return Err("origin not allowed");
-            }
+        if let Some(origin) = headers.get(header::ORIGIN)
+            && !self.origin_allowed(origin, headers)
+        {
+            return Err("origin not allowed");
         }
         if has_body(headers) && !content_type_allowed(path, headers) {
             return Err("request body must be application/json");
         }
         Ok(())
+    }
+
+    /// Check a WebSocket upgrade. Browsers cannot add the CSRF header to an upgrade and
+    /// send the session cookie with it, so the `Origin` header is the protection: it must be
+    /// present and equal the server's origin. A missing header is refused because every
+    /// browser sends one on WebSocket handshakes.
+    pub fn check_websocket(&self, headers: &HeaderMap) -> Result<(), &'static str> {
+        if headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"))
+        {
+            return Err("cross-site request refused");
+        }
+        match headers.get(header::ORIGIN) {
+            Some(origin) if self.origin_allowed(origin, headers) => Ok(()),
+            _ => Err("origin not allowed"),
+        }
+    }
+
+    fn origin_allowed(&self, origin: &header::HeaderValue, headers: &HeaderMap) -> bool {
+        let origin = origin.to_str().ok().and_then(origin_of);
+        match (&self.expected_origin, origin) {
+            (Some(expected), Some(origin)) => *expected == origin,
+            (None, Some(origin)) => host_matches(&origin, headers),
+            (_, None) => false,
+        }
     }
 }
 
@@ -254,6 +275,29 @@ mod tests {
         }
         let cross = headers(&[CSRF, JSON, ("sec-fetch-site", "cross-site")]);
         assert!(p.check(&Method::POST, "/api/x", &cross).is_err());
+    }
+
+    #[test]
+    fn websocket_upgrade_needs_a_matching_origin() {
+        let p = CsrfPolicy::new(Some("https://gw.example.com"));
+        let ok = headers(&[("origin", "https://gw.example.com")]);
+        assert!(p.check_websocket(&ok).is_ok());
+        for bad in ["https://evil.example", "http://gw.example.com", "null", ""] {
+            let mut h = HeaderMap::new();
+            h.insert("origin", HeaderValue::from_str(bad).unwrap());
+            assert!(p.check_websocket(&h).is_err(), "{bad:?}");
+        }
+        assert!(p.check_websocket(&HeaderMap::new()).is_err());
+        let cross = headers(&[
+            ("origin", "https://gw.example.com"),
+            ("sec-fetch-site", "cross-site"),
+        ]);
+        assert!(p.check_websocket(&cross).is_err());
+        let by_host = CsrfPolicy::new(None);
+        let same = headers(&[("origin", "http://127.0.0.1:9"), ("host", "127.0.0.1:9")]);
+        assert!(by_host.check_websocket(&same).is_ok());
+        let other = headers(&[("origin", "http://evil.example"), ("host", "127.0.0.1:9")]);
+        assert!(by_host.check_websocket(&other).is_err());
     }
 
     #[test]

@@ -77,7 +77,7 @@ pub async fn request_context(mut request: Request, next: Next) -> Response<Body>
     }
     request.extensions_mut().insert(RequestId(id.clone()));
 
-    let mut response = next.run(request).await;
+    let mut response = crate::audit::with_request_id(id.clone(), next.run(request)).await;
     if let Ok(value) = HeaderValue::from_str(&id) {
         response.headers_mut().insert(REQUEST_ID_HEADER, value);
     }

@@ -179,4 +179,32 @@ repo_suite!(user_repo_suite, |db: Db| async move {
         .expect("delete tokens");
     assert_eq!(deleted, 1);
     assert_eq!(take(vec![9; 32], T0).await, None);
+
+    // Expired tokens are removed in bulk; live ones stay.
+    let (r, a, b) = (
+        repo.clone(),
+        ResetTokenRow {
+            token_hash: vec![10; 32],
+            expires_at: T0.into(),
+            ..token.clone()
+        },
+        ResetTokenRow {
+            token_hash: vec![11; 32],
+            expires_at: T2.into(),
+            ..token.clone()
+        },
+    );
+    db.tx(move |tx| {
+        Box::pin(async move {
+            r.insert_reset_token_in(tx, &a).await?;
+            r.insert_reset_token_in(tx, &b).await
+        })
+    })
+    .await
+    .expect("insert");
+    assert_eq!(
+        repo.delete_expired_reset_tokens(T1).await.expect("sweep"),
+        1
+    );
+    assert_eq!(take(vec![11; 32], T0).await, Some(alice.id.clone()));
 });

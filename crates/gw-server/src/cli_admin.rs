@@ -16,7 +16,9 @@ use gw_db::repo::users::{UserKind, UserRow};
 use secrecy::SecretString;
 use zeroize::Zeroizing;
 
-use crate::audit::{AuditActor, AuditEvent, AuditSink, StderrAuditSink};
+use crate::audit::{
+    AuditActor, AuditEvent, AuditSink, DbAuditSink, FanoutAuditSink, StderrAuditSink,
+};
 use crate::auth::AuthState;
 use crate::auth::accounts::Accounts;
 use crate::auth::session::Sessions;
@@ -188,13 +190,20 @@ pub async fn run(action: AdminAction) -> anyhow::Result<()> {
     let db = crate::database::open(&config)
         .await
         .map_err(|e| anyhow::anyhow!("cannot open the database: {e}"))?;
-    let cli = AdminCli::new(&config, db.clone(), Arc::new(StderrAuditSink));
+    // The CLI runs in its own process, so its events are stored directly and flushed below.
+    let store = DbAuditSink::spawn(db.clone());
+    let audit = Arc::new(FanoutAuditSink(vec![
+        Arc::new(StderrAuditSink),
+        store.clone(),
+    ]));
+    let cli = AdminCli::new(&config, db.clone(), audit);
     let result = match action {
         AdminAction::ResetPassword { user, .. } => cli.reset_password(&user, password).await,
         AdminAction::ResetMfa { user, .. } => cli.reset_mfa(&user).await,
         AdminAction::Enable { user, .. } => cli.enable(&user).await,
         AdminAction::SetupToken { .. } => cli.setup_token().await,
     };
+    store.shutdown().await;
     db.close().await;
     println!("{}", result?);
     Ok(())

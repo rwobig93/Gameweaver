@@ -169,6 +169,11 @@ pub trait UserRepo: Send + Sync {
         tx: &mut Tx,
         user_id: &str,
     ) -> impl Future<Output = Result<u64, DbError>> + Send;
+    /// Delete reset tokens that expired at or before `now`; returns how many.
+    fn delete_expired_reset_tokens(
+        &self,
+        now: &str,
+    ) -> impl Future<Output = Result<u64, DbError>> + Send;
 }
 
 /// [`UserRepo`] on the configured SQLite or PostgreSQL database.
@@ -250,6 +255,10 @@ mod sql {
     pub const DELETE_RESET_USER_SQLITE: &str =
         "DELETE FROM password_reset_tokens WHERE user_id = ?";
     pub const DELETE_RESET_USER_PG: &str = "DELETE FROM password_reset_tokens WHERE user_id = $1";
+    pub const DELETE_EXPIRED_RESET_SQLITE: &str =
+        "DELETE FROM password_reset_tokens WHERE expires_at <= ?";
+    pub const DELETE_EXPIRED_RESET_PG: &str =
+        "DELETE FROM password_reset_tokens WHERE expires_at <= $1";
 }
 
 fn expect_one(rows_affected: u64) -> Result<(), DbError> {
@@ -527,6 +536,22 @@ impl UserRepo for SqlUserRepo {
             TxConn::Postgres(c) => sqlx::query(sql::DELETE_RESET_USER_PG)
                 .bind(user_id)
                 .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        Ok(affected)
+    }
+
+    async fn delete_expired_reset_tokens(&self, now: &str) -> Result<u64, DbError> {
+        let affected = match &self.db {
+            Db::Sqlite(p) => sqlx::query(sql::DELETE_EXPIRED_RESET_SQLITE)
+                .bind(now)
+                .execute(&p.writer)
+                .await?
+                .rows_affected(),
+            Db::Postgres(p) => sqlx::query(sql::DELETE_EXPIRED_RESET_PG)
+                .bind(now)
+                .execute(&p.pool)
                 .await?
                 .rows_affected(),
         };

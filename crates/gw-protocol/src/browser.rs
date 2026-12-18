@@ -1,0 +1,334 @@
+//! Messages of the browser WebSocket (`GET /api/ws`) and the notification views shared with
+//! the REST API.
+//!
+//! One connection carries many topics. The client subscribes to topics by key, the server
+//! pushes `event` messages numbered per topic, and a client that fell behind or reconnected
+//! refetches over REST when it receives `resync_required`. TypeScript bindings are generated
+//! into `web/src/lib/protocol/gen/browser/` by `cargo test -p gw-protocol`.
+//!
+//! Topic keys: `server:{id}`, `host:{id}`, `jobs`, `notifications:{user_id}` and `system`;
+//! the server owns the list and the access rule of each.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Path of the WebSocket endpoint.
+pub const PATH: &str = "/api/ws";
+/// Largest text message either side may send.
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+/// Most topics one connection may subscribe to.
+pub const MAX_SUBSCRIPTIONS: usize = 64;
+/// A connection that sends nothing for this long is closed; clients send `ping` well within it.
+pub const IDLE_TIMEOUT_SECS: u64 = 60;
+
+/// Close codes the server uses, besides the standard ones.
+pub mod close_code {
+    /// The server is shutting down; reconnect later.
+    pub const GOING_AWAY: u16 = 1001;
+    /// The client broke the protocol (binary frames, malformed text).
+    pub const POLICY: u16 = 1008;
+    /// The session ended (sign-out, expiry, disabled account); sign in again.
+    pub const SESSION_ENDED: u16 = 4401;
+    /// Nothing was received within the idle timeout; reconnect.
+    pub const IDLE_TIMEOUT: u16 = 4408;
+    /// The client sent too many messages.
+    pub const RATE_LIMITED: u16 = 4429;
+}
+
+/// A message from the browser to the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum ClientMessage {
+    /// Start receiving a topic.
+    ///
+    /// With `since_seq` (and the `epoch` from the `subscribed` message of the earlier
+    /// connection) the server replays the events after that sequence number when it still
+    /// holds them; otherwise it answers `resync_required`.
+    Subscribe {
+        /// Topic key.
+        topic: String,
+        /// Last sequence number the client processed on this topic.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(type = "number", optional)]
+        since_seq: Option<u64>,
+        /// Server epoch the sequence numbers belong to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        epoch: Option<String>,
+    },
+    /// Stop receiving a topic.
+    Unsubscribe {
+        /// Topic key.
+        topic: String,
+    },
+    /// Keep the connection alive; answered with `pong`.
+    Ping,
+}
+
+/// A message from the server to the browser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum ServerMessage {
+    /// The subscription is active; `seq` is the topic's latest sequence number at that point.
+    Subscribed {
+        /// Topic key.
+        topic: String,
+        /// Latest sequence number of the topic.
+        #[ts(type = "number")]
+        seq: u64,
+        /// Identifies this server run; sequence numbers restart when it changes.
+        epoch: String,
+    },
+    /// The server ended a subscription, for example because access was withdrawn.
+    Unsubscribed {
+        /// Topic key.
+        topic: String,
+        /// Why the subscription ended.
+        reason: UnsubscribeReason,
+    },
+    /// An event on a subscribed topic.
+    Event {
+        /// Topic key.
+        topic: String,
+        /// Sequence number, increasing by one per event on the topic.
+        #[ts(type = "number")]
+        seq: u64,
+        /// What happened.
+        payload: EventPayload,
+    },
+    /// Events were missed or cannot be replayed; refetch the topic's data over REST and
+    /// continue with events after `seq`.
+    ResyncRequired {
+        /// Topic key.
+        topic: String,
+        /// Latest sequence number of the topic.
+        #[ts(type = "number")]
+        seq: u64,
+    },
+    /// Answer to `ping`.
+    Pong,
+    /// A request was refused or malformed. The connection stays open.
+    Error {
+        /// Stable code.
+        code: ErrorCode,
+        /// Human-readable text.
+        message: String,
+        /// The topic the request named, when it did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        topic: Option<String>,
+    },
+}
+
+/// Why the server ended a subscription.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum UnsubscribeReason {
+    /// The account no longer holds the permission the topic needs.
+    Forbidden,
+}
+
+/// Stable codes of `error` messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum ErrorCode {
+    /// The account may not subscribe to the topic, or it does not exist for the account.
+    Forbidden,
+    /// The message is malformed or names an unknown topic.
+    Validation,
+    /// The connection already holds the maximum number of subscriptions.
+    LimitExceeded,
+    /// The server failed; retry later.
+    Internal,
+}
+
+/// What happened on a topic. Later features add variants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum EventPayload {
+    /// A new in-app notification for the topic's user.
+    Notification {
+        /// The notification.
+        notification: NotificationView,
+    },
+    /// One notification was marked read.
+    NotificationRead {
+        /// Notification id.
+        id: String,
+    },
+    /// Every notification of the user was marked read.
+    NotificationsReadAll {
+        /// When they were marked read.
+        read_at: String,
+    },
+    /// A notice for every signed-in user.
+    System {
+        /// Text to show.
+        message: String,
+    },
+}
+
+/// Severity of a notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum NotificationLevel {
+    /// Informational.
+    Info,
+    /// An action finished.
+    Success,
+    /// Something needs attention.
+    Warning,
+    /// Something failed.
+    Error,
+}
+
+impl NotificationLevel {
+    /// Stored and wire form.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Success => "success",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+
+    /// Parse the stored form.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "info" => Some(Self::Info),
+            "success" => Some(Self::Success),
+            "warning" => Some(Self::Warning),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+/// One in-app notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "browser/")]
+pub struct NotificationView {
+    /// Notification id.
+    pub id: String,
+    /// Severity.
+    pub level: NotificationLevel,
+    /// One-line summary.
+    pub title: String,
+    /// Longer text; may be empty.
+    pub body: String,
+    /// In-app path to open, such as `/servers/<id>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub link: Option<String>,
+    /// Creation time, RFC 3339 UTC.
+    pub created_at: String,
+    /// When it was read, absent while unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_at: Option<String>,
+}
+
+/// A page of notifications, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "browser/")]
+pub struct NotificationList {
+    /// The page.
+    pub items: Vec<NotificationView>,
+    /// Pass as `before` to fetch the next page; absent on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_before: Option<String>,
+    /// Unread notifications of the user in total.
+    #[ts(type = "number")]
+    pub unread: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_messages_use_snake_case_tags() {
+        let text = r#"{"type":"subscribe","topic":"server:a","since_seq":4,"epoch":"e"}"#;
+        let parsed: ClientMessage = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            parsed,
+            ClientMessage::Subscribe {
+                topic: "server:a".into(),
+                since_seq: Some(4),
+                epoch: Some("e".into())
+            }
+        );
+        let ping: ClientMessage = serde_json::from_str(r#"{"type":"ping"}"#).unwrap();
+        assert_eq!(ping, ClientMessage::Ping);
+        let bare: ClientMessage =
+            serde_json::from_str(r#"{"type":"subscribe","topic":"jobs"}"#).unwrap();
+        assert!(matches!(
+            bare,
+            ClientMessage::Subscribe {
+                since_seq: None,
+                epoch: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn unknown_fields_and_types_are_rejected_or_ignored_predictably() {
+        assert!(serde_json::from_str::<ClientMessage>(r#"{"type":"nope"}"#).is_err());
+        assert!(serde_json::from_str::<ClientMessage>(r#"{"topic":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn server_messages_serialize_as_documented() {
+        let event = ServerMessage::Event {
+            topic: "system".into(),
+            seq: 3,
+            payload: EventPayload::System {
+                message: "hi".into(),
+            },
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "event", "topic": "system", "seq": 3,
+                "payload": {"type": "system", "message": "hi"}
+            })
+        );
+        let error = serde_json::to_value(ServerMessage::Error {
+            code: ErrorCode::Forbidden,
+            message: "no".into(),
+            topic: None,
+        })
+        .unwrap();
+        assert_eq!(
+            error,
+            serde_json::json!({"type": "error", "code": "forbidden", "message": "no"})
+        );
+        assert_eq!(
+            serde_json::to_value(ServerMessage::Pong).unwrap(),
+            serde_json::json!({"type": "pong"})
+        );
+    }
+
+    #[test]
+    fn levels_round_trip() {
+        for level in [
+            NotificationLevel::Info,
+            NotificationLevel::Success,
+            NotificationLevel::Warning,
+            NotificationLevel::Error,
+        ] {
+            assert_eq!(NotificationLevel::parse(level.as_str()), Some(level));
+        }
+        assert_eq!(NotificationLevel::parse("fatal"), None);
+    }
+}

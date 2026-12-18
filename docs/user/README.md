@@ -22,6 +22,8 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 
 - Secure your installation - [security](security.md)
 - Create the first admin and recover accounts - [accounts](accounts.md)
+- Read the audit log - [audit](audit.md)
+- Run and schedule background jobs - [admin](admin.md)
 - Roles, sharing and permission limits - [permissions](permissions.md)
 - Fix common problems - troubleshooting (coming soon)
 

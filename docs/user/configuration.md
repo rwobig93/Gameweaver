@@ -42,6 +42,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `database.url_file` | unset | File holding the connection URL |
 | `database.max_connections` | `10` | Maximum pooled connections |
 | `security.kek_file` | unset | File holding the key-encryption key for secrets at rest; see [security](security.md) |
+| `audit.retention_days` | `365` | Days audit events are kept; `0` keeps them forever; see [audit log](audit.md) |
 | `security.session_idle_minutes` | `30` | A session unused this long ends |
 | `security.session_absolute_hours` | `168` | A session ends this long after sign-in, used or not |
 | `security.cookie_secure` | `true` | Send session cookies over HTTPS only; applies only when `http.public_url` is unset, otherwise its scheme decides |
@@ -49,10 +50,24 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `security.password_iterations` | `3` | Argon2id passes, at least `2` |
 | `security.password_parallelism` | `1` | Argon2id lanes, `1` to `16` |
 | `security.password_hash_concurrency` | `2` | Password hashes computed at once; peak memory is this times `password_memory_kib` |
+| `jobs.daily_time` | `04:00` | Time of day, 24-hour `HH:MM`, at which daily jobs run; see [background jobs](#background-jobs) |
+| `jobs.timezone` | `UTC` | IANA time zone name such as `Europe/Berlin` for `jobs.daily_time` and for daily and cron schedules |
 | `log.level` | `info` | Filter such as `info` or `gw_server=debug` |
 | `log.format` | `text` | `text` or `json` |
 | `log.dir` | unset | Directory for daily-rotated log files; stderr when unset |
 | `paths.data_dir` | platform default | Database, backups and other state |
+
+## Background jobs
+
+`jobs.daily_time` and `jobs.timezone` set when daily jobs run. The time is relative to the clock of the zone, not to when the server started, so it follows daylight saving time changes. The server checks both values at start and in `gw-server config check`; an invalid time or an unknown zone name fails with the key in the message.
+
+```toml
+[jobs]
+daily_time = "03:30"
+timezone = "Europe/Berlin"
+```
+
+Operators with the `jobs.manage` permission list, run, disable and reschedule jobs; see [administer the server](admin.md).
 
 ## Environment variables
 

@@ -41,8 +41,11 @@ serde = { version = "1.0.230", default-features = false, features = ["std", "der
 serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 toml = { version = "1.2.3", default-features = false }
 serde_path_to_error = { version = "0.1.20", default-features = false }
+ts-rs = { version = "12.0.1", default-features = false, features = ["serde-compat", "no-serde-warnings"] }
 uuid = { version = "1.29.3", default-features = false }
 time = { version = "0.3.55", default-features = false }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+croner = { version = "5.1.0", default-features = false, features = ["std", "jiff"] }
 
 # TLS and certificates. aws-lc-rs is the only crypto provider in the workspace
 # (docs/dev/adr/0001-tls-crypto-provider.md): never enable the ring features, and
@@ -69,6 +72,8 @@ cap-std = { version = "4.0.3", default-features = false }
 
 # Test support
 tempfile = { version = "3.27.0", default-features = false }
+tokio-tungstenite = { version = "0.29.0", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 
 [workspace.lints.rust]
 # Local opt-in via #[allow(unsafe_code)] on dedicated FFI modules in gw-woven, gw-shim and gw-common only.

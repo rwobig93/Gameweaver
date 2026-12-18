@@ -31,9 +31,6 @@ use session::{CookiePolicy, SessionHub, SessionPolicy};
 use setup::SetupToken;
 use throttle::Throttle;
 
-/// How often expired sessions are swept from the database.
-const SESSION_SWEEP_INTERVAL: Duration = Duration::from_mins(15);
-
 /// Failure of an authentication operation. Converts to the API error with the matching status.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
@@ -157,30 +154,6 @@ impl AuthState {
         setup::Setup::new(db, self).on_startup().await?;
         self.passwords.warm_up().await;
         Ok(())
-    }
-
-    /// Sweep expired sessions periodically until `shutdown` fires.
-    pub fn spawn_session_sweeper(
-        self: &Arc<Self>,
-        db: Db,
-        shutdown: tokio_util::sync::CancellationToken,
-    ) {
-        let auth = Arc::clone(self);
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(SESSION_SWEEP_INTERVAL);
-            loop {
-                tokio::select! {
-                    () = shutdown.cancelled() => break,
-                    _ = tick.tick() => {
-                        match session::Sessions::new(&db, &auth).sweep_expired().await {
-                            Ok(0) => {}
-                            Ok(n) => tracing::debug!(count = n, "expired sessions removed"),
-                            Err(error) => tracing::warn!(%error, "session sweep failed"),
-                        }
-                    }
-                }
-            }
-        });
     }
 }
 

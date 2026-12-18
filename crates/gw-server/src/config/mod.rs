@@ -55,10 +55,14 @@ pub struct ServerConfig {
     pub database: DatabaseConfig,
     /// Key material and session settings.
     pub security: SecurityConfig,
+    /// Audit trail retention.
+    pub audit: AuditConfig,
     /// Logging output.
     pub log: LogConfig,
     /// Filesystem locations.
     pub paths: PathsConfig,
+    /// Background job scheduling.
+    pub jobs: JobsConfig,
 }
 
 /// `[http]` section.
@@ -188,6 +192,22 @@ impl Default for SecurityConfig {
     }
 }
 
+/// `[audit]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AuditConfig {
+    /// Days audit events are kept; `0` keeps them forever.
+    pub retention_days: u32,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: crate::audit::retention::DEFAULT_RETENTION_DAYS,
+        }
+    }
+}
+
 /// Log output format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -233,6 +253,25 @@ impl Default for PathsConfig {
     fn default() -> Self {
         Self {
             data_dir: default_data_dir(),
+        }
+    }
+}
+
+/// `[jobs]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct JobsConfig {
+    /// Time of day (24-hour `HH:MM`) at which daily jobs run, in `timezone`.
+    pub daily_time: String,
+    /// IANA time zone name for `daily_time` and for operator-set daily and cron schedules.
+    pub timezone: String,
+}
+
+impl Default for JobsConfig {
+    fn default() -> Self {
+        Self {
+            daily_time: "04:00".into(),
+            timezone: "UTC".into(),
         }
     }
 }
@@ -324,8 +363,17 @@ impl ServerConfig {
         if let Err(message) = params.validate() {
             return Err(ConfigError::Invalid(format!("security.{message}")));
         }
+        if self.audit.retention_days > 36_500 {
+            return bad("audit.retention_days: must be at most 36500 (0 keeps events forever)");
+        }
         if !(1..=64).contains(&self.security.password_hash_concurrency) {
             return bad("security.password_hash_concurrency: must be between 1 and 64");
+        }
+        if let Err(error) = crate::jobs::schedule::parse_daily_time(&self.jobs.daily_time) {
+            return Err(ConfigError::Invalid(format!("jobs.daily_time: {error}")));
+        }
+        if let Err(error) = crate::jobs::schedule::parse_timezone(&self.jobs.timezone) {
+            return Err(ConfigError::Invalid(format!("jobs.timezone: {error}")));
         }
         if tracing_subscriber::EnvFilter::try_new(&self.log.level).is_err() {
             return bad("log.level: not a valid filter directive");

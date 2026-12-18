@@ -94,18 +94,30 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         }
     };
 
+    let audit = gw_server::audit::DbAuditSink::spawn(db.clone());
     let state = gw_server::app::AppState::new(config)
         .with_db(db.clone())
         .with_secrets(SecretStore::new(repo, kek));
+    let state = state.with_audit(audit.clone());
     if let Err(e) = state.auth.start(&db).await {
         db.close().await;
         return Err(fatal("cannot prepare authentication", &e));
     }
-    state
-        .auth
-        .spawn_session_sweeper(db.clone(), state.shutdown.clone());
-    gw_server::app::cancel_on_signal(state.shutdown.clone());
+    let (state, scheduler) = match gw_server::jobs::start(state).await {
+        Ok(started) => started,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal("cannot start the job scheduler", &e));
+        }
+    };
+    let shutdown = state.shutdown.clone();
+    gw_server::app::cancel_on_signal(shutdown.clone());
     let result = gw_server::app::serve(state).await;
+    // A serve failure leaves the token untouched; background work must still stop.
+    shutdown.cancel();
+    scheduler.join().await;
+    tracing::info!("job scheduler stopped");
+    audit.shutdown().await;
     db.close().await;
     tracing::info!("database closed");
     result

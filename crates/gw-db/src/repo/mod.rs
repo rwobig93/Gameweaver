@@ -4,7 +4,10 @@
 //! `tests/` that runs on every backend the harness provides. Items add one `pub mod` line
 //! per repository below; neighbouring lines are left untouched.
 
+pub mod audit;
 pub mod grants;
+pub mod job_runs;
+pub mod notifications;
 pub mod roles;
 pub mod secrets;
 pub mod sessions;

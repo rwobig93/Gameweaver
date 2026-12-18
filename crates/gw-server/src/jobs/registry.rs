@@ -1,0 +1,107 @@
+//! The jobs this server runs.
+//!
+//! Append-only: a feature adds one `registry.add(...)` line to [`register`] and leaves its
+//! neighbours alone.
+
+use std::sync::Arc;
+
+use gw_db::Db;
+use jiff::tz::TimeZone;
+
+use super::builtin::{PruneJobRuns, SessionCleanup};
+use super::{Job, JobError, Schedule, schedule};
+use crate::audit::retention::AuditRetention;
+use crate::auth::AuthState;
+use crate::config::ServerConfig;
+use crate::notifications::retention::NotificationRetention;
+
+/// What jobs capture when they are built.
+#[derive(Clone)]
+pub struct JobDeps {
+    /// The database.
+    pub db: Db,
+    /// The loaded configuration.
+    pub config: Arc<ServerConfig>,
+    /// Sessions and accounts.
+    pub auth: Arc<AuthState>,
+    /// The configured daily time of day in the configured zone, for jobs that run once a day.
+    pub daily: Schedule,
+    /// The configured time zone.
+    pub tz: TimeZone,
+}
+
+impl JobDeps {
+    /// Dependencies for `config`; fails when its job settings are invalid.
+    pub fn new(db: Db, config: Arc<ServerConfig>, auth: Arc<AuthState>) -> Result<Self, JobError> {
+        let time = schedule::parse_daily_time(&config.jobs.daily_time)?;
+        let tz = schedule::parse_timezone(&config.jobs.timezone)?;
+        Ok(Self {
+            db,
+            config,
+            auth,
+            daily: Schedule::DailyAt(time, tz.clone()),
+            tz,
+        })
+    }
+}
+
+impl std::fmt::Debug for JobDeps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobDeps").finish_non_exhaustive()
+    }
+}
+
+/// Jobs in registration order.
+#[derive(Default)]
+pub struct JobRegistry {
+    jobs: Vec<Arc<dyn Job>>,
+}
+
+impl JobRegistry {
+    /// An empty registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a job.
+    pub fn add(&mut self, job: impl Job + 'static) {
+        self.jobs.push(Arc::new(job));
+    }
+
+    /// The registered jobs; fails on a malformed or repeated name.
+    pub fn into_jobs(self) -> Result<Vec<Arc<dyn Job>>, JobError> {
+        let mut seen = std::collections::HashSet::new();
+        for job in &self.jobs {
+            let name = job.name();
+            let valid = name.len() <= 64
+                && name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+                });
+            if !valid {
+                return Err(JobError::Registry(format!("malformed job name {name:?}")));
+            }
+            if !seen.insert(name) {
+                return Err(JobError::Registry(format!(
+                    "job {name:?} is registered twice"
+                )));
+            }
+        }
+        Ok(self.jobs)
+    }
+}
+
+/// Register every job of the server.
+pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
+    registry.add(SessionCleanup::new(deps));
+    registry.add(PruneJobRuns::new(deps));
+    registry.add(AuditRetention::new(deps));
+    registry.add(NotificationRetention::new(deps));
+}
+
+/// The registry of the server's jobs.
+pub fn build(deps: &JobDeps) -> Result<Vec<Arc<dyn Job>>, JobError> {
+    let mut registry = JobRegistry::new();
+    register(&mut registry, deps);
+    registry.into_jobs()
+}

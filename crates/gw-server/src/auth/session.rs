@@ -299,7 +299,17 @@ impl<'a> Sessions<'a> {
     /// Expired sessions are deleted; a disabled account loses every session.
     pub async fn authenticate(&self, cookie: &str) -> Result<CurrentSession, AuthError> {
         let token = OpaqueToken::parse(cookie).ok_or(AuthError::Unauthenticated)?;
-        let key = SessionKey(token.hash());
+        self.resolve(SessionKey(token.hash()), true).await
+    }
+
+    /// Like [`Self::authenticate`] for the session `key`, without recording activity.
+    /// Long-lived connections use this to notice revocations made in another process; the
+    /// session still ends at its idle timeout because the check does not count as use.
+    pub async fn check(&self, key: SessionKey) -> Result<CurrentSession, AuthError> {
+        self.resolve(key, false).await
+    }
+
+    async fn resolve(&self, key: SessionKey, active: bool) -> Result<CurrentSession, AuthError> {
         let repo = self.repo();
         let session = repo.get(&key.0).await?.ok_or(AuthError::Unauthenticated)?;
         let at = now();
@@ -326,7 +336,8 @@ impl<'a> Sessions<'a> {
             return Err(AuthError::Unauthenticated);
         }
         let stale_before = timestamp(at - TOUCH_INTERVAL);
-        if session.last_seen_at < stale_before
+        if active
+            && session.last_seen_at < stale_before
             && let Err(error) = repo.touch(&key.0, &now_text, &stale_before).await
         {
             tracing::warn!(%error, "cannot record session activity");

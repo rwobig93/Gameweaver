@@ -49,6 +49,16 @@ password_iterations = 3
 password_parallelism = 1
 password_hash_concurrency = 2
 
+[audit]
+# Days audit events are kept before they are deleted; 0 keeps them forever.
+retention_days = 365
+
+[jobs]
+# Time of day (24-hour HH:MM) at which daily jobs run, in the zone below.
+daily_time = "04:00"
+# IANA time zone name, for example "Europe/Berlin".
+timezone = "UTC"
+
 [log]
 level = "info"
 # "text" or "json"

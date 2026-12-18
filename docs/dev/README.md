@@ -9,6 +9,7 @@ Audience: contributors and maintainers.
 | Conventions | [conventions.md](conventions.md) |
 | Architecture | [architecture.md](architecture.md) |
 | Database layer | [database.md](database.md) |
+| Realtime: event bus, WebSocket, notifications | [realtime.md](realtime.md) |
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
 | Setup | [setup.md](setup.md) |

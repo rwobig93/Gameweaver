@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use auth_support::{Call, RecordingSink, TestApp, password};
 use axum::http::StatusCode;
+use gw_db::repo::audit::{AuditQuery, AuditRepo, SqlAuditRepo};
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
 use gw_server::audit::AuditActor;
@@ -255,6 +256,20 @@ async fn binary_resets_a_password_with_the_server_stopped() {
     assert!(!stdout.contains(&new_pw) && !stderr.contains(&new_pw));
 
     let db = gw_server::database::open(&config).await.unwrap();
+    // The command ran in its own process, yet its event is in the database.
+    let stored = SqlAuditRepo::new(db.clone())
+        .query(&AuditQuery {
+            action: Some("user.password_set".to_owned()),
+            limit: 10,
+            ..AuditQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].actor_type, "system");
+    assert_eq!(stored[0].actor_display, "local-cli");
+    assert_eq!(stored[0].target_id.as_deref(), Some(alice.id.as_str()));
+    assert!(stored[0].changes.as_deref().unwrap().contains("[redacted]"));
     let app = TestApp::new(db.clone());
     assert_eq!(
         app.login("alice", &new_pw, 1).await.0.status,

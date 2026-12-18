@@ -26,11 +26,14 @@ use crate::config::ServerConfig;
 use crate::crypto::SecretStore;
 use crate::database::DbProbe;
 use crate::error::ApiError;
+use crate::events::EventBus;
 use crate::http::headers::{self, SecurityHeaders};
 use crate::http::spa::{self, SpaAssets};
 use crate::http::tls::{self, TlsListener};
+use crate::jobs::JobScheduler;
 use crate::rbac::{RbacState, routes};
 use crate::telemetry;
+use crate::ws::SocketHub;
 
 /// Boxed future returned by a [`ReadinessProbe`].
 pub type ProbeFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
@@ -64,6 +67,12 @@ pub struct AppState {
     pub auth: Arc<AuthState>,
     /// Grant cache and entity lookups for authorization.
     pub rbac: Arc<RbacState>,
+    /// The background job scheduler; attached at startup, absent in router-only tests.
+    pub jobs: Option<Arc<JobScheduler>>,
+    /// The in-process event bus behind live updates.
+    pub events: Arc<EventBus>,
+    /// Admission control and limits of the browser sockets.
+    pub sockets: Arc<SocketHub>,
 }
 
 impl AppState {
@@ -82,6 +91,9 @@ impl AppState {
             db: None,
             secrets: None,
             rbac: Arc::new(RbacState::default()),
+            jobs: None,
+            events: Arc::new(EventBus::default()),
+            sockets: Arc::new(SocketHub::default()),
         }
     }
 
@@ -105,6 +117,28 @@ impl AppState {
     pub fn with_audit(mut self, sink: Arc<dyn AuditSink>) -> Self {
         self.auth = Arc::new(AuthState::with_audit(&self.config, sink));
         self
+    }
+
+    /// Attach the background job scheduler.
+    #[must_use]
+    pub fn with_jobs(mut self, scheduler: Arc<JobScheduler>) -> Self {
+        self.jobs = Some(scheduler);
+        self
+    }
+
+    /// Use `bus` and `sockets` instead of the defaults.
+    #[must_use]
+    pub fn with_realtime(mut self, bus: EventBus, sockets: SocketHub) -> Self {
+        self.events = Arc::new(bus);
+        self.sockets = Arc::new(sockets);
+        self
+    }
+
+    /// The job scheduler, or an internal error when the state was built without one.
+    pub fn jobs(&self) -> Result<&JobScheduler, ApiError> {
+        self.jobs
+            .as_deref()
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no job scheduler is attached")))
     }
 
     /// The database, or an internal error when the state was built without one.

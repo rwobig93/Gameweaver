@@ -19,6 +19,7 @@ use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use super::policy::{self, Decision, Policy};
 use super::principal::Authz;
 use crate::app::AppState;
+use crate::audit::{AuditEvent, AuditOutcome};
 use crate::error::ApiError;
 
 /// One registered route.
@@ -199,6 +200,30 @@ pub struct Guard {
     table: Arc<RouteTable>,
 }
 
+impl Guard {
+    /// Record a refusal of the route's policy. Handler-level refusals that name an action are
+    /// audited where they happen.
+    fn audit_denied(
+        &self,
+        authz: &Authz,
+        method: &Method,
+        path: &str,
+        parts: &axum::http::request::Parts,
+        error: &ApiError,
+    ) {
+        let mut event = AuditEvent::new("authz.denied", super::manage::audit_actor(authz))
+            .outcome(AuditOutcome::Denied)
+            .summary(format!("{method} {path}: {error}"));
+        if let Some(axum::extract::ConnectInfo(peer)) = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        {
+            event = event.ip(self.state.client_ip.resolve(*peer, &parts.headers).addr);
+        }
+        self.state.auth.audit(event);
+    }
+}
+
 /// Apply the guard for `table` to every route of `router`.
 pub fn guarded(router: Router<AppState>, state: AppState, table: RouteTable) -> Router<AppState> {
     let guard = Guard {
@@ -270,6 +295,9 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
         }
     };
     if let Err(error) = allowed {
+        if matches!(error, ApiError::Forbidden(_)) {
+            guard.audit_denied(&authz, &method, &path, &parts, &error);
+        }
         return error.into_response();
     }
     next.run(Request::from_parts(parts, body)).await
