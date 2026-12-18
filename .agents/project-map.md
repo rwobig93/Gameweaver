@@ -20,6 +20,10 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
+- crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
+- crates/gw-server/src/audit/ - AuditSink (log and stderr sinks until the durable audit log)
+- crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)
+- crates/gw-server/tests/support/ - shared integration test helpers
 - crates/gw-server/src/http/ - SPA serving (embedded web/dist), security headers and CSP, direct TLS
 - crates/gw-server/src/crypto/ - envelope encryption of secrets at rest, KEK location and creation, rotation, SecretStore
 - crates/gw-server/src/database.rs - database open and migrate at startup, database readiness probe

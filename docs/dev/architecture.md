@@ -57,6 +57,9 @@ flowchart LR
 | `http` | Serves the web UI (embedded `web/dist` in release, read from disk in debug or from `http.web_dir` / `GW_WEB_DIR`); adds CSP and security headers to every response; sends HSTS only over https; terminates TLS directly when `[http.tls]` is set (aws-lc-rs provider) |
 | `crypto` | Envelope encryption of secrets at rest: KEK location and creation, rotation, and `SecretStore` |
 | `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
+| `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end |
+| `audit` | `AuditSink`, the interface that records audit events (log and stderr sinks until the durable audit log) |
+| `cli_admin` | `gw-server admin` recovery commands (`reset-password`, `reset-mfa`) |
 
 Startup order: config -> telemetry -> database open and migrate -> KEK locate or create and check against the database -> `AppState` with database and secrets -> serve -> close database on shutdown. `config check` does not connect to the database.
 

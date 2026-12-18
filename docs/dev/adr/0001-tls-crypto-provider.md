@@ -13,6 +13,8 @@ Gameweaver uses rustls for the mutual TLS channel between the server and Woven, 
 - `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, built with cargo-zigbuild in the pipeline image
 - `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`, built natively on the x64 Windows runner
 
+Only Windows 11 x64, Ubuntu and the Alpine server container are tested and validated. The other targets, such as `aarch64` and Windows on ARM, are best effort: they are built in CI as smoke builds, with no validation and no release-blocking tests.
+
 Release signing already uses post-quantum SLH-DSA (minisign 2), so the TLS channel should not be the weaker link against harvest-now-decrypt-later attacks. There is no paid code signing, so the decision must not depend on signed third-party installers on the runners.
 
 ## Decision

@@ -2,7 +2,7 @@
 
 Audience: developers and maintainers
 
-- Status: accepted - every row of the pass/fail table passes on Linux (Debian 13, Rocky 10) and Windows 11 x64; the open checks (arm64 Windows, SELinux enforcing) are listed under [Open checks](#open-checks)
+- Status: accepted - every row of the pass/fail table passes on Linux (Debian 13, Rocky 10) and Windows 11 x64; the best-effort checks (arm64 Windows, SELinux enforcing) are listed under [Open checks](#open-checks)
 - Date: 2026-12-17
 - Scope: Woven (`gw-woven`), the per-server shim `gw-shim`, the Linux and Windows packages and installers, the update helper
 
@@ -195,9 +195,9 @@ Layout (Windows, proven in the elevated run):
 
 Residual risk (both OSes): a game-planted link still redirects SteamCMD's writes to anything `gameweaver-steam` can write. On Windows that is the whole SteamCMD root, because one account runs every Steam login: a junction at `steamapps` redirected SteamCMD's `downloading\`, `temp\` and `appmanifest_*.acf` writes into `steam\canary`, a sibling of the Steam account homes. The dedicated account therefore confines redirected writes to steam-owned paths (never Woven state or the game's own files outside the install dir), but it does not separate Steam accounts from each other: a game could redirect SteamCMD into another Steam account's home or sentry dir. Per-Steam-account OS accounts would separate them but add an account and a password per Steam login, which is out of proportion for the single-owner boundary.
 
-**Chosen mitigation** (owner decision): before every SteamCMD run Woven walks `force_install_dir` without following links and removes every planted link it finds. Reparse points (junction, symlink, mount point) on Windows and symlinks on Linux are removed as links, never through them, so their targets are untouched. A regular file with a link count above 1 (`st_nlink > 1` on Linux) has that directory entry removed, and SteamCMD downloads a fresh copy. Each removal is logged and audited with the server id and path. After the run Woven walks the tree again; a link found then fails the command and is removed the same way. `fs.protected_symlinks` and `fs.protected_hardlinks` stay enabled. The pre-run removal has a time-of-check-to-time-of-use window while SteamCMD runs: a hostile game process can plant a link after the walk. This window is an **owner-accepted residual risk candidate** under the single-owner trust boundary (all servers on a host share one trust boundary with the host owner); the owner confirms it when reviewing this ADR. 6-4 implements the check.
+**Chosen mitigation** (owner decision): before every SteamCMD run Woven walks `force_install_dir` without following links and removes every planted link it finds. Reparse points (junction, symlink, mount point) on Windows and symlinks on Linux are removed as links, never through them, so their targets are untouched. A regular file with a link count above 1 (`st_nlink > 1` on Linux) has that directory entry removed, and SteamCMD downloads a fresh copy. Each removal is logged and audited with the server id and path. After the run Woven walks the tree again; a link found then fails the command and is removed the same way. `fs.protected_symlinks` and `fs.protected_hardlinks` stay enabled. The pre-run removal has a time-of-check-to-time-of-use window while SteamCMD runs: a hostile game process can plant a link after the walk. This window is an **owner-accepted residual risk** (accepted 2026-12-17) under the single-owner trust boundary (all servers on a host share one trust boundary with the host owner). 6-4 implements the check.
 
-**Rocky 10 cannot run SteamCMD natively.** `linux32/steamcmd` is a 32-bit ELF, and Enterprise Linux 10 ships no i686 packages: `dnf list --available glibc.i686` returns "No matching Packages", and the binary fails with "cannot execute: required file not found". 6-4 must decide how to support SteamCMD games on EL10 (a container, or not supported).
+**Rocky 10 cannot run SteamCMD natively.** `linux32/steamcmd` is a 32-bit ELF, and Enterprise Linux 10 ships no i686 packages: `dnf list --available glibc.i686` returns "No matching Packages", and the binary fails with "cannot execute: required file not found". Rocky/RHEL/EL is a best-effort platform (see Open checks), so 6-4 reports the missing-libraries error clearly and adds no container path.
 
 ## Update helper
 
@@ -264,13 +264,16 @@ The scheduled-task fallback was not needed.
 
 ## Open checks
 
-The spike harness is deleted, so these are re-checks by the owning items rather than reruns:
+The spike harness is deleted, so these are re-checks by the owning items rather than reruns.
 
-- arm64 Windows is unverified. Owner action: run the 4-4 and 6-19 Windows integration tests on an arm64 machine when one is available
-- SELinux enforcing on Rocky 10 is unverified (credential source file, socket connect, SteamCMD under `/var/lib`). Owner action: run the 4-4 Linux integration tests on an enforcing Rocky 10 VM
-- Replacing a running Windows shim through the versioned copy under Woven's state dir is design only. Owner action: 6-19 tests a shim upgrade while a game runs
-- systemd versions before 257 and polkit versions other than 125 and 126 are unverified. Owner action: the package tests re-run the transient denial on each supported distro
-- The SteamCMD link-check time-of-check-to-time-of-use window is an owner-accepted residual risk candidate. Owner action: confirm it when accepting this ADR
+Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation items 4-4 (unit, polkit rule and privileges) and 6-3 (detached start and re-attach).
+
+- Replacing a running Windows shim through the versioned copy under Woven's state dir is design only. 6-19 tests a shim upgrade while a game runs
+- The package tests re-run the transient denial on Ubuntu (a validated platform); systemd and polkit versions there are unverified by the spike
+- arm64 Windows (best effort): unverified and not validated
+- SELinux enforcing on Rocky 10 (best effort): unverified for the credential source file, socket connect and SteamCMD under `/var/lib`; not validated
+- systemd versions before 257 and polkit versions other than 125 and 126 on other distributions (best effort): not validated
+- The SteamCMD link-check time-of-check-to-time-of-use window is an owner-accepted residual risk (2026-12-17); there is nothing further to confirm
 
 ## Evidence
 

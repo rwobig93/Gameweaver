@@ -231,7 +231,7 @@ Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell e
 | `lint:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo clippy --locked --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` |
 | `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
 | `build:windows-smoke` | MR, `develop` pushes, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc` |
-| `build:windows-arm64-smoke` | `develop` pushes; manual on MR | Same build for `aarch64-pc-windows-msvc` |
+| `build:windows-arm64-smoke` | `develop` pushes; manual on MR | Same build for `aarch64-pc-windows-msvc`; best effort (build only, the binary is not run or validated) |
 | `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
 
 All jobs use `GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/` and `CARGO_INCREMENTAL=0`; the build and check jobs use `resource_group` (`windows-build`, `windows-rust-checks`) so jobs sharing a `target/` directory run one at a time. `scripts/ci/rust-windows.ps1 -Task lint|test|build|sweep` holds the cargo commands; it lints and tests the whole workspace and has a switch to narrow both to the crates with `cfg(windows)` code.
