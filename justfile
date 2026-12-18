@@ -35,9 +35,9 @@ build:
     cargo build --workspace --locked
     cd web; pnpm build
 
-# Generate protocol bindings (placeholder)
+# Regenerate the OpenAPI document and the web API and protocol types
 gen:
-    echo "gen: not implemented yet"
+    bash scripts/ci/gen.sh
 
 # Reset the local development database (placeholder)
 db-reset:

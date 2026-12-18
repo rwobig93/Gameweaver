@@ -32,8 +32,10 @@ use gw_protocol::browser::{
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, timeout};
+use utoipa::OpenApi;
 
 use super::{ConnectionPermit, Refusal, SocketLimits};
+use crate::api::openapi::{Forbidden, RateLimited, Unauthorized};
 use crate::app::AppState;
 use crate::auth::AuthError;
 use crate::auth::session::{SessionKey, SessionRevoked, Sessions};
@@ -55,11 +57,31 @@ const BUFFER_BYTES: usize = 16 * 1024;
 /// Upper bound for the write buffer, so a stalled peer cannot grow it.
 const MAX_WRITE_BUFFER_BYTES: usize = 256 * 1024;
 
+/// The operations of this module, merged into the API document by `api::openapi::document`.
+#[derive(OpenApi)]
+#[openapi(paths(upgrade))]
+pub struct Doc;
+
 /// Routes of the browser socket.
 pub fn routes() -> Routes {
     Routes::new().get("/ws", upgrade, Policy::Authenticated)
 }
 
+/// Upgrade to the multiplexed browser WebSocket (message types in the generated protocol
+/// bindings). Needs the session cookie and an `Origin` equal to the server's.
+#[utoipa::path(
+    get,
+    path = "/api/ws",
+    operation_id = "realtime_connect",
+    tag = "realtime",
+    security(("session_cookie" = [])),
+    responses(
+        (status = 101, description = "Switching to the WebSocket protocol"),
+        Unauthorized,
+        Forbidden,
+        RateLimited,
+    ),
+)]
 async fn upgrade(
     State(state): State<AppState>,
     authz: Authz,

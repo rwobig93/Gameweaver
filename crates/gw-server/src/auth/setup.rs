@@ -95,16 +95,18 @@ impl SetupToken {
 }
 
 /// Fields of `POST /api/v1/setup`.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetupRequest {
     /// The token from `data_dir/setup-token`.
+    #[schema(value_type = String, format = Password)]
     pub token: SecretString,
     /// Login name of the first admin.
     pub username: String,
     /// Email address of the first admin.
     pub email: String,
     /// Password of the first admin.
+    #[schema(value_type = String, format = Password)]
     pub password: SecretString,
 }
 

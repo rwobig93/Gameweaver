@@ -11,4 +11,5 @@ pub mod notifications;
 pub mod roles;
 pub mod secrets;
 pub mod sessions;
+pub mod settings;
 pub mod users;

@@ -32,6 +32,7 @@ use crate::http::spa::{self, SpaAssets};
 use crate::http::tls::{self, TlsListener};
 use crate::jobs::JobScheduler;
 use crate::rbac::{RbacState, routes};
+use crate::settings::Settings;
 use crate::telemetry;
 use crate::ws::SocketHub;
 
@@ -69,6 +70,8 @@ pub struct AppState {
     pub rbac: Arc<RbacState>,
     /// The background job scheduler; attached at startup, absent in router-only tests.
     pub jobs: Option<Arc<JobScheduler>>,
+    /// Runtime settings; attached at startup, absent in router-only tests.
+    pub settings: Option<Arc<Settings>>,
     /// The in-process event bus behind live updates.
     pub events: Arc<EventBus>,
     /// Admission control and limits of the browser sockets.
@@ -92,6 +95,7 @@ impl AppState {
             secrets: None,
             rbac: Arc::new(RbacState::default()),
             jobs: None,
+            settings: None,
             events: Arc::new(EventBus::default()),
             sockets: Arc::new(SocketHub::default()),
         }
@@ -126,6 +130,13 @@ impl AppState {
         self
     }
 
+    /// Attach the runtime settings.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<Settings>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
     /// Use `bus` and `sockets` instead of the defaults.
     #[must_use]
     pub fn with_realtime(mut self, bus: EventBus, sockets: SocketHub) -> Self {
@@ -139,6 +150,13 @@ impl AppState {
         self.jobs
             .as_deref()
             .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no job scheduler is attached")))
+    }
+
+    /// The runtime settings, or an internal error when the state was built without them.
+    pub fn settings(&self) -> Result<&Settings, ApiError> {
+        self.settings
+            .as_deref()
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no runtime settings are attached")))
     }
 
     /// The database, or an internal error when the state was built without one.

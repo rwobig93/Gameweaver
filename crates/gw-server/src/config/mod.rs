@@ -63,6 +63,8 @@ pub struct ServerConfig {
     pub paths: PathsConfig,
     /// Background job scheduling.
     pub jobs: JobsConfig,
+    /// API documentation.
+    pub api: ApiConfig,
 }
 
 /// `[http]` section.
@@ -274,6 +276,14 @@ impl Default for JobsConfig {
             timezone: "UTC".into(),
         }
     }
+}
+
+/// `[api]` section.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ApiConfig {
+    /// Serve `/api/openapi.json` to anonymous callers; signed-in callers only when `false`.
+    pub public_spec: bool,
 }
 
 impl ServerConfig {

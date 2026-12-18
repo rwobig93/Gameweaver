@@ -1,0 +1,350 @@
+//! The `OpenAPI` document of the REST API and the route that serves it.
+//!
+//! Each feature module documents its handlers with `#[utoipa::path]` and exposes a `Doc`
+//! type listing them; [`document`] merges one `Doc` per module. The route table in
+//! [`crate::rbac::routes`] stays the source of truth for which routes exist: the tests
+//! below fail when a route has no operation here or an operation has no route.
+
+use std::sync::LazyLock;
+
+use axum::extract::State;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::{IntoResponses, OpenApi, ToSchema};
+
+use crate::app::AppState;
+use crate::error::ApiError;
+use crate::rbac::{Authz, Policy, Routes};
+
+/// Name of the security scheme of signed-in browser sessions.
+pub const SESSION_COOKIE: &str = "session_cookie";
+
+/// Routes serving the document.
+pub fn routes() -> Routes {
+    Routes::new().get("/openapi.json", spec, Policy::Public)
+}
+
+/// Every operation of the API, merged from the feature modules; one line per module.
+pub fn document() -> utoipa::openapi::OpenApi {
+    let mut doc = Base::openapi();
+    doc.merge(super::auth::Doc::openapi());
+    doc.merge(super::roles::Doc::openapi());
+    doc.merge(super::grants::Doc::openapi());
+    doc.merge(super::jobs::Doc::openapi());
+    doc.merge(super::audit::Doc::openapi());
+    doc.merge(super::notifications::Doc::openapi());
+    doc.merge(super::settings::Doc::openapi());
+    doc.merge(super::health::Doc::openapi());
+    doc.merge(crate::ws::browser::Doc::openapi());
+    doc.merge(Doc::openapi());
+    doc.components.get_or_insert_default().add_security_scheme(
+        SESSION_COOKIE,
+        SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+            "gw_session",
+            "The session cookie set by sign-in (`__Host-gw_session` when the server uses \
+                 HTTPS). Requests that change state also send the CSRF header named by \
+                 `csrf.header` of `GET /api/v1/session`.",
+        ))),
+    );
+    doc
+}
+
+/// The document serialised once; `None` when serialisation failed.
+static SPEC: LazyLock<Option<String>> = LazyLock::new(|| serde_json::to_string(&document()).ok());
+
+/// The document as pretty JSON with a trailing newline, the form committed for the web client.
+pub fn pretty_json() -> serde_json::Result<String> {
+    let mut text = serde_json::to_string_pretty(&document())?;
+    text.push('\n');
+    Ok(text)
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Gameweaver API",
+        description = "REST API of the Gameweaver server. Errors are JSON `{code, message, \
+                       request_id}` with a stable `code`.",
+        version = "1",
+        license(name = "MIT"),
+    ),
+    components(schemas(ApiErrorBody)),
+    tags(
+        (name = "auth", description = "Setup, sign-in and sessions"),
+        (name = "roles", description = "Roles and role assignments"),
+        (name = "grants", description = "Grants of verbs and levels"),
+        (name = "jobs", description = "Background jobs"),
+        (name = "audit", description = "The audit trail"),
+        (name = "notifications", description = "The caller's notifications"),
+        (name = "settings", description = "Runtime settings"),
+        (name = "realtime", description = "Live updates"),
+        (name = "system", description = "Health and API documentation"),
+    ),
+)]
+struct Base;
+
+#[derive(OpenApi)]
+#[openapi(paths(spec))]
+struct Doc;
+
+/// The JSON body of every error response.
+#[derive(Debug, ToSchema)]
+pub struct ApiErrorBody {
+    /// Stable machine-readable code, such as `not_found`, `unauthorized`, `forbidden`,
+    /// `validation`, `conflict`, `rate_limited`, `internal`, or a specific code such as
+    /// `last_admin`, `grant_exceeds_actor`, `job_running` or `version_conflict`.
+    pub code: String,
+    /// Human-readable text; never contains internals.
+    pub message: String,
+    /// Id of the request, to quote when reporting a problem.
+    pub request_id: String,
+}
+
+/// 400: the request is malformed or fails validation.
+#[derive(Debug, IntoResponses)]
+#[response(
+    status = 400,
+    description = "The request is malformed or fails validation (`validation`)"
+)]
+pub struct BadRequest(pub ApiErrorBody);
+
+/// 401: no valid session.
+#[derive(Debug, IntoResponses)]
+#[response(
+    status = 401,
+    description = "Authentication is required (`unauthorized`)"
+)]
+pub struct Unauthorized(pub ApiErrorBody);
+
+/// 403: the caller may not do this.
+#[derive(Debug, IntoResponses)]
+#[response(
+    status = 403,
+    description = "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)"
+)]
+pub struct Forbidden(pub ApiErrorBody);
+
+/// 404: no such resource, or not visible to the caller.
+#[derive(Debug, IntoResponses)]
+#[response(
+    status = 404,
+    description = "No such resource, or not visible to the caller (`not_found`)"
+)]
+pub struct NotFound(pub ApiErrorBody);
+
+/// 409: conflict with the current state.
+#[derive(Debug, IntoResponses)]
+#[response(
+    status = 409,
+    description = "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)"
+)]
+pub struct Conflict(pub ApiErrorBody);
+
+/// 429: rate limited.
+#[derive(Debug, IntoResponses)]
+#[response(
+    status = 429,
+    description = "Too many requests (`rate_limited`); see the `Retry-After` header"
+)]
+pub struct RateLimited(pub ApiErrorBody);
+
+/// The `OpenAPI` document as JSON. Signed-in callers only, unless `api.public_spec` is set.
+#[utoipa::path(
+    get,
+    path = "/api/openapi.json",
+    operation_id = "system_openapi",
+    tag = "system",
+    security((), ("session_cookie" = [])),
+    responses(
+        (status = 200, description = "The OpenAPI 3.1 document", content_type = "application/json", body = Object),
+        Unauthorized,
+    ),
+)]
+async fn spec(State(state): State<AppState>, mut parts: Parts) -> Result<Response, ApiError> {
+    if !state.config.api.public_spec {
+        let authz = Authz::resolve(&mut parts, &state).await?;
+        if authz.disabled {
+            return Err(ApiError::Forbidden("the account is disabled".into()));
+        }
+    }
+    let body = SPEC.as_deref().ok_or_else(|| {
+        ApiError::internal(anyhow::anyhow!("the OpenAPI document does not serialise"))
+    })?;
+    Ok((
+        [
+            (CONTENT_TYPE, "application/json"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use utoipa::openapi::PathItem;
+
+    use super::*;
+    use crate::api;
+
+    fn operations(doc: &utoipa::openapi::OpenApi) -> BTreeMap<(String, String), String> {
+        let mut found = BTreeMap::new();
+        for (path, item) in &doc.paths.paths {
+            let PathItem {
+                get,
+                put,
+                post,
+                delete,
+                patch,
+                ..
+            } = item;
+            for (method, operation) in [
+                ("GET", get),
+                ("PUT", put),
+                ("POST", post),
+                ("DELETE", delete),
+                ("PATCH", patch),
+            ] {
+                if let Some(operation) = operation {
+                    let id = operation.operation_id.clone().unwrap_or_default();
+                    found.insert((method.to_owned(), path.clone()), id);
+                }
+            }
+            assert!(
+                item.head.is_none() && item.options.is_none() && item.trace.is_none(),
+                "{path}: the route table has no HEAD, OPTIONS or TRACE routes"
+            );
+        }
+        found
+    }
+
+    fn table() -> BTreeSet<(String, String)> {
+        api::router()
+            .table()
+            .specs()
+            .iter()
+            .map(|spec| (spec.method.to_string(), spec.path.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn every_route_is_documented_and_every_operation_has_a_route() {
+        let documented: BTreeSet<_> = operations(&document()).into_keys().collect();
+        let routed = table();
+        let undocumented: Vec<_> = routed.difference(&documented).collect();
+        let unrouted: Vec<_> = documented.difference(&routed).collect();
+        assert!(
+            undocumented.is_empty(),
+            "routes without an OpenAPI operation: {undocumented:?}"
+        );
+        assert!(
+            unrouted.is_empty(),
+            "OpenAPI operations without a route: {unrouted:?}"
+        );
+    }
+
+    #[test]
+    fn operation_ids_are_unique_and_named() {
+        let mut seen = BTreeSet::new();
+        for ((method, path), id) in operations(&document()) {
+            assert!(!id.is_empty(), "{method} {path} has no operation_id");
+            assert!(seen.insert(id.clone()), "duplicate operation_id {id}");
+        }
+    }
+
+    #[test]
+    fn security_follows_the_route_policy() {
+        let doc = document();
+        let routes = api::router().table();
+        let value = serde_json::to_value(&doc).unwrap();
+        for spec in routes.specs() {
+            let operation = &value["paths"][&spec.path][spec.method.as_str().to_lowercase()];
+            let security = operation["security"].as_array();
+            let requires = spec.policy.requires_principal();
+            let lists_cookie = security.is_some_and(|s| {
+                s.iter()
+                    .any(|requirement| requirement.get(SESSION_COOKIE).is_some())
+            });
+            let may_be_anonymous = security.is_some_and(|s| {
+                s.iter()
+                    .any(|r| r.as_object().is_some_and(serde_json::Map::is_empty))
+            });
+            if requires {
+                assert!(
+                    lists_cookie && !may_be_anonymous,
+                    "{} {}: policy {} needs a session, the operation says otherwise",
+                    spec.method,
+                    spec.path,
+                    spec.policy.describe()
+                );
+            } else {
+                assert!(
+                    !lists_cookie || may_be_anonymous,
+                    "{} {}: public route requires a session in the document",
+                    spec.method,
+                    spec.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn authenticated_operations_document_the_401() {
+        let value = serde_json::to_value(document()).unwrap();
+        for spec in api::router().table().specs() {
+            if !spec.policy.requires_principal() {
+                continue;
+            }
+            let operation = &value["paths"][&spec.path][spec.method.as_str().to_lowercase()];
+            assert!(
+                operation["responses"].get("401").is_some(),
+                "{} {} does not document 401",
+                spec.method,
+                spec.path
+            );
+        }
+    }
+
+    #[test]
+    fn document_is_openapi_3_1_without_secrets() {
+        let value = serde_json::to_value(document()).unwrap();
+        assert!(value["openapi"].as_str().unwrap().starts_with("3.1"));
+        let text = serde_json::to_string(&value).unwrap();
+        assert!(!text.contains("\"example\""), "no examples in the document");
+    }
+
+    async fn fetch(public_spec: bool) -> (axum::http::StatusCode, Vec<u8>) {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let mut config = crate::config::ServerConfig::default();
+        config.api.public_spec = public_spec;
+        let app = crate::app::build_router(AppState::new(config));
+        let request = Request::builder()
+            .uri("/api/openapi.json")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, body.to_vec())
+    }
+
+    #[tokio::test]
+    async fn the_spec_needs_a_session_unless_it_is_public() {
+        let (status, _) = fetch(false).await;
+        assert_eq!(status, axum::http::StatusCode::UNAUTHORIZED);
+
+        let (status, body) = fetch(true).await;
+        assert_eq!(status, axum::http::StatusCode::OK);
+        let served: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(served, serde_json::to_value(document()).unwrap());
+    }
+}

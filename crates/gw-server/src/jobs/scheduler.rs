@@ -68,13 +68,14 @@ pub enum ScheduleChange {
 }
 
 /// The last run of a job, as shown to operators.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct RunView {
     /// Run id.
     pub id: String,
     /// Start time.
     pub started_at: String,
-    /// End time; absent while running.
+    /// End time; null while running.
+    #[schema(required = true)]
     pub finished_at: Option<String>,
     /// `running`, `success`, `failed`, `timeout`, `cancelled` or `interrupted`.
     pub outcome: String,
@@ -98,7 +99,7 @@ impl From<JobRunRow> for RunView {
 }
 
 /// A job's state for the admin API.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct JobView {
     /// Job name.
     pub name: String,
@@ -113,10 +114,12 @@ pub struct JobView {
     /// An operator override is in effect.
     pub overridden: bool,
     /// The next scheduled run on this server instance.
+    #[schema(required = true)]
     pub next_run: Option<String>,
     /// A run is in progress on this server instance.
     pub running: bool,
     /// The most recent run.
+    #[schema(required = true)]
     pub last_run: Option<RunView>,
 }
 

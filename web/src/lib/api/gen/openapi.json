@@ -1,0 +1,3137 @@
+{
+	"openapi": "3.1.0",
+	"info": {
+		"title": "Gameweaver API",
+		"description": "REST API of the Gameweaver server. Errors are JSON `{code, message, request_id}` with a stable `code`.",
+		"license": {
+			"name": "MIT"
+		},
+		"version": "1"
+	},
+	"paths": {
+		"/api/openapi.json": {
+			"get": {
+				"tags": ["system"],
+				"summary": "The `OpenAPI` document as JSON. Signed-in callers only, unless `api.public_spec` is set.",
+				"operationId": "system_openapi",
+				"responses": {
+					"200": {
+						"description": "The OpenAPI 3.1 document",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{},
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/audit": {
+			"get": {
+				"tags": ["audit"],
+				"summary": "Audit events, newest first, with optional filters.",
+				"operationId": "audit_list",
+				"parameters": [
+					{
+						"name": "actor",
+						"in": "query",
+						"description": "Actor id or display name.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "action",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "target_type",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "target_id",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "from",
+						"in": "query",
+						"description": "Inclusive start, RFC 3339 UTC (`2026-12-18T10:00:00Z`).",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"description": "Exclusive end, RFC 3339 UTC.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "cursor",
+						"in": "query",
+						"description": "`next_cursor` of the previous page.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of events",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Page"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/auth/login": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Sign in with a username and password; sets the session cookie.",
+				"operationId": "auth_login",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/LoginRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Signed in",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SignedIn"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/auth/logout": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "End the current session and clear the cookie; succeeds without a session.",
+				"operationId": "auth_logout",
+				"responses": {
+					"204": {
+						"description": "Signed out"
+					}
+				}
+			}
+		},
+		"/api/v1/auth/register": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Self-registration stays unavailable until the runtime setting that enables it exists.",
+				"operationId": "auth_register",
+				"responses": {
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/auth/reset": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Set a new password with a reset token.",
+				"operationId": "auth_redeem_reset",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RedeemResetRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "The password was changed"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/grants": {
+			"get": {
+				"tags": ["grants"],
+				"summary": "Grants on an entity, or of a principal.",
+				"operationId": "grants_list",
+				"parameters": [
+					{
+						"name": "scope_type",
+						"in": "query",
+						"description": "Entity kind.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "scope_id",
+						"in": "query",
+						"description": "Entity id.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "principal_type",
+						"in": "query",
+						"description": "`user` or `role`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "principal_id",
+						"in": "query",
+						"description": "Account or role id.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The grants",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/GrantView"
+									}
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["grants"],
+				"summary": "Grant a verb or level to an account or role.",
+				"operationId": "grants_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewGrant"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The new grant",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GrantView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/grants/{id}": {
+			"delete": {
+				"tags": ["grants"],
+				"summary": "Remove a grant.",
+				"operationId": "grants_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Grant id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The grant was removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/jobs": {
+			"get": {
+				"tags": ["jobs"],
+				"summary": "Every job with its schedule and last run.",
+				"operationId": "jobs_list",
+				"responses": {
+					"200": {
+						"description": "The jobs",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/JobView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/jobs/{name}": {
+			"patch": {
+				"tags": ["jobs"],
+				"summary": "Enable or disable a job, or change its schedule.",
+				"operationId": "jobs_update",
+				"parameters": [
+					{
+						"name": "name",
+						"in": "path",
+						"description": "Job name",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The job after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/JobView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/jobs/{name}/run": {
+			"post": {
+				"tags": ["jobs"],
+				"summary": "Start a job now.",
+				"operationId": "jobs_run",
+				"parameters": [
+					{
+						"name": "name",
+						"in": "path",
+						"description": "Job name",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The run started",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Started"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/password": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Change the signed-in account's password; other sessions end and this one is renewed.",
+				"operationId": "auth_change_password",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ChangePasswordRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Password changed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SignedIn"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/notifications": {
+			"get": {
+				"tags": ["notifications"],
+				"summary": "The caller's notifications, newest first.",
+				"operationId": "notifications_list",
+				"parameters": [
+					{
+						"name": "unread",
+						"in": "query",
+						"description": "Only unread notifications.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"description": "Page size.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "before",
+						"in": "query",
+						"description": "`next_before` of the previous page.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of notifications",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationList"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/notifications/read-all": {
+			"post": {
+				"tags": ["notifications"],
+				"summary": "Mark every notification of the caller read.",
+				"operationId": "notifications_read_all",
+				"responses": {
+					"200": {
+						"description": "How many were marked",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ReadAll"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/notifications/{id}/read": {
+			"post": {
+				"tags": ["notifications"],
+				"summary": "Mark one notification read.",
+				"operationId": "notifications_read",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Notification id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Marked read"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/permissions/catalog": {
+			"get": {
+				"tags": ["roles"],
+				"summary": "Every verb and what each level stands for, for permission editors.",
+				"operationId": "roles_catalog",
+				"responses": {
+					"200": {
+						"description": "The catalogue",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Catalog"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/roles": {
+			"get": {
+				"tags": ["roles"],
+				"summary": "Every role.",
+				"operationId": "roles_list",
+				"responses": {
+					"200": {
+						"description": "The roles",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/RoleView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["roles"],
+				"summary": "Create a role.",
+				"operationId": "roles_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewRole"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The new role",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RoleView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/roles/{id}": {
+			"get": {
+				"tags": ["roles"],
+				"summary": "One role.",
+				"operationId": "roles_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Role id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The role",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RoleView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["roles"],
+				"summary": "Delete a role.",
+				"operationId": "roles_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Role id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The role was deleted"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["roles"],
+				"summary": "Change a role; refused with 412 `version_conflict` when `expected_version` is stale.",
+				"operationId": "roles_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Role id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RolePatch"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The role after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RoleView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"412": {
+						"description": "The role changed since `expected_version` (`version_conflict`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/session": {
+			"get": {
+				"tags": ["auth"],
+				"summary": "The signed-in account, its global permissions and roles, and the session.",
+				"operationId": "auth_session",
+				"responses": {
+					"200": {
+						"description": "The session",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SessionResponse"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/sessions": {
+			"delete": {
+				"tags": ["auth"],
+				"summary": "End every session of the signed-in account, including this one.",
+				"operationId": "auth_logout_all",
+				"responses": {
+					"204": {
+						"description": "Every session ended"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/settings": {
+			"get": {
+				"tags": ["settings"],
+				"summary": "Every runtime setting with its current value, grouped by prefix. Sensitive values are\nmasked; settings the caller cannot change are marked read-only.",
+				"operationId": "settings_list",
+				"responses": {
+					"200": {
+						"description": "The settings",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Listing"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["settings"],
+				"summary": "Change settings atomically: the body maps setting keys to new values, and `null` restores\na default. Either every change is applied or none.",
+				"operationId": "settings_update",
+				"requestBody": {
+					"description": "Setting keys and their new values",
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The settings after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Listing"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "A key is unknown or a value is invalid (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Refusal"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller may not change a key (`forbidden`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Refusal"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "A key is forced by an environment variable (`setting_forced`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Refusal"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/setup": {
+			"get": {
+				"tags": ["auth"],
+				"summary": "Whether first-run setup is still needed.",
+				"operationId": "auth_setup_status",
+				"responses": {
+					"200": {
+						"description": "Setup state",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupStatus"
+								}
+							}
+						}
+					}
+				}
+			},
+			"post": {
+				"tags": ["auth"],
+				"summary": "Create the first Admin with the setup token and sign them in.",
+				"operationId": "auth_setup",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SetupRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The Admin was created and signed in",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SignedIn"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/users/{id}/password-reset": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Issue a reset link for another account. Needs `user.manage`, and the grant ceiling: an\nAdmin's password needs Admin, any other account's needs a superset of its permissions.",
+				"operationId": "auth_issue_reset",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The reset link",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ResetLinkView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}/roles": {
+			"get": {
+				"tags": ["roles"],
+				"summary": "The roles an account holds.",
+				"operationId": "roles_of_user",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The roles",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/RoleView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}/roles/{role_id}": {
+			"put": {
+				"tags": ["roles"],
+				"summary": "Give an account a role.",
+				"operationId": "roles_assign",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "role_id",
+						"in": "path",
+						"description": "Role id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The role is assigned"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["roles"],
+				"summary": "Take a role from an account.",
+				"operationId": "roles_unassign",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "role_id",
+						"in": "path",
+						"description": "Role id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The role is removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/ws": {
+			"get": {
+				"tags": ["realtime"],
+				"summary": "Upgrade to the multiplexed browser WebSocket (message types in the generated protocol\nbindings). Needs the session cookie and an `Origin` equal to the server's.",
+				"operationId": "realtime_connect",
+				"responses": {
+					"101": {
+						"description": "Switching to the WebSocket protocol"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/healthz": {
+			"get": {
+				"tags": ["system"],
+				"summary": "The process is running.",
+				"operationId": "system_healthz",
+				"responses": {
+					"200": {
+						"description": "Alive",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Status"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/readyz": {
+			"get": {
+				"tags": ["system"],
+				"summary": "The server can serve requests: its dependencies are reachable.",
+				"operationId": "system_readyz",
+				"responses": {
+					"200": {
+						"description": "Ready",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Status"
+								}
+							}
+						}
+					},
+					"503": {
+						"description": "A dependency is unavailable",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Status"
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	},
+	"components": {
+		"schemas": {
+			"ApiErrorBody": {
+				"type": "object",
+				"description": "The JSON body of every error response.",
+				"required": ["code", "message", "request_id"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Stable machine-readable code, such as `not_found`, `unauthorized`, `forbidden`,\n`validation`, `conflict`, `rate_limited`, `internal`, or a specific code such as\n`last_admin`, `grant_exceeds_actor`, `job_running` or `version_conflict`."
+					},
+					"message": {
+						"type": "string",
+						"description": "Human-readable text; never contains internals."
+					},
+					"request_id": {
+						"type": "string",
+						"description": "Id of the request, to quote when reporting a problem."
+					}
+				}
+			},
+			"Catalog": {
+				"type": "object",
+				"description": "The permission catalogue.",
+				"required": ["verbs", "levels"],
+				"properties": {
+					"levels": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/CatalogLevel"
+						}
+					},
+					"verbs": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/CatalogVerb"
+						}
+					}
+				}
+			},
+			"CatalogLevel": {
+				"type": "object",
+				"description": "What a share level stands for on each entity kind.",
+				"required": ["level", "host", "server", "profile"],
+				"properties": {
+					"host": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"level": {
+						"$ref": "#/components/schemas/Level"
+					},
+					"profile": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"server": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					}
+				}
+			},
+			"CatalogVerb": {
+				"type": "object",
+				"description": "One verb of the catalogue.",
+				"required": ["verb", "group", "description", "scopes"],
+				"properties": {
+					"description": {
+						"type": "string"
+					},
+					"group": {
+						"type": "string"
+					},
+					"scopes": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ScopeKind"
+						},
+						"description": "Entity kinds the verb can be granted on, besides globally."
+					},
+					"verb": {
+						"type": "string",
+						"description": "The stored form, such as `server.start`."
+					}
+				}
+			},
+			"ChangePasswordRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/me/password`.",
+				"required": ["current_password", "new_password"],
+				"properties": {
+					"current_password": {
+						"type": "string",
+						"format": "password"
+					},
+					"new_password": {
+						"type": "string",
+						"format": "password"
+					}
+				},
+				"additionalProperties": false
+			},
+			"CsrfHeader": {
+				"type": "object",
+				"description": "The header requests that change state must send.",
+				"required": ["header", "value"],
+				"properties": {
+					"header": {
+						"type": "string",
+						"description": "Header name."
+					},
+					"value": {
+						"type": "string",
+						"description": "Header value."
+					}
+				}
+			},
+			"Entry": {
+				"allOf": [
+					{
+						"$ref": "#/components/schemas/SettingView"
+					},
+					{
+						"type": "object",
+						"required": ["read_only"],
+						"properties": {
+							"read_only": {
+								"type": "boolean",
+								"description": "The caller cannot change the setting."
+							},
+							"read_only_reason": {
+								"type": ["string", "null"],
+								"description": "Why not, when it is read-only."
+							}
+						}
+					}
+				],
+				"description": "A setting as shown to one caller."
+			},
+			"EventView": {
+				"type": "object",
+				"description": "One audit event as returned to clients.",
+				"required": [
+					"id",
+					"at",
+					"actor_type",
+					"actor_id",
+					"actor_display",
+					"action",
+					"target_type",
+					"target_id",
+					"outcome",
+					"ip",
+					"request_id",
+					"summary",
+					"changes"
+				],
+				"properties": {
+					"action": {
+						"type": "string"
+					},
+					"actor_display": {
+						"type": "string"
+					},
+					"actor_id": {
+						"type": ["string", "null"]
+					},
+					"actor_type": {
+						"type": "string"
+					},
+					"at": {
+						"type": "string"
+					},
+					"changes": {
+						"type": ["object", "null"]
+					},
+					"id": {
+						"type": "string"
+					},
+					"ip": {
+						"type": ["string", "null"]
+					},
+					"outcome": {
+						"type": "string"
+					},
+					"request_id": {
+						"type": ["string", "null"]
+					},
+					"summary": {
+						"type": "string"
+					},
+					"target_id": {
+						"type": ["string", "null"]
+					},
+					"target_type": {
+						"type": ["string", "null"]
+					}
+				}
+			},
+			"GrantView": {
+				"type": "object",
+				"description": "A grant as returned by the API.",
+				"required": ["id", "principal_type", "principal_id", "permission", "scope_type", "scope_id", "owner", "created_by", "created_at"],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "When."
+					},
+					"created_by": {
+						"type": ["string", "null"],
+						"description": "Who created it."
+					},
+					"id": {
+						"type": "string",
+						"description": "Grant id."
+					},
+					"owner": {
+						"type": "boolean",
+						"description": "The owner row of the entity."
+					},
+					"permission": {
+						"type": "string",
+						"description": "Verb or `level:<name>`."
+					},
+					"principal_id": {
+						"type": "string",
+						"description": "Account or role id."
+					},
+					"principal_type": {
+						"type": "string",
+						"description": "`user` or `role`."
+					},
+					"scope_id": {
+						"type": "string",
+						"description": "Entity id; empty for global grants."
+					},
+					"scope_type": {
+						"type": "string",
+						"description": "`global` or an entity kind."
+					}
+				}
+			},
+			"Group": {
+				"type": "object",
+				"required": ["name", "settings"],
+				"properties": {
+					"name": {
+						"type": "string",
+						"description": "The part of the keys before the first dot."
+					},
+					"settings": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/Entry"
+						}
+					}
+				}
+			},
+			"JobView": {
+				"type": "object",
+				"description": "A job's state for the admin API.",
+				"required": ["name", "description", "enabled", "schedule", "default_schedule", "overridden", "next_run", "running", "last_run"],
+				"properties": {
+					"default_schedule": {
+						"type": "string",
+						"description": "The schedule the job ships with."
+					},
+					"description": {
+						"type": "string",
+						"description": "What the job does."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether the schedule runs the job."
+					},
+					"last_run": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/RunView",
+								"description": "The most recent run."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"name": {
+						"type": "string",
+						"description": "Job name."
+					},
+					"next_run": {
+						"type": ["string", "null"],
+						"description": "The next scheduled run on this server instance."
+					},
+					"overridden": {
+						"type": "boolean",
+						"description": "An operator override is in effect."
+					},
+					"running": {
+						"type": "boolean",
+						"description": "A run is in progress on this server instance."
+					},
+					"schedule": {
+						"type": "string",
+						"description": "The schedule in effect."
+					}
+				}
+			},
+			"KindView": {
+				"oneOf": [
+					{
+						"type": "object",
+						"description": "`true` or `false`.",
+						"required": ["type"],
+						"properties": {
+							"type": {
+								"type": "string",
+								"enum": ["bool"]
+							}
+						}
+					},
+					{
+						"type": "object",
+						"description": "An integer.",
+						"required": ["min", "max", "type"],
+						"properties": {
+							"max": {
+								"type": "integer",
+								"format": "int64",
+								"description": "Largest value."
+							},
+							"min": {
+								"type": "integer",
+								"format": "int64",
+								"description": "Smallest value."
+							},
+							"type": {
+								"type": "string",
+								"enum": ["int"]
+							}
+						}
+					},
+					{
+						"type": "object",
+						"description": "Text.",
+						"required": ["max_len", "type"],
+						"properties": {
+							"max_len": {
+								"type": "integer",
+								"description": "Longest value in characters.",
+								"minimum": 0
+							},
+							"type": {
+								"type": "string",
+								"enum": ["string"]
+							}
+						}
+					},
+					{
+						"type": "object",
+						"description": "One of a fixed set of texts.",
+						"required": ["values", "type"],
+						"properties": {
+							"type": {
+								"type": "string",
+								"enum": ["enum"]
+							},
+							"values": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								},
+								"description": "The accepted values."
+							}
+						}
+					},
+					{
+						"type": "object",
+						"description": "Whole seconds.",
+						"required": ["min_secs", "max_secs", "type"],
+						"properties": {
+							"max_secs": {
+								"type": "integer",
+								"format": "int64",
+								"description": "Longest span.",
+								"minimum": 0
+							},
+							"min_secs": {
+								"type": "integer",
+								"format": "int64",
+								"description": "Shortest span.",
+								"minimum": 0
+							},
+							"type": {
+								"type": "string",
+								"enum": ["duration"]
+							}
+						}
+					},
+					{
+						"type": "object",
+						"description": "`HH:MM` text.",
+						"required": ["type"],
+						"properties": {
+							"type": {
+								"type": "string",
+								"enum": ["time_of_day"]
+							}
+						}
+					},
+					{
+						"type": "object",
+						"description": "A list of texts.",
+						"required": ["max_items", "item_max_len", "type"],
+						"properties": {
+							"item_max_len": {
+								"type": "integer",
+								"description": "Longest entry in characters.",
+								"minimum": 0
+							},
+							"max_items": {
+								"type": "integer",
+								"description": "Most entries.",
+								"minimum": 0
+							},
+							"type": {
+								"type": "string",
+								"enum": ["list"]
+							}
+						}
+					}
+				],
+				"description": "The wire description of a [`SettingKind`]."
+			},
+			"Level": {
+				"type": "string",
+				"description": "A share level on one entity, standing for a set of verbs on it.",
+				"enum": ["admin", "edit", "configure", "start", "stop", "view", "permission"]
+			},
+			"Listing": {
+				"type": "object",
+				"description": "Settings grouped by the part of the key before the first dot.",
+				"required": ["groups"],
+				"properties": {
+					"groups": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/Group"
+						}
+					}
+				}
+			},
+			"LoginRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/auth/login`.",
+				"required": ["username", "password"],
+				"properties": {
+					"password": {
+						"type": "string",
+						"format": "password"
+					},
+					"username": {
+						"type": "string"
+					}
+				},
+				"additionalProperties": false
+			},
+			"NewGrant": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/grants`.",
+				"required": ["principal_type", "principal_id", "permission", "scope_type"],
+				"properties": {
+					"permission": {
+						"type": "string",
+						"description": "Verb or `level:<name>`."
+					},
+					"principal_id": {
+						"type": "string",
+						"description": "Account or role id."
+					},
+					"principal_type": {
+						"type": "string",
+						"description": "`user` or `role`."
+					},
+					"scope_id": {
+						"type": ["string", "null"],
+						"description": "Entity id; omitted for global grants."
+					},
+					"scope_type": {
+						"type": "string",
+						"description": "`global`, `host`, `server` or `profile`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"NewRole": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/roles`.",
+				"required": ["name"],
+				"properties": {
+					"description": {
+						"type": "string",
+						"description": "Description."
+					},
+					"name": {
+						"type": "string",
+						"description": "Unique name."
+					},
+					"require_mfa": {
+						"type": "boolean",
+						"description": "Holders must enrol a second factor; only Admins may set it."
+					},
+					"verbs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Global verbs."
+					}
+				},
+				"additionalProperties": false
+			},
+			"NotificationLevel": {
+				"type": "string",
+				"description": "Severity of a notification.",
+				"enum": ["info", "success", "warning", "error"]
+			},
+			"NotificationList": {
+				"type": "object",
+				"description": "A page of notifications, newest first.",
+				"required": ["items", "unread"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/NotificationView"
+						},
+						"description": "The page."
+					},
+					"next_before": {
+						"type": ["string", "null"],
+						"description": "Pass as `before` to fetch the next page; absent on the last page."
+					},
+					"unread": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Unread notifications of the user in total.",
+						"minimum": 0
+					}
+				}
+			},
+			"NotificationView": {
+				"type": "object",
+				"description": "One in-app notification.",
+				"required": ["id", "level", "title", "body", "created_at"],
+				"properties": {
+					"body": {
+						"type": "string",
+						"description": "Longer text; may be empty."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time, RFC 3339 UTC."
+					},
+					"id": {
+						"type": "string",
+						"description": "Notification id."
+					},
+					"level": {
+						"$ref": "#/components/schemas/NotificationLevel",
+						"description": "Severity."
+					},
+					"link": {
+						"type": ["string", "null"],
+						"description": "In-app path to open, such as `/servers/<id>`."
+					},
+					"read_at": {
+						"type": ["string", "null"],
+						"description": "When it was read, absent while unread."
+					},
+					"title": {
+						"type": "string",
+						"description": "One-line summary."
+					}
+				}
+			},
+			"Page": {
+				"type": "object",
+				"description": "A page of audit events, newest first.",
+				"required": ["items", "next_cursor"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/EventView"
+						}
+					},
+					"next_cursor": {
+						"type": ["string", "null"],
+						"description": "Pass as `cursor` to get the next, older page; null on the last page."
+					}
+				}
+			},
+			"ReadAll": {
+				"type": "object",
+				"description": "How many notifications were marked read.",
+				"required": ["marked"],
+				"properties": {
+					"marked": {
+						"type": "integer",
+						"format": "int64",
+						"minimum": 0
+					}
+				}
+			},
+			"RedeemResetRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/auth/reset`.",
+				"required": ["token", "password"],
+				"properties": {
+					"password": {
+						"type": "string",
+						"format": "password",
+						"description": "The new password."
+					},
+					"token": {
+						"type": "string",
+						"format": "password",
+						"description": "The reset token from the link."
+					}
+				},
+				"additionalProperties": false
+			},
+			"Refusal": {
+				"type": "object",
+				"description": "The error body of a refused change: the usual fields plus the reason per key.",
+				"required": ["code", "message", "request_id", "errors"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "`validation`, `forbidden` or `setting_forced`."
+					},
+					"errors": {
+						"type": "object",
+						"description": "Why each refused key was refused.",
+						"additionalProperties": {
+							"type": "string"
+						},
+						"propertyNames": {
+							"type": "string"
+						}
+					},
+					"message": {
+						"type": "string",
+						"description": "Human-readable text."
+					},
+					"request_id": {
+						"type": "string",
+						"description": "Id of the request."
+					}
+				}
+			},
+			"ResetLinkView": {
+				"type": "object",
+				"description": "A password reset link, shown once.",
+				"required": ["token", "url", "expires_at"],
+				"properties": {
+					"expires_at": {
+						"type": "string",
+						"description": "The token is refused from this time."
+					},
+					"token": {
+						"type": "string",
+						"description": "The reset token."
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "Full link when `http.public_url` is set."
+					}
+				}
+			},
+			"RolePatch": {
+				"type": "object",
+				"description": "Body of `PATCH /api/v1/roles/{id}`; absent fields stay unchanged.",
+				"properties": {
+					"description": {
+						"type": ["string", "null"],
+						"description": "New description."
+					},
+					"expected_version": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Refuse with 412 when the role changed since this version."
+					},
+					"name": {
+						"type": ["string", "null"],
+						"description": "New name; built-in roles keep theirs."
+					},
+					"require_mfa": {
+						"type": ["boolean", "null"],
+						"description": "New MFA requirement; only Admins may change it."
+					},
+					"verbs": {
+						"type": ["array", "null"],
+						"items": {
+							"type": "string"
+						},
+						"description": "New global verbs; not for Admin."
+					}
+				},
+				"additionalProperties": false
+			},
+			"RoleRef": {
+				"type": "object",
+				"description": "A role an account holds.",
+				"required": ["id", "name"],
+				"properties": {
+					"id": {
+						"type": "string",
+						"description": "Role id."
+					},
+					"name": {
+						"type": "string",
+						"description": "Role name."
+					}
+				}
+			},
+			"RoleView": {
+				"type": "object",
+				"description": "A role as returned by the API.",
+				"required": ["id", "name", "description", "builtin", "admin", "require_mfa", "version", "verbs"],
+				"properties": {
+					"admin": {
+						"type": "boolean",
+						"description": "The Admin role: every verb, not editable."
+					},
+					"builtin": {
+						"type": "boolean",
+						"description": "Built-in roles cannot be deleted or renamed."
+					},
+					"description": {
+						"type": "string",
+						"description": "Description."
+					},
+					"id": {
+						"type": "string",
+						"description": "Role id."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name."
+					},
+					"require_mfa": {
+						"type": "boolean",
+						"description": "Holders must enrol a second factor."
+					},
+					"verbs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Verbs the role grants globally."
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Version for `expected_version`."
+					}
+				}
+			},
+			"RunView": {
+				"type": "object",
+				"description": "The last run of a job, as shown to operators.",
+				"required": ["id", "started_at", "finished_at", "outcome", "message", "trigger"],
+				"properties": {
+					"finished_at": {
+						"type": ["string", "null"],
+						"description": "End time; null while running."
+					},
+					"id": {
+						"type": "string",
+						"description": "Run id."
+					},
+					"message": {
+						"type": "string",
+						"description": "Result or error summary."
+					},
+					"outcome": {
+						"type": "string",
+						"description": "`running`, `success`, `failed`, `timeout`, `cancelled` or `interrupted`."
+					},
+					"started_at": {
+						"type": "string",
+						"description": "Start time."
+					},
+					"trigger": {
+						"type": "string",
+						"description": "`schedule` or `manual`."
+					}
+				}
+			},
+			"ScopeKind": {
+				"type": "string",
+				"description": "Kind of entity a grant can be scoped to.",
+				"enum": ["host", "server", "profile"]
+			},
+			"SessionInfo": {
+				"type": "object",
+				"description": "The current session.",
+				"required": ["created_at", "absolute_expiry", "mfa_satisfied", "mfa_enrolment_required"],
+				"properties": {
+					"absolute_expiry": {
+						"type": "string"
+					},
+					"created_at": {
+						"type": "string"
+					},
+					"mfa_enrolment_required": {
+						"type": "boolean"
+					},
+					"mfa_satisfied": {
+						"type": "boolean"
+					}
+				}
+			},
+			"SessionPermissions": {
+				"type": "object",
+				"description": "Global permissions of the signed-in account.",
+				"required": ["admin", "verbs", "roles"],
+				"properties": {
+					"admin": {
+						"type": "boolean",
+						"description": "Holds the built-in Admin role."
+					},
+					"roles": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/RoleRef"
+						},
+						"description": "Roles held."
+					},
+					"verbs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Verbs held globally, such as `user.manage`."
+					}
+				}
+			},
+			"SessionResponse": {
+				"type": "object",
+				"description": "The signed-in account, its permissions and the session.",
+				"required": ["user", "permissions", "session", "csrf", "insecure_cookie"],
+				"properties": {
+					"csrf": {
+						"$ref": "#/components/schemas/CsrfHeader"
+					},
+					"insecure_cookie": {
+						"type": "boolean",
+						"description": "The session cookie is sent over plain HTTP."
+					},
+					"permissions": {
+						"$ref": "#/components/schemas/SessionPermissions"
+					},
+					"session": {
+						"$ref": "#/components/schemas/SessionInfo"
+					},
+					"user": {
+						"$ref": "#/components/schemas/UserView"
+					}
+				}
+			},
+			"SettingView": {
+				"type": "object",
+				"description": "A setting with its current value, as the API shows it. A sensitive value is masked.",
+				"required": ["key", "group", "description", "kind", "value", "default", "source", "sensitive", "restart_required", "admin_only"],
+				"properties": {
+					"admin_only": {
+						"type": "boolean",
+						"description": "Only Admins may change it."
+					},
+					"default": {
+						"type": "object",
+						"description": "The value while nobody changed it; `null` for sensitive settings."
+					},
+					"description": {
+						"type": "string",
+						"description": "One line for people."
+					},
+					"forced_by": {
+						"type": ["string", "null"],
+						"description": "The environment variable forcing the value, when one does."
+					},
+					"group": {
+						"type": "string",
+						"description": "The group, the part of the key before the first dot."
+					},
+					"key": {
+						"type": "string",
+						"description": "The key."
+					},
+					"kind": {
+						"$ref": "#/components/schemas/KindView",
+						"description": "What the setting accepts."
+					},
+					"required_verb": {
+						"type": ["string", "null"],
+						"description": "Writing needs this permission as well as `settings.manage`."
+					},
+					"restart_required": {
+						"type": "boolean",
+						"description": "A change takes effect after a restart."
+					},
+					"sensitive": {
+						"type": "boolean",
+						"description": "The value is a secret."
+					},
+					"source": {
+						"$ref": "#/components/schemas/Source",
+						"description": "Where the current value comes from."
+					},
+					"value": {
+						"type": "object",
+						"description": "The current value, or [`MASK`] for a sensitive value that is set and `null` when it\nis not."
+					}
+				}
+			},
+			"SetupRequest": {
+				"type": "object",
+				"description": "Fields of `POST /api/v1/setup`.",
+				"required": ["token", "username", "email", "password"],
+				"properties": {
+					"email": {
+						"type": "string",
+						"description": "Email address of the first admin."
+					},
+					"password": {
+						"type": "string",
+						"format": "password",
+						"description": "Password of the first admin."
+					},
+					"token": {
+						"type": "string",
+						"format": "password",
+						"description": "The token from `data_dir/setup-token`."
+					},
+					"username": {
+						"type": "string",
+						"description": "Login name of the first admin."
+					}
+				},
+				"additionalProperties": false
+			},
+			"SetupStatus": {
+				"type": "object",
+				"description": "Whether first-run setup is still open.",
+				"required": ["required"],
+				"properties": {
+					"required": {
+						"type": "boolean",
+						"description": "No account exists yet."
+					}
+				}
+			},
+			"SignedIn": {
+				"type": "object",
+				"description": "The account a sign-in or password change applies to; the session cookie is set on the response.",
+				"required": ["user"],
+				"properties": {
+					"user": {
+						"$ref": "#/components/schemas/UserView"
+					}
+				}
+			},
+			"Source": {
+				"type": "string",
+				"description": "Where a setting's current value comes from.",
+				"enum": ["default", "stored", "env"]
+			},
+			"Started": {
+				"type": "object",
+				"description": "A started run.",
+				"required": ["run_id"],
+				"properties": {
+					"run_id": {
+						"type": "string",
+						"description": "Id of the run that was started."
+					}
+				}
+			},
+			"Status": {
+				"type": "object",
+				"description": "The state reported by a probe.",
+				"required": ["status"],
+				"properties": {
+					"status": {
+						"type": "string",
+						"description": "`ok`, `ready` or `unavailable`."
+					}
+				}
+			},
+			"UpdateRequest": {
+				"type": "object",
+				"description": "Body of `PATCH /api/v1/jobs/{name}`.",
+				"properties": {
+					"enabled": {
+						"type": ["boolean", "null"],
+						"description": "Turn the schedule on or off."
+					},
+					"schedule": {
+						"type": ["string", "null"],
+						"description": "Absent leaves the schedule alone, `null` restores the default, text replaces it."
+					}
+				},
+				"additionalProperties": false
+			},
+			"UserView": {
+				"type": "object",
+				"description": "An account as shown to its owner and to admins.",
+				"required": ["id", "username", "display_name", "email", "email_verified", "kind"],
+				"properties": {
+					"display_name": {
+						"type": "string"
+					},
+					"email": {
+						"type": ["string", "null"]
+					},
+					"email_verified": {
+						"type": "boolean"
+					},
+					"id": {
+						"type": "string"
+					},
+					"kind": {
+						"type": "string",
+						"description": "`user` or `service_account`."
+					},
+					"username": {
+						"type": "string"
+					}
+				}
+			}
+		},
+		"securitySchemes": {
+			"session_cookie": {
+				"type": "apiKey",
+				"in": "cookie",
+				"name": "gw_session",
+				"description": "The session cookie set by sign-in (`__Host-gw_session` when the server uses HTTPS). Requests that change state also send the CSRF header named by `csrf.header` of `GET /api/v1/session`."
+			}
+		}
+	},
+	"tags": [
+		{
+			"name": "auth",
+			"description": "Setup, sign-in and sessions"
+		},
+		{
+			"name": "roles",
+			"description": "Roles and role assignments"
+		},
+		{
+			"name": "grants",
+			"description": "Grants of verbs and levels"
+		},
+		{
+			"name": "jobs",
+			"description": "Background jobs"
+		},
+		{
+			"name": "audit",
+			"description": "The audit trail"
+		},
+		{
+			"name": "notifications",
+			"description": "The caller's notifications"
+		},
+		{
+			"name": "settings",
+			"description": "Runtime settings"
+		},
+		{
+			"name": "realtime",
+			"description": "Live updates"
+		},
+		{
+			"name": "system",
+			"description": "Health and API documentation"
+		}
+	]
+}

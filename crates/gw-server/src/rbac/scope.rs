@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::catalog::Verb;
 
 /// Kind of entity a grant can be scoped to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ScopeKind {
     /// A Woven host; grants here also cover the servers on it.

@@ -62,3 +62,19 @@ lint:structure:
   rules: !reference [.mr-and-protected, rules]
   script:
     - sh scripts/ci/check-structure.sh
+
+# Regenerates the OpenAPI document and the web types and fails when they differ from the
+# committed files. Builds gw-server, so it uses the Rust toolchain template and a cache of
+# its own; the pnpm store is project-local and reinstalled.
+lint:codegen-drift:
+  extends: [.rust-host-toolchain, .not-schedule, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 20m
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo node pnpm"
+    RUST_COMPONENTS: ""
+    CARGO_TARGET_KEY: codegen
+  rules: !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/check-codegen.sh

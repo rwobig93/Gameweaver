@@ -20,4 +20,8 @@ read_at: string, } | { "type": "system",
 /**
  * Text to show.
  */
-message: string, };
+message: string, } | { "type": "settings_changed", 
+/**
+ * The keys that changed.
+ */
+keys: Array<string>, };

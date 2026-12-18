@@ -20,7 +20,7 @@ pub type VerbSet = BTreeSet<Verb>;
 pub const LEVEL_PREFIX: &str = "level:";
 
 /// A share level on one entity, standing for a set of verbs on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     /// Every verb on the entity. The owner holds it; only Admins and owners grant it.

@@ -70,7 +70,7 @@ impl Principal {
 }
 
 /// A role an account holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct RoleRef {
     /// Role id.
     pub id: String,

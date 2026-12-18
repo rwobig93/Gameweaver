@@ -11,7 +11,9 @@ use gw_db::repo::users::UserRow;
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use utoipa::{OpenApi, ToSchema};
 
+use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, RateLimited, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::accounts::{Accounts, actor};
@@ -21,7 +23,24 @@ use crate::auth::setup::{Setup, SetupRequest};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::{Rbac, audit_actor};
+use crate::rbac::principal::RoleRef;
 use crate::rbac::{Authorized, Authz, Policy, Routes, Verb, verb};
+
+/// The operations of this module, merged into the API document by `openapi::document`.
+#[derive(OpenApi)]
+#[openapi(paths(
+    setup_status,
+    setup,
+    login,
+    logout,
+    register,
+    redeem_reset,
+    session,
+    logout_everywhere,
+    change_password,
+    issue_reset
+))]
+pub(super) struct Doc;
 
 /// Routes for authentication and sessions.
 ///
@@ -73,13 +92,15 @@ fn rejection_message(rejection: &JsonRejection) -> String {
 }
 
 /// An account as shown to its owner and to admins.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct UserView {
     id: String,
     username: String,
     display_name: String,
+    #[schema(required = true)]
     email: Option<String>,
     email_verified: bool,
+    /// `user` or `service_account`.
     kind: &'static str,
 }
 
@@ -109,20 +130,53 @@ fn signed_in(
     with_cookie(
         status,
         issued.cookie(state.auth.sessions.cookie),
-        serde_json::json!({ "user": UserView::from(user) }),
+        SignedIn {
+            user: UserView::from(user),
+        },
     )
 }
 
-#[derive(Debug, Serialize)]
+/// The account a sign-in or password change applies to; the session cookie is set on the response.
+#[derive(Debug, Serialize, ToSchema)]
+struct SignedIn {
+    user: UserView,
+}
+
+/// Whether first-run setup is still open.
+#[derive(Debug, Serialize, ToSchema)]
 struct SetupStatus {
+    /// No account exists yet.
     required: bool,
 }
 
+/// Whether first-run setup is still needed.
+#[utoipa::path(
+    get,
+    path = "/api/v1/setup",
+    operation_id = "auth_setup_status",
+    tag = "auth",
+    responses((status = 200, description = "Setup state", body = SetupStatus)),
+)]
 async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupStatus>, ApiError> {
     let required = Setup::new(state.db()?, &state.auth).required().await?;
     Ok(Json(SetupStatus { required }))
 }
 
+/// Create the first Admin with the setup token and sign them in.
+#[utoipa::path(
+    post,
+    path = "/api/v1/setup",
+    operation_id = "auth_setup",
+    tag = "auth",
+    request_body = SetupRequest,
+    responses(
+        (status = 201, description = "The Admin was created and signed in", body = SignedIn),
+        BadRequest,
+        Forbidden,
+        Conflict,
+        RateLimited,
+    ),
+)]
 async fn setup(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -136,13 +190,29 @@ async fn setup(
     Ok(signed_in(&state, StatusCode::CREATED, &user, &issued))
 }
 
-#[derive(Deserialize)]
+/// Body of `POST /api/v1/auth/login`.
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct LoginRequest {
     username: String,
+    #[schema(value_type = String, format = Password)]
     password: SecretString,
 }
 
+/// Sign in with a username and password; sets the session cookie.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login",
+    operation_id = "auth_login",
+    tag = "auth",
+    request_body = LoginRequest,
+    responses(
+        (status = 200, description = "Signed in", body = SignedIn),
+        BadRequest,
+        Unauthorized,
+        RateLimited,
+    ),
+)]
 async fn login(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -162,6 +232,14 @@ async fn login(
     Ok(signed_in(&state, StatusCode::OK, &user, &issued))
 }
 
+/// End the current session and clear the cookie; succeeds without a session.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/logout",
+    operation_id = "auth_logout",
+    tag = "auth",
+    responses((status = 204, description = "Signed out")),
+)]
 async fn logout(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -181,6 +259,15 @@ async fn logout(
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response())
 }
 
+/// End every session of the signed-in account, including this one.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/sessions",
+    operation_id = "auth_logout_all",
+    tag = "auth",
+    security(("session_cookie" = [])),
+    responses((status = 204, description = "Every session ended"), Unauthorized),
+)]
 async fn logout_everywhere(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -200,11 +287,19 @@ async fn logout_everywhere(
 }
 
 /// Self-registration stays unavailable until the runtime setting that enables it exists.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/register",
+    operation_id = "auth_register",
+    tag = "auth",
+    responses(NotFound)
+)]
 async fn register() -> ApiError {
     ApiError::not_found("not found")
 }
 
-#[derive(Debug, Serialize)]
+/// The current session.
+#[derive(Debug, Serialize, ToSchema)]
 struct SessionInfo {
     created_at: String,
     absolute_expiry: String,
@@ -223,32 +318,94 @@ impl From<&SessionRow> for SessionInfo {
     }
 }
 
+/// Global permissions of the signed-in account.
+#[derive(Debug, Serialize, ToSchema)]
+struct SessionPermissions {
+    /// Holds the built-in Admin role.
+    admin: bool,
+    /// Verbs held globally, such as `user.manage`.
+    #[schema(value_type = Vec<String>)]
+    verbs: crate::rbac::VerbSet,
+    /// Roles held.
+    roles: Vec<RoleRef>,
+}
+
+/// The header requests that change state must send.
+#[derive(Debug, Serialize, ToSchema)]
+struct CsrfHeader {
+    /// Header name.
+    header: &'static str,
+    /// Header value.
+    value: &'static str,
+}
+
+/// The signed-in account, its permissions and the session.
+#[derive(Debug, Serialize, ToSchema)]
+struct SessionResponse {
+    user: UserView,
+    permissions: SessionPermissions,
+    session: SessionInfo,
+    csrf: CsrfHeader,
+    /// The session cookie is sent over plain HTTP.
+    insecure_cookie: bool,
+}
+
 /// The signed-in account, its global permissions and roles, and the session.
+#[utoipa::path(
+    get,
+    path = "/api/v1/session",
+    operation_id = "auth_session",
+    tag = "auth",
+    security(("session_cookie" = [])),
+    responses((status = 200, description = "The session", body = SessionResponse), Unauthorized, Forbidden),
+)]
 async fn session(
     State(state): State<AppState>,
     current: CurrentSession,
     authz: Authz,
-) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "user": UserView::from(&current.user),
-        "permissions": {
-            "admin": authz.is_admin(),
-            "verbs": authz.grants.global(),
-            "roles": authz.grants.roles,
+) -> Json<SessionResponse> {
+    Json(SessionResponse {
+        user: UserView::from(&current.user),
+        permissions: SessionPermissions {
+            admin: authz.is_admin(),
+            verbs: authz.grants.global().clone(),
+            roles: authz.grants.roles.clone(),
         },
-        "session": SessionInfo::from(&current.session),
-        "csrf": { "header": CSRF_HEADER, "value": CSRF_VALUE },
-        "insecure_cookie": !state.auth.sessions.cookie.secure(),
-    }))
+        session: SessionInfo::from(&current.session),
+        csrf: CsrfHeader {
+            header: CSRF_HEADER,
+            value: CSRF_VALUE,
+        },
+        insecure_cookie: !state.auth.sessions.cookie.secure(),
+    })
 }
 
-#[derive(Deserialize)]
+/// Body of `POST /api/v1/me/password`.
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct ChangePasswordRequest {
+    #[schema(value_type = String, format = Password)]
     current_password: SecretString,
+    #[schema(value_type = String, format = Password)]
     new_password: SecretString,
 }
 
+/// Change the signed-in account's password; other sessions end and this one is renewed.
+#[utoipa::path(
+    post,
+    path = "/api/v1/me/password",
+    operation_id = "auth_change_password",
+    tag = "auth",
+    security(("session_cookie" = [])),
+    request_body = ChangePasswordRequest,
+    responses(
+        (status = 200, description = "Password changed", body = SignedIn),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        RateLimited,
+    ),
+)]
 async fn change_password(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -266,17 +423,37 @@ async fn change_password(
     Ok(with_cookie(
         StatusCode::OK,
         issued.cookie(state.auth.sessions.cookie),
-        serde_json::json!({ "user": UserView::from(&current.user) }),
+        SignedIn {
+            user: UserView::from(&current.user),
+        },
     ))
 }
 
-#[derive(Deserialize)]
+/// Body of `POST /api/v1/auth/reset`.
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct RedeemResetRequest {
+    /// The reset token from the link.
+    #[schema(value_type = String, format = Password)]
     token: SecretString,
+    /// The new password.
+    #[schema(value_type = String, format = Password)]
     password: SecretString,
 }
 
+/// Set a new password with a reset token.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/reset",
+    operation_id = "auth_redeem_reset",
+    tag = "auth",
+    request_body = RedeemResetRequest,
+    responses(
+        (status = 204, description = "The password was changed"),
+        BadRequest,
+        RateLimited,
+    ),
+)]
 async fn redeem_reset(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -290,23 +467,49 @@ async fn redeem_reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// A password reset link, shown once.
+#[derive(Debug, Serialize, ToSchema)]
+struct ResetLinkView {
+    /// The reset token.
+    token: String,
+    /// Full link when `http.public_url` is set.
+    #[schema(required = true)]
+    url: Option<String>,
+    /// The token is refused from this time.
+    expires_at: String,
+}
+
 /// Issue a reset link for another account. Needs `user.manage`, and the grant ceiling: an
 /// Admin's password needs Admin, any other account's needs a superset of its permissions.
+#[utoipa::path(
+    post,
+    path = "/api/v1/users/{id}/password-reset",
+    operation_id = "auth_issue_reset",
+    tag = "auth",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Account id")),
+    responses(
+        (status = 200, description = "The reset link", body = ResetLinkView),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
 async fn issue_reset(
     State(state): State<AppState>,
     ip: ClientIp,
     Authorized(authz, _): Authorized<verb::UserManage>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<ResetLinkView>, ApiError> {
     let target = Rbac::new(&state)?
         .target_account(&authz, &id, "user.password_reset_issued", Some(ip.addr))
         .await?;
     let link = Accounts::new(state.db()?, &state.auth)
         .issue_reset(&target, audit_actor(&authz), Some(ip.addr))
         .await?;
-    Ok(Json(serde_json::json!({
-        "token": link.token.as_str(),
-        "url": link.url.as_deref().map(String::as_str),
-        "expires_at": link.expires_at,
-    })))
+    Ok(Json(ResetLinkView {
+        token: link.token.as_str().to_owned(),
+        url: link.url.as_deref().cloned(),
+        expires_at: link.expires_at,
+    }))
 }

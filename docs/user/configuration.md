@@ -52,6 +52,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `security.password_hash_concurrency` | `2` | Password hashes computed at once; peak memory is this times `password_memory_kib` |
 | `jobs.daily_time` | `04:00` | Time of day, 24-hour `HH:MM`, at which daily jobs run; see [background jobs](#background-jobs) |
 | `jobs.timezone` | `UTC` | IANA time zone name such as `Europe/Berlin` for `jobs.daily_time` and for daily and cron schedules |
+| `api.public_spec` | `false` | Serve `/api/openapi.json` to anonymous callers; see [using the API](api.md) |
 | `log.level` | `info` | Filter such as `info` or `gw_server=debug` |
 | `log.format` | `text` | `text` or `json` |
 | `log.dir` | unset | Directory for daily-rotated log files; stderr when unset |
@@ -68,6 +69,31 @@ timezone = "Europe/Berlin"
 ```
 
 Operators with the `jobs.manage` permission list, run, disable and reschedule jobs; see [administer the server](admin.md).
+
+## Runtime settings
+
+The config file holds what the server needs before it can start: addresses, the database, key locations and logging. Everything else that administrators change while the server runs is a runtime setting, stored in the database and applied at once without a restart. Holders of the `settings.manage` permission list and change them with `GET` and `PATCH` on `/api/v1/settings`; a `PATCH` changes every key it names or none, and a value of `null` restores a key to its default. An invalid value is refused with `400` and the reason for each key.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `auth.registration_enabled` | `false` | Let people create their own accounts from the sign-in page |
+| `net.allowed_private_hosts` | `[]` | Private or loopback hosts the server may contact on behalf of users |
+| `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |
+
+Some settings need more than `settings.manage`. Every `updates.*` setting also needs the `system.update` permission. The list marks settings you cannot change as read-only. Values of secret settings, such as a mail password, are stored encrypted, shown as `********` and left out of the [audit log](audit.md). Changing an `auth.*` or `net.*` setting also sends every Admin a notification.
+
+Changes reach every server process within a few seconds. Settings that are not in this table, for example `updates.pg_bin_dir`, are not runtime settings and cannot be changed through the API.
+
+### Force a setting with the environment
+
+Set `GW_SETTING__<GROUP>__<NAME>` to force a runtime setting, for example in a Docker or GitOps installation. The key `auth.registration_enabled` becomes `GW_SETTING__AUTH__REGISTRATION_ENABLED`: upper case, with two underscores in place of each dot.
+
+```bash
+GW_SETTING__AUTH__REGISTRATION_ENABLED=false
+GW_SETTING__NET__ALLOWED_PRIVATE_HOSTS=intranet.example,10.0.0.0/8
+```
+
+A forced value wins over the stored value. The list shows the setting as read-only with the variable that sets it, and a change through the API is refused with `409`. Text, time and enumeration values are taken as written; true or false, numbers and durations in seconds are written as JSON; a list is a JSON array or comma-separated entries. A variable that names no runtime setting or holds an invalid value stops start-up with the variable name in the message.
 
 ## Environment variables
 

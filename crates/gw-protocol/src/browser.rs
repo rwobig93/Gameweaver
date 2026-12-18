@@ -171,10 +171,16 @@ pub enum EventPayload {
         /// Text to show.
         message: String,
     },
+    /// Runtime settings changed; refetch them over REST. Carries keys only, never values.
+    SettingsChanged {
+        /// The keys that changed.
+        keys: Vec<String>,
+    },
 }
 
 /// Severity of a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "browser/")]
 pub enum NotificationLevel {
@@ -213,6 +219,7 @@ impl NotificationLevel {
 
 /// One in-app notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[ts(export, export_to = "browser/")]
 pub struct NotificationView {
     /// Notification id.
@@ -237,6 +244,7 @@ pub struct NotificationView {
 
 /// A page of notifications, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[ts(export, export_to = "browser/")]
 pub struct NotificationList {
     /// The page.

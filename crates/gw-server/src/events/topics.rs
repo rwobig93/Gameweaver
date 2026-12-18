@@ -68,6 +68,11 @@ pub const TOPICS: &[TopicSpec] = &[
         has_id: false,
         access: Access::Signed,
     },
+    TopicSpec {
+        name: "settings",
+        has_id: false,
+        access: Access::Global(Verb::SettingsManage),
+    },
 ];
 
 /// A parsed topic key.
@@ -135,6 +140,11 @@ impl Topic {
     /// Notices for every signed-in account.
     pub fn system() -> Self {
         Self::build("system", None)
+    }
+
+    /// Changes to the runtime settings.
+    pub fn settings() -> Self {
+        Self::build("settings", None)
     }
 
     /// The wire form.

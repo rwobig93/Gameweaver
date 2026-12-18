@@ -4,8 +4,10 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
+use utoipa::{OpenApi, ToSchema};
 
 use super::auth::JsonBody;
+use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::client_ip::ClientIp;
@@ -14,6 +16,11 @@ use crate::jobs::{JobError, JobPatch, JobView, ScheduleChange};
 use crate::rbac::catalog::Verb;
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authorized, Policy, Routes, verb};
+
+/// The operations of this module, merged into the API document by `openapi::document`.
+#[derive(OpenApi)]
+#[openapi(paths(list, run, update))]
+pub(super) struct Doc;
 
 /// Routes for listing, running and configuring jobs.
 pub fn routes() -> Routes {
@@ -38,15 +45,42 @@ impl From<JobError> for ApiError {
     }
 }
 
+/// Every job with its schedule and last run.
+#[utoipa::path(
+    get,
+    path = "/api/v1/jobs",
+    operation_id = "jobs_list",
+    tag = "jobs",
+    security(("session_cookie" = [])),
+    responses((status = 200, description = "The jobs", body = Vec<JobView>), Unauthorized, Forbidden),
+)]
 async fn list(State(state): State<AppState>) -> Result<Json<Vec<JobView>>, ApiError> {
     Ok(Json(state.jobs()?.list().await?))
 }
 
-#[derive(Debug, Serialize)]
+/// A started run.
+#[derive(Debug, Serialize, ToSchema)]
 struct Started {
+    /// Id of the run that was started.
     run_id: String,
 }
 
+/// Start a job now.
+#[utoipa::path(
+    post,
+    path = "/api/v1/jobs/{name}/run",
+    operation_id = "jobs_run",
+    tag = "jobs",
+    security(("session_cookie" = [])),
+    params(("name" = String, Path, description = "Job name")),
+    responses(
+        (status = 202, description = "The run started", body = Started),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
 async fn run(
     State(state): State<AppState>,
     ip: ClientIp,
@@ -70,12 +104,15 @@ async fn run(
     Ok((StatusCode::ACCEPTED, Json(Started { run_id: result? })))
 }
 
-#[derive(Debug, Deserialize)]
+/// Body of `PATCH /api/v1/jobs/{name}`.
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct UpdateRequest {
+    /// Turn the schedule on or off.
     enabled: Option<bool>,
     /// Absent leaves the schedule alone, `null` restores the default, text replaces it.
     #[serde(default)]
+    #[schema(value_type = Option<String>)]
     schedule: ScheduleField,
 }
 
@@ -92,6 +129,23 @@ impl<'de> Deserialize<'de> for ScheduleField {
     }
 }
 
+/// Enable or disable a job, or change its schedule.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/jobs/{name}",
+    operation_id = "jobs_update",
+    tag = "jobs",
+    security(("session_cookie" = [])),
+    params(("name" = String, Path, description = "Job name")),
+    request_body = UpdateRequest,
+    responses(
+        (status = 200, description = "The job after the change", body = JobView),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
 async fn update(
     State(state): State<AppState>,
     ip: ClientIp,

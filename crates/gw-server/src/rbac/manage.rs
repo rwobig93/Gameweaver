@@ -34,7 +34,7 @@ const MAX_DESCRIPTION: usize = 256;
 const MAX_SCOPE_ID: usize = 128;
 
 /// A role as returned by the API.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct RoleView {
     /// Role id.
     pub id: String,
@@ -77,7 +77,7 @@ impl RoleView {
 }
 
 /// Body of `POST /api/v1/roles`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewRole {
     /// Unique name.
@@ -94,7 +94,7 @@ pub struct NewRole {
 }
 
 /// Body of `PATCH /api/v1/roles/{id}`; absent fields stay unchanged.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolePatch {
     /// New name; built-in roles keep theirs.
@@ -110,7 +110,7 @@ pub struct RolePatch {
 }
 
 /// A grant as returned by the API.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct GrantView {
     /// Grant id.
     pub id: String,
@@ -127,6 +127,7 @@ pub struct GrantView {
     /// The owner row of the entity.
     pub owner: bool,
     /// Who created it.
+    #[schema(required = true)]
     pub created_by: Option<String>,
     /// When.
     pub created_at: String,
@@ -149,7 +150,7 @@ impl From<GrantRow> for GrantView {
 }
 
 /// Body of `POST /api/v1/grants`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewGrant {
     /// `user` or `role`.
@@ -166,8 +167,9 @@ pub struct NewGrant {
 }
 
 /// Query of `GET /api/v1/grants`: an entity, or a principal.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct GrantQuery {
     /// Entity kind.
     pub scope_type: Option<String>,

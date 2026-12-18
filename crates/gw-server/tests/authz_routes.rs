@@ -30,6 +30,8 @@ const PUBLIC: &[(&str, &str)] = &[
     ("POST", "/api/v1/auth/logout"),
     ("POST", "/api/v1/auth/register"),
     ("POST", "/api/v1/auth/reset"),
+    // Public only when `api.public_spec` is set; the handler requires a session otherwise.
+    ("GET", "/api/openapi.json"),
 ];
 
 #[test]

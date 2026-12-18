@@ -1,0 +1,13 @@
+//! Every setting the server knows. Append-only: a feature that adds settings defines them in
+//! its own module and adds one line to [`register`]; neighbouring lines stay as they are.
+//!
+//! A key that is not registered here is not a runtime setting. Values needed before the
+//! database is open, such as addresses and key locations, belong to the boot config in
+//! [`crate::config`], not here.
+
+use super::SettingsRegistry;
+
+/// Register the definitions of every feature. One line per feature.
+pub fn register(registry: &mut SettingsRegistry) {
+    super::builtin::register(registry);
+}

@@ -10,9 +10,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# OpenAPI schemas for the types that also appear in REST responses.
+openapi = ["dep:utoipa"]
+
 [dependencies]
 serde.workspace = true
 ts-rs.workspace = true
+utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

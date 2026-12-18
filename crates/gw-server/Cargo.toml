@@ -19,7 +19,7 @@ clap = { workspace = true, features = ["derive", "help", "usage", "error-context
 croner.workspace = true
 getrandom.workspace = true
 gw-db.workspace = true
-gw-protocol.workspace = true
+gw-protocol = { workspace = true, features = ["openapi"] }
 jiff.workspace = true
 rcgen.workspace = true
 rust-embed.workspace = true
@@ -39,6 +39,7 @@ tower-http = { workspace = true, features = ["trace", "timeout", "limit", "sensi
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt", "env-filter", "json", "registry"] }
+utoipa.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 zeroize.workspace = true
 

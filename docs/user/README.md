@@ -25,6 +25,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Read the audit log - [audit](audit.md)
 - Run and schedule background jobs - [admin](admin.md)
 - Roles, sharing and permission limits - [permissions](permissions.md)
+- Use the REST API - [api](api.md)
 - Fix common problems - troubleshooting (coming soon)
 
 Back to the [documentation index](../README.md).

@@ -211,9 +211,11 @@ impl AuditEvent {
     /// account, session, role and grant change.
     pub fn is_security(&self) -> bool {
         self.outcome != AuditOutcome::Success
-            || ["auth.", "user.", "role.", "grant.", "token.", "mfa."]
-                .iter()
-                .any(|prefix| self.action.starts_with(prefix))
+            || [
+                "auth.", "user.", "role.", "grant.", "token.", "mfa.", "setting.",
+            ]
+            .iter()
+            .any(|prefix| self.action.starts_with(prefix))
     }
 }
 

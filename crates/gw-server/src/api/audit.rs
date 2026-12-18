@@ -5,7 +5,9 @@ use axum::extract::{Query, State};
 use gw_db::repo::audit::{AuditQuery, AuditRepo, AuditRow, SqlAuditRepo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::{IntoParams, OpenApi, ToSchema};
 
+use super::openapi::{BadRequest, Forbidden, Unauthorized};
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -15,14 +17,20 @@ const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 200;
 const MAX_FILTER_CHARS: usize = 128;
 
+/// The operations of this module, merged into the API document by `openapi::document`.
+#[derive(OpenApi)]
+#[openapi(paths(list))]
+pub(super) struct Doc;
+
 /// Routes of the audit trail.
 pub fn routes() -> Routes {
     Routes::new().get("/v1/audit", list, Policy::Global(Verb::AuditRead))
 }
 
 /// Query string of `GET /api/v1/audit`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 struct Params {
     /// Actor id or display name.
     actor: Option<String>,
@@ -39,20 +47,26 @@ struct Params {
 }
 
 /// One audit event as returned to clients.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 struct EventView {
     id: String,
     at: String,
     actor_type: String,
+    #[schema(required = true)]
     actor_id: Option<String>,
     actor_display: String,
     action: String,
+    #[schema(required = true)]
     target_type: Option<String>,
+    #[schema(required = true)]
     target_id: Option<String>,
     outcome: String,
+    #[schema(required = true)]
     ip: Option<String>,
+    #[schema(required = true)]
     request_id: Option<String>,
     summary: String,
+    #[schema(required = true, value_type = Option<Object>)]
     changes: Option<Value>,
 }
 
@@ -79,13 +93,25 @@ impl From<AuditRow> for EventView {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// A page of audit events, newest first.
+#[derive(Debug, Serialize, ToSchema)]
 struct Page {
     items: Vec<EventView>,
-    /// Pass as `cursor` to get the next, older page; absent on the last page.
+    /// Pass as `cursor` to get the next, older page; null on the last page.
+    #[schema(required = true)]
     next_cursor: Option<String>,
 }
 
+/// Audit events, newest first, with optional filters.
+#[utoipa::path(
+    get,
+    path = "/api/v1/audit",
+    operation_id = "audit_list",
+    tag = "audit",
+    security(("session_cookie" = [])),
+    params(Params),
+    responses((status = 200, description = "A page of events", body = Page), BadRequest, Unauthorized, Forbidden),
+)]
 async fn list(
     State(state): State<AppState>,
     query: Result<Query<Params>, axum::extract::rejection::QueryRejection>,
