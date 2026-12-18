@@ -5,7 +5,7 @@
 | Crate | Responsibility |
 | --- | --- |
 | `gw-protocol` | Wire types shared by server, Woven and web client |
-| `gw-common` | Shared helpers and the FFI-permitted Windows service module |
+| `gw-common` | Shared helpers, the FFI-permitted Windows modules and the SSRF-guarded outbound HTTP client (`net` feature) |
 | `gw-gamedef` | Game definitions, profiles and effective configuration |
 | `gw-query` | Game server query probes |
 | `gw-update` | Update manifest parsing and signature verification |
@@ -57,7 +57,7 @@ flowchart LR
 | `http` | Serves the web UI (embedded `web/dist` in release, read from disk in debug or from `http.web_dir` / `GW_WEB_DIR`); adds CSP and security headers to every response; sends HSTS only over https; terminates TLS directly when `[http.tls]` is set (aws-lc-rs provider) |
 | `crypto` | Envelope encryption of secrets at rest: KEK location and creation, rotation, and `SecretStore` |
 | `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
-| `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end. MFA lives in `auth/mfa.rs` (TOTP, recovery codes, a gate run by the route guard on every request and socket) and `auth/stepup.rs` (fresh MFA within 10 minutes for sensitive groups). |
+| `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end. MFA lives in `auth/mfa.rs` (TOTP, recovery codes, a gate run by the route guard on every request and socket) and `auth/stepup.rs` (fresh MFA within 10 minutes for sensitive groups). API tokens live in `auth/tokens.rs`: `Authz::resolve` accepts `Authorization: Bearer gw_...` as the token's owner with grants from the cache intersected with the token's scopes. Identity-provider sign-in lives in `auth/oidc/` and creates sessions through the same MFA gate. |
 | `audit` | Audit events: AuditSink API, database sink with a bounded queue and batch writer, change diffs with secret redaction, retention job |
 | `jobs` | Background job scheduler: interval, daily and cron schedules in the configured time zone, one run per job via a database lease, run history |
 | `events` | In-process event bus with per-topic sequence numbers and access rules |

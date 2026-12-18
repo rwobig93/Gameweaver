@@ -187,6 +187,15 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 - Step-up asks only accounts with MFA for a verification within the last 10 minutes; `auth.stepup.*` writes need the Admin role plus a fresh code. Identity-provider sign-ins satisfy MFA only when the provider is trusted and its `amr` or `acr` claims match.
 - Open WebSockets are closed with code 4403 when MFA becomes required; the session stays valid. `mfa.*` audit events are security events; gate refusals are not audited, to avoid flooding the log.
 
+### API tokens
+
+- Tokens look like `gw_<8-character id>_<43-character secret>` (256 bits from `getrandom`). Only the SHA-256 of the whole token is stored, compared in constant time and looked up by the id.
+- On every request a token's grants are the owner's cached grants intersected with the token's scopes (`EffectiveGrants::restricted_to`); levels, ownership and Admin survive only when the scopes cover all their verbs. Grant changes apply live.
+- Only `Authorization: Bearer` counts. Bearer requests skip the `X-GW-CSRF` header but keep the `Origin`, `Sec-Fetch-Site` and JSON checks; a request with both a bearer token and a session cookie is refused with 400 `ambiguous_credentials`; session-bound handlers answer 403 `session_required` to bearer requests.
+- Minting and revoking need a browser session, the target-account ceiling and step-up (`tokens` group). Lifetimes are 1 to 365 days (default 90), with at most 50 active tokens per account.
+- Failed bearer attempts are throttled per address (`Scope::Token`); the owner's account is never locked. Disabling an account revokes its tokens in the same transaction.
+- Audit actions `token.create`, `token.revoke` and `token.auth` (denied) carry the token id, never the token.
+
 ## Authorization
 
 User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). Every API route is deny by default: a route without a declared policy is refused, and a principal without a matching grant is refused.
@@ -235,6 +244,7 @@ pub fn routes() -> Routes {
 - New verbs go at the end of the `verbs!` list in `rbac/catalog.rs`, with the scopes and levels that include them
 - A feature that creates an entity calls `rbac::manage::grant_owner_in` in the same transaction and registers an `EntityLookup` for its kind on `state.rbac.entities`
 - A change that affects grants outside `Rbac` calls `rbac::cache::invalidate`
+- When a handler takes `CurrentSession`, add its operation id to `openapi::SESSION_ONLY` so the OpenAPI document does not offer bearer auth for it.
 
 ### Act on another account
 
@@ -268,3 +278,15 @@ Endpoints that change another account (password reset, second-factor reset, sess
 - TLS: `starttls` is required with no downgrade, `implicit` is TLS from the first byte, and `insecure_plain` must be chosen explicitly. Certificates are verified against bundled public roots and the host name, with `aws-lc-rs` only.
 - One-time tokens are sealed in the outbox, rendered at send time and deleted once the message is sent or has failed. Message bodies are never logged, template variables are escaped, links are built only from `http.public_url`, and control characters are stripped from subjects.
 - A change to any `smtp.*` setting needs fresh MFA (the `secrets` step-up group) and notifies every Admin.
+
+## Outbound HTTP (SSRF policy)
+
+Every server-side fetch made for a user goes through `gw_common::net::NetClient`. URLs must be `https` (`http` only for allowlisted hosts) without userinfo, and may be limited to caller hosts. Addresses are filtered at connect time inside the `reqwest::dns::Resolve` resolver, which returns only vetted addresses, so DNS rebinding cannot swap in a second answer; IP-literal URLs skip DNS and get the same rules from the URL check. Loopback, RFC 1918, CGNAT, unique-local and site-local addresses are private and allowed only through `net.allowed_private_hosts`; unspecified, link-local (including cloud metadata), documentation, benchmark, multicast, reserved and non-global IPv6 ranges are always refused, and IPv4-mapped, IPv4-compatible, NAT64 and 6to4 addresses are judged by the embedded IPv4 address. Allowlist name entries cover resolution and allow `http`; address and CIDR entries cover IP-literal URLs only. Redirects follow at most 3 hops, each re-checked. System proxy variables are ignored; with an explicit proxy the filter sees only the proxy address. Timeouts are 10 seconds, bodies are capped per request, and TLS is rustls with the `aws-lc-rs` provider and the platform verifier.
+
+## Identity providers
+
+- The browser flow uses PKCE `S256`, a state bound to the browser cookie (single use, 10 minutes, stored only as hashes), a nonce derived by HMAC from the cookie key and the state, and an exact redirect URI from `http.public_url`. Any failed callback consumes the state.
+- ID tokens are accepted only with `RS256`, `ES256` or `EdDSA`, verified with `jsonwebtoken` on `aws-lc-rs` against a JWKS taken only from the issuer's discovery document (cached 1 hour, refetched on an unknown `kid` with a 30 second cooldown), with issuer, audience, expiry and nonce checks.
+- Accounts are never linked by email. Auto-provisioning needs a verified, unused email and grants no default roles; group-to-role mapping touches only the mapped roles, never removes the sole enabled Admin, and applies live through the grant cache.
+- Provider sign-ins create sessions only through `Sessions::create_with(.., SignIn::IdentityProvider { .. })`, so the MFA gate applies. A provider satisfies MFA only when it is trusted and the token's `amr` or `acr` matches; step-up for such users re-authenticates at the provider (`prompt=login`, `max_age=0`, `auth_time` within 5 minutes).
+- Client secrets are sealed through `SecretStore`, never returned and redacted from the audit log; credential changes need step-up (`secrets` group), mapping changes need the `users_roles` group, and every change notifies the Admins. `auth.sso_only` is a convenience, not a security boundary: the local form stays reachable with `local: true`.
