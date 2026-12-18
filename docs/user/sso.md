@@ -59,7 +59,7 @@ The reply includes `redirect_uri`, the address to register. The client secret is
 
 To change a provider, send all of its settings with the `version` you read to `PUT /api/v1/identity-providers/<id>`. Leave `client_secret` out to keep the stored secret, or set `clear_client_secret` to remove it. `DELETE /api/v1/identity-providers/<id>` removes the provider and every account link to it.
 
-Changing the client id, the client secret, the issuer or an endpoint needs a second factor entered in the last 10 minutes when your account has one, like other [sensitive changes](security.md#confirm-sensitive-changes). Changing the role mappings needs the same as other role changes.
+Changing the client id, the client secret, the issuer, an endpoint, `enabled`, `allow_auto_provision`, `satisfies_mfa`, `required_amr` or `required_acr` needs a second factor entered in the last 10 minutes when your account has one, like other [sensitive changes](security.md#confirm-sensitive-changes). Changing the role mappings needs the same as other role changes.
 
 ### Authentik
 
@@ -128,6 +128,8 @@ When your provider already asks for a second factor, Gameweaver can accept it in
 
 - `required_amr`: at least one of these authentication methods must be in the ID token's `amr` claim, for example `["mfa"]`
 - `required_acr`: the ID token's `acr` claim must equal this value
+
+Set at least one of them: turning on `satisfies_mfa` without either is refused, because any sign-in would then count as a second factor.
 
 | Provider | What to require |
 | --- | --- |

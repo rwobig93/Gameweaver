@@ -10,7 +10,7 @@ use axum::http::header::{LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use gw_common::net::encode_component;
-use gw_db::repo::identity_links::{IdentityLinkRepo, PreauthPurpose, SqlIdentityLinkRepo};
+use gw_db::repo::identity_links::{IdentityLinkRepo, PreauthPurpose, SqlIdentityLinkRepo, Unlink};
 use gw_db::repo::identity_providers::{ProviderRepo, SqlProviderRepo};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -437,26 +437,20 @@ async fn unlink(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let repo = SqlIdentityLinkRepo::new(state.db()?.clone());
-    let links = repo
-        .list_for_user(&current.user.id)
-        .await
-        .map_err(ApiError::internal)?;
-    if !links.iter().any(|l| l.id == id) {
-        return Err(ApiError::not_found("no such linked identity"));
-    }
-    if current.user.password_hash.is_none() && links.len() == 1 {
-        return Err(ApiError::Coded {
-            status: StatusCode::CONFLICT,
-            code: "last_sign_in_method",
-            message: "this is the account's only way to sign in; set a password or link another identity first".into(),
-        });
-    }
-    if !repo
-        .delete_for_user(&id, &current.user.id)
+    match repo
+        .unlink_keeping_sign_in(&id, &current.user.id)
         .await
         .map_err(ApiError::internal)?
     {
-        return Err(ApiError::not_found("no such linked identity"));
+        Unlink::Removed => {}
+        Unlink::NotFound => return Err(ApiError::not_found("no such linked identity")),
+        Unlink::LastSignIn => {
+            return Err(ApiError::Coded {
+                status: StatusCode::CONFLICT,
+                code: "last_sign_in_method",
+                message: "this is the account's only way to sign in; set a password or link another identity first".into(),
+            });
+        }
     }
     state.auth.audit(
         AuditEvent::new("auth.identity_unlink", actor(&current.user))

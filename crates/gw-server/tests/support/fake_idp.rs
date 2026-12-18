@@ -190,6 +190,9 @@ struct Inner {
     alg: Alg,
     tamper: Tamper,
     jwks_uri: Option<String>,
+    authorization_endpoint: Option<String>,
+    token_redirect: bool,
+    redirected_calls: usize,
     codes: HashMap<String, Grant>,
     access: HashMap<String, Value>,
     token_calls: usize,
@@ -262,7 +265,7 @@ async fn discovery(State(inner): State<Shared>) -> Response {
     let base = &inner.base;
     axum::Json(json!({
         "issuer": base,
-        "authorization_endpoint": format!("{base}/authorize"),
+        "authorization_endpoint": inner.authorization_endpoint.clone().unwrap_or_else(|| format!("{base}/authorize")),
         "token_endpoint": format!("{base}/token"),
         "jwks_uri": inner.jwks_uri.clone().unwrap_or_else(|| format!("{base}/jwks")),
         "response_types_supported": ["code"],
@@ -349,6 +352,14 @@ fn mint(inner: &mut Inner, grant: &Grant) -> String {
 async fn token(State(inner): State<Shared>, headers: HeaderMap, body: String) -> Response {
     let mut inner = lock(&inner);
     inner.token_calls += 1;
+    if inner.token_redirect {
+        let location = format!("{}/token-followed", inner.base);
+        return (
+            StatusCode::TEMPORARY_REDIRECT,
+            [(header::LOCATION, location)],
+        )
+            .into_response();
+    }
     let form = parse_form(&body);
     if form.get("grant_type").map(String::as_str) != Some("authorization_code") {
         return oauth_error("unsupported_grant_type");
@@ -388,6 +399,11 @@ async fn token(State(inner): State<Shared>, headers: HeaderMap, body: String) ->
     axum::Json(reply).into_response()
 }
 
+async fn followed(State(inner): State<Shared>) -> Response {
+    lock(&inner).redirected_calls += 1;
+    oauth_error("invalid_grant")
+}
+
 async fn profile(State(inner): State<Shared>, headers: HeaderMap) -> Response {
     let inner = lock(&inner);
     let token = headers
@@ -418,6 +434,9 @@ impl FakeIdp {
             alg: Alg::Rs256,
             tamper: Tamper::None,
             jwks_uri: None,
+            authorization_endpoint: None,
+            token_redirect: false,
+            redirected_calls: 0,
             codes: HashMap::new(),
             access: HashMap::new(),
             token_calls: 0,
@@ -427,6 +446,7 @@ impl FakeIdp {
             .route("/.well-known/openid-configuration", get(discovery))
             .route("/jwks", get(jwks))
             .route("/token", post(token))
+            .route("/token-followed", post(followed))
             .route("/users/@me", get(profile))
             .route("/v1/me", get(profile))
             .with_state(Arc::clone(&inner));
@@ -494,6 +514,21 @@ impl FakeIdp {
     /// Advertise `uri` as the key set in the discovery document.
     pub fn advertise_jwks_uri(&self, uri: Option<String>) {
         lock(&self.inner).jwks_uri = uri;
+    }
+
+    /// Advertise `uri` as the authorization endpoint in the discovery document.
+    pub fn advertise_authorization_endpoint(&self, uri: Option<String>) {
+        lock(&self.inner).authorization_endpoint = uri;
+    }
+
+    /// Answer token requests with a 307 to another endpoint of this provider.
+    pub fn redirect_token_requests(&self, on: bool) {
+        lock(&self.inner).token_redirect = on;
+    }
+
+    /// Requests the redirect target of the token endpoint received.
+    pub fn redirected_calls(&self) -> usize {
+        lock(&self.inner).redirected_calls
     }
 
     /// Requests the token endpoint received.

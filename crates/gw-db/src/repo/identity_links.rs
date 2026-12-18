@@ -96,6 +96,17 @@ impl fmt::Debug for PreauthRow {
     }
 }
 
+/// Outcome of [`IdentityLinkRepo::unlink_keeping_sign_in`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlink {
+    /// The link was deleted.
+    Removed,
+    /// The account has no such link.
+    NotFound,
+    /// Kept: the link is the account's only way to sign in.
+    LastSignIn,
+}
+
 /// Storage for identity links and sign-ins in progress.
 pub trait IdentityLinkRepo: Send + Sync {
     /// The link of `subject` at `issuer` through `provider_id`, if any.
@@ -125,6 +136,14 @@ pub trait IdentityLinkRepo: Send + Sync {
         id: &str,
         user_id: &str,
     ) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Delete a link of `user_id` unless it is the account's last way to sign in (no
+    /// password and no other link). The check and the delete are one transaction that holds
+    /// the account row, so concurrent unlinks cannot remove every method.
+    fn unlink_keeping_sign_in(
+        &self,
+        id: &str,
+        user_id: &str,
+    ) -> impl Future<Output = Result<Unlink, DbError>> + Send;
     /// Record a sign-in through a link.
     fn touch(&self, id: &str, at: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Store a sign-in in progress.
@@ -189,6 +208,13 @@ mod sql {
         ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
     );
     pub const DELETE_USER: &str = "DELETE FROM identity_links WHERE id = $1 AND user_id = $2";
+    pub const LOCK_USER_PG: &str = "SELECT id FROM users WHERE id = $1 FOR UPDATE";
+    pub const HAS_PASSWORD: &str =
+        "SELECT COUNT(*) FROM users WHERE id = $1 AND password_hash IS NOT NULL";
+    pub const COUNT_LINK: &str =
+        "SELECT COUNT(*) FROM identity_links WHERE id = $1 AND user_id = $2";
+    pub const COUNT_OTHER_LINKS: &str =
+        "SELECT COUNT(*) FROM identity_links WHERE user_id = $1 AND id <> $2";
     pub const TOUCH: &str = "UPDATE identity_links SET last_used_at = $1 WHERE id = $2";
     pub const INSERT_PREAUTH: &str = concat!(
         "INSERT INTO oidc_preauth (",
@@ -296,6 +322,55 @@ impl IdentityLinkRepo for SqlIdentityLinkRepo {
             .await?
             .rows_affected());
         Ok(affected > 0)
+    }
+
+    async fn unlink_keeping_sign_in(&self, id: &str, user_id: &str) -> Result<Unlink, DbError> {
+        let (id, user_id) = (id.to_owned(), user_id.to_owned());
+        self.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    // PostgreSQL serialises unlinks of one account on its row; SQLite
+                    // transactions already hold the single writer.
+                    if let TxConn::Postgres(c) = tx.conn() {
+                        sqlx::query(sql::LOCK_USER_PG)
+                            .bind(&user_id)
+                            .fetch_optional(c)
+                            .await?;
+                    }
+                    let exists: i64 = on_tx!(tx, |c| sqlx::query_scalar(sql::COUNT_LINK)
+                        .bind(&id)
+                        .bind(&user_id)
+                        .fetch_one(c)
+                        .await?);
+                    if exists == 0 {
+                        return Ok(Unlink::NotFound);
+                    }
+                    let password: i64 = on_tx!(tx, |c| sqlx::query_scalar(sql::HAS_PASSWORD)
+                        .bind(&user_id)
+                        .fetch_one(c)
+                        .await?);
+                    let others: i64 = on_tx!(tx, |c| sqlx::query_scalar(sql::COUNT_OTHER_LINKS)
+                        .bind(&user_id)
+                        .bind(&id)
+                        .fetch_one(c)
+                        .await?);
+                    if password == 0 && others == 0 {
+                        return Ok(Unlink::LastSignIn);
+                    }
+                    let deleted = on_tx!(tx, |c| sqlx::query(sql::DELETE_USER)
+                        .bind(&id)
+                        .bind(&user_id)
+                        .execute(c)
+                        .await?
+                        .rows_affected());
+                    Ok(if deleted > 0 {
+                        Unlink::Removed
+                    } else {
+                        Unlink::NotFound
+                    })
+                })
+            })
+            .await
     }
 
     async fn touch(&self, id: &str, at: &str) -> Result<(), DbError> {

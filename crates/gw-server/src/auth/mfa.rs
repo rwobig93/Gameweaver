@@ -201,9 +201,11 @@ pub struct IdpMfaPolicy<'a> {
 }
 
 impl IdpMfaPolicy<'_> {
-    /// Whether a token with `amr` and `acr` counts as a second factor.
+    /// Whether a token with `amr` and `acr` counts as a second factor. A provider that
+    /// names neither `amr` values nor an `acr` never counts: signing in alone proves nothing
+    /// about a second factor.
     pub fn accepts(&self, amr: &[String], acr: Option<&str>) -> bool {
-        if !self.satisfies_mfa {
+        if !self.satisfies_mfa || (self.required_amr.is_empty() && self.required_acr.is_none()) {
             return false;
         }
         let methods_match =
@@ -934,7 +936,8 @@ mod tests {
             satisfies_mfa: true,
             ..IdpMfaPolicy::default()
         };
-        assert!(trusted.accepts(&[], None));
+        assert!(!trusted.accepts(&[], None));
+        assert!(!trusted.accepts(&amr, Some("gold")));
         let by_methods = IdpMfaPolicy {
             satisfies_mfa: true,
             required_amr: &wanted,

@@ -261,7 +261,10 @@ impl OidcState {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or_else(|| anyhow::anyhow!("no outbound client builder"))?;
+        // A provider never needs a redirect on the token, key set or discovery requests, and
+        // following one would resend the client secret, code and verifier.
         let client = builder
+            .max_redirects(0)
             .build()
             .map_err(|e| OidcError::Internal(anyhow::anyhow!(e)))?;
         Ok(self.client.get_or_init(|| client).clone())

@@ -5,7 +5,7 @@
 mod harness;
 
 use gw_db::repo::identity_links::{
-    IdentityLinkRepo, IdentityLinkRow, PreauthPurpose, PreauthRow, SqlIdentityLinkRepo,
+    IdentityLinkRepo, IdentityLinkRow, PreauthPurpose, PreauthRow, SqlIdentityLinkRepo, Unlink,
 };
 use gw_db::repo::identity_providers::{
     ProviderRepo, ProviderRoleRow, ProviderRow, SqlProviderRepo,
@@ -280,6 +280,103 @@ repo_suite!(identity_link_repo_suite, |db: Db| async move {
             .expect("delete")
     );
     assert_eq!(links.list_for_user(&alice).await.expect("list"), Vec::new());
+
+    // Concurrent unlinks of a password-less account never remove its last link.
+    let second_idp = provider("keycloak", "oidc", None);
+    create_provider(&db, &second_idp, None).await;
+    let carol = create_user(&db, "carol").await;
+    let mut carol_links = Vec::new();
+    for (idp, subject) in [(&idp, "carol-1"), (&second_idp, "carol-2")] {
+        let row = IdentityLinkRow {
+            id: new_id(),
+            user_id: carol.clone(),
+            provider_id: idp.id.clone(),
+            issuer: format!("https://{}.example", idp.slug),
+            subject: subject.to_owned(),
+            email_at_link: None,
+            created_at: T0.to_owned(),
+            last_used_at: None,
+        };
+        carol_links.push(row.id.clone());
+        let l = links.clone();
+        db.tx(move |tx| Box::pin(async move { l.create_in(tx, &row).await }))
+            .await
+            .expect("link");
+    }
+    for _ in 0..4 {
+        let (first, second) = tokio::join!(
+            links.unlink_keeping_sign_in(&carol_links[0], &carol),
+            links.unlink_keeping_sign_in(&carol_links[1], &carol),
+        );
+        let outcomes = [first.expect("unlink"), second.expect("unlink")];
+        assert_eq!(
+            outcomes.iter().filter(|o| **o == Unlink::Removed).count(),
+            1,
+            "{outcomes:?}"
+        );
+        assert_eq!(links.list_for_user(&carol).await.expect("list").len(), 1);
+        // Put the removed link back for the next round.
+        let kept = links.list_for_user(&carol).await.expect("list").remove(0);
+        let removed_id = carol_links
+            .iter()
+            .find(|id| **id != kept.id)
+            .expect("one removed")
+            .clone();
+        let (idp, subject) = if kept.id == carol_links[0] {
+            (&second_idp, "carol-2")
+        } else {
+            (&idp, "carol-1")
+        };
+        let row = IdentityLinkRow {
+            id: removed_id,
+            user_id: carol.clone(),
+            provider_id: idp.id.clone(),
+            issuer: format!("https://{}.example", idp.slug),
+            subject: subject.to_owned(),
+            email_at_link: None,
+            created_at: T0.to_owned(),
+            last_used_at: None,
+        };
+        let l = links.clone();
+        db.tx(move |tx| Box::pin(async move { l.create_in(tx, &row).await }))
+            .await
+            .expect("relink");
+    }
+    // A single remaining link is kept; an unknown or foreign link is not found.
+    assert_eq!(
+        links
+            .unlink_keeping_sign_in(&carol_links[0], &carol)
+            .await
+            .expect("unlink"),
+        Unlink::Removed
+    );
+    assert_eq!(
+        links
+            .unlink_keeping_sign_in(&carol_links[1], &carol)
+            .await
+            .expect("unlink"),
+        Unlink::LastSignIn
+    );
+    assert_eq!(
+        links
+            .unlink_keeping_sign_in(&carol_links[1], &bob)
+            .await
+            .expect("unlink"),
+        Unlink::NotFound
+    );
+    assert_eq!(links.list_for_user(&carol).await.expect("list").len(), 1);
+    // An account with a password may drop its last link.
+    let (users, id) = (SqlUserRepo::new(db.clone()), carol.clone());
+    db.tx(move |tx| Box::pin(async move { users.set_password_hash_in(tx, &id, "hash", T1).await }))
+        .await
+        .expect("set password");
+    assert_eq!(
+        links
+            .unlink_keeping_sign_in(&carol_links[1], &carol)
+            .await
+            .expect("unlink"),
+        Unlink::Removed
+    );
 
     // Sign-ins in progress are taken once.
     let preauth = PreauthRow {

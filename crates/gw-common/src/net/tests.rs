@@ -212,6 +212,31 @@ async fn redirects_are_rechecked_on_every_hop() {
     );
 }
 
+#[tokio::test]
+async fn zero_redirects_returns_the_redirect_and_never_follows_it() {
+    let target = Stub::start(|_, _| ok("target")).await;
+    let target_port = target.port;
+    let stub = Stub::start(move |_, _| {
+        format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{target_port}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    })
+    .await;
+    let client = NetClientBuilder::new(allow(&["127.0.0.1"]))
+        .max_redirects(0)
+        .build()
+        .unwrap();
+    let reply = client
+        .post(&format!("http://127.0.0.1:{}/", stub.port))
+        .unwrap()
+        .form(&[("client_secret", "s3cret")])
+        .send(1024)
+        .await
+        .unwrap();
+    assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(target.connections(), 0);
+}
+
 #[test]
 fn forms_are_percent_encoded() {
     assert_eq!(

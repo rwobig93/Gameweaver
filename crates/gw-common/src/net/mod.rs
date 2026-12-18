@@ -152,7 +152,8 @@ impl NetClientBuilder {
         self
     }
 
-    /// Most redirects followed; `0` follows none.
+    /// Most redirects followed; `0` follows none and returns the redirect response, so a
+    /// request body with credentials is never sent a second time.
     #[must_use]
     pub fn max_redirects(mut self, max: usize) -> Self {
         self.max_redirects = max;
@@ -172,15 +173,20 @@ impl NetClientBuilder {
         let tls = tls_config()?;
         let resolver = GuardedResolver::new(self.allow.clone(), Arc::clone(&self.lookup));
         let (allow, caller, max) = (self.allow.clone(), self.caller.clone(), self.max_redirects);
-        let policy = redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() > max {
-                return attempt.error(Blocked(format!("more than {max} redirects")));
-            }
-            match check_url(attempt.url(), &allow.get(), caller.as_ref()) {
-                Ok(()) => attempt.follow(),
-                Err(blocked) => attempt.error(blocked),
-            }
-        });
+        let policy = if max == 0 {
+            // The 3xx answer reaches the caller; nothing is resent anywhere.
+            redirect::Policy::none()
+        } else {
+            redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() > max {
+                    return attempt.error(Blocked(format!("more than {max} redirects")));
+                }
+                match check_url(attempt.url(), &allow.get(), caller.as_ref()) {
+                    Ok(()) => attempt.follow(),
+                    Err(blocked) => attempt.error(blocked),
+                }
+            })
+        };
         let mut builder = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .dns_resolver(Arc::new(resolver))

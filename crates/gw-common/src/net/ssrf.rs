@@ -96,10 +96,9 @@ fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     if bits >> 32 == 0 && bits > 1 {
         return Some(low);
     }
-    // NAT64 well-known and local-use prefixes.
-    if in_v6(ip, v6([0x64, 0xff9b, 0, 0, 0, 0, 0, 0]), 96)
-        || in_v6(ip, v6([0x64, 0xff9b, 1, 0, 0, 0, 0, 0]), 48)
-    {
+    // NAT64 well-known prefix. The local-use `64:ff9b:1::/48` has no fixed embedding and is
+    // forbidden outright.
+    if in_v6(ip, v6([0x64, 0xff9b, 0, 0, 0, 0, 0, 0]), 96) {
         return Some(low);
     }
     // 6to4 `2002:aabb:ccdd::/48`.
@@ -118,6 +117,7 @@ fn classify_v6(ip: Ipv6Addr) -> AddressClass {
         ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20),     // documentation
         ([0x2001, 0, 0, 0, 0, 0, 0, 0], 23),     // IETF protocol assignments, Teredo
         ([0x0100, 0, 0, 0, 0, 0, 0, 0], 64),     // discard-only
+        ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48),  // local-use NAT64 (RFC 8215)
     ];
     const PRIVATE: &[([u16; 8], u32)] = &[
         ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7),  // unique local
@@ -410,6 +410,9 @@ mod tests {
             ("::127.0.0.1", Private),
             ("64:ff9b::a9fe:a9fe", Forbidden),
             ("64:ff9b::808:808", Public),
+            ("64:ff9b:1::808:808", Forbidden),
+            ("64:ff9b:1::a00:1", Forbidden),
+            ("64:ff9b:1:ffff::1", Forbidden),
             ("2002:a9fe:a9fe::1", Forbidden),
             ("2002:0a00:0001::1", Private),
             ("fc00::1", Private),

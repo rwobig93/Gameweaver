@@ -595,6 +595,11 @@ fn validated(
         Some(acr) if !acr.trim().is_empty() => Some(clean_token("required_acr", acr)?),
         _ => None,
     };
+    if input.satisfies_mfa && required_amr.is_empty() && acr.is_none() {
+        return Err(invalid(
+            "satisfies_mfa needs required_amr or required_acr, or any sign-in would count as a second factor",
+        ));
+    }
     let username_claim = clean_optional("username_claim", input.username_claim.as_deref())?
         .unwrap_or_else(|| kind.default_username_claim().to_owned());
     let groups_claim = clean_optional("groups_claim", input.groups_claim.as_deref())?;
@@ -657,9 +662,15 @@ fn db_error(error: DbError) -> ApiError {
     }
 }
 
-/// Fields whose change counts as a credential change.
+/// Fields whose change counts as a credential change: what identifies the provider, plus
+/// everything deciding who may sign in and whether its sign-in counts as a second factor.
 fn credentials_changed(before: &ProviderRow, after: &ProviderRow, secret_changed: bool) -> bool {
     secret_changed
+        || before.enabled != after.enabled
+        || before.allow_auto_provision != after.allow_auto_provision
+        || before.satisfies_mfa != after.satisfies_mfa
+        || before.required_amr != after.required_amr
+        || before.required_acr != after.required_acr
         || before.client_id != after.client_id
         || before.issuer != after.issuer
         || before.authorization_url != after.authorization_url

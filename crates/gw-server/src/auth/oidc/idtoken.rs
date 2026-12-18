@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use axum::http::HeaderValue;
 use axum::http::header::ACCEPT;
-use gw_common::net::{NetClient, Url};
+use gw_common::net::{NetClient, NetError, Url, check_url};
 use jsonwebtoken::jwk::{Jwk, JwkSet, KeyAlgorithm, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
@@ -118,14 +118,19 @@ pub async fn discovery(
             "the provider does not support PKCE with S256".into(),
         ));
     }
+    // The authorization endpoint is handed to the browser, so it gets the same scheme and
+    // address rules as the endpoints the server fetches.
+    let allow = oidc.allowlist();
     for endpoint in [
         &doc.authorization_endpoint,
         &doc.token_endpoint,
         &doc.jwks_uri,
     ] {
-        Url::parse(endpoint).map_err(|_| {
+        let url = Url::parse(endpoint).map_err(|_| {
             OidcError::Rejected("the discovery document has an invalid endpoint".into())
         })?;
+        check_url(&url, &allow, None)
+            .map_err(|blocked| OidcError::net(&NetError::Blocked(blocked)))?;
     }
     let doc = Arc::new(doc);
     OidcState::store(&oidc.discovery, issuer, Arc::clone(&doc));

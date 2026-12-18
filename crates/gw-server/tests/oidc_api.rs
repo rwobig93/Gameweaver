@@ -1011,6 +1011,20 @@ async fn credential_changes_need_a_fresh_second_factor() {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{change}: {reply:?}");
             assert_eq!(code_of(&reply), "mfa_stepup_required");
         }
+        // Trust, sign-in policy and availability changes need it too, without a secret in the
+        // request.
+        for change in [
+            json!({ "satisfies_mfa": true, "required_amr": ["mfa"] }),
+            json!({ "required_acr": "gold" }),
+            json!({ "enabled": false }),
+            json!({ "allow_auto_provision": true }),
+        ] {
+            let mut body = with(settings.clone(), &with(json!({ "version": 2 }), &change));
+            body.as_object_mut().unwrap().remove("client_secret");
+            let reply = put(body).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{change}: {reply:?}");
+            assert_eq!(code_of(&reply), "mfa_stepup_required");
+        }
         // Settings that are not credentials need no step-up.
         let mut cosmetic = with(
             settings.clone(),
@@ -1165,11 +1179,17 @@ async fn the_ssrf_guard_refuses_internal_and_metadata_addresses() {
         let session = rig.password_login(&alice).await;
         rig.idp
             .advertise_jwks_uri(Some("http://169.254.169.254/latest/meta-data/".into()));
-        let linked = rig.link("corp", &session, claims("alice-sub")).await;
-        assert_eq!(
-            location(&linked),
-            error_location("link", "provider_unavailable")
-        );
+        // The discovery document is refused before any flow starts.
+        let started = rig
+            .send(
+                Method::POST,
+                &format!("{IDENTITIES}/corp/link"),
+                &[(SESSION_COOKIE, &session)],
+                None,
+            )
+            .await;
+        assert_eq!(started.status, StatusCode::BAD_GATEWAY, "{started:?}");
+        assert_eq!(code_of(&started), "provider_unavailable");
         assert_eq!(rig.get(IDENTITIES, &session).await.body, json!([]));
     })
     .await;
@@ -1315,6 +1335,81 @@ async fn identity_routes_follow_their_policies() {
                     .contains(&"auth.identity_unlink")
             );
         })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vouching_for_mfa_needs_a_claim_to_check() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db).await;
+        let bare = rig.oidc_settings(&json!({ "satisfies_mfa": true }));
+        let refused = rig.create("bare", "oidc", bare.clone()).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{refused:?}");
+        assert_eq!(code_of(&refused), "validation");
+        let blank = rig.oidc_settings(
+            &json!({ "satisfies_mfa": true, "required_amr": [], "required_acr": "  " }),
+        );
+        let refused = rig.create("blank", "oidc", blank).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{refused:?}");
+
+        let id = rig
+            .provider("corp", "oidc", rig.oidc_settings(&json!({})))
+            .await;
+        let refused = rig
+            .as_admin(
+                Method::PUT,
+                &format!("{PROVIDERS}/{id}"),
+                Some(with(bare, &json!({ "version": 1 }))),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{refused:?}");
+        assert_eq!(code_of(&refused), "validation");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discovery_endpoints_must_be_https_or_allowlisted_http() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db).await;
+        rig.provider("corp", "oidc", rig.oidc_settings(&json!({})))
+            .await;
+        for endpoint in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "http://idp.example.com/authorize",
+        ] {
+            rig.idp
+                .advertise_authorization_endpoint(Some(endpoint.to_owned()));
+            let start = rig
+                .send(Method::GET, "/api/v1/auth/oidc/corp/start", &[], None)
+                .await;
+            assert_eq!(
+                start.status,
+                StatusCode::BAD_GATEWAY,
+                "{endpoint}: {start:?}"
+            );
+            assert_eq!(code_of(&start), "provider_unavailable", "{endpoint}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_token_request_is_never_redirected() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db).await;
+        rig.provider("corp", "oidc", rig.oidc_settings(&json!({})))
+            .await;
+        let (url, binding) = rig.begin("corp", None).await;
+        let auth = rig.idp.authorize(&url, claims("alice-sub"));
+        rig.idp.redirect_token_requests(true);
+        let reply = rig.callback("corp", &auth, Some(&binding), None).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{reply:?}");
+        assert!(location(&reply).contains("result=error"), "{reply:?}");
+        assert_eq!(rig.idp.token_calls(), 1);
+        assert_eq!(rig.idp.redirected_calls(), 0, "the body was sent again");
     })
     .await;
 }
