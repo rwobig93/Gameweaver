@@ -20,7 +20,7 @@ REST request and response types come from the OpenAPI document; the WebSocket pr
 just gen
 ```
 
-`just gen` runs `scripts/ci/gen.sh`: it clears both output folders, writes the document, exports the protocol bindings, runs `openapi-typescript` and formats everything with Biome. It needs `cargo`, Node and pnpm and produces the same bytes on every run. Commit the result with the change that caused it.
+`just gen` runs `scripts/ci/gen.sh`: it clears both output folders, writes the document, exports the protocol bindings, runs `openapi-typescript` and formats the OpenAPI output with Biome. The `ts-rs` output is kept as written (every `cargo test` rewrites it) and is excluded from Biome and ESLint. It needs `cargo`, Node and pnpm and produces the same bytes on every run. Commit the result with the change that caused it.
 
 `lint:codegen-drift` (see [CI](ci.md#generated-files)) runs `scripts/ci/check-codegen.sh`, which regenerates and fails when `git status` shows a difference under the two output folders.
 

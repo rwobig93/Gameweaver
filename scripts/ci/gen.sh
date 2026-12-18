@@ -27,7 +27,8 @@ pnpm install --frozen-lockfile
 log_info "openapi-typescript -> src/lib/api/gen/schema.d.ts"
 pnpm exec openapi-typescript src/lib/api/gen/openapi.json -o src/lib/api/gen/schema.d.ts
 
+# ts-rs output is canonical for src/lib/protocol/gen (every cargo test rewrites it), so it is not reformatted.
 log_info "biome format"
-pnpm exec biome format --write src/lib/api/gen src/lib/protocol/gen
+pnpm exec biome format --write src/lib/api/gen
 
 log_ok "generated files are up to date"

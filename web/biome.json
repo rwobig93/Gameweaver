@@ -1,6 +1,6 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
-	"files": { "includes": ["**", "!node_modules", "!dist", "!pnpm-lock.yaml"] },
+	"files": { "includes": ["**", "!node_modules", "!dist", "!pnpm-lock.yaml", "!src/lib/protocol/gen"] },
 	"formatter": { "enabled": true, "indentStyle": "tab", "indentWidth": 4, "lineWidth": 160 },
 	"javascript": { "formatter": { "quoteStyle": "double", "semicolons": "always" } },
 	"linter": { "enabled": true, "rules": { "preset": "recommended" } },
