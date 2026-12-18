@@ -337,7 +337,7 @@ impl SettingDef {
     /// Changes to the setting also notify the Admins: everything that decides who may sign
     /// in or which networks the server may reach.
     pub fn security_relevant(&self) -> bool {
-        matches!(self.group(), "auth" | "net")
+        matches!(self.group(), "auth" | "net" | "smtp")
     }
 
     /// The environment variable that forces the setting.

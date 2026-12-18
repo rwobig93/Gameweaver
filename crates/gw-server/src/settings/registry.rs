@@ -10,4 +10,5 @@ use super::SettingsRegistry;
 /// Register the definitions of every feature. One line per feature.
 pub fn register(registry: &mut SettingsRegistry) {
     super::builtin::register(registry);
+    crate::email::settings::register(registry);
 }

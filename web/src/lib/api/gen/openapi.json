@@ -44,6 +44,277 @@
 				]
 			}
 		},
+		"/api/v1/admin/smtp/outbox": {
+			"get": {
+				"tags": ["email"],
+				"summary": "The newest entries of the outbound queue, so failed messages can be seen.",
+				"operationId": "smtp_outbox",
+				"parameters": [
+					{
+						"name": "status",
+						"in": "path",
+						"description": "Only entries with this status: `queued`, `sent` or `failed`.",
+						"required": true,
+						"schema": {
+							"type": ["string", "null"]
+						}
+					},
+					{
+						"name": "limit",
+						"in": "path",
+						"description": "Most entries to return, 1 to 200; 50 by default.",
+						"required": true,
+						"schema": {
+							"type": ["integer", "null"],
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The queue entries, newest first",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/OutboxEntry"
+									}
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/admin/smtp/status": {
+			"get": {
+				"tags": ["email"],
+				"summary": "The derived SMTP status and the size of the outbound queue.",
+				"operationId": "smtp_status",
+				"responses": {
+					"200": {
+						"description": "The status",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/StatusResponse"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/admin/smtp/test": {
+			"post": {
+				"tags": ["email"],
+				"summary": "Send a fixed test message to `to` with the saved settings and wait for the server's\nreply. A delivered message marks the settings verified.",
+				"operationId": "smtp_test_send",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/TestRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Whether the server accepted the message",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TestResponse"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/admin/smtp/validate": {
+			"post": {
+				"tags": ["email"],
+				"summary": "Check the SMTP configuration: the values, name resolution, the connection, encryption\nand sign-in. Nothing is sent. When the checked values are the saved ones and the check\npasses, the settings count as validated.",
+				"operationId": "smtp_validate",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ValidateRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The result per step",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ValidateResponse"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
 		"/api/v1/audit": {
 			"get": {
 				"tags": ["audit"],
@@ -153,7 +424,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -239,6 +510,90 @@
 						"description": "Signed out"
 					}
 				}
+			}
+		},
+		"/api/v1/auth/mfa": {
+			"post": {
+				"tags": ["mfa"],
+				"summary": "Present the second factor: finishes a sign-in that waits for it, or confirms the\nsession for a step-up. The session gets a new id in the cookie.",
+				"operationId": "mfa_verify",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ProofRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Verified; the session cookie is renewed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SignedIn"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The code is wrong or already used (`mfa_invalid_code`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "Two-factor authentication is not on (`mfa_not_enabled`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
 			}
 		},
 		"/api/v1/auth/register": {
@@ -380,7 +735,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -452,7 +807,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -520,7 +875,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -587,7 +942,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -662,7 +1017,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -727,7 +1082,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -748,6 +1103,359 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/mfa": {
+			"get": {
+				"tags": ["mfa"],
+				"summary": "Whether the signed-in account has a second factor.",
+				"operationId": "mfa_status",
+				"responses": {
+					"200": {
+						"description": "The second-factor state",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/StatusView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/mfa/disable": {
+			"post": {
+				"tags": ["mfa"],
+				"summary": "Turn two-factor authentication off with a current code; every other session ends.",
+				"operationId": "mfa_disable",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ProofRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "Two-factor authentication is off"
+					},
+					"400": {
+						"description": "The code is wrong (`mfa_invalid_code`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "It is not on (`mfa_not_enabled`), or a role requires it (`mfa_required_by_role`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/mfa/recovery-codes": {
+			"post": {
+				"tags": ["mfa"],
+				"summary": "Replace the recovery codes after a current code; returns the new codes once.",
+				"operationId": "mfa_recovery_codes",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CodeRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The new recovery codes",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RecoveryCodesView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The code is wrong (`mfa_invalid_code`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "Two-factor authentication is not on (`mfa_not_enabled`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/mfa/totp/begin": {
+			"post": {
+				"tags": ["mfa"],
+				"summary": "Start enrolling an authenticator app; replaces an enrolment that was not confirmed.",
+				"operationId": "mfa_begin",
+				"responses": {
+					"200": {
+						"description": "The secret, its URI and QR code",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/EnrolmentView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "Two-factor authentication is already on (`mfa_already_enabled`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/mfa/totp/confirm": {
+			"post": {
+				"tags": ["mfa"],
+				"summary": "Confirm the enrolment with the app's first code. Turns two-factor authentication on,\nsigns out every other session and returns the recovery codes once.",
+				"operationId": "mfa_confirm",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CodeRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Two-factor authentication is on",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RecoveryCodesView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The code is wrong (`mfa_invalid_code`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "No enrolment was begun (`mfa_not_pending`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -811,7 +1519,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1022,7 +1730,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1069,7 +1777,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1131,7 +1839,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1196,7 +1904,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1252,7 +1960,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1345,7 +2053,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1419,7 +2127,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1490,7 +2198,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1553,7 +2261,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller may not change a key (`forbidden`)",
+						"description": "The caller may not change a key (`forbidden`, with `errors`), or must confirm a fresh second factor first (`mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1634,7 +2342,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1664,6 +2372,64 @@
 						}
 					}
 				}
+			}
+		},
+		"/api/v1/users/{id}/mfa": {
+			"delete": {
+				"tags": ["mfa"],
+				"summary": "Remove another account's second factors and sign it out everywhere. Needs `user.manage`\nand the grant ceiling, and a fresh second factor when the caller has one.",
+				"operationId": "mfa_reset",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The second factors are removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					}
+				]
 			}
 		},
 		"/api/v1/users/{id}/password-reset": {
@@ -1704,7 +2470,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1772,7 +2538,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1839,7 +2605,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1904,7 +2670,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1961,7 +2727,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2145,6 +2911,19 @@
 				},
 				"additionalProperties": false
 			},
+			"CodeRequest": {
+				"type": "object",
+				"description": "Body with one authenticator code.",
+				"required": ["code"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"format": "password",
+						"description": "Six digits from the authenticator app."
+					}
+				},
+				"additionalProperties": false
+			},
 			"CsrfHeader": {
 				"type": "object",
 				"description": "The header requests that change state must send.",
@@ -2157,6 +2936,27 @@
 					"value": {
 						"type": "string",
 						"description": "Header value."
+					}
+				}
+			},
+			"EnrolmentView": {
+				"type": "object",
+				"description": "A new authenticator to add to an app. Shown once.",
+				"required": ["secret", "otpauth_uri", "qr_svg"],
+				"properties": {
+					"otpauth_uri": {
+						"type": "string",
+						"format": "password",
+						"description": "The `otpauth://` URI the QR code carries."
+					},
+					"qr_svg": {
+						"type": "string",
+						"description": "The QR code as an SVG document, generated by the server."
+					},
+					"secret": {
+						"type": "string",
+						"format": "password",
+						"description": "The secret in base32, for typing it in."
 					}
 				}
 			},
@@ -2629,6 +3429,63 @@
 					}
 				}
 			},
+			"OutboxEntry": {
+				"type": "object",
+				"description": "One entry of the outbound queue. The message body is never part of it.",
+				"required": ["id", "to", "template", "status", "attempts", "next_attempt_at", "created_at"],
+				"properties": {
+					"attempts": {
+						"type": "integer",
+						"format": "int64"
+					},
+					"created_at": {
+						"type": "string"
+					},
+					"id": {
+						"type": "string"
+					},
+					"last_error": {
+						"type": ["string", "null"]
+					},
+					"next_attempt_at": {
+						"type": "string"
+					},
+					"sent_at": {
+						"type": ["string", "null"]
+					},
+					"status": {
+						"type": "string"
+					},
+					"template": {
+						"type": "string"
+					},
+					"to": {
+						"type": "string"
+					}
+				}
+			},
+			"OutboxTotals": {
+				"type": "object",
+				"description": "Queue entries per status.",
+				"required": ["queued", "sent", "failed"],
+				"properties": {
+					"failed": {
+						"type": "integer",
+						"format": "int64",
+						"minimum": 0
+					},
+					"queued": {
+						"type": "integer",
+						"format": "int64",
+						"minimum": 0
+					},
+					"sent": {
+						"type": "integer",
+						"format": "int64",
+						"minimum": 0
+					}
+				}
+			},
 			"Page": {
 				"type": "object",
 				"description": "A page of audit events, newest first.",
@@ -2646,6 +3503,23 @@
 					}
 				}
 			},
+			"ProofRequest": {
+				"type": "object",
+				"description": "Body with an authenticator code or a recovery code.",
+				"properties": {
+					"code": {
+						"type": ["string", "null"],
+						"format": "password",
+						"description": "Six digits from the authenticator app."
+					},
+					"recovery_code": {
+						"type": ["string", "null"],
+						"format": "password",
+						"description": "One of the recovery codes."
+					}
+				},
+				"additionalProperties": false
+			},
 			"ReadAll": {
 				"type": "object",
 				"description": "How many notifications were marked read.",
@@ -2655,6 +3529,20 @@
 						"type": "integer",
 						"format": "int64",
 						"minimum": 0
+					}
+				}
+			},
+			"RecoveryCodesView": {
+				"type": "object",
+				"description": "Recovery codes, shown once.",
+				"required": ["recovery_codes"],
+				"properties": {
+					"recovery_codes": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Each code works once in place of an authenticator code."
 					}
 				}
 			},
@@ -2852,7 +3740,7 @@
 			"SessionInfo": {
 				"type": "object",
 				"description": "The current session.",
-				"required": ["created_at", "absolute_expiry", "mfa_satisfied", "mfa_enrolment_required"],
+				"required": ["created_at", "absolute_expiry", "mfa_satisfied", "mfa_enrolment_required", "mfa_verified_at"],
 				"properties": {
 					"absolute_expiry": {
 						"type": "string"
@@ -2861,10 +3749,16 @@
 						"type": "string"
 					},
 					"mfa_enrolment_required": {
-						"type": "boolean"
+						"type": "boolean",
+						"description": "The account must set up a second factor before using anything else."
 					},
 					"mfa_satisfied": {
-						"type": "boolean"
+						"type": "boolean",
+						"description": "Nothing is outstanding for the second factor."
+					},
+					"mfa_verified_at": {
+						"type": ["string", "null"],
+						"description": "Last second-factor verification, for step-up."
 					}
 				}
 			},
@@ -2896,7 +3790,7 @@
 			"SessionResponse": {
 				"type": "object",
 				"description": "The signed-in account, its permissions and the session.",
-				"required": ["user", "permissions", "session", "csrf", "insecure_cookie"],
+				"required": ["user", "permissions", "session", "csrf", "setup", "insecure_cookie"],
 				"properties": {
 					"csrf": {
 						"$ref": "#/components/schemas/CsrfHeader"
@@ -2910,6 +3804,9 @@
 					},
 					"session": {
 						"$ref": "#/components/schemas/SessionInfo"
+					},
+					"setup": {
+						"$ref": "#/components/schemas/SetupHints"
 					},
 					"user": {
 						"$ref": "#/components/schemas/UserView"
@@ -2971,6 +3868,17 @@
 					}
 				}
 			},
+			"SetupHints": {
+				"type": "object",
+				"description": "Setup the signed-in account still has to finish; only Admins see anything outstanding.",
+				"required": ["smtp_required"],
+				"properties": {
+					"smtp_required": {
+						"type": "boolean",
+						"description": "The SMTP settings are not verified yet, so invitations and registration stay off."
+					}
+				}
+			},
 			"SetupRequest": {
 				"type": "object",
 				"description": "Fields of `POST /api/v1/setup`.",
@@ -3011,17 +3919,59 @@
 			"SignedIn": {
 				"type": "object",
 				"description": "The account a sign-in or password change applies to; the session cookie is set on the response.",
-				"required": ["user"],
+				"required": ["user", "mfa_required", "mfa_enrolment_required"],
 				"properties": {
+					"mfa_enrolment_required": {
+						"type": "boolean",
+						"description": "The account must set up a second factor before anything but enrolment, session info\nand sign-out works."
+					},
+					"mfa_required": {
+						"type": "boolean",
+						"description": "The session waits for a code: only `POST /api/v1/auth/mfa` and sign-out work until then."
+					},
 					"user": {
 						"$ref": "#/components/schemas/UserView"
 					}
 				}
 			},
+			"SmtpStatus": {
+				"type": "string",
+				"description": "How far the SMTP settings are proven.",
+				"enum": ["unconfigured", "configured", "validated", "verified"]
+			},
 			"Source": {
 				"type": "string",
 				"description": "Where a setting's current value comes from.",
 				"enum": ["default", "stored", "env"]
+			},
+			"Stage": {
+				"type": "string",
+				"description": "The step of the check a result belongs to.",
+				"enum": ["config", "dns", "connect", "tls", "auth"]
+			},
+			"StageOutcome": {
+				"type": "string",
+				"description": "How a step ended.",
+				"enum": ["ok", "failed", "skipped"]
+			},
+			"StageResult": {
+				"type": "object",
+				"description": "The result of one step.",
+				"required": ["stage", "outcome", "message"],
+				"properties": {
+					"message": {
+						"type": "string",
+						"description": "What happened, in words for people."
+					},
+					"outcome": {
+						"$ref": "#/components/schemas/StageOutcome",
+						"description": "How it ended."
+					},
+					"stage": {
+						"$ref": "#/components/schemas/Stage",
+						"description": "The step."
+					}
+				}
 			},
 			"Started": {
 				"type": "object",
@@ -3044,6 +3994,83 @@
 						"description": "`ok`, `ready` or `unavailable`."
 					}
 				}
+			},
+			"StatusResponse": {
+				"type": "object",
+				"description": "How far the SMTP settings are proven, and what the queue holds.",
+				"required": ["status", "outbox"],
+				"properties": {
+					"outbox": {
+						"$ref": "#/components/schemas/OutboxTotals"
+					},
+					"status": {
+						"$ref": "#/components/schemas/SmtpStatus"
+					}
+				}
+			},
+			"StatusView": {
+				"type": "object",
+				"description": "The second-factor state of the signed-in account.",
+				"required": ["enabled", "pending", "enabled_at", "recovery_codes_left"],
+				"properties": {
+					"enabled": {
+						"type": "boolean",
+						"description": "An authenticator is confirmed."
+					},
+					"enabled_at": {
+						"type": ["string", "null"],
+						"description": "When the authenticator was confirmed."
+					},
+					"pending": {
+						"type": "boolean",
+						"description": "An enrolment was begun and waits for its first code."
+					},
+					"recovery_codes_left": {
+						"type": "integer",
+						"description": "Recovery codes not used yet.",
+						"minimum": 0
+					}
+				}
+			},
+			"TestRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/admin/smtp/test`.",
+				"required": ["to"],
+				"properties": {
+					"to": {
+						"type": "string",
+						"description": "Where to send the test message."
+					}
+				},
+				"additionalProperties": false
+			},
+			"TestResponse": {
+				"type": "object",
+				"description": "The outcome of a test message.",
+				"required": ["ok", "message", "status"],
+				"properties": {
+					"message": {
+						"type": "string",
+						"description": "What happened, in words for people."
+					},
+					"ok": {
+						"type": "boolean",
+						"description": "The server accepted the message."
+					},
+					"server_response": {
+						"type": ["string", "null"],
+						"description": "The server's reply line when it accepted the message."
+					},
+					"status": {
+						"$ref": "#/components/schemas/SmtpStatus",
+						"description": "The status after the test."
+					}
+				}
+			},
+			"TlsMode": {
+				"type": "string",
+				"description": "How the SMTP connection is secured.",
+				"enum": ["implicit", "starttls", "insecure_plain"]
 			},
 			"UpdateRequest": {
 				"type": "object",
@@ -3085,6 +4112,70 @@
 						"type": "string"
 					}
 				}
+			},
+			"ValidateRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/admin/smtp/validate`: unsaved form values that replace the saved\nones for this check. Leaving the password out reuses the stored one, which is only done\nfor the saved server and account.",
+				"properties": {
+					"from_address": {
+						"type": ["string", "null"]
+					},
+					"from_name": {
+						"type": ["string", "null"]
+					},
+					"host": {
+						"type": ["string", "null"]
+					},
+					"password": {
+						"type": ["string", "null"],
+						"format": "password"
+					},
+					"port": {
+						"type": ["integer", "null"],
+						"format": "int64"
+					},
+					"timeout_secs": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"minimum": 0
+					},
+					"tls_mode": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/TlsMode"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"username": {
+						"type": ["string", "null"]
+					}
+				},
+				"additionalProperties": false
+			},
+			"ValidateResponse": {
+				"type": "object",
+				"description": "The outcome of the connection check.",
+				"required": ["ok", "stages", "status"],
+				"properties": {
+					"ok": {
+						"type": "boolean",
+						"description": "No step failed."
+					},
+					"stages": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/StageResult"
+						},
+						"description": "The steps that ran, ending with the first that failed."
+					},
+					"status": {
+						"$ref": "#/components/schemas/SmtpStatus",
+						"description": "The saved settings' status after the check."
+					}
+				}
 			}
 		},
 		"securitySchemes": {
@@ -3100,6 +4191,10 @@
 		{
 			"name": "auth",
 			"description": "Setup, sign-in and sessions"
+		},
+		{
+			"name": "mfa",
+			"description": "Second factors and step-up verification"
 		},
 		{
 			"name": "roles",
@@ -3124,6 +4219,10 @@
 		{
 			"name": "settings",
 			"description": "Runtime settings"
+		},
+		{
+			"name": "email",
+			"description": "SMTP settings checks and the outbound email queue"
 		},
 		{
 			"name": "realtime",

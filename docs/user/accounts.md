@@ -56,6 +56,8 @@ gw-server admin reset-password --user <username> --password-stdin < <file-with-p
 gw-server admin reset-mfa --user <username>
 ```
 
+This removes the account's authenticator and recovery codes and signs it out everywhere. The next sign-in needs only the password. See [second factor](security.md#second-factor) for resetting it from the web UI instead
+
 ### Re-enable a disabled account
 
 ```bash

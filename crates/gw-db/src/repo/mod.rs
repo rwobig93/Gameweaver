@@ -5,8 +5,10 @@
 //! per repository below; neighbouring lines are left untouched.
 
 pub mod audit;
+pub mod email_outbox;
 pub mod grants;
 pub mod job_runs;
+pub mod mfa;
 pub mod notifications;
 pub mod roles;
 pub mod secrets;

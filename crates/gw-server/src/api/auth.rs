@@ -1,11 +1,11 @@
 //! Sign-in, sessions, first-run setup and password routes under `/api/v1`.
 
-use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use gw_db::repo::sessions::SessionRow;
 use gw_db::repo::users::UserRow;
 use secrecy::{ExposeSecret, SecretString};
@@ -18,8 +18,10 @@ use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::accounts::{Accounts, actor};
 use crate::auth::csrf::{CSRF_HEADER, CSRF_VALUE};
+use crate::auth::mfa::MfaState;
 use crate::auth::session::{ClientInfo, CurrentSession, IssuedSession, MaybeSession, Sessions};
 use crate::auth::setup::{Setup, SetupRequest};
+use crate::auth::stepup::{OperationGroup, require_fresh_mfa};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::{Rbac, audit_actor};
@@ -54,7 +56,7 @@ pub fn routes() -> Routes {
         .post("/v1/auth/logout", logout, Policy::Public)
         .post("/v1/auth/register", register, Policy::Public)
         .post("/v1/auth/reset", redeem_reset, Policy::Public)
-        .get("/v1/session", session, Policy::Authenticated)
+        .get("/v1/session", session, Policy::Enrolment)
         .delete("/v1/sessions", logout_everywhere, Policy::Authenticated)
         .post("/v1/me/password", change_password, Policy::Authenticated)
         .post(
@@ -121,7 +123,7 @@ fn with_cookie(status: StatusCode, cookie: HeaderValue, body: impl Serialize) ->
     (status, [(SET_COOKIE, cookie)], Json(body)).into_response()
 }
 
-fn signed_in(
+pub(super) fn signed_in(
     state: &AppState,
     status: StatusCode,
     user: &UserRow,
@@ -130,16 +132,29 @@ fn signed_in(
     with_cookie(
         status,
         issued.cookie(state.auth.sessions.cookie),
-        SignedIn {
-            user: UserView::from(user),
-        },
+        SignedIn::new(user, issued.mfa),
     )
 }
 
 /// The account a sign-in or password change applies to; the session cookie is set on the response.
 #[derive(Debug, Serialize, ToSchema)]
-struct SignedIn {
+pub(super) struct SignedIn {
     user: UserView,
+    /// The session waits for a code: only `POST /api/v1/auth/mfa` and sign-out work until then.
+    mfa_required: bool,
+    /// The account must set up a second factor before anything but enrolment, session info
+    /// and sign-out works.
+    mfa_enrolment_required: bool,
+}
+
+impl SignedIn {
+    fn new(user: &UserRow, mfa: MfaState) -> Self {
+        Self {
+            user: UserView::from(user),
+            mfa_required: mfa == MfaState::VerificationRequired,
+            mfa_enrolment_required: mfa == MfaState::EnrolmentRequired,
+        }
+    }
 }
 
 /// Whether first-run setup is still open.
@@ -303,17 +318,23 @@ async fn register() -> ApiError {
 struct SessionInfo {
     created_at: String,
     absolute_expiry: String,
+    /// Nothing is outstanding for the second factor.
     mfa_satisfied: bool,
+    /// The account must set up a second factor before using anything else.
     mfa_enrolment_required: bool,
+    /// Last second-factor verification, for step-up.
+    #[schema(required = true)]
+    mfa_verified_at: Option<String>,
 }
 
-impl From<&SessionRow> for SessionInfo {
-    fn from(row: &SessionRow) -> Self {
+impl SessionInfo {
+    fn new(row: &SessionRow, mfa: MfaState) -> Self {
         Self {
             created_at: row.created_at.clone(),
             absolute_expiry: row.absolute_expiry.clone(),
-            mfa_satisfied: row.mfa_satisfied,
-            mfa_enrolment_required: row.mfa_enrolment_required,
+            mfa_satisfied: mfa == MfaState::Satisfied,
+            mfa_enrolment_required: mfa == MfaState::EnrolmentRequired,
+            mfa_verified_at: row.mfa_verified_at.clone(),
         }
     }
 }
@@ -339,6 +360,13 @@ struct CsrfHeader {
     value: &'static str,
 }
 
+/// Setup the signed-in account still has to finish; only Admins see anything outstanding.
+#[derive(Debug, Serialize, ToSchema)]
+struct SetupHints {
+    /// The SMTP settings are not verified yet, so invitations and registration stay off.
+    smtp_required: bool,
+}
+
 /// The signed-in account, its permissions and the session.
 #[derive(Debug, Serialize, ToSchema)]
 struct SessionResponse {
@@ -346,6 +374,7 @@ struct SessionResponse {
     permissions: SessionPermissions,
     session: SessionInfo,
     csrf: CsrfHeader,
+    setup: SetupHints,
     /// The session cookie is sent over plain HTTP.
     insecure_cookie: bool,
 }
@@ -363,7 +392,12 @@ async fn session(
     State(state): State<AppState>,
     current: CurrentSession,
     authz: Authz,
+    Extension(mfa): Extension<MfaState>,
 ) -> Json<SessionResponse> {
+    let smtp_required = match state.email.as_deref() {
+        Some(email) if authz.is_admin() => !email.is_ready().await,
+        _ => false,
+    };
     Json(SessionResponse {
         user: UserView::from(&current.user),
         permissions: SessionPermissions {
@@ -371,11 +405,12 @@ async fn session(
             verbs: authz.grants.global().clone(),
             roles: authz.grants.roles.clone(),
         },
-        session: SessionInfo::from(&current.session),
+        session: SessionInfo::new(&current.session, mfa),
         csrf: CsrfHeader {
             header: CSRF_HEADER,
             value: CSRF_VALUE,
         },
+        setup: SetupHints { smtp_required },
         insecure_cookie: !state.auth.sessions.cookie.secure(),
     })
 }
@@ -420,13 +455,7 @@ async fn change_password(
             ip.addr,
         )
         .await?;
-    Ok(with_cookie(
-        StatusCode::OK,
-        issued.cookie(state.auth.sessions.cookie),
-        SignedIn {
-            user: UserView::from(&current.user),
-        },
-    ))
+    Ok(signed_in(&state, StatusCode::OK, &current.user, &issued))
 }
 
 /// Body of `POST /api/v1/auth/reset`.
@@ -504,6 +533,7 @@ async fn issue_reset(
     let target = Rbac::new(&state)?
         .target_account(&authz, &id, "user.password_reset_issued", Some(ip.addr))
         .await?;
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     let link = Accounts::new(state.db()?, &state.auth)
         .issue_reset(&target, audit_actor(&authz), Some(ip.addr))
         .await?;

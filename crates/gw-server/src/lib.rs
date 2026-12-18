@@ -10,6 +10,7 @@ pub mod client_ip;
 pub mod config;
 pub mod crypto;
 pub mod database;
+pub mod email;
 pub mod error;
 pub mod events;
 pub mod http;

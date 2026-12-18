@@ -38,6 +38,7 @@ use super::{ConnectionPermit, Refusal, SocketLimits};
 use crate::api::openapi::{Forbidden, RateLimited, Unauthorized};
 use crate::app::AppState;
 use crate::auth::AuthError;
+use crate::auth::mfa::{self, MfaState};
 use crate::auth::session::{SessionKey, SessionRevoked, Sessions};
 use crate::error::ApiError;
 use crate::events::{EventBus, Resume, Stamped, Topic};
@@ -360,7 +361,7 @@ impl Connection {
         match Sessions::new(db, &self.state.auth).check(self.key).await {
             Ok(current) => {
                 self.who.user = current.user;
-                Flow::Continue
+                self.check_mfa(&current.session).await
             }
             Err(AuthError::Unauthenticated) => {
                 Flow::Close(close_code::SESSION_ENDED, "session ended")
@@ -368,6 +369,22 @@ impl Connection {
             Err(error) => {
                 // A database hiccup must not sign everyone out; the next check retries.
                 tracing::warn!(%error, "websocket session check failed");
+                Flow::Continue
+            }
+        }
+    }
+
+    /// Close the socket, without ending the session, when the second factor became
+    /// outstanding, such as a role that now requires MFA from an account without it.
+    async fn check_mfa(&mut self, session: &gw_db::repo::sessions::SessionRow) -> Flow {
+        let (Ok(db), Some(authz)) = (self.state.db().cloned(), self.who.authz().await) else {
+            return Flow::Close(INTERNAL_ERROR, "internal error");
+        };
+        match mfa::state_of(&db, session, authz.grants.require_mfa).await {
+            Ok(MfaState::Satisfied) => Flow::Continue,
+            Ok(_) => Flow::Close(close_code::MFA_REQUIRED, "second factor required"),
+            Err(error) => {
+                tracing::warn!(%error, "websocket second-factor check failed");
                 Flow::Continue
             }
         }
@@ -415,7 +432,11 @@ impl Connection {
             Ok(Invalidation::User(id)) => *id == self.who.user.id,
             Err(RecvError::Closed) => false,
         };
-        if affects_me && !self.subs.is_empty() {
+        if affects_me {
+            let flow = self.check_session().await;
+            if !matches!(flow, Flow::Continue) || self.subs.is_empty() {
+                return flow;
+            }
             return self.recheck_subscriptions().await;
         }
         Flow::Continue

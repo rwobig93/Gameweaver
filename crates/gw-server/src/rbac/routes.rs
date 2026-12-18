@@ -20,6 +20,7 @@ use super::policy::{self, Decision, Policy};
 use super::principal::Authz;
 use crate::app::AppState;
 use crate::audit::{AuditEvent, AuditOutcome};
+use crate::auth::mfa;
 use crate::error::ApiError;
 
 /// One registered route.
@@ -233,7 +234,8 @@ pub fn guarded(router: Router<AppState>, state: AppState, table: RouteTable) -> 
     router.route_layer(middleware::from_fn_with_state(guard, enforce))
 }
 
-/// Enforce the route's policy: deny by default, 401 before 403.
+/// Enforce the route's policy: deny by default, 401 before 403, and the session's second
+/// factor before any permission.
 async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Response {
     let method = if request.method() == Method::HEAD {
         Method::GET
@@ -266,6 +268,14 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
         Ok(authz) => authz,
         Err(error) => return error.into_response(),
     };
+    // Before any permission check, so a session waiting for its second factor learns
+    // nothing about what the account may do.
+    match mfa::gate(&guard.state, &authz, policy.mfa_allowance()).await {
+        Ok(state) => {
+            parts.extensions.insert(state);
+        }
+        Err(error) => return error.into_response(),
+    }
     let allowed = match policy {
         Policy::Public => Ok(()),
         Policy::Global(verb) => authz.authorize(verb, None),
@@ -286,7 +296,7 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
                 )))
             }
         }
-        Policy::Authenticated | Policy::Scoped(_) => {
+        Policy::Authenticated | Policy::Enrolment | Policy::SecondFactor | Policy::Scoped(_) => {
             if authz.disabled {
                 Err(ApiError::Forbidden("the account is disabled".into()))
             } else {

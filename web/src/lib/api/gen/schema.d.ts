@@ -21,6 +21,81 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/admin/smtp/outbox": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The newest entries of the outbound queue, so failed messages can be seen. */
+		get: operations["smtp_outbox"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/admin/smtp/status": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The derived SMTP status and the size of the outbound queue. */
+		get: operations["smtp_status"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/admin/smtp/test": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Send a fixed test message to `to` with the saved settings and wait for the server's
+		 *     reply. A delivered message marks the settings verified.
+		 */
+		post: operations["smtp_test_send"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/admin/smtp/validate": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Check the SMTP configuration: the values, name resolution, the connection, encryption
+		 *     and sign-in. Nothing is sent. When the checked values are the saved ones and the check
+		 *     passes, the settings count as validated.
+		 */
+		post: operations["smtp_validate"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/audit": {
 		parameters: {
 			query?: never;
@@ -66,6 +141,26 @@ export interface paths {
 		put?: never;
 		/** End the current session and clear the cookie; succeeds without a session. */
 		post: operations["auth_logout"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/auth/mfa": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Present the second factor: finishes a sign-in that waits for it, or confirms the
+		 *     session for a step-up. The session gets a new id in the cookie.
+		 */
+		post: operations["mfa_verify"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -186,6 +281,94 @@ export interface paths {
 		put?: never;
 		/** Start a job now. */
 		post: operations["jobs_run"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/mfa": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Whether the signed-in account has a second factor. */
+		get: operations["mfa_status"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/mfa/disable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Turn two-factor authentication off with a current code; every other session ends. */
+		post: operations["mfa_disable"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/mfa/recovery-codes": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Replace the recovery codes after a current code; returns the new codes once. */
+		post: operations["mfa_recovery_codes"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/mfa/totp/begin": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Start enrolling an authenticator app; replaces an enrolment that was not confirmed. */
+		post: operations["mfa_begin"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/mfa/totp/confirm": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Confirm the enrolment with the app's first code. Turns two-factor authentication on,
+		 *     signs out every other session and returns the recovery codes once.
+		 */
+		post: operations["mfa_confirm"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -390,6 +573,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/users/{id}/mfa": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Remove another account's second factors and sign it out everywhere. Needs `user.manage`
+		 *     and the grant ceiling, and a fresh second factor when the caller has one.
+		 */
+		delete: operations["mfa_reset"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/users/{id}/password-reset": {
 		parameters: {
 			query?: never;
@@ -544,12 +747,35 @@ export interface components {
 			/** Format: password */
 			new_password: string;
 		};
+		/** @description Body with one authenticator code. */
+		CodeRequest: {
+			/**
+			 * Format: password
+			 * @description Six digits from the authenticator app.
+			 */
+			code: string;
+		};
 		/** @description The header requests that change state must send. */
 		CsrfHeader: {
 			/** @description Header name. */
 			header: string;
 			/** @description Header value. */
 			value: string;
+		};
+		/** @description A new authenticator to add to an app. Shown once. */
+		EnrolmentView: {
+			/**
+			 * Format: password
+			 * @description The `otpauth://` URI the QR code carries.
+			 */
+			otpauth_uri: string;
+			/** @description The QR code as an SVG document, generated by the server. */
+			qr_svg: string;
+			/**
+			 * Format: password
+			 * @description The secret in base32, for typing it in.
+			 */
+			secret: string;
 		};
 		/** @description A setting as shown to one caller. */
 		Entry: components["schemas"]["SettingView"] & {
@@ -751,16 +977,56 @@ export interface components {
 			/** @description One-line summary. */
 			title: string;
 		};
+		/** @description One entry of the outbound queue. The message body is never part of it. */
+		OutboxEntry: {
+			/** Format: int64 */
+			attempts: number;
+			created_at: string;
+			id: string;
+			last_error?: string | null;
+			next_attempt_at: string;
+			sent_at?: string | null;
+			status: string;
+			template: string;
+			to: string;
+		};
+		/** @description Queue entries per status. */
+		OutboxTotals: {
+			/** Format: int64 */
+			failed: number;
+			/** Format: int64 */
+			queued: number;
+			/** Format: int64 */
+			sent: number;
+		};
 		/** @description A page of audit events, newest first. */
 		Page: {
 			items: components["schemas"]["EventView"][];
 			/** @description Pass as `cursor` to get the next, older page; null on the last page. */
 			next_cursor: string | null;
 		};
+		/** @description Body with an authenticator code or a recovery code. */
+		ProofRequest: {
+			/**
+			 * Format: password
+			 * @description Six digits from the authenticator app.
+			 */
+			code?: string | null;
+			/**
+			 * Format: password
+			 * @description One of the recovery codes.
+			 */
+			recovery_code?: string | null;
+		};
 		/** @description How many notifications were marked read. */
 		ReadAll: {
 			/** Format: int64 */
 			marked: number;
+		};
+		/** @description Recovery codes, shown once. */
+		RecoveryCodesView: {
+			/** @description Each code works once in place of an authenticator code. */
+			recovery_codes: string[];
 		};
 		/** @description Body of `POST /api/v1/auth/reset`. */
 		RedeemResetRequest: {
@@ -866,8 +1132,12 @@ export interface components {
 		SessionInfo: {
 			absolute_expiry: string;
 			created_at: string;
+			/** @description The account must set up a second factor before using anything else. */
 			mfa_enrolment_required: boolean;
+			/** @description Nothing is outstanding for the second factor. */
 			mfa_satisfied: boolean;
+			/** @description Last second-factor verification, for step-up. */
+			mfa_verified_at: string | null;
 		};
 		/** @description Global permissions of the signed-in account. */
 		SessionPermissions: {
@@ -885,6 +1155,7 @@ export interface components {
 			insecure_cookie: boolean;
 			permissions: components["schemas"]["SessionPermissions"];
 			session: components["schemas"]["SessionInfo"];
+			setup: components["schemas"]["SetupHints"];
 			user: components["schemas"]["UserView"];
 		};
 		/** @description A setting with its current value, as the API shows it. A sensitive value is masked. */
@@ -917,6 +1188,11 @@ export interface components {
 			 */
 			value: Record<string, never>;
 		};
+		/** @description Setup the signed-in account still has to finish; only Admins see anything outstanding. */
+		SetupHints: {
+			/** @description The SMTP settings are not verified yet, so invitations and registration stay off. */
+			smtp_required: boolean;
+		};
 		/** @description Fields of `POST /api/v1/setup`. */
 		SetupRequest: {
 			/** @description Email address of the first admin. */
@@ -941,13 +1217,44 @@ export interface components {
 		};
 		/** @description The account a sign-in or password change applies to; the session cookie is set on the response. */
 		SignedIn: {
+			/**
+			 * @description The account must set up a second factor before anything but enrolment, session info
+			 *     and sign-out works.
+			 */
+			mfa_enrolment_required: boolean;
+			/** @description The session waits for a code: only `POST /api/v1/auth/mfa` and sign-out work until then. */
+			mfa_required: boolean;
 			user: components["schemas"]["UserView"];
 		};
+		/**
+		 * @description How far the SMTP settings are proven.
+		 * @enum {string}
+		 */
+		SmtpStatus: "unconfigured" | "configured" | "validated" | "verified";
 		/**
 		 * @description Where a setting's current value comes from.
 		 * @enum {string}
 		 */
 		Source: "default" | "stored" | "env";
+		/**
+		 * @description The step of the check a result belongs to.
+		 * @enum {string}
+		 */
+		Stage: "config" | "dns" | "connect" | "tls" | "auth";
+		/**
+		 * @description How a step ended.
+		 * @enum {string}
+		 */
+		StageOutcome: "ok" | "failed" | "skipped";
+		/** @description The result of one step. */
+		StageResult: {
+			/** @description What happened, in words for people. */
+			message: string;
+			/** @description How it ended. */
+			outcome: components["schemas"]["StageOutcome"];
+			/** @description The step. */
+			stage: components["schemas"]["Stage"];
+		};
 		/** @description A started run. */
 		Started: {
 			/** @description Id of the run that was started. */
@@ -958,6 +1265,43 @@ export interface components {
 			/** @description `ok`, `ready` or `unavailable`. */
 			status: string;
 		};
+		/** @description How far the SMTP settings are proven, and what the queue holds. */
+		StatusResponse: {
+			outbox: components["schemas"]["OutboxTotals"];
+			status: components["schemas"]["SmtpStatus"];
+		};
+		/** @description The second-factor state of the signed-in account. */
+		StatusView: {
+			/** @description An authenticator is confirmed. */
+			enabled: boolean;
+			/** @description When the authenticator was confirmed. */
+			enabled_at: string | null;
+			/** @description An enrolment was begun and waits for its first code. */
+			pending: boolean;
+			/** @description Recovery codes not used yet. */
+			recovery_codes_left: number;
+		};
+		/** @description Body of `POST /api/v1/admin/smtp/test`. */
+		TestRequest: {
+			/** @description Where to send the test message. */
+			to: string;
+		};
+		/** @description The outcome of a test message. */
+		TestResponse: {
+			/** @description What happened, in words for people. */
+			message: string;
+			/** @description The server accepted the message. */
+			ok: boolean;
+			/** @description The server's reply line when it accepted the message. */
+			server_response?: string | null;
+			/** @description The status after the test. */
+			status: components["schemas"]["SmtpStatus"];
+		};
+		/**
+		 * @description How the SMTP connection is secured.
+		 * @enum {string}
+		 */
+		TlsMode: "implicit" | "starttls" | "insecure_plain";
 		/** @description Body of `PATCH /api/v1/jobs/{name}`. */
 		UpdateRequest: {
 			/** @description Turn the schedule on or off. */
@@ -974,6 +1318,33 @@ export interface components {
 			/** @description `user` or `service_account`. */
 			kind: string;
 			username: string;
+		};
+		/**
+		 * @description Body of `POST /api/v1/admin/smtp/validate`: unsaved form values that replace the saved
+		 *     ones for this check. Leaving the password out reuses the stored one, which is only done
+		 *     for the saved server and account.
+		 */
+		ValidateRequest: {
+			from_address?: string | null;
+			from_name?: string | null;
+			host?: string | null;
+			/** Format: password */
+			password?: string | null;
+			/** Format: int64 */
+			port?: number | null;
+			/** Format: int64 */
+			timeout_secs?: number | null;
+			tls_mode?: components["schemas"]["TlsMode"] | null;
+			username?: string | null;
+		};
+		/** @description The outcome of the connection check. */
+		ValidateResponse: {
+			/** @description No step failed. */
+			ok: boolean;
+			/** @description The steps that ran, ending with the first that failed. */
+			stages: components["schemas"]["StageResult"][];
+			/** @description The saved settings' status after the check. */
+			status: components["schemas"]["SmtpStatus"];
 		};
 	};
 	responses: never;
@@ -1004,6 +1375,216 @@ export interface operations {
 			};
 			/** @description Authentication is required (`unauthorized`) */
 			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	smtp_outbox: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Only entries with this status: `queued`, `sent` or `failed`. */
+				status: string | null;
+				/** @description Most entries to return, 1 to 200; 50 by default. */
+				limit: number | null;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The queue entries, newest first */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["OutboxEntry"][];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	smtp_status: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The status */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["StatusResponse"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	smtp_test_send: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["TestRequest"];
+			};
+		};
+		responses: {
+			/** @description Whether the server accepted the message */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["TestResponse"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	smtp_validate: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ValidateRequest"];
+			};
+		};
+		responses: {
+			/** @description The result per step */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ValidateResponse"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -1062,7 +1643,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1139,6 +1720,75 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content?: never;
+			};
+		};
+	};
+	mfa_verify: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ProofRequest"];
+			};
+		};
+		responses: {
+			/** @description Verified; the session cookie is renewed */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SignedIn"];
+				};
+			};
+			/** @description The code is wrong or already used (`mfa_invalid_code`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Two-factor authentication is not on (`mfa_not_enabled`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
 			};
 		};
 	};
@@ -1247,7 +1897,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1307,7 +1957,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1364,7 +2014,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1420,7 +2070,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1474,7 +2124,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1524,7 +2174,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1544,6 +2194,305 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	mfa_status: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The second-factor state */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["StatusView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	mfa_disable: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ProofRequest"];
+			};
+		};
+		responses: {
+			/** @description Two-factor authentication is off */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description The code is wrong (`mfa_invalid_code`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description It is not on (`mfa_not_enabled`), or a role requires it (`mfa_required_by_role`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	mfa_recovery_codes: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CodeRequest"];
+			};
+		};
+		responses: {
+			/** @description The new recovery codes */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RecoveryCodesView"];
+				};
+			};
+			/** @description The code is wrong (`mfa_invalid_code`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Two-factor authentication is not on (`mfa_not_enabled`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	mfa_begin: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The secret, its URI and QR code */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["EnrolmentView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Two-factor authentication is already on (`mfa_already_enabled`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	mfa_confirm: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CodeRequest"];
+			};
+		};
+		responses: {
+			/** @description Two-factor authentication is on */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RecoveryCodesView"];
+				};
+			};
+			/** @description The code is wrong (`mfa_invalid_code`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No enrolment was begun (`mfa_not_pending`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -1593,7 +2542,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1753,7 +2702,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1791,7 +2740,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1842,7 +2791,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1892,7 +2841,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -1940,7 +2889,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2012,7 +2961,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2077,7 +3026,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2142,7 +3091,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2194,7 +3143,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller may not change a key (`forbidden`) */
+			/** @description The caller may not change a key (`forbidden`, with `errors`), or must confirm a fresh second factor first (`mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2265,7 +3214,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2285,6 +3234,54 @@ export interface operations {
 			};
 			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
 			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	mfa_reset: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The second factors are removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -2324,7 +3321,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2374,7 +3371,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2424,7 +3421,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2474,7 +3471,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2528,7 +3525,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;

@@ -1,4 +1,4 @@
-//! In-memory attempt limits for sign-in, setup, reset and token routes.
+//! In-memory attempt limits for sign-in, setup, reset, second-factor and token routes.
 //!
 //! Each key has a token bucket. An attempt on an empty bucket blocks the key for a backoff
 //! that doubles with every further violation up to a cap; the backoff resets once the bucket
@@ -27,6 +27,8 @@ pub enum Scope {
     PasswordChange,
     /// API token creation and use.
     Token,
+    /// Second-factor codes: sign-in, step-up, enrolment and turning MFA off.
+    Mfa,
 }
 
 /// Bucket size and refill rate of one kind of key.

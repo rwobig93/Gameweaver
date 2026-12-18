@@ -11,15 +11,18 @@ pub mod auth;
 pub mod grants;
 pub mod health;
 pub mod jobs;
+pub mod mfa;
 pub mod notifications;
 pub mod openapi;
 pub mod roles;
 pub mod settings;
+pub mod smtp;
 
 /// Every route with its policy; handlers get `AppState`.
 pub fn router() -> Routes {
     let api = Routes::new()
         .merge(auth::routes())
+        .merge(mfa::routes())
         .merge(roles::routes())
         .merge(grants::routes())
         .merge(jobs::routes())
@@ -27,6 +30,7 @@ pub fn router() -> Routes {
         .merge(notifications::routes())
         .merge(openapi::routes())
         .merge(settings::routes())
+        .merge(smtp::routes())
         .merge(crate::ws::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)

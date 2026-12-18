@@ -21,6 +21,16 @@ pub const ENTITY_SECRETS: &[(&str, &[&str])] = &[
     ("host", &["enrolment_token", "token_hash"]),
     ("token", &["secret", "token_hash"]),
     ("setting", &["value_sealed"]),
+    (
+        "mfa",
+        &[
+            "totp_secret",
+            "totp_secret_id",
+            "recovery_codes",
+            "recovery_code",
+            "code_hash",
+        ],
+    ),
 ];
 
 /// Name fragments that mark a field as secret regardless of the entity.

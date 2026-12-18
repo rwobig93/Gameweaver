@@ -2,7 +2,7 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers accounts and sign-in, and secrets at rest: how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it.
+This page covers accounts and sign-in, the second factor, and secrets at rest: how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it.
 
 ## Accounts and sign-in
 
@@ -15,6 +15,47 @@ There are no default credentials. On first start the server prints a one-time se
 - Signing in, and changing your password, gives the session a new id. Changing your password signs out every other session; "sign out everywhere" ends them all. Disabling an account ends its sessions at once
 - With an `https://` `http.public_url` the cookie is `__Host-gw_session` and is only sent over HTTPS. With an `http://` public URL the cookie is `gw_session` without the HTTPS-only flag, and the web UI warns about it; use HTTPS for anything beyond a trusted LAN
 - Requests that change data must come from the web UI's own origin; requests from other sites are refused
+
+## Second factor
+
+Any account can add an authenticator app as a second factor (TOTP, RFC 6238). Once it is on, a password alone no longer opens the account. The web UI pages for it are coming soon; until then use the API routes named below, described in the [API reference](api.md)
+
+### Turn it on
+
+1. Start enrolment with `POST /api/v1/me/mfa/totp/begin`. The reply holds a QR code (SVG), the `otpauth://` link and the secret as text
+2. Scan the code with an authenticator app, or type the secret into it
+3. Send the 6-digit code the app shows to `POST /api/v1/me/mfa/totp/confirm`. The server turns the second factor on and returns 10 recovery codes once
+4. Store the recovery codes somewhere safe. Each one signs you in once when you do not have the app
+
+Turning it on, or off, signs out your other sessions. Turning it off (`POST /api/v1/me/mfa/disable`) and generating new recovery codes (`POST /api/v1/me/mfa/recovery-codes`) need a current code or a recovery code. New recovery codes make the old ones invalid
+
+### Sign in with it
+
+After the password, the server asks for a code, sent to `POST /api/v1/auth/mfa` as `code` or `recovery_code`. Until you enter one, every request except sign-out and the code itself is refused with `mfa_required`. A code works once: the same code is refused on a second sign-in, even within its 30 seconds. Failed codes are throttled like failed passwords
+
+### Require it for a role
+
+No role requires a second factor out of the box, and the first admin is never forced to enrol. An Admin can turn on **Require MFA** for a role. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrolment, session info and sign-out is refused with `mfa_enrolment_required` until they enrol. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
+
+### Confirm sensitive changes
+
+For accounts that have a second factor, some operations need a code entered in the last 10 minutes. Without one the server refuses with `mfa_stepup_required`; send a code to `POST /api/v1/auth/mfa` and repeat the operation. Accounts without a second factor are not asked
+
+Each `auth.stepup.*` setting in [configuration](configuration.md#runtime-settings) turns one group on or off. All are on by default:
+
+| Setting | Asks before |
+| --- | --- |
+| `auth.stepup.users_roles` | Changing roles, role assignments and grants, issuing a password reset link and resetting someone's second factor |
+| `auth.stepup.updates` | Changing `updates.*` settings |
+| `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | API token, stored secret and host operations, as those features arrive |
+
+Only an Admin can change these settings, and an Admin with a second factor always needs a fresh code to do so
+
+### Reset someone's second factor
+
+When someone loses their authenticator and their recovery codes, a holder of `user.manage` can reset it with `DELETE /api/v1/users/<id>/mfa`, within the same limits as other account changes: only an Admin can reset an Admin. The reset removes the authenticator and the recovery codes and signs the account out everywhere. Without access to the web UI, use [`gw-server admin reset-mfa`](accounts.md#reset-the-second-factor) on the server host
+
+The authenticator secret is stored encrypted like other [secrets](#how-secrets-are-stored), and recovery codes only as hashes
 
 ## How secrets are stored
 

@@ -20,7 +20,8 @@ These actions are recorded:
 | Area | Actions |
 | --- | --- |
 | Sign-in | `auth.login`, `auth.logout`, `auth.logout_all`, `auth.setup`, `auth.setup_token` |
-| Accounts | `user.password_change`, `user.password_set`, `user.password_reset_issued`, `user.password_reset`, `user.disable`, `user.enable`, `user.mfa_reset` |
+| Accounts | `user.password_change`, `user.password_set`, `user.password_reset_issued`, `user.password_reset`, `user.disable`, `user.enable` |
+| Second factor | `mfa.enrol_begin`, `mfa.enable`, `mfa.verify`, `mfa.recovery_code_used`, `mfa.recovery_codes`, `mfa.disable`, `mfa.reset`, `mfa.stepup` (refused for want of a fresh code) |
 | Roles | `role.create`, `role.update`, `role.require_mfa`, `role.delete`, `role.assign`, `role.unassign` |
 | Grants | `grant.create`, `grant.delete`, `grant.owner_transfer` |
 | Refusals | `authz.denied` for a request the caller's permissions do not allow, and the refused variant of the actions above |

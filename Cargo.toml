@@ -60,6 +60,13 @@ secrecy = { version = "0.10.3", default-features = false }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 getrandom = { version = "0.4.4", default-features = false }
+# Second factor: RFC 6238 TOTP (SHA-1, the authenticator-app default) and server-side QR SVGs.
+totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+
+# Outbound mail. Built without the default native-tls backend and without rustls-tls (which
+# enables ring): TLS goes through rustls with the aws-lc-rs provider (docs/dev/adr/0001-tls-crypto-provider.md).
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 
 # Database. sqlite-bundled compiles SQLite from source; the sqlite umbrella feature is
 # avoided because it also enables extension loading.

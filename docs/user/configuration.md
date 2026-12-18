@@ -79,8 +79,9 @@ The config file holds what the server needs before it can start: addresses, the 
 | `auth.registration_enabled` | `false` | Let people create their own accounts from the sign-in page |
 | `net.allowed_private_hosts` | `[]` | Private or loopback hosts the server may contact on behalf of users |
 | `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |
+| `smtp.host`, `smtp.port`, `smtp.tls_mode`, `smtp.username`, `smtp.password`, `smtp.from_address`, `smtp.from_name`, `smtp.timeout_secs`, `smtp.max_per_minute` | see [email](email.md) | Outbound email; only an Admin can change them, and changing them notifies every Admin |
 
-Some settings need more than `settings.manage`. Every `updates.*` setting also needs the `system.update` permission. The list marks settings you cannot change as read-only. Values of secret settings, such as a mail password, are stored encrypted, shown as `********` and left out of the [audit log](audit.md). Changing an `auth.*` or `net.*` setting also sends every Admin a notification.
+Some settings need more than `settings.manage`. Every `updates.*` setting also needs the `system.update` permission. The list marks settings you cannot change as read-only. Values of secret settings, such as a mail password, are stored encrypted, shown as `********` and left out of the [audit log](audit.md). Changing an `auth.*`, `net.*` or `smtp.*` setting also sends every Admin a notification.
 
 Changes reach every server process within a few seconds. Settings that are not in this table, for example `updates.pg_bin_dir`, are not runtime settings and cannot be changed through the API.
 
@@ -92,6 +93,8 @@ Set `GW_SETTING__<GROUP>__<NAME>` to force a runtime setting, for example in a D
 GW_SETTING__AUTH__REGISTRATION_ENABLED=false
 GW_SETTING__NET__ALLOWED_PRIVATE_HOSTS=intranet.example,10.0.0.0/8
 ```
+
+The server container can take its SMTP settings the same way, for example `GW_SETTING__SMTP__HOST` and `GW_SETTING__SMTP__PASSWORD`; see [set up email](email.md#provide-the-settings-with-environment-variables).
 
 A forced value wins over the stored value. The list shows the setting as read-only with the variable that sets it, and a change through the API is refused with `409`. Text, time and enumeration values are taken as written; true or false, numbers and durations in seconds are written as JSON; a list is a JSON array or comma-separated entries. A variable that names no runtime setting or holds an invalid value stops start-up with the variable name in the message.
 

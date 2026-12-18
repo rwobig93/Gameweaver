@@ -19,6 +19,7 @@ use gw_db::repo::users::{SqlUserRepo, UserRepo, UserRow};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
+use super::mfa::{self, MfaState, SignIn};
 use super::{AuthError, AuthState, OpaqueToken, now, parse_timestamp, timestamp};
 use crate::app::AppState;
 use crate::client_ip::ClientIp;
@@ -222,6 +223,8 @@ pub struct IssuedSession {
     pub key: SessionKey,
     /// When it ends regardless of use.
     pub absolute_expiry: OffsetDateTime,
+    /// What the session still needs before it can use the API.
+    pub mfa: MfaState,
 }
 
 impl IssuedSession {
@@ -261,11 +264,22 @@ impl<'a> Sessions<'a> {
         SqlSessionRepo::new(self.db.clone())
     }
 
-    /// Start a session for `user`.
+    /// Start a session for `user` after a password sign-in.
     pub async fn create(
         &self,
         user: &UserRow,
         client: &ClientInfo,
+    ) -> Result<IssuedSession, AuthError> {
+        self.create_with(user, client, SignIn::Password).await
+    }
+
+    /// Start a session for `user` signed in by `sign_in`. An account with an authenticator
+    /// starts unsatisfied; an identity provider's MFA assertion counts as a verification.
+    pub async fn create_with(
+        &self,
+        user: &UserRow,
+        client: &ClientInfo,
+        sign_in: SignIn,
     ) -> Result<IssuedSession, AuthError> {
         let token = OpaqueToken::generate()?;
         let key = SessionKey(token.hash());
@@ -273,6 +287,8 @@ impl<'a> Sessions<'a> {
         let absolute_expiry = started
             + time::Duration::try_from(self.auth.sessions.absolute)
                 .map_err(|e| anyhow::anyhow!("session lifetime out of range: {e}"))?;
+        let (columns, state) =
+            mfa::initial_state(self.db, user, sign_in, &timestamp(started)).await?;
         let row = SessionRow {
             id_hash: key.0.to_vec(),
             user_id: user.id.clone(),
@@ -281,16 +297,16 @@ impl<'a> Sessions<'a> {
             absolute_expiry: timestamp(absolute_expiry),
             ip: Some(client.ip.to_string()),
             user_agent: client.user_agent.clone(),
-            // No second factor exists yet, so a password sign-in satisfies the session.
-            mfa_satisfied: true,
-            mfa_enrolment_required: false,
-            mfa_verified_at: None,
+            mfa_satisfied: columns.satisfied,
+            mfa_enrolment_required: columns.enrolment_required,
+            mfa_verified_at: columns.verified_at,
         };
         self.repo().insert(&row).await?;
         Ok(IssuedSession {
             token,
             key,
             absolute_expiry,
+            mfa: state,
         })
     }
 
@@ -368,6 +384,44 @@ impl<'a> Sessions<'a> {
             token,
             key,
             absolute_expiry,
+            mfa: MfaState::Satisfied,
+        })
+    }
+
+    /// Record a second-factor verification at `at` on `current` and give it a new id,
+    /// in one transaction; the old id stops working.
+    pub async fn mark_mfa_verified(
+        &self,
+        current: &CurrentSession,
+        at: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        let token = OpaqueToken::generate()?;
+        let key = SessionKey(token.hash());
+        let (repo, from, to, at) = (self.repo(), current.key.0, key.0, at.to_owned());
+        self.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    repo.set_mfa_in(tx, &from, &mfa::verified(&at)).await?;
+                    repo.rotate_in(tx, &from, &to, &at).await
+                })
+            })
+            .await
+            .map_err(|e| match e {
+                gw_db::DbError::NotFound => AuthError::Unauthenticated,
+                other => other.into(),
+            })?;
+        self.auth.hub.publish(SessionRevoked::Rotated {
+            user_id: current.user.id.clone(),
+            from: current.key,
+            to: key,
+        });
+        let absolute_expiry = parse_timestamp(&current.session.absolute_expiry)
+            .unwrap_or_else(|| now() + self.auth.sessions.absolute);
+        Ok(IssuedSession {
+            token,
+            key,
+            absolute_expiry,
+            mfa: MfaState::Satisfied,
         })
     }
 

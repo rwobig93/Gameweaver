@@ -13,6 +13,7 @@ use gw_db::repo::users::{ResetTokenRow, SqlUserRepo, UserKind, UserRepo, UserRow
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
+use super::mfa::MfaState;
 use super::password::{MAX_PASSWORD_CHARS, check_policy};
 use super::session::{ClientInfo, CurrentSession, IssuedSession, SessionKey, Sessions};
 use super::throttle::Scope;
@@ -183,10 +184,16 @@ impl<'a> Accounts<'a> {
                 .await?;
         }
         let session = self.sessions().create(&user, client).await?;
+        let summary = match session.mfa {
+            MfaState::Satisfied => "",
+            MfaState::VerificationRequired => "password accepted; second factor pending",
+            MfaState::EnrolmentRequired => "password accepted; second factor enrolment required",
+        };
         self.auth.audit(
             AuditEvent::new("auth.login", actor(&user))
                 .target("user", &user.id)
-                .ip(client.ip),
+                .ip(client.ip)
+                .summary(summary),
         );
         Ok((user, session))
     }

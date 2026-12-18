@@ -13,6 +13,7 @@ use utoipa::OpenApi;
 use super::auth::JsonBody;
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
+use crate::auth::stepup::{OperationGroup, require_fresh_mfa};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -83,6 +84,7 @@ async fn create_grant(
     authz: Authz,
     JsonBody(request): JsonBody<NewGrant>,
 ) -> Result<(StatusCode, Json<GrantView>), ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     let grant = Rbac::new(&state)?
         .create_grant(&authz, request, ip.addr)
         .await?;
@@ -105,6 +107,7 @@ async fn delete_grant(
     authz: Authz,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     Rbac::new(&state)?
         .delete_grant(&authz, &id, ip.addr)
         .await?;

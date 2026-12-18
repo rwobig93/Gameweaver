@@ -22,6 +22,7 @@ use super::openapi::{Forbidden, Unauthorized};
 use crate::app::AppState;
 use crate::audit::diff::{REDACTED, secret_changed};
 use crate::audit::{AuditEvent, AuditOutcome};
+use crate::auth::stepup::{self, OperationGroup};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::notifications::NewNotification;
@@ -172,7 +173,7 @@ fn refuse(status: StatusCode, code: &str, errors: &BTreeMap<String, String>) -> 
     responses(
         (status = 200, description = "The settings after the change", body = Listing),
         (status = 400, description = "A key is unknown or a value is invalid (`validation`)", body = Refusal),
-        (status = 403, description = "The caller may not change a key (`forbidden`)", body = Refusal),
+        (status = 403, description = "The caller may not change a key (`forbidden`, with `errors`), or must confirm a fresh second factor first (`mfa_stepup_required`)", body = Refusal),
         (status = 409, description = "A key is forced by an environment variable (`setting_forced`)", body = Refusal),
         Unauthorized,
     ),
@@ -219,6 +220,21 @@ async fn update(
             );
         }
         return Ok(refuse(StatusCode::FORBIDDEN, "forbidden", &denied));
+    }
+    if changes
+        .keys()
+        .any(|key| key.starts_with(stepup::SETTING_PREFIX))
+    {
+        stepup::require_fresh_mfa_always(&state, &authz).await?;
+    }
+    if changes.keys().any(|key| key.starts_with("updates.")) {
+        stepup::require_fresh_mfa(&state, &authz, OperationGroup::Updates).await?;
+    }
+    if changes
+        .keys()
+        .any(|key| key.starts_with(crate::email::settings::PREFIX))
+    {
+        stepup::require_fresh_mfa(&state, &authz, OperationGroup::Secrets).await?;
     }
 
     let prepared = match settings.prepare(&changes) {

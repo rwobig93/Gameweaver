@@ -13,6 +13,7 @@ use super::{Job, JobError, Schedule, schedule};
 use crate::audit::retention::AuditRetention;
 use crate::auth::AuthState;
 use crate::config::ServerConfig;
+use crate::email::outbox::EmailRetention;
 use crate::notifications::retention::NotificationRetention;
 
 /// What jobs capture when they are built.
@@ -97,6 +98,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(PruneJobRuns::new(deps));
     registry.add(AuditRetention::new(deps));
     registry.add(NotificationRetention::new(deps));
+    registry.add(EmailRetention::new(deps));
 }
 
 /// The registry of the server's jobs.

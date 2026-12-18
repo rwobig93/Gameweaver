@@ -4,6 +4,7 @@
 use super::catalog::Verb;
 use super::principal::{Authz, Principal};
 use super::scope::Scope;
+use crate::auth::mfa::MfaAllowance;
 
 /// Outcome of a check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,12 @@ pub enum Policy {
     Public,
     /// Any signed-in principal, acting on their own account only.
     Authenticated,
+    /// Like [`Policy::Authenticated`], and also reachable while the account must enrol a
+    /// second factor: session info and the enrolment routes.
+    Enrolment,
+    /// Like [`Policy::Enrolment`], and also reachable while the session waits for its
+    /// second factor: only the route that takes the code.
+    SecondFactor,
     /// The verb, held globally.
     Global(Verb),
     /// Any one of the verbs, held globally.
@@ -67,6 +74,15 @@ pub enum Policy {
 }
 
 impl Policy {
+    /// What the route accepts before the session's second factor is complete.
+    pub fn mfa_allowance(self) -> MfaAllowance {
+        match self {
+            Self::Enrolment => MfaAllowance::Enrolment,
+            Self::SecondFactor => MfaAllowance::SecondFactor,
+            _ => MfaAllowance::Complete,
+        }
+    }
+
     /// Whether the route needs a signed-in principal.
     pub fn requires_principal(self) -> bool {
         !matches!(self, Self::Public)
@@ -84,6 +100,8 @@ impl Policy {
         match self {
             Self::Public => "public".into(),
             Self::Authenticated => "authenticated".into(),
+            Self::Enrolment => "authenticated, during MFA enrolment".into(),
+            Self::SecondFactor => "authenticated, before the second factor".into(),
             Self::Global(verb) => format!("global {verb}"),
             Self::AnyGlobal(verbs) => format!("global {}", list(verbs)),
             Self::Scoped(verbs) => format!("scoped {}", list(verbs)),

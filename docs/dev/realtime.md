@@ -65,11 +65,12 @@ The client remembers the last `seq` and the `epoch` per topic. On reconnect it s
 | Write timeout | 15 seconds for one message |
 | Connections | 1024 in total, 16 per account (HTTP 429 above that) |
 
-Close codes: 1001 server stopping, 1008 protocol violation (binary frames), 4401 session ended, 4408 idle, 4429 rate limited. The numbers are in `gw_protocol::browser::close_code`.
+Close codes: 1001 server stopping, 1008 protocol violation (binary frames), 4401 session ended, 4403 second factor outstanding (the session stays signed in; finish MFA over HTTP, then reconnect), 4408 idle, 4429 rate limited. The numbers are in `gw_protocol::browser::close_code`.
 
 ## Authentication and authorization
 
 - The upgrade is an authenticated route (`Policy::Authenticated`) and takes the session from the cookie only; a session id in the URL is never read.
+- The upgrade passes the same second-factor gate as every HTTP route. The periodic session check and every access change for the account evaluate it again, so a role that starts requiring MFA closes open sockets with 4403 without ending the session.
 - Browsers send cookies on cross-site WebSocket handshakes and cannot add the CSRF header, so `Origin` must be present and equal the origin of `http.public_url` (or the `Host` when no public URL is set). Anything else is 403.
 - Each `subscribe` is authorized against the topic's access rule. A topic that does not exist for the caller and one that is forbidden give the same `error forbidden`, so ids reveal nothing.
 - Every event is authorized again at delivery through the grant cache, so a change that was just made applies to the next event.

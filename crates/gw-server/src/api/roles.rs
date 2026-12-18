@@ -9,6 +9,7 @@ use utoipa::{OpenApi, ToSchema};
 use super::auth::JsonBody;
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
+use crate::auth::stepup::{OperationGroup, require_fresh_mfa};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::{Level, Verb};
@@ -181,6 +182,7 @@ async fn create_role(
     Authorized(authz, _): Authorized<verb::RoleManage>,
     JsonBody(request): JsonBody<NewRole>,
 ) -> Result<(StatusCode, Json<RoleView>), ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     let role = Rbac::new(&state)?
         .create_role(&authz, request, ip.addr)
         .await?;
@@ -213,6 +215,7 @@ async fn update_role(
     Path(id): Path<String>,
     JsonBody(patch): JsonBody<RolePatch>,
 ) -> Result<Json<RoleView>, ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     Ok(Json(
         Rbac::new(&state)?
             .update_role(&authz, &id, patch, ip.addr)
@@ -236,6 +239,7 @@ async fn delete_role(
     Authorized(authz, _): Authorized<verb::RoleManage>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     Rbac::new(&state)?.delete_role(&authz, &id, ip.addr).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -273,6 +277,7 @@ async fn assign_role(
     Authorized(authz, _): Authorized<verb::UserManage>,
     Path((id, role_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     Rbac::new(&state)?
         .assign_role(&authz, &id, &role_id, ip.addr)
         .await?;
@@ -295,6 +300,7 @@ async fn unassign_role(
     Authorized(authz, _): Authorized<verb::UserManage>,
     Path((id, role_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
+    require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
     Rbac::new(&state)?
         .unassign_role(&authz, &id, &role_id, ip.addr)
         .await?;

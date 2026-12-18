@@ -117,6 +117,13 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             return Err(fatal("cannot start the job scheduler", &e));
         }
     };
+    let (state, email_worker) = match gw_server::email::start(state) {
+        Ok(started) => started,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal("cannot start the email service", &e));
+        }
+    };
     let shutdown = state.shutdown.clone();
     gw_server::app::cancel_on_signal(shutdown.clone());
     let result = gw_server::app::serve(state).await;
@@ -124,6 +131,8 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     shutdown.cancel();
     scheduler.join().await;
     tracing::info!("job scheduler stopped");
+    email_worker.join().await;
+    tracing::info!("email worker stopped");
     let _ = settings_refresher.await;
     audit.shutdown().await;
     db.close().await;

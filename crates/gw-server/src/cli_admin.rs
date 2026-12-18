@@ -16,12 +16,10 @@ use gw_db::repo::users::{UserKind, UserRow};
 use secrecy::SecretString;
 use zeroize::Zeroizing;
 
-use crate::audit::{
-    AuditActor, AuditEvent, AuditSink, DbAuditSink, FanoutAuditSink, StderrAuditSink,
-};
+use crate::audit::{AuditActor, AuditSink, DbAuditSink, FanoutAuditSink, StderrAuditSink};
 use crate::auth::AuthState;
 use crate::auth::accounts::Accounts;
-use crate::auth::session::Sessions;
+use crate::auth::mfa::Mfa;
 use crate::auth::setup::Setup;
 use crate::config::ServerConfig;
 
@@ -132,22 +130,24 @@ impl AdminCli {
         ))
     }
 
-    /// End the account's sessions so it must sign in again. Second factors are cleared here
-    /// once they exist.
+    /// Remove the account's authenticator and recovery codes and end its sessions, so it
+    /// signs in with its password alone and may enrol again. Needs no KEK.
     pub async fn reset_mfa(&self, username: &str) -> anyhow::Result<String> {
         let user = self.user(username).await?;
-        let count = Sessions::new(&self.db, &self.auth)
-            .revoke_user(&user.id, None)
+        let (had, _) = Mfa::new(&self.db, &self.auth)
+            .reset(&user.id, AuditActor::LocalCli, None)
             .await?;
-        self.auth.audit(
-            AuditEvent::new("user.mfa_reset", AuditActor::LocalCli)
-                .target("user", &user.id)
-                .summary(format!("{count} sessions revoked")),
-        );
-        Ok(format!(
-            "second factors of `{}` reset; all of its sessions were signed out",
-            user.username
-        ))
+        Ok(if had {
+            format!(
+                "second factors of `{}` removed; all of its sessions were signed out",
+                user.username
+            )
+        } else {
+            format!(
+                "`{}` had no second factor; all of its sessions were signed out",
+                user.username
+            )
+        })
     }
 
     /// Re-enable the account and end any sessions it still has.

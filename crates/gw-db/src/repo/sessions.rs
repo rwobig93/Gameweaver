@@ -44,6 +44,17 @@ impl fmt::Debug for SessionRow {
     }
 }
 
+/// The second-factor columns of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionMfa {
+    /// Every second factor the account requires has been presented.
+    pub satisfied: bool,
+    /// The account must enrol a second factor before using anything else.
+    pub enrolment_required: bool,
+    /// Last TOTP, recovery code or identity-provider MFA time.
+    pub verified_at: Option<String>,
+}
+
 /// Storage for browser sessions.
 pub trait SessionRepo: Send + Sync {
     /// Store a new session.
@@ -74,6 +85,14 @@ pub trait SessionRepo: Send + Sync {
         old_hash: &[u8],
         new_hash: &[u8],
         now: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set the second-factor state of a session inside `tx`; [`DbError::NotFound`] when
+    /// `id_hash` is unknown.
+    fn set_mfa_in(
+        &self,
+        tx: &mut Tx,
+        id_hash: &[u8],
+        state: &SessionMfa,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Delete one session; returns whether it existed.
     fn delete(&self, id_hash: &[u8]) -> impl Future<Output = Result<bool, DbError>> + Send;
@@ -156,6 +175,7 @@ mod sql {
         "UPDATE sessions SET id_hash = ?, last_seen_at = ? WHERE id_hash = ?";
     pub const ROTATE_PG: &str =
         "UPDATE sessions SET id_hash = $1, last_seen_at = $2 WHERE id_hash = $3";
+    pub const SET_MFA: &str = "UPDATE sessions SET mfa_satisfied = $1, mfa_enrolment_required = $2, mfa_verified_at = $3 WHERE id_hash = $4";
     pub const DELETE_SQLITE: &str = "DELETE FROM sessions WHERE id_hash = ?";
     pub const DELETE_PG: &str = "DELETE FROM sessions WHERE id_hash = $1";
     pub const DELETE_USER_SQLITE: &str = "DELETE FROM sessions WHERE user_id = ?";
@@ -286,6 +306,37 @@ impl SessionRepo for SqlSessionRepo {
                 .bind(new_hash)
                 .bind(now)
                 .bind(old_hash)
+                .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        if affected == 0 {
+            Err(DbError::NotFound)
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn set_mfa_in(
+        &self,
+        tx: &mut Tx,
+        id_hash: &[u8],
+        state: &SessionMfa,
+    ) -> Result<(), DbError> {
+        let affected = match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query(sql::SET_MFA)
+                .bind(state.satisfied)
+                .bind(state.enrolment_required)
+                .bind(&state.verified_at)
+                .bind(id_hash)
+                .execute(c)
+                .await?
+                .rows_affected(),
+            TxConn::Postgres(c) => sqlx::query(sql::SET_MFA)
+                .bind(state.satisfied)
+                .bind(state.enrolment_required)
+                .bind(&state.verified_at)
+                .bind(id_hash)
                 .execute(c)
                 .await?
                 .rows_affected(),

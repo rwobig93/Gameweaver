@@ -25,6 +25,7 @@ use crate::client_ip::ClientIpResolver;
 use crate::config::ServerConfig;
 use crate::crypto::SecretStore;
 use crate::database::DbProbe;
+use crate::email::EmailService;
 use crate::error::ApiError;
 use crate::events::EventBus;
 use crate::http::headers::{self, SecurityHeaders};
@@ -72,6 +73,8 @@ pub struct AppState {
     pub jobs: Option<Arc<JobScheduler>>,
     /// Runtime settings; attached at startup, absent in router-only tests.
     pub settings: Option<Arc<Settings>>,
+    /// Outbound email; attached at startup, absent in router-only tests.
+    pub email: Option<Arc<EmailService>>,
     /// The in-process event bus behind live updates.
     pub events: Arc<EventBus>,
     /// Admission control and limits of the browser sockets.
@@ -96,6 +99,7 @@ impl AppState {
             rbac: Arc::new(RbacState::default()),
             jobs: None,
             settings: None,
+            email: None,
             events: Arc::new(EventBus::default()),
             sockets: Arc::new(SocketHub::default()),
         }
@@ -137,6 +141,13 @@ impl AppState {
         self
     }
 
+    /// Attach the email service.
+    #[must_use]
+    pub fn with_email(mut self, email: Arc<EmailService>) -> Self {
+        self.email = Some(email);
+        self
+    }
+
     /// Use `bus` and `sockets` instead of the defaults.
     #[must_use]
     pub fn with_realtime(mut self, bus: EventBus, sockets: SocketHub) -> Self {
@@ -157,6 +168,13 @@ impl AppState {
         self.settings
             .as_deref()
             .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no runtime settings are attached")))
+    }
+
+    /// The email service, or an internal error when the state was built without one.
+    pub fn email(&self) -> Result<&EmailService, ApiError> {
+        self.email
+            .as_deref()
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no email service is attached")))
     }
 
     /// The database, or an internal error when the state was built without one.

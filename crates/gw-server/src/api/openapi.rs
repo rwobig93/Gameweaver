@@ -30,12 +30,14 @@ pub fn routes() -> Routes {
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut doc = Base::openapi();
     doc.merge(super::auth::Doc::openapi());
+    doc.merge(super::mfa::Doc::openapi());
     doc.merge(super::roles::Doc::openapi());
     doc.merge(super::grants::Doc::openapi());
     doc.merge(super::jobs::Doc::openapi());
     doc.merge(super::audit::Doc::openapi());
     doc.merge(super::notifications::Doc::openapi());
     doc.merge(super::settings::Doc::openapi());
+    doc.merge(super::smtp::Doc::openapi());
     doc.merge(super::health::Doc::openapi());
     doc.merge(crate::ws::browser::Doc::openapi());
     doc.merge(Doc::openapi());
@@ -73,12 +75,14 @@ pub fn pretty_json() -> serde_json::Result<String> {
     components(schemas(ApiErrorBody)),
     tags(
         (name = "auth", description = "Setup, sign-in and sessions"),
+        (name = "mfa", description = "Second factors and step-up verification"),
         (name = "roles", description = "Roles and role assignments"),
         (name = "grants", description = "Grants of verbs and levels"),
         (name = "jobs", description = "Background jobs"),
         (name = "audit", description = "The audit trail"),
         (name = "notifications", description = "The caller's notifications"),
         (name = "settings", description = "Runtime settings"),
+        (name = "email", description = "SMTP settings checks and the outbound email queue"),
         (name = "realtime", description = "Live updates"),
         (name = "system", description = "Health and API documentation"),
     ),
@@ -122,7 +126,7 @@ pub struct Unauthorized(pub ApiErrorBody);
 #[derive(Debug, IntoResponses)]
 #[response(
     status = 403,
-    description = "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`)"
+    description = "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)"
 )]
 pub struct Forbidden(pub ApiErrorBody);
 
@@ -168,6 +172,7 @@ async fn spec(State(state): State<AppState>, mut parts: Parts) -> Result<Respons
         if authz.disabled {
             return Err(ApiError::Forbidden("the account is disabled".into()));
         }
+        crate::auth::mfa::gate(&state, &authz, crate::auth::mfa::MfaAllowance::Complete).await?;
     }
     let body = SPEC.as_deref().ok_or_else(|| {
         ApiError::internal(anyhow::anyhow!("the OpenAPI document does not serialise"))

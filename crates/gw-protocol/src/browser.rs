@@ -29,6 +29,9 @@ pub mod close_code {
     pub const POLICY: u16 = 1008;
     /// The session ended (sign-out, expiry, disabled account); sign in again.
     pub const SESSION_ENDED: u16 = 4401;
+    /// The session still needs its second factor, or the account must enrol one; the
+    /// session stays signed in, and the client completes MFA before reconnecting.
+    pub const MFA_REQUIRED: u16 = 4403;
     /// Nothing was received within the idle timeout; reconnect.
     pub const IDLE_TIMEOUT: u16 = 4408;
     /// The client sent too many messages.

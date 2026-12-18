@@ -7,9 +7,11 @@
 
 pub mod accounts;
 pub mod csrf;
+pub mod mfa;
 pub mod password;
 pub mod session;
 pub mod setup;
+pub mod stepup;
 pub mod throttle;
 
 use std::fmt;

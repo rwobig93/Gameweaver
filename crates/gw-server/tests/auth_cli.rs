@@ -134,7 +134,7 @@ async fn enable_and_reset_mfa_end_sessions_and_are_audited() {
             app.login(&alice.username, &pw, 2).await.0.status,
             StatusCode::OK
         );
-        assert_eq!(sink.actions(), vec!["user.mfa_reset", "user.enable"]);
+        assert_eq!(sink.actions(), vec!["mfa.reset", "user.enable"]);
         assert!(all_local_cli(&sink));
     })
     .await;
