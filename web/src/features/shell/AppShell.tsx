@@ -1,9 +1,12 @@
 import { Outlet } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { visibleNavItems } from "@/app/nav";
 import { useMediaQuery } from "@/features/theme/mediaStore";
+import { wsManager } from "@/lib/ws/manager";
 import { AppBar } from "./AppBar";
 import { BottomBar } from "./BottomBar";
 import { Breadcrumbs } from "./Breadcrumbs";
+import { ConnectionBanner } from "./ConnectionBanner";
 import { Main } from "./Main";
 import { NavDrawer } from "./NavDrawer";
 import { SettingsDrawer } from "./SettingsDrawer";
@@ -17,8 +20,11 @@ export function AppShell({ session }: { session: Session }) {
 	const narrow = useMediaQuery(NARROW_QUERY);
 	const items = visibleNavItems(session.permissions);
 
+	useEffect(() => wsManager.start(), []);
+
 	return (
 		<div className={classes.shell}>
+			<ConnectionBanner />
 			<AppBar session={session} overlayNav={narrow} />
 			<div className={classes.body}>
 				<NavDrawer items={items} overlay={narrow} />

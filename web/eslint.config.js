@@ -16,6 +16,11 @@ export default tseslint.config(
 		rules: {
 			...reactHooks.configs.recommended.rules,
 			...jsxA11y.flatConfigs.recommended.rules,
+			"no-restricted-syntax": [
+				"error",
+				{ selector: "NewExpression[callee.name='WebSocket']", message: "Open sockets only through lib/ws; subscribe with useTopic." },
+			],
 		},
 	},
+	{ files: ["src/lib/ws/**/*.{ts,tsx}"], rules: { "no-restricted-syntax": "off" } },
 );

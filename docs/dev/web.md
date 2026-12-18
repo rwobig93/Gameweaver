@@ -130,3 +130,32 @@ xterm.js has no nonce hook, so a per-response nonce does not fix it. Chosen fix 
 - `/__style` is `routes/[_]_style.tsx` (the `[_]` escape keeps the leading underscores from making it a pathless layout). In production the route only throws not-found and the preview import is removed from the bundle.
 - `routes/login.tsx` is a placeholder heading until the sign-in page replaces it. Drawers (`Drawer.tsx`) wrap Radix Dialog and return focus to the opener on close.
 - Playwright: `e2e/shell.spec.ts` mocks `/api/v1/session` and covers the skip link, title and focus, nav persistence, the 375px overlay, 320px overflow, the sign-in redirect and the chunk-reload guard.
+
+## Data and realtime
+
+TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside the release-age window).
+
+### REST client
+
+- `lib/api/client.ts` exports `api` (`createClient<paths>` over the generated schema) and `unwrap(result)`, which returns `data` or throws `ApiError`. Query functions are `async () => unwrap(await api.GET(...))`. The client sends `credentials: "same-origin"`; features never call `fetch`.
+- `ApiTransport` is the `fetch` behind `api`. It sets a fresh `x-request-id` on every request and `X-GW-CSRF: 1` on mutating methods, and it reads `globalThis.fetch` per call so tests can stub it.
+- Global rules, bound to the router and toaster by `features/shell/ApiBindings`:
+  - 401: invalidates the session query and goes to `/login?return_to=<path>`. Requests to `/api/v1/session` and `/api/v1/auth/*` are exempt so sign-in errors stay on the form.
+  - 403 `mfa_stepup_required`: opens `MfaStepUpDialog` (`POST /api/v1/auth/mfa`), then retries the original request once; a second failure is returned as is. Concurrent requests share one prompt.
+  - 403 `mfa_required` and `mfa_enrolment_required`: redirect to `MFA_CHALLENGE_PATH` and `MFA_ENROL_PATH` (`features/shell/authPaths.ts`) with `return_to`.
+- `ApiError` carries `status`, `code`, `message` and `requestId`. Render `message` as text only. Failed mutations without their own `onError` toast the message with the request id and a copy button (`ToastOptions.copyText`); `ErrorState` takes `requestId` for queries.
+- Stale tab: `BuildWatcher` compares `x-gw-build` with the baked build id and raises `NewVersionBanner` once (`role="status"`); it never reloads by itself. Development bundles (`dev`) skip the check.
+- The build id is `GW_BUILD_ID` when set and valid, else the short commit hash, else the build time. `vite.config.ts` defines `import.meta.env.VITE_GW_BUILD_ID` with it and emits `build-id.txt` into `dist/` (token `[A-Za-z0-9._-]{1,64}`), which the server uses for `x-gw-build`.
+
+### Query layer
+
+- `lib/api/queryClient.ts`: `staleTime` 15 s; queries retry twice for network failures and never for server answers (any `ApiError`); mutations never retry. `SessionClient` loads the session through `fetchQuery` (30 s fresh).
+- `lib/api/keys.ts` is append-only: add your factory to `queryKeys` and, for live data, one line to `topicQueries` mapping a topic family (the text before the first `:`) to the queries to refetch on `resync_required`.
+
+### Realtime
+
+- `lib/ws/manager.ts` holds the only socket (`/api/ws`, cookie auth, no token in the URL). `AppShell` starts it; topics subscribe through `useTopic(topic, onEvent, {onResync, onDenied})`, which batches events per animation frame and returns the connection state. `useConnectionState()` reads it alone. ESLint (`no-restricted-syntax`) allows `new WebSocket` only under `lib/ws/`.
+- States: `connecting`, `live`, `reconnecting {attempt, nextAt}`, `refused {reason}` (close 4401 or 4403; no automatic retry), `offline {reason}` (browser offline, or paused after 5 minutes hidden). Each carries `lastSeenAt`.
+- Backoff is full jitter: a random delay up to `min(30 s, 1 s * 2^(attempt-1))`; the attempt counter resets on open. Ping every 20 s. `retryNow()` skips the wait.
+- Resume: the manager keeps `lastSeq` and `epoch` per topic and resubscribes with `since_seq` and `epoch`. Events at or below `lastSeq` are dropped. `resync_required` sets the position, invalidates the mapped queries and calls `onResync`. A topic the server denies is not resubscribed.
+- `ConnectionBanner` (top of the shell, `role="status"`) is hidden while live. It shows a countdown with "Retry now", "Server unreachable" with the last update time after 3 failed attempts, "Sign in again" when refused, and the offline state. The countdown is `aria-hidden` so the region is not re-announced every second.

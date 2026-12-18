@@ -28,7 +28,7 @@ export function SettingsDrawer({ session }: { session: Session }) {
 		setSigningOut(true);
 		setFailed(false);
 		try {
-			await sessionClient.logout(session);
+			await sessionClient.logout();
 			setOpen(false);
 			await router.navigate({ to: "/login" });
 		} catch {

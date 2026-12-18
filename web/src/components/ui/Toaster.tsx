@@ -2,6 +2,7 @@ import * as RadixToast from "@radix-ui/react-toast";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { MdCheckCircle, MdClose, MdError, MdInfo, MdWarning } from "react-icons/md";
 import { IconButton } from "./Button";
+import { CopyButton } from "./CopyButton";
 import classes from "./Toaster.module.css";
 import { type ToastApi, ToastContext, type ToastOptions, type ToastTone } from "./toastContext";
 
@@ -48,6 +49,7 @@ export function Toaster({ children }: { children: ReactNode }) {
 								<RadixToast.Title className={classes.title}>{item.title}</RadixToast.Title>
 								{item.description ? <RadixToast.Description className={classes.description}>{item.description}</RadixToast.Description> : null}
 							</div>
+							{item.copyText ? <CopyButton text={item.copyText} label="Copy request id" /> : null}
 							<RadixToast.Close asChild>
 								<IconButton label="Dismiss notification" intent="secondary">
 									<MdClose />
@@ -56,7 +58,8 @@ export function Toaster({ children }: { children: ReactNode }) {
 						</RadixToast.Root>
 					);
 				})}
-				<RadixToast.Viewport className={classes.viewport} label="Notifications ({hotkey})" />
+				{/* Radix wraps an empty viewport in a div with an inline pointer-events style, which the CSP-clean markup rule forbids */}
+				{toasts.length > 0 ? <RadixToast.Viewport className={classes.viewport} label="Notifications ({hotkey})" /> : null}
 			</RadixToast.Provider>
 		</ToastContext.Provider>
 	);

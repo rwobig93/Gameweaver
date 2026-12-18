@@ -1,50 +1,43 @@
+import { api, unwrap } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/gen/schema";
+import { queryKeys } from "@/lib/api/keys";
+import { queryClient } from "@/lib/api/queryClient";
 
 export type Session = components["schemas"]["SessionResponse"];
 
-const SESSION_URL = "/api/v1/session";
-const LOGOUT_URL = "/api/v1/auth/logout";
 const FRESH_MS = 30_000;
 
-/** Loads the signed-in session and keeps it for a short time so navigation does not refetch it every time. */
+/** Loads the signed-in session through the query cache so navigation does not refetch it every time. */
 export class SessionClient {
-	#cached: Session | null = null;
-	#loadedAt = 0;
-	#inflight: Promise<Session | null> | null = null;
-
 	/** Resolves to `null` when nobody is signed in. */
 	public async load(): Promise<Session | null> {
-		if (this.#cached && Date.now() - this.#loadedAt < FRESH_MS) {
-			return this.#cached;
+		try {
+			return await queryClient.fetchQuery({
+				queryKey: queryKeys.session.all(),
+				queryFn: async () => unwrap(await api.GET("/api/v1/session")),
+				staleTime: FRESH_MS,
+				retry: false,
+			});
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 401) {
+				this.invalidate();
+				return null;
+			}
+			throw error;
 		}
-		this.#inflight ??= this._fetch().finally(() => {
-			this.#inflight = null;
-		});
-		return this.#inflight;
 	}
 
 	public invalidate(): void {
-		this.#cached = null;
-		this.#loadedAt = 0;
+		queryClient.removeQueries({ queryKey: queryKeys.session.all() });
 	}
 
-	public async logout(session: Session): Promise<void> {
-		await fetch(LOGOUT_URL, { method: "POST", credentials: "same-origin", headers: { [session.csrf.header]: session.csrf.value } });
-		this.invalidate();
-	}
-
-	private async _fetch(): Promise<Session | null> {
-		const response = await fetch(SESSION_URL, { credentials: "same-origin", headers: { accept: "application/json" } });
-		if (response.status === 401) {
+	public async logout(): Promise<void> {
+		try {
+			unwrap(await api.POST("/api/v1/auth/logout"));
+		} finally {
 			this.invalidate();
-			return null;
 		}
-		if (!response.ok) {
-			throw new Error(`Could not load the session (HTTP ${response.status})`);
-		}
-		this.#cached = (await response.json()) as Session;
-		this.#loadedAt = Date.now();
-		return this.#cached;
 	}
 }
 

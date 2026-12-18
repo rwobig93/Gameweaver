@@ -6,6 +6,8 @@ export interface ToastOptions {
 	title: string;
 	description?: string;
 	tone?: ToastTone;
+	/** Text offered behind a copy button, for example a request id to quote to an admin. */
+	copyText?: string;
 }
 
 export interface ToastApi {

@@ -31,8 +31,8 @@ describe("Toaster", () => {
 				<ToastButtons />
 			</Toaster>,
 		);
-		expect(screen.getByRole("region", { name: /Notifications/ })).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "ok" }));
+		expect(await screen.findByRole("region", { name: /Notifications/ })).toBeInTheDocument();
 		expect(await screen.findByText("Saved")).toBeInTheDocument();
 		expect(await axeViolations()).toEqual([]);
 		await act(async () => {
