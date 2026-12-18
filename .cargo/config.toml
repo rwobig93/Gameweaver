@@ -4,4 +4,7 @@ lint = "clippy --workspace --all-targets --locked -- -D warnings"
 t = "test --workspace --locked"
 
 [env]
+# aws-lc CPU jitter entropy can abort the process on Windows when first used under CPU
+# load; without it aws-lc seeds from the OS generator.
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
 TS_RS_EXPORT_DIR = { value = "web/src/lib/protocol/gen", relative = true }

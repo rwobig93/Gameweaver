@@ -48,6 +48,12 @@ allow-globs = ["aws-lc/crypto/**/*.pl", "builder/prebuilt-nasm.sh"]
 crate = "aws-lc-rs"
 allow-globs = ["scripts/*.sh", "util/*.rs"]
 
+# Maintainer and CI scripts packaged with zerocopy (via axum ws -> tungstenite -> rand);
+# its build script only runs `rustc --version`.
+[[bans.build.bypass]]
+crate = "zerocopy"
+allow-globs = ["cargo.sh", "ci/*.sh"]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
