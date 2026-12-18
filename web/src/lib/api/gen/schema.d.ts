@@ -385,6 +385,66 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/hosts/enrolments": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Create a one-time enrolment token. The token and the enrolment commands are in this
+		 *     response only. Asks for a fresh second factor (`auth.stepup.hosts`).
+		 */
+		post: operations["hosts_create_enrolment"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Remove a host: its certificates are revoked, its connection is closed and the grants on
+		 *     it are deleted. Asks for a fresh second factor (`auth.stepup.hosts`).
+		 */
+		delete: operations["hosts_delete"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}/disable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Disable a host: its certificates are revoked and its connection is closed. It must be
+		 *     enrolled again to reconnect.
+		 */
+		post: operations["hosts_disable"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/identity-providers": {
 		parameters: {
 			query?: never;
@@ -1367,6 +1427,27 @@ export interface components {
 			name: string;
 			settings: components["schemas"]["Entry"][];
 		};
+		/** @description A host. */
+		HostView: {
+			/** @description CPU architecture reported at enrolment. */
+			arch: string;
+			/** @description Enrolment time. */
+			created_at: string;
+			/** @description Disabled hosts cannot connect. */
+			enabled: boolean;
+			/** @description Host id. */
+			id: string;
+			/** @description Last time the host was connected. */
+			last_seen_at: string | null;
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description Operating system reported at enrolment. */
+			os: string;
+			/** @description The account that enrolled it; null once that account is gone. */
+			owner_id: string | null;
+			/** @description Woven version last reported. */
+			woven_version: string;
+		};
 		/** @description An identity linked to the signed-in account. */
 		IdentityView: {
 			created_at: string;
@@ -1381,6 +1462,13 @@ export interface components {
 			provider_name: string;
 			/** @description The provider can confirm the account again (`POST .../reauth`). */
 			reauth_supported: boolean;
+		};
+		/** @description Commands that enrol a host with the token, ready to copy. */
+		InstallCommands: {
+			/** @description For a Linux shell. */
+			linux: string;
+			/** @description For PowerShell on Windows. */
+			windows: string;
 		};
 		/** @description A pending invitation. The token is never part of it. */
 		InvitationView: {
@@ -1496,6 +1584,16 @@ export interface components {
 			/** Format: password */
 			password: string;
 			username: string;
+		};
+		/** @description Body of `POST /api/v1/hosts/enrolments`. */
+		NewEnrolment: {
+			/** @description Up to 64 characters; becomes the host's name. The host's own name is used when empty. */
+			label?: string | null;
+			/**
+			 * Format: int32
+			 * @description Minutes the token stays valid, 1 to 1440; 30 when omitted.
+			 */
+			ttl_minutes?: number | null;
 		};
 		/** @description Body of `POST /api/v1/grants`. */
 		NewGrant: {
@@ -3166,6 +3264,164 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_create_enrolment: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewEnrolment"];
+			};
+		};
+		responses: {
+			/** @description The token, shown once */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["EnrolmentView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enrol_token_limit`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The host was removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_disable: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The disabled host */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HostView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

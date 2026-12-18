@@ -1365,6 +1365,212 @@
 				]
 			}
 		},
+		"/api/v1/hosts/enrolments": {
+			"post": {
+				"tags": ["hosts"],
+				"summary": "Create a one-time enrolment token. The token and the enrolment commands are in this\nresponse only. Asks for a fresh second factor (`auth.stepup.hosts`).",
+				"operationId": "hosts_create_enrolment",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewEnrolment"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The token, shown once",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/EnrolmentView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enrol_token_limit`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/{id}": {
+			"delete": {
+				"tags": ["hosts"],
+				"summary": "Remove a host: its certificates are revoked, its connection is closed and the grants on\nit are deleted. Asks for a fresh second factor (`auth.stepup.hosts`).",
+				"operationId": "hosts_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The host was removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/{id}/disable": {
+			"post": {
+				"tags": ["hosts"],
+				"summary": "Disable a host: its certificates are revoked and its connection is closed. It must be\nenrolled again to reconnect.",
+				"operationId": "hosts_disable",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The disabled host",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HostView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/identity-providers": {
 			"get": {
 				"tags": ["auth"],
@@ -5256,6 +5462,49 @@
 					}
 				}
 			},
+			"HostView": {
+				"type": "object",
+				"description": "A host.",
+				"required": ["id", "name", "owner_id", "enabled", "os", "arch", "woven_version", "last_seen_at", "created_at"],
+				"properties": {
+					"arch": {
+						"type": "string",
+						"description": "CPU architecture reported at enrolment."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Enrolment time."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Disabled hosts cannot connect."
+					},
+					"id": {
+						"type": "string",
+						"description": "Host id."
+					},
+					"last_seen_at": {
+						"type": ["string", "null"],
+						"description": "Last time the host was connected."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"os": {
+						"type": "string",
+						"description": "Operating system reported at enrolment."
+					},
+					"owner_id": {
+						"type": ["string", "null"],
+						"description": "The account that enrolled it; null once that account is gone."
+					},
+					"woven_version": {
+						"type": "string",
+						"description": "Woven version last reported."
+					}
+				}
+			},
 			"IdentityView": {
 				"type": "object",
 				"description": "An identity linked to the signed-in account.",
@@ -5288,6 +5537,21 @@
 					"reauth_supported": {
 						"type": "boolean",
 						"description": "The provider can confirm the account again (`POST .../reauth`)."
+					}
+				}
+			},
+			"InstallCommands": {
+				"type": "object",
+				"description": "Commands that enrol a host with the token, ready to copy.",
+				"required": ["linux", "windows"],
+				"properties": {
+					"linux": {
+						"type": "string",
+						"description": "For a Linux shell."
+					},
+					"windows": {
+						"type": "string",
+						"description": "For PowerShell on Windows."
 					}
 				}
 			},
@@ -5538,6 +5802,23 @@
 					},
 					"username": {
 						"type": "string"
+					}
+				},
+				"additionalProperties": false
+			},
+			"NewEnrolment": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/hosts/enrolments`.",
+				"properties": {
+					"label": {
+						"type": ["string", "null"],
+						"description": "Up to 64 characters; becomes the host's name. The host's own name is used when empty."
+					},
+					"ttl_minutes": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "Minutes the token stays valid, 1 to 1440; 30 when omitted.",
+						"minimum": 0
 					}
 				},
 				"additionalProperties": false
@@ -6995,6 +7276,10 @@
 		{
 			"name": "system",
 			"description": "Health and API documentation"
+		},
+		{
+			"name": "hosts",
+			"description": "Woven hosts: enrolment, disabling and removal"
 		}
 	]
 }
