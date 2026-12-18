@@ -1,5 +1,5 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
-import { AuthPage, authApi, LoginForm } from "@/features/auth";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { AuthPage, authApi, LoginForm, ProviderButtons } from "@/features/auth";
 import { cleanReturnTo, sessionClient } from "@/features/shell";
 
 interface LoginSearch {
@@ -22,15 +22,29 @@ export const Route = createFileRoute("/login")({
 			throw redirect({ to: "/setup" });
 		}
 	},
+	// A failed provider lookup must not lock people out of the form
+	loader: () => authApi.providers().catch(() => ({ providers: [], sso_only: false })),
 	staticData: { crumb: "Sign in" },
 	component: LoginPage,
 });
 
 function LoginPage() {
 	const search = Route.useSearch();
+	const { providers, sso_only: ssoOnly } = Route.useLoaderData();
+	const returnTo = cleanReturnTo(search.return_to);
+	// With no provider to use, hiding the form would leave nobody able to sign in
+	const showLocal = !ssoOnly || search.local === true || providers.length === 0;
 	return (
 		<AuthPage heading="Sign in">
-			<LoginForm returnTo={cleanReturnTo(search.return_to)} local={search.local === true} />
+			<ProviderButtons providers={providers} returnTo={returnTo} />
+			{showLocal ? (
+				<>
+					<LoginForm returnTo={returnTo} local={search.local === true} />
+					<p>
+						<Link to="/forgot-password">Forgot your password?</Link>
+					</p>
+				</>
+			) : null}
 		</AuthPage>
 	);
 }

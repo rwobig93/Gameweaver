@@ -69,7 +69,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/src/app/ - router.tsx (router factory), providers.tsx, App.tsx, nav.ts (append-only navigation entries filtered by permissions), buildId.ts
 - web/src/routes/ - TanStack file routes (routeTree.gen.ts is generated and committed): __root, _authed layout with session guard, login and setup pages, dev-only [_]_style (/__style)
 - web/src/features/shell/ - AppShell, AppBar, NavDrawer, BottomBar, SettingsDrawer, Breadcrumbs, RouteErrorBoundary and chunk reload guard, session client, return_to validation, uiStore
-- web/src/features/shell/{ApiBindings,ConnectionBanner,NewVersionBanner,MfaStepUpDialog}.tsx, stepUp.ts, authPaths.ts - global API rules wiring, realtime and stale-build banners, MFA step-up prompt
+- web/src/features/shell/{ApiBindings,ConnectionBanner,NewVersionBanner,MfaStepUpDialog,MfaCodeForm}.tsx, stepUp.ts, reauth.ts, authPaths.ts - global API rules wiring, realtime and stale-build banners, MFA step-up prompt and shared code form, in-place re-auth prompt state
 - web/src/lib/api/ - client.ts (openapi-fetch client, ApiTransport, BuildWatcher), errors.ts (ApiError), queryClient.ts, keys.ts (append-only query keys and topic-to-query map); gen/ is generated
 - web/src/lib/ws/ - WsManager (the only socket), useTopic, useConnectionState; lib/Observable.ts is the shared external-store helper
 - web/src/components/ui/ - shared accessible kit on Radix and CSS Modules (Button, Dialog, AlertDialog, ConfirmDestructive, forms, Toaster, states); barrel index.ts
@@ -77,7 +77,9 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/api/list.rs - shared list endpoint extractor (ListSpec, ListQuery, ListParams) and ListPage envelope
 - web/src/components/status/ - StatusBadge and the server and host status vocabulary (status.ts)
 - web/src/components/safe/ - SafeRichText, the only component allowed to render sanitised HTML
-- web/src/features/auth/ - sign-in and first-run setup: api.ts, AuthPage, LoginForm, SetupSteps (append-only step list), SetupAccountStep, passwordStrength
+- web/src/features/auth/ - sign-in, first-run setup and account pages: api.ts, AuthPage, LoginForm, ProviderButtons, SsoLanding, MfaChallenge, MfaEnrol, ReauthModal, email forms (forgot, reset, register, invitation, verify), SetupSteps (append-only step list), SetupAccountStep, SetupSmtpStep, passwordStrength
+- web/src/features/email/ - SmtpSettingsForm (shared by setup and the admin settings page) and its SMTP/settings API calls
+- web/e2e/auth.spec.ts - Playwright specs for provider sign-in, MFA, email setup step, re-auth modal and email pages (mocked API)
 - scripts/e2e-smoke.sh, web/playwright.smoke.config.ts - just e2e-smoke: real gw-server plus the smoke-*.spec.ts specs
 - web/e2e/ - Playwright specs; csp-smoke.spec.ts with its test page and Vite config in e2e/csp/
 - web/public/, web/src/assets/fonts/ - static images, favicon and self-hosted Roboto

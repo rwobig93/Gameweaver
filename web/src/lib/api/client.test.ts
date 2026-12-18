@@ -99,6 +99,43 @@ describe("ApiTransport", () => {
 		expect(unauthorized).toHaveBeenCalledWith("/api/v1/servers");
 	});
 
+	it("signs in again in place on a 401, then retries the original request once with its body", async () => {
+		const { calls, transport } = setup([json(401, { code: "unauthorized", message: "Sign in", request_id: "r" }), json(200, { ok: true })]);
+		const reauth = vi.fn(async () => true);
+		const unauthorized = vi.fn();
+		transport.configure({ reauth, unauthorized });
+		const response = await transport.fetch(post());
+		expect(reauth).toHaveBeenCalledWith("/api/v1/things");
+		expect(unauthorized).not.toHaveBeenCalled();
+		expect(response.status).toBe(200);
+		expect(await calls[1]?.text()).toBe(JSON.stringify({ name: "x" }));
+	});
+
+	it("reports the 401 when the in-place sign-in is dismissed or the retry fails again", async () => {
+		const first = setup([json(401, {})]);
+		const unauthorized = vi.fn();
+		first.transport.configure({ reauth: async () => false, unauthorized });
+		expect((await first.transport.fetch(post())).status).toBe(401);
+		expect(unauthorized).toHaveBeenCalledWith("/api/v1/things");
+
+		const second = setup([json(401, {}), json(401, {})]);
+		const reauth = vi.fn(async () => true);
+		second.transport.configure({ reauth });
+		expect((await second.transport.fetch(post())).status).toBe(401);
+		expect(reauth).toHaveBeenCalledTimes(1);
+	});
+
+	it("never offers an in-place sign-in for the session probe or the sign-in calls", async () => {
+		const { transport } = setup([json(401, {}), json(401, {})]);
+		const reauth = vi.fn(async () => true);
+		const unauthorized = vi.fn();
+		transport.configure({ reauth, unauthorized });
+		await transport.fetch(new Request(`${ORIGIN}/api/v1/session`));
+		await transport.fetch(new Request(`${ORIGIN}/api/v1/auth/login`, { method: "POST", body: "{}" }));
+		expect(reauth).not.toHaveBeenCalled();
+		expect(unauthorized).toHaveBeenCalledTimes(2);
+	});
+
 	it("flags a different build once and ignores a matching one", async () => {
 		const { transport, watcher } = setup([
 			json(200, {}, { "x-gw-build": "build-a" }),

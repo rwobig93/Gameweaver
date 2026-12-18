@@ -5,6 +5,9 @@ export const queryKeys = {
 	session: { all: () => ["session"] as const },
 	notifications: { all: () => ["notifications"] as const },
 	auth: { setup: () => ["auth", "setup"] as const },
+	providers: { all: () => ["providers"] as const },
+	mfa: { status: () => ["mfa", "status"] as const, identities: () => ["mfa", "identities"] as const },
+	smtp: { settings: () => ["smtp", "settings"] as const },
 };
 
 /**

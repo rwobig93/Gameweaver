@@ -5,9 +5,13 @@ import { apiTransport } from "@/lib/api/client";
 import { ApiError, ErrorCodes } from "@/lib/api/errors";
 import { mutationErrors } from "@/lib/api/queryClient";
 import { MFA_CHALLENGE_PATH, MFA_ENROL_PATH } from "./authPaths";
+import { reauthPrompt } from "./reauth";
 import { cleanReturnTo } from "./returnTo";
 import { sessionClient } from "./session";
 import { stepUpPrompt } from "./stepUp";
+
+/** Pages that read the session themselves and pick the next page, so the global 403 rules stay out of their way. */
+const SELF_ROUTED_PATHS = ["/login/sso"];
 
 const REDIRECTED_CODES: string[] = [ErrorCodes.mfaRequired, ErrorCodes.mfaEnrolmentRequired];
 
@@ -17,9 +21,10 @@ export function ApiBindings() {
 	const { toast } = useToast();
 
 	useEffect(() => {
-		const returnTo = (): string => cleanReturnTo(router.state.location.href);
+		const returnTo = (): string => cleanReturnTo((router.latestLocation ?? router.state.location).href);
 		const goto = (path: string): void => {
-			if (router.state.location.pathname !== path) {
+			const current = router.state.location.pathname;
+			if (current !== path && !SELF_ROUTED_PATHS.includes(current)) {
 				router.history.push(`${path}?return_to=${encodeURIComponent(returnTo())}`);
 			}
 		};
@@ -36,6 +41,7 @@ export function ApiBindings() {
 			mfaRequired: () => goto(MFA_CHALLENGE_PATH),
 			enrolmentRequired: () => goto(MFA_ENROL_PATH),
 			stepUp: stepUpPrompt.request,
+			reauth: reauthPrompt.request,
 		});
 		mutationErrors.reporter = (error) => {
 			if (error instanceof ApiError) {

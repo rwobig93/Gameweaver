@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiError } from "@/lib/api/errors";
 import { axeViolations } from "@/test/axe";
 import { authApi, type SignedIn } from "./api";
-import { type SetupStepDefinition, type SetupStepProps, SetupSteps } from "./SetupSteps";
+import { SETUP_STEPS, type SetupStepDefinition, type SetupStepProps, SetupSteps } from "./SetupSteps";
 
 function FirstStep({ onDone }: SetupStepProps) {
 	return (
@@ -53,10 +53,10 @@ describe("SetupSteps", () => {
 		expect(await axeViolations(container)).toEqual([]);
 	});
 
-	it("creates the admin and finishes after the only step", async () => {
+	it("creates the admin and finishes after the account step", async () => {
 		const setup = vi.spyOn(authApi, "completeSetup").mockResolvedValue({} as SignedIn);
 		const finished = vi.fn();
-		renderSteps(finished);
+		renderSteps(finished, SETUP_STEPS.slice(0, 1));
 		await fill();
 		await userEvent.click(screen.getByRole("button", { name: "Create admin account" }));
 		expect(setup).toHaveBeenCalledWith({ token: "token-value", username: "admin", email: "admin@example.test", password: PASSWORD });
@@ -71,6 +71,10 @@ describe("SetupSteps", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Create admin account" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("invalid setup token");
 		expect(finished).not.toHaveBeenCalled();
+	});
+
+	it("lists the email step after the admin account", () => {
+		expect(SETUP_STEPS.map((step) => step.id)).toEqual(["account", "smtp"]);
 	});
 
 	it("walks through every step before it finishes", async () => {

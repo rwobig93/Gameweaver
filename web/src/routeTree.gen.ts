@@ -12,10 +12,18 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as _listRouteImport } from './routes/[_]_list'
 import { Route as _styleRouteImport } from './routes/[_]_style'
 import { Route as AuthedRouteImport } from './routes/_authed'
+import { Route as AcceptInvitationRouteImport } from './routes/accept-invitation'
+import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MfaRouteImport } from './routes/mfa'
+import { Route as RegisterRouteImport } from './routes/register'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedSplatRouteImport } from './routes/_authed/$'
+import { Route as AccountMfaRouteImport } from './routes/account.mfa'
+import { Route as LoginSsoRouteImport } from './routes/login_.sso'
 
 const _listRoute = _listRouteImport.update({
   id: '/__list',
@@ -31,14 +39,44 @@ const AuthedRoute = AuthedRouteImport.update({
   id: '/_authed',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AcceptInvitationRoute = AcceptInvitationRouteImport.update({
+  id: '/accept-invitation',
+  path: '/accept-invitation',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MfaRoute = MfaRouteImport.update({
+  id: '/mfa',
+  path: '/mfa',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RegisterRoute = RegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VerifyEmailRoute = VerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedIndexRoute = AuthedIndexRouteImport.update({
@@ -51,21 +89,47 @@ const AuthedSplatRoute = AuthedSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AccountMfaRoute = AccountMfaRouteImport.update({
+  id: '/account/mfa',
+  path: '/account/mfa',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginSsoRoute = LoginSsoRouteImport.update({
+  id: '/login_/sso',
+  path: '/login/sso',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/__list': typeof _listRoute
   '/__style': typeof _styleRoute
   '/': typeof AuthedIndexRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
+  '/mfa': typeof MfaRoute
+  '/register': typeof RegisterRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/$': typeof AuthedSplatRoute
+  '/account/mfa': typeof AccountMfaRoute
+  '/login/sso': typeof LoginSsoRoute
 }
 export interface FileRoutesByTo {
   '/__list': typeof _listRoute
   '/__style': typeof _styleRoute
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
+  '/mfa': typeof MfaRoute
+  '/register': typeof RegisterRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/$': typeof AuthedSplatRoute
+  '/account/mfa': typeof AccountMfaRoute
+  '/login/sso': typeof LoginSsoRoute
   '/': typeof AuthedIndexRoute
 }
 export interface FileRoutesById {
@@ -73,24 +137,68 @@ export interface FileRoutesById {
   '/__list': typeof _listRoute
   '/__style': typeof _styleRoute
   '/_authed': typeof AuthedRouteWithChildren
+  '/accept-invitation': typeof AcceptInvitationRoute
+  '/forgot-password': typeof ForgotPasswordRoute
   '/login': typeof LoginRoute
+  '/mfa': typeof MfaRoute
+  '/register': typeof RegisterRoute
+  '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
+  '/verify-email': typeof VerifyEmailRoute
   '/_authed/$': typeof AuthedSplatRoute
+  '/account/mfa': typeof AccountMfaRoute
+  '/login_/sso': typeof LoginSsoRoute
   '/_authed/': typeof AuthedIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/__list' | '/__style' | '/' | '/login' | '/setup' | '/$'
+  fullPaths:
+    | '/__list'
+    | '/__style'
+    | '/'
+    | '/accept-invitation'
+    | '/forgot-password'
+    | '/login'
+    | '/mfa'
+    | '/register'
+    | '/reset-password'
+    | '/setup'
+    | '/verify-email'
+    | '/$'
+    | '/account/mfa'
+    | '/login/sso'
   fileRoutesByTo: FileRoutesByTo
-  to: '/__list' | '/__style' | '/login' | '/setup' | '/$' | '/'
+  to:
+    | '/__list'
+    | '/__style'
+    | '/accept-invitation'
+    | '/forgot-password'
+    | '/login'
+    | '/mfa'
+    | '/register'
+    | '/reset-password'
+    | '/setup'
+    | '/verify-email'
+    | '/$'
+    | '/account/mfa'
+    | '/login/sso'
+    | '/'
   id:
     | '__root__'
     | '/__list'
     | '/__style'
     | '/_authed'
+    | '/accept-invitation'
+    | '/forgot-password'
     | '/login'
+    | '/mfa'
+    | '/register'
+    | '/reset-password'
     | '/setup'
+    | '/verify-email'
     | '/_authed/$'
+    | '/account/mfa'
+    | '/login_/sso'
     | '/_authed/'
   fileRoutesById: FileRoutesById
 }
@@ -98,8 +206,16 @@ export interface RootRouteChildren {
   _listRoute: typeof _listRoute
   _styleRoute: typeof _styleRoute
   AuthedRoute: typeof AuthedRouteWithChildren
+  AcceptInvitationRoute: typeof AcceptInvitationRoute
+  ForgotPasswordRoute: typeof ForgotPasswordRoute
   LoginRoute: typeof LoginRoute
+  MfaRoute: typeof MfaRoute
+  RegisterRoute: typeof RegisterRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
   SetupRoute: typeof SetupRoute
+  VerifyEmailRoute: typeof VerifyEmailRoute
+  AccountMfaRoute: typeof AccountMfaRoute
+  LoginSsoRoute: typeof LoginSsoRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -125,6 +241,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/accept-invitation': {
+      id: '/accept-invitation'
+      path: '/accept-invitation'
+      fullPath: '/accept-invitation'
+      preLoaderRoute: typeof AcceptInvitationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/forgot-password': {
+      id: '/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -132,11 +262,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mfa': {
+      id: '/mfa'
+      path: '/mfa'
+      fullPath: '/mfa'
+      preLoaderRoute: typeof MfaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/register': {
+      id: '/register'
+      path: '/register'
+      fullPath: '/register'
+      preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/setup': {
       id: '/setup'
       path: '/setup'
       fullPath: '/setup'
       preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/verify-email': {
+      id: '/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof VerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/': {
@@ -152,6 +310,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/$'
       preLoaderRoute: typeof AuthedSplatRouteImport
       parentRoute: typeof AuthedRoute
+    }
+    '/account/mfa': {
+      id: '/account/mfa'
+      path: '/account/mfa'
+      fullPath: '/account/mfa'
+      preLoaderRoute: typeof AccountMfaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login_/sso': {
+      id: '/login_/sso'
+      path: '/login/sso'
+      fullPath: '/login/sso'
+      preLoaderRoute: typeof LoginSsoRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -173,8 +345,16 @@ const rootRouteChildren: RootRouteChildren = {
   _listRoute: _listRoute,
   _styleRoute: _styleRoute,
   AuthedRoute: AuthedRouteWithChildren,
+  AcceptInvitationRoute: AcceptInvitationRoute,
+  ForgotPasswordRoute: ForgotPasswordRoute,
   LoginRoute: LoginRoute,
+  MfaRoute: MfaRoute,
+  RegisterRoute: RegisterRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
   SetupRoute: SetupRoute,
+  VerifyEmailRoute: VerifyEmailRoute,
+  AccountMfaRoute: AccountMfaRoute,
+  LoginSsoRoute: LoginSsoRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

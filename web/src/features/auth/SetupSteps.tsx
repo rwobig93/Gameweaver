@@ -1,6 +1,7 @@
 import { type ComponentType, useState } from "react";
 import classes from "./AuthPage.module.css";
 import { SetupAccountStep } from "./SetupAccountStep";
+import { SetupSmtpStep } from "./SetupSmtpStep";
 
 export interface SetupStepProps {
 	/** Call when the step is finished; the last step lands on the dashboard. */
@@ -14,7 +15,10 @@ export interface SetupStepDefinition {
 }
 
 /** Steps in order; append one for each extra setup stage. */
-export const SETUP_STEPS: readonly SetupStepDefinition[] = [{ id: "account", label: "Admin account", Component: SetupAccountStep }];
+export const SETUP_STEPS: readonly SetupStepDefinition[] = [
+	{ id: "account", label: "Admin account", Component: SetupAccountStep },
+	{ id: "smtp", label: "Email", Component: SetupSmtpStep },
+];
 
 export interface SetupStepsProps {
 	steps?: readonly SetupStepDefinition[];

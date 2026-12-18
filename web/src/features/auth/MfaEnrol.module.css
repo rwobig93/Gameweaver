@@ -1,0 +1,55 @@
+@layer components {
+	.qr {
+		align-self: center;
+		background: #fff;
+		border-radius: var(--gw-radius);
+	}
+
+	.key {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+		align-items: center;
+		word-break: break-all;
+	}
+
+	.keyLabel {
+		color: var(--gw-text-muted);
+		font-size: 0.875rem;
+	}
+
+	.codes {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--gw-space-2);
+		margin: 0;
+		padding: var(--gw-space-3);
+		list-style: none;
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+		align-items: center;
+	}
+
+	.download {
+		display: inline-flex;
+		align-items: center;
+		min-height: 36px;
+		padding: 0 var(--gw-space-3);
+		color: var(--gw-text);
+		text-decoration: none;
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+
+	.reauth {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+	}
+}

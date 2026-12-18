@@ -42,6 +42,8 @@ test("first run, sign-out and sign-in against the real server", async ({ page })
 		await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
 		await page.getByRole("button", { name: "Create admin account" }).click();
 
+		// The email step follows the account step; postponing it lands on the dashboard
+		await page.getByRole("button", { name: "Do this later" }).click();
 		await expect(page.getByRole("heading", { name: "Dashboard", level: 1 })).toBeVisible();
 		expect(await sessionUser(page)).toEqual({ status: 200, username: USERNAME });
 	});

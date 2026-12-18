@@ -147,9 +147,24 @@ Only a provider trusted for MFA whose token has the required method or class als
 
 Discord and Spotify cannot force a new sign-in and report no sign-in time, so their re-authentication is refused with `reauth_unsupported`. `GET /api/v1/me/identities` shows `reauth_supported` for the providers that can do this.
 
+## Sign in with a provider
+
+The sign-in page shows one button per enabled provider: **Sign in with** followed by its name, with the Google, Discord or Spotify logo, or a key for any other OpenID Connect provider. Select it, sign in at the provider and you come back to the page you opened, or to the dashboard.
+
+If the sign-in does not work, the page that you land on says why, in words, and has a **Try again** button:
+
+| Message | What to do |
+| --- | --- |
+| The account is not linked | Sign in with your username and password, then link the provider from your account (see [link accounts](#link-accounts)), or ask an Admin to allow account creation |
+| The sign-in link expired or was already used | Select **Try again** and finish the sign-in without going back |
+| The provider could not be reached | Try again later; an Admin can check the provider's address |
+| The account is disabled | Ask an Admin |
+
+If your account has its own second factor, the sign-in continues with the code page after the provider.
+
 ## Use SSO-only mode
 
-With the runtime setting `auth.sso_only` on, the sign-in page shows only the providers. The local sign-in form stays reachable at `/login?local=1`, so Admins can still use a password when a provider is down.
+With the runtime setting `auth.sso_only` on, the sign-in page shows only the provider buttons and no username or password fields. The local sign-in form stays reachable at `/login?local=1`, so Admins can still use a password when a provider is down.
 
 SSO-only mode is a convenience, not a security boundary. The local form still works for anyone who opens that address, and passwords stay valid. To stop password sign-ins for an account, remove its password.
 

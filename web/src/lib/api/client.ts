@@ -10,6 +10,11 @@ const CSRF_HEADER = "x-gw-csrf";
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const MFA_PATH = "/api/v1/auth/mfa";
 
+/** Requests that are answered without a session on purpose, so a 401 there is a sign-in error and not an expiry. */
+function isSessionFreePath(path: string): boolean {
+	return path === "/api/v1/session" || path.startsWith("/api/v1/auth/");
+}
+
 /** Reactions to responses that are the same on every screen. All are optional so tests and non-UI callers can omit them. */
 export interface ApiHandlers {
 	/** The session is gone; `path` is the request path so sign-in calls can be told apart. */
@@ -20,6 +25,8 @@ export interface ApiHandlers {
 	enrolmentRequired?: () => void;
 	/** Asks the user for a fresh second factor; resolves true when the session was confirmed. */
 	stepUp?: () => Promise<boolean>;
+	/** Asks the user to sign in again in place; resolves true when a new session exists and the request may run once more. */
+	reauth?: (path: string) => Promise<boolean>;
 }
 
 /** Tells whether the server runs a different build than the bundle in this tab. */
@@ -46,7 +53,7 @@ export class BuildWatcher {
 
 /**
  * The `fetch` that openapi-fetch uses: stamps CSRF and request id headers, watches the build header and applies
- * the global 401 and 403 rules. A step-up prompt retries the original request once.
+ * the global 401 and 403 rules. A step-up prompt or an in-place sign-in retries the original request once.
  */
 export class ApiTransport {
 	#handlers: ApiHandlers = {};
@@ -71,6 +78,12 @@ export class ApiTransport {
 		const response = await globalThis.fetch(request);
 		this.#watcher.check(response);
 		if (response.status === 401) {
+			if (this.#handlers.reauth && !isSessionFreePath(path) && (await this.#handlers.reauth(path))) {
+				retry.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
+				const second = await globalThis.fetch(retry);
+				this.#watcher.check(second);
+				return second;
+			}
 			this.#handlers.unauthorized?.(path);
 			return response;
 		}

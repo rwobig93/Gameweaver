@@ -1,9 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Button, PasswordField, ProgressBar, TextField } from "@/components/ui";
+import { Button, PasswordField, TextField } from "@/components/ui";
 import { sessionClient } from "@/features/shell";
 import classes from "./AuthPage.module.css";
 import { authApi, setupErrorMessage } from "./api";
+import { PasswordStrengthField } from "./PasswordStrengthField";
 import { passwordStrength } from "./passwordStrength";
 import type { SetupStepProps } from "./SetupSteps";
 
@@ -59,13 +60,7 @@ export function SetupAccountStep({ onDone }: SetupStepProps) {
 				onChange={(event) => setUsername(event.target.value)}
 			/>
 			<TextField label="Email" name="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
-			<div className={classes.strength}>
-				<PasswordField label="Password" name="password" allowGenerate required value={password} onValueChange={setPassword} />
-				<ProgressBar label="Password strength" value={strength.percent} />
-				<p className={classes.muted} aria-live="polite">
-					{strength.label}
-				</p>
-			</div>
+			<PasswordStrengthField value={password} onValueChange={setPassword} />
 			<Button type="submit" variant="filled" pending={create.isPending} disabled={!ready}>
 				Create admin account
 			</Button>
