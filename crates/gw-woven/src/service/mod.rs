@@ -18,10 +18,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cli::{RunArgs, ServiceAction};
 use crate::config::{ConfigSource, WovenConfig};
-use crate::conn::client::{self, ConnectionConfig, ConnectionEnd, SessionEvent};
+use crate::conn::client::{self, ConnectionConfig, ConnectionEnd};
+use crate::exec::{Exec, ExecConfig, HandlerRegistry};
 use crate::keystore::{Keystore, KeystoreStatus, Principal};
 use crate::logging::{self, LogTarget};
 use crate::paths::WovenPaths;
+use crate::state::StateStore;
 
 /// Windows service name; also the virtual account `NT SERVICE\GameweaverWoven`.
 #[cfg(windows)]
@@ -194,6 +196,8 @@ pub struct Woven {
     paths: WovenPaths,
     config: WovenConfig,
     keystore: Arc<Keystore>,
+    principal: Principal,
+    state: Option<StateStore>,
 }
 
 impl Woven {
@@ -208,6 +212,8 @@ impl Woven {
             paths,
             config,
             keystore,
+            principal,
+            state: None,
         })
     }
 
@@ -244,45 +250,69 @@ impl Woven {
 const ENROLLMENT_POLL: Duration = Duration::from_secs(10);
 
 impl HostedService for Woven {
-    fn start(&mut self) -> impl Future<Output = anyhow::Result<()>> {
-        std::future::ready(self.check_state())
+    async fn start(&mut self) -> anyhow::Result<()> {
+        self.check_state()?;
+        let state = StateStore::open(&self.paths.state_dir, self.principal)
+            .await
+            .context("cannot open Woven's local state")?;
+        self.state = Some(state);
+        Ok(())
     }
 
     async fn serve(&mut self, stop: CancellationToken) -> anyhow::Result<()> {
         tracing::info!(state = %self.paths.state_dir.display(), "Woven running");
-        if self.wait_for_enrollment(&stop).await {
-            let mut connection = client::start(
-                Arc::clone(&self.keystore),
-                self.connection_config(),
-                stop.clone(),
-            );
-            loop {
-                tokio::select! {
-                    () = stop.cancelled() => break,
-                    event = connection.events.recv() => match event {
-                        Some(SessionEvent::Frame { envelope, .. }) => {
-                            // Commands are executed once the executor is attached; until then
-                            // they are left to expire on the server.
-                            tracing::debug!(frame = %envelope.id, "no executor for an inbound frame");
-                        }
-                        Some(_) => {}
-                        None => break,
-                    },
-                }
+        let result = match self.state.clone() {
+            Some(state) if self.wait_for_enrollment(&stop).await => {
+                self.connect(state, &stop).await
             }
-            drop(connection.events);
-            match connection.task.await {
-                Ok(ConnectionEnd::Revoked) => {
-                    // Running game servers are left alone; only the connection stops.
-                    stop.cancelled().await;
-                }
-                Ok(ConnectionEnd::Stopped) => {}
-                Err(error) => tracing::error!(%error, "the connection task failed"),
+            _ => {
+                stop.cancelled().await;
+                Ok(())
             }
-        } else {
-            stop.cancelled().await;
+        };
+        if let Some(state) = self.state.take() {
+            state.close().await;
         }
         tracing::info!("Woven stopping");
+        result
+    }
+}
+
+impl Woven {
+    /// Keep the server connection and execute its commands until `stop` is cancelled.
+    async fn connect(&self, state: StateStore, stop: &CancellationToken) -> anyhow::Result<()> {
+        let session_stop = stop.child_token();
+        let mut connection = client::start(
+            Arc::clone(&self.keystore),
+            self.connection_config(),
+            session_stop.clone(),
+        );
+        let exec = Exec::start(
+            state,
+            HandlerRegistry::builtin(),
+            Arc::new(connection.sender.clone()),
+            ExecConfig::from_config(&self.config),
+            stop,
+        )
+        .await;
+        let exec = match exec {
+            Ok(exec) => exec,
+            Err(error) => {
+                session_stop.cancel();
+                let _ = connection.task.await;
+                return Err(error).context("cannot start the command executor");
+            }
+        };
+        exec.run(&mut connection.events, stop).await;
+        drop(connection.events);
+        match connection.task.await {
+            Ok(ConnectionEnd::Revoked) => {
+                // Running game servers are left alone; only the connection stops.
+                stop.cancelled().await;
+            }
+            Ok(ConnectionEnd::Stopped) => {}
+            Err(error) => tracing::error!(%error, "the connection task failed"),
+        }
         Ok(())
     }
 }

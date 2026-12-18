@@ -9,98 +9,34 @@ mod auth_support;
 mod authz;
 #[path = "../../gw-db/tests/harness.rs"]
 mod harness;
+mod support;
 #[path = "../../gw-server/tests/support/woven.rs"]
 mod woven_support;
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use authz::World;
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
 use gw_protocol::command::{Command, CommandKind};
 use gw_protocol::envelope::Body;
 use gw_protocol::event::{Ack, CommandResult, Heartbeat, Outcome};
 use gw_server::auth::{now, timestamp};
-use gw_server::http::tls as server_tls;
 use gw_server::woven::hosts::authenticate_peer;
-use gw_server::woven::hub::{HubConfig, InboundKind, Outbound, WovenHub};
-use gw_server::woven::listener::{self, ListenerHandle};
+use gw_server::woven::hub::{HubConfig, InboundKind, Outbound};
 use gw_woven::conn::client::{
-    self, ConnState, ConnectionConfig, ConnectionEnd, ConnectionHandle, SendError, SessionEvent,
-    SessionInfo, StatusRecord,
+    self, ConnState, ConnectionEnd, ConnectionHandle, SendError, SessionEvent, SessionInfo,
+    StatusRecord,
 };
 use gw_woven::conn::enroll::{EnrollError, Enrollment, Token};
 use gw_woven::conn::renew::{self, Renewal};
-use gw_woven::conn::{EnrolledServer, Identity, woven_version};
-use gw_woven::keystore::{IdentityFile, Keystore, KeystoreStatus, Principal};
+use gw_woven::conn::{Identity, woven_version};
+use gw_woven::keystore::{IdentityFile, KeystoreStatus};
 use harness::with_each_backend;
-use tokio::net::TcpListener;
+use support::{WAIT, enroll, fast, fingerprint, hub, keystore, serve, serve_on, stop_server, url};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use woven_support::{admin_token, age_cert, rig};
-
-const WAIT: Duration = Duration::from_secs(15);
-
-async fn serve_on(world: &World, port: u16) -> ListenerHandle {
-    server_tls::install_provider();
-    let tcp = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
-    listener::start(world.app.state.clone(), tcp).unwrap()
-}
-
-async fn serve(world: &World) -> (u16, ListenerHandle) {
-    let handle = serve_on(world, 0).await;
-    (handle.local_addr().port(), handle)
-}
-
-async fn stop_server(world: &World, handle: ListenerHandle) {
-    world.app.state.shutdown.cancel();
-    tokio::time::timeout(WAIT, handle.join()).await.unwrap();
-}
-
-fn hub(world: &World) -> Arc<WovenHub> {
-    Arc::clone(world.app.state.woven().unwrap().hub())
-}
-
-fn fingerprint(world: &World) -> String {
-    world
-        .app
-        .state
-        .woven()
-        .unwrap()
-        .ca()
-        .fingerprint()
-        .to_owned()
-}
-
-fn url(port: u16) -> String {
-    format!("https://localhost:{port}")
-}
-
-fn keystore(dir: &Path) -> Arc<Keystore> {
-    Arc::new(Keystore::new(dir.join("identity"), Principal::CurrentUser).unwrap())
-}
-
-async fn enroll(world: &World, port: u16, store: &Keystore) -> EnrolledServer {
-    let (token, _) = admin_token(world).await;
-    Enrollment::new(&url(port), &fingerprint(world), false)
-        .unwrap()
-        .run(store, Token::parse(&token).unwrap())
-        .await
-        .unwrap()
-}
-
-fn fast(status: PathBuf) -> ConnectionConfig {
-    ConnectionConfig {
-        backoff_base: Duration::from_millis(100),
-        backoff_cap: Duration::from_millis(1600),
-        connect_timeout: Duration::from_secs(2),
-        welcome_timeout: Duration::from_secs(5),
-        status_file: Some(status),
-        ..ConnectionConfig::default()
-    }
-}
 
 async fn next_event(conn: &mut ConnectionHandle) -> SessionEvent {
     tokio::time::timeout(WAIT, conn.events.recv())

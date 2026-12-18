@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod config;
 pub mod conn;
+pub mod exec;
 pub mod keystore;
 #[cfg(windows)]
 mod keystore_windows_ffi;

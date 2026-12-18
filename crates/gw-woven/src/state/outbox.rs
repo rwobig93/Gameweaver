@@ -51,7 +51,8 @@ pub struct OutboxRow {
     pub id: i64,
     /// Droppability.
     pub class: OutboxClass,
-    /// The serialised envelope.
+    /// The serialised message body (`{"type", "data"}`); the connection wraps it in a fresh
+    /// envelope each time it is sent.
     pub envelope_json: String,
     /// Unix seconds when queued.
     pub created_at: i64,
@@ -133,17 +134,36 @@ impl Outbox {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        rows.iter()
-            .map(|row| {
-                Ok(OutboxRow {
-                    id: row.try_get("id")?,
-                    class: OutboxClass::parse(&row.try_get::<String, _>("class")?)?,
-                    envelope_json: row.try_get("envelope_json")?,
-                    created_at: row.try_get("created_at")?,
-                    attempts: row.try_get("attempts")?,
-                })
-            })
-            .collect()
+        rows.iter().map(row_of).collect()
+    }
+
+    /// The oldest `limit` messages after `after_id`, in delivery order.
+    pub async fn peek_after(
+        &self,
+        after_id: i64,
+        limit: i64,
+    ) -> Result<Vec<OutboxRow>, StateError> {
+        let rows = sqlx::query(
+            "SELECT id, class, envelope_json, created_at, attempts FROM outbox \
+             WHERE id > ?1 ORDER BY id LIMIT ?2",
+        )
+        .bind(after_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(row_of).collect()
+    }
+
+    /// Remove one message that can never be delivered; returns whether it existed.
+    pub async fn delete(&self, id: i64) -> Result<bool, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let removed = sqlx::query("DELETE FROM outbox WHERE id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(removed > 0)
     }
 
     /// Count one delivery attempt for every message up to and including `through_id`.
@@ -176,4 +196,14 @@ impl Outbox {
             .fetch_one(&self.pool)
             .await?)
     }
+}
+
+fn row_of(row: &sqlx::sqlite::SqliteRow) -> Result<OutboxRow, StateError> {
+    Ok(OutboxRow {
+        id: row.try_get("id")?,
+        class: OutboxClass::parse(&row.try_get::<String, _>("class")?)?,
+        envelope_json: row.try_get("envelope_json")?,
+        created_at: row.try_get("created_at")?,
+        attempts: row.try_get("attempts")?,
+    })
 }

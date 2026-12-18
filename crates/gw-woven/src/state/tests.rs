@@ -4,7 +4,7 @@
     clippy::single_match_else
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use sqlx::SqliteConnection;
@@ -463,6 +463,61 @@ async fn journal_deduplicates_replays_and_prunes() {
     assert_eq!(store.journal.prune(4 + 7 * day).await.unwrap(), 1);
     assert!(store.journal.get("c1").await.unwrap().is_none());
     assert!(store.journal.get("c2").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn journal_reopens_restarted_commands_and_forgets_acknowledgements() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path()).await;
+    let journal = &store.journal;
+    journal.begin("c1", "start", 1).await.unwrap();
+    assert!(
+        !journal.reopen("c1").await.unwrap(),
+        "an open row is left alone"
+    );
+    journal
+        .finish("c1", JournalStatus::Cancelled, "{}", 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        journal.get("c1").await.unwrap().unwrap().status,
+        JournalStatus::Cancelled
+    );
+    journal.acknowledge("c1", 3).await.unwrap();
+    assert!(journal.unacknowledged_results().await.unwrap().is_empty());
+    assert_eq!(journal.reset_acknowledgements().await.unwrap(), 1);
+    assert_eq!(journal.unacknowledged_results().await.unwrap().len(), 1);
+
+    assert!(journal.reopen("c1").await.unwrap());
+    let entry = journal.get("c1").await.unwrap().unwrap();
+    assert_eq!(entry.status, JournalStatus::Received);
+    assert_eq!((entry.result_json, entry.finished_at), (None, None));
+    assert_eq!(journal.in_flight().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn outbox_reads_after_a_cursor_and_deletes_single_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path()).await;
+    let mut ids = Vec::new();
+    for n in 0..4 {
+        let id = store
+            .outbox
+            .push(OutboxClass::Event, &format!("{{\"n\":{n}}}"), 1)
+            .await
+            .unwrap()
+            .unwrap();
+        ids.push(id);
+    }
+    let after = store.outbox.peek_after(ids[1], 10).await.unwrap();
+    assert_eq!(after.iter().map(|r| r.id).collect::<Vec<_>>(), ids[2..]);
+    assert!(store.outbox.delete(ids[2]).await.unwrap());
+    assert!(!store.outbox.delete(ids[2]).await.unwrap());
+    let rest = store.outbox.peek_after(0, 10).await.unwrap();
+    assert_eq!(
+        rest.iter().map(|r| r.id).collect::<Vec<_>>(),
+        [ids[0], ids[1], ids[3]]
+    );
 }
 
 #[tokio::test]

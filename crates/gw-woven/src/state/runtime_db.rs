@@ -25,6 +25,7 @@ pub(super) fn migrator() -> Migrator {
 /// Check that `sql` only adds to a schema: `CREATE TABLE`, `CREATE [UNIQUE] INDEX`,
 /// `ALTER TABLE ... ADD COLUMN` (nullable or with a default) and `INSERT`. Everything else,
 /// including drops, renames, column type changes and data rewrites, is rejected with a reason.
+#[cfg(test)]
 pub fn lint_additive(sql: &str) -> Result<(), String> {
     for statement in split_statements(sql) {
         let words: Vec<String> = statement
@@ -57,6 +58,7 @@ pub fn lint_additive(sql: &str) -> Result<(), String> {
 }
 
 /// Statements of a script with comments removed, split on `;` outside quotes.
+#[cfg(test)]
 fn split_statements(sql: &str) -> Vec<String> {
     let mut statements = Vec::new();
     let mut current = String::new();

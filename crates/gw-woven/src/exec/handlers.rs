@@ -1,0 +1,187 @@
+//! The handler registry: which code runs each command kind.
+//!
+//! A handler gets the typed [`CommandKind`] and a [`CommandContext`] and returns
+//! `Ok(data)` or a [`CommandError`]. It must watch [`CommandContext::cancelled`] and return
+//! [`CommandError::cancelled`] promptly when asked to stop, and report progress (or call
+//! [`CommandContext::touch`]) at least once per command lease, or the watchdog fails it.
+//!
+//! `cancel` and `steam_guard_code` are handled by the executor itself. A kind without a
+//! handler fails with `unsupported_command`.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use gw_protocol::command::{CommandKind, Sensitive};
+use gw_protocol::envelope::Body;
+use gw_protocol::event::Progress;
+use gw_protocol::limits::Validate;
+use tokio::sync::{Mutex, mpsc};
+use tokio_util::sync::{CancellationToken, WaitForCancellationFuture};
+use uuid::Uuid;
+
+use super::executor::Shared;
+use super::{CommandError, Data};
+use crate::state::{OutboxClass, StateStore};
+
+/// What a handler returns.
+pub type HandlerResult = Result<Option<Data>, CommandError>;
+
+/// Runs commands of one kind.
+pub trait Handler: Send + Sync + 'static {
+    /// Execute `kind` (always of the kind the handler is registered for).
+    fn run(&self, ctx: CommandContext, kind: CommandKind) -> BoxFuture<'static, HandlerResult>;
+}
+
+/// A handler made from an async closure.
+struct FnHandler<F>(F);
+
+impl<F, Fut> Handler for FnHandler<F>
+where
+    F: Fn(CommandContext, CommandKind) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = HandlerResult> + Send + 'static,
+{
+    fn run(&self, ctx: CommandContext, kind: CommandKind) -> BoxFuture<'static, HandlerResult> {
+        Box::pin((self.0)(ctx, kind))
+    }
+}
+
+/// Handlers by command kind name (`server_start`, ...).
+#[derive(Clone, Default)]
+pub struct HandlerRegistry {
+    handlers: HashMap<&'static str, Arc<dyn Handler>>,
+}
+
+impl std::fmt::Debug for HandlerRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut kinds: Vec<_> = self.handlers.keys().collect();
+        kinds.sort();
+        f.debug_struct("HandlerRegistry")
+            .field("kinds", &kinds)
+            .finish()
+    }
+}
+
+impl HandlerRegistry {
+    /// An empty registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Run commands of kind `kind` (the wire tag, as [`CommandKind::name`] returns it) with
+    /// `handler`, replacing any earlier registration.
+    pub fn register(&mut self, kind: &'static str, handler: Arc<dyn Handler>) -> &mut Self {
+        self.handlers.insert(kind, handler);
+        self
+    }
+
+    /// Like [`HandlerRegistry::register`] with an async closure.
+    pub fn register_fn<F, Fut>(&mut self, kind: &'static str, handler: F) -> &mut Self
+    where
+        F: Fn(CommandContext, CommandKind) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = HandlerResult> + Send + 'static,
+    {
+        self.register(kind, Arc::new(FnHandler(handler)))
+    }
+
+    /// The handler for `kind`.
+    pub fn get(&self, kind: &str) -> Option<Arc<dyn Handler>> {
+        self.handlers.get(kind).cloned()
+    }
+
+    /// Every handler Woven ships. Each feature adds one registration line below; do not
+    /// reorder or rewrite the others.
+    pub fn builtin() -> Self {
+        // Registrations: one line per handler, for example
+        // `registry.register("server_start", Arc::new(lifecycle::Start::new(...)));`
+        Self::new()
+    }
+}
+
+/// What a running handler can use besides its payload.
+pub struct CommandContext {
+    pub(super) command_id: Uuid,
+    pub(super) attempt: u32,
+    pub(super) cancel: CancellationToken,
+    pub(super) shared: Arc<Shared>,
+    pub(super) steam_guard: Mutex<mpsc::Receiver<Sensitive<String>>>,
+}
+
+impl std::fmt::Debug for CommandContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandContext")
+            .field("command_id", &self.command_id)
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CommandContext {
+    /// The command's id.
+    pub fn command_id(&self) -> Uuid {
+        self.command_id
+    }
+
+    /// The server's delivery attempt, from 1.
+    pub fn attempt(&self) -> u32 {
+        self.attempt
+    }
+
+    /// Resolves when the command is cancelled, stalled or Woven stops.
+    pub fn cancelled(&self) -> WaitForCancellationFuture<'_> {
+        self.cancel.cancelled()
+    }
+
+    /// Whether the command was asked to stop.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    /// Woven's local state.
+    pub fn state(&self) -> &StateStore {
+        &self.shared.state
+    }
+
+    /// Report progress to the server (held in the outbox like results) and reset the
+    /// watchdog.
+    pub async fn progress(
+        &self,
+        phase: &str,
+        percent: Option<u8>,
+        message: &str,
+    ) -> Result<(), CommandError> {
+        self.touch();
+        let progress = Progress {
+            command_id: self.command_id,
+            phase: phase.to_owned(),
+            percent,
+            message: message.to_owned(),
+        };
+        progress
+            .validate()
+            .map_err(|e| CommandError::new(super::codes::INVALID_RESULT, e.to_string()))?;
+        self.shared
+            .outbox
+            .push(OutboxClass::Event, &Body::Progress(progress))
+            .await
+            .map_err(|e| CommandError::state(&e))?;
+        Ok(())
+    }
+
+    /// Reset the watchdog without telling the server; for steps that are alive but have
+    /// nothing to report.
+    pub fn touch(&self) {
+        self.shared.touch(self.command_id);
+    }
+
+    /// The next Steam Guard code relayed for this command; `None` once the command is
+    /// cancelled.
+    pub async fn steam_guard_code(&self) -> Option<Sensitive<String>> {
+        let mut codes = self.steam_guard.lock().await;
+        tokio::select! {
+            code = codes.recv() => code,
+            () = self.cancel.cancelled() => None,
+        }
+    }
+}

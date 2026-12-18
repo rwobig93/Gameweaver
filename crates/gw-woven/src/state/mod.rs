@@ -11,12 +11,6 @@
 //! mode with one writer connection, and apply their embedded migrations on open. Secrets are
 //! sealed with AES-256-GCM under a key kept in `identity/local.key`.
 
-#![allow(
-    dead_code,
-    unused_imports,
-    reason = "consumed by the connection and executor modules"
-)]
-
 mod db;
 mod journal;
 mod outbox;

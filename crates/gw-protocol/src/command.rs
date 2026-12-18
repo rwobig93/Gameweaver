@@ -31,6 +31,18 @@ impl<T> Sensitive<T> {
     }
 }
 
+impl From<String> for Sensitive<String> {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for Sensitive<String> {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
 impl<T> fmt::Debug for Sensitive<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Sensitive(<redacted>)")
@@ -120,8 +132,8 @@ pub enum CommandKind {
     ConsoleInput {
         /// The server.
         server_id: Uuid,
-        /// The line, without a line ending.
-        line: String,
+        /// The line, without a line ending; it can hold passwords (`rcon_password ...`).
+        line: Sensitive<String>,
     },
     /// Send a command over a game server's RCON connection.
     RconCommand {
@@ -303,6 +315,7 @@ impl CommandKind {
     /// for references and put them back before sending.
     pub fn sensitive_fields_mut(&mut self) -> Vec<&mut Sensitive<String>> {
         match self {
+            Self::ConsoleInput { line, .. } => vec![line],
             Self::RconCommand { command, .. } => vec![command],
             Self::SteamGuardCode { code, .. } => vec![code],
             Self::ConfigApply { files, .. } => files.iter_mut().map(|f| &mut f.content).collect(),
@@ -410,6 +423,7 @@ impl Validate for CommandKind {
                 })
             }
             Self::ConsoleInput { line, .. } => {
+                let line = line.expose();
                 limits::max_len("line", line, MAX_CONSOLE_LINE_BYTES)?;
                 if line.contains(['\n', '\r']) {
                     return Err(ValidationError::new("line", "line break"));

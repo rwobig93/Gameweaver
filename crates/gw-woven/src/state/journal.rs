@@ -1,8 +1,10 @@
 //! The command journal in `runtime.db`: every command Woven accepted and what became of it.
 //!
 //! A command id is applied at most once: [`CommandJournal::begin`] reports a repeat so the
-//! executor answers from the stored result instead of acting again. Results the server has
-//! not acknowledged are replayed after a reconnect to a server database that was restored.
+//! executor answers from the stored result instead of acting again. The one exception is a
+//! command that never ran to an end because Woven restarted: [`CommandJournal::reopen`] lets
+//! the server's retry run it. Results the server has not acknowledged are replayed after a
+//! reconnect to a server database that was restored.
 //! Completed rows are pruned after [`RETENTION_SECS`].
 
 use sqlx::sqlite::SqliteRow;
@@ -24,6 +26,8 @@ pub enum JournalStatus {
     Succeeded,
     /// Finished with an error.
     Failed,
+    /// Stopped by a cancel request before it finished.
+    Cancelled,
 }
 
 impl JournalStatus {
@@ -33,6 +37,7 @@ impl JournalStatus {
             Self::Running => "running",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -42,6 +47,7 @@ impl JournalStatus {
             "running" => Ok(Self::Running),
             "succeeded" => Ok(Self::Succeeded),
             "failed" => Ok(Self::Failed),
+            "cancelled" => Ok(Self::Cancelled),
             other => Err(StateError::invalid(
                 "command status",
                 format!("unknown status `{other}`"),
@@ -51,7 +57,7 @@ impl JournalStatus {
 
     /// Whether the command has finished.
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed)
+        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
     }
 }
 
@@ -208,6 +214,40 @@ impl CommandJournal {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Clear the stored result of a finished command so it runs again under the same id;
+    /// returns whether a row changed. Used only when the stored result says the command never
+    /// ran to an end (Woven restarted while it was running) and the server sent it again.
+    pub async fn reopen(&self, command_id: &str) -> Result<bool, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE command_journal SET status = 'received', finished_at = NULL, \
+             result_json = NULL, acked_at = NULL \
+             WHERE command_id = ?1 AND finished_at IS NOT NULL",
+        )
+        .bind(command_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(changed > 0)
+    }
+
+    /// Forget every acknowledgement, so all retained results count as unacknowledged again;
+    /// used after the server restored its database and may have lost any of them. Returns
+    /// how many rows changed.
+    pub async fn reset_acknowledgements(&self) -> Result<u64, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE command_journal SET acked_at = NULL \
+             WHERE finished_at IS NOT NULL AND acked_at IS NOT NULL",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(changed)
     }
 
     /// The entry for `command_id`.

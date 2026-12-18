@@ -27,7 +27,8 @@ heartbeat_secs = 15
 # backups_root = "/var/lib/gameweaver-woven/backups"
 
 [limits]
-# Server commands that may run at the same time, 1 to 64.
+# Server commands that may hold an execution slot at the same time, 1 to 64. Kill, cancel,
+# console, RCON and Steam Guard commands never wait for a slot.
 max_parallel_commands = 4
 
 [log]

@@ -181,8 +181,10 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
         }),
         id.clone()
             .prop_map(|server_id| CommandKind::ServerKill { server_id }),
-        (id.clone(), text())
-            .prop_map(|(server_id, line)| CommandKind::ConsoleInput { server_id, line }),
+        (id.clone(), text()).prop_map(|(server_id, line)| CommandKind::ConsoleInput {
+            server_id,
+            line: Sensitive::new(line)
+        }),
         (id.clone(), "[a-z]{1,20}".prop_map(Sensitive::new))
             .prop_map(|(server_id, command)| CommandKind::RconCommand { server_id, command }),
         (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupCreate {
@@ -675,6 +677,28 @@ fn secrets_are_redacted_in_debug_output() {
         code: Sensitive::new("zzqq1".to_owned()),
     };
     assert!(!format!("{command:?}").contains("zzqq1"));
+}
+
+#[test]
+fn console_input_is_sensitive_and_keeps_its_wire_shape() {
+    let mut kind = CommandKind::ConsoleInput {
+        server_id: Uuid::nil(),
+        line: "set password zzqq2".into(),
+    };
+    assert!(!format!("{kind:?}").contains("zzqq2"));
+    let text = serde_json::to_string(&kind).unwrap();
+    assert!(text.contains(r#""line":"set password zzqq2""#), "{text}");
+    let back: CommandKind = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, kind);
+    // The line is one of the fields the server seals at rest.
+    let fields = kind.sensitive_fields_mut();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].expose(), "set password zzqq2");
+    let broken = CommandKind::ConsoleInput {
+        server_id: Uuid::nil(),
+        line: "two\nlines".into(),
+    };
+    assert!(broken.validate().is_err());
 }
 
 #[test]

@@ -54,7 +54,7 @@ Defined in `limits.rs`: frame 1 MiB, console batch 256 lines, console line 4 KiB
 ## Security
 
 - Commands never carry executable command lines; launch details come from validated game definitions.
-- Secrets in payloads (RCON commands, config file content, Steam Guard codes) use `Sensitive<T>`, whose `Debug` prints `Sensitive(<redacted>)`.
+- Secrets in payloads (console input lines, RCON commands, config file content, Steam Guard codes) use `Sensitive<T>`, whose `Debug` prints `Sensitive(<redacted>)`
 
 ## Sessions
 
@@ -170,9 +170,10 @@ stateDiagram-v2
 - After a restart, answer every command it had taken but cannot resume with `failed` `woven_restarted`, except a `woven_update`, which the next `hello` settles.
 - On `cancel {command_id}`, stop that command and answer it with `cancelled`, or ignore the request when it already finished; then answer the `cancel` command itself.
 - `steam_guard_code {command_id, code}` names the install or update waiting for the code.
+- Woven's side is `crates/gw-woven/src/exec/` (see [woven](woven.md#executor)). No frame acknowledges a `result`, so Woven keeps it in its outbox until the session that carried it has stayed up for 15 seconds without `busy`, and sends it again otherwise; the server must keep treating repeated results, progress and events as harmless.
 
 ### Secrets and hooks
 
-`Sensitive` fields (RCON command, config file content, Steam Guard code) are sealed in `secrets` when the command is queued, bound to `("commands", id, "payload.{n}")`; `payload_json` holds only their ids and `command_secrets` links them. The dispatcher opens them just before sending and the secrets are deleted in the transaction that ends the command. Before that, a `PreDispatchAuthorize` hook registered for the kind (`CommandService::hooks().register_pre_dispatch`) can refuse; the command then fails with the hook's code and nothing is opened. `register_steam_owner` lets the owner of a Steam account relay Steam Guard codes besides the command's actor.
+`Sensitive` fields (console input line, RCON command, config file content, Steam Guard code) are sealed in `secrets` when the command is queued, bound to `("commands", id, "payload.{n}")`; `payload_json` holds only their ids and `command_secrets` links them. The dispatcher opens them just before sending and the secrets are deleted in the transaction that ends the command. Before that, a `PreDispatchAuthorize` hook registered for the kind (`CommandService::hooks().register_pre_dispatch`) can refuse; the command then fails with the hook's code and nothing is opened. `register_steam_owner` lets the owner of a Steam account relay Steam Guard codes besides the command's actor.
 
 Command state is published as `activity` events on `jobs` and, for server commands, on `server:{id}`. Result data is not stored except for `file_list` and backup results; `subscribe_finished()` delivers it in process.
