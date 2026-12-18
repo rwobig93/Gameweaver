@@ -24,4 +24,16 @@ message: string, } | { "type": "settings_changed",
 /**
  * The keys that changed.
  */
-keys: Array<string>, };
+keys: Array<string>, } | { "type": "host_presence", 
+/**
+ * Whether a Woven session is live.
+ */
+online: boolean, 
+/**
+ * When the change happened, RFC 3339 UTC.
+ */
+at: string, 
+/**
+ * Why the session ended, such as `heartbeat timeout` or `host revoked`.
+ */
+reason?: string, };
