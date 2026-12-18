@@ -8,6 +8,7 @@ Audience: contributors and maintainers.
 | Agent and repository index | [AGENTS.md](../../AGENTS.md) |
 | Conventions | [conventions.md](conventions.md) |
 | Architecture | [architecture.md](architecture.md) |
+| Database layer | [database.md](database.md) |
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
 | Setup | [setup.md](setup.md) |

@@ -1,0 +1,5 @@
+//! Repository traits, one module per aggregate.
+//!
+//! Each trait has an implementation per backend and a `RepoSuite` conformance test in
+//! `tests/` that runs on every backend the harness provides. Items add one `pub mod` line
+//! per repository below; neighbouring lines are left untouched.

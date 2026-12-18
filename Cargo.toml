@@ -52,7 +52,7 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 
 # Database. sqlite-bundled compiles SQLite from source; the sqlite umbrella feature is
 # avoided because it also enables extension loading.
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "postgres", "tls-rustls-aws-lc-rs", "migrate", "macros"] }
 
 # FFI crates (features are added by the items that use them)
 windows-sys = { version = "0.101.0", default-features = false }
