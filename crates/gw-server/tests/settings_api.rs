@@ -813,12 +813,15 @@ async fn security_settings_notify_the_admins_and_other_settings_do_not() {
 
         let (status, _) = patch(world, Who::Admin, json!({ "test.plain_int": 6 })).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(count(notifier.list(admin, false, None, None).await.unwrap()), 0);
+        assert_eq!(
+            count(notifier.list(admin, false, None, None).await.unwrap()),
+            0
+        );
 
         let (status, _) = patch(
             world,
             Who::Named("setmgr"),
-            json!({ "auth.registration_enabled": true, "net.allowed_private_hosts": ["a.example"] }),
+            json!({ "net.allowed_private_hosts": ["a.example"] }),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -826,13 +829,20 @@ async fn security_settings_notify_the_admins_and_other_settings_do_not() {
         assert_eq!(list.items.len(), 1);
         let note = &list.items[0];
         assert_eq!(note.title, "Security settings changed");
-        assert!(note.body.contains("auth.registration_enabled") && note.body.contains("net.allowed_private_hosts"), "{}", note.body);
+        assert!(
+            note.body.contains("net.allowed_private_hosts"),
+            "{}",
+            note.body
+        );
         assert!(note.body.contains("setmgr"));
         // Values are not repeated in the notification.
         assert!(!note.body.contains("a.example"));
         // Accounts that are not Admins are not told.
         let other = &world.owner.0.id;
-        assert_eq!(count(notifier.list(other, false, None, None).await.unwrap()), 0);
+        assert_eq!(
+            count(notifier.list(other, false, None, None).await.unwrap()),
+            0
+        );
     })
     .await;
 }

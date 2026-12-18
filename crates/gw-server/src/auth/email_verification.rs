@@ -284,6 +284,8 @@ impl<'a> EmailVerification<'a> {
                         {
                             return Ok(None);
                         }
+                        // Confirming the address also lets a self-registered account sign in.
+                        users.clear_pending_registration_in(tx, &user.id).await?;
                         return Ok(Some((user, row, None)));
                     }
                     users

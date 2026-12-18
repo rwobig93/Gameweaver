@@ -45,11 +45,14 @@ fn host_entry(entry: &str) -> Result<(), String> {
 
 /// Add the core settings.
 pub fn register(registry: &mut SettingsRegistry) {
-    registry.add(SettingDef::boolean(
-        "auth.registration_enabled",
-        false,
-        "Let people create their own accounts from the sign-in page",
-    ));
+    registry.add(
+        SettingDef::boolean(
+            "auth.registration_enabled",
+            false,
+            "Let people create their own accounts from the sign-in page; needs verified email",
+        )
+        .admin_only(),
+    );
     registry.add(SettingDef::new(
         "net.allowed_private_hosts",
         SettingKind::List {

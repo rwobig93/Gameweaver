@@ -9,6 +9,7 @@ use gw_db::repo::job_runs::{JobRunRepo, SqlJobRunRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
 
 use super::{Job, JobContext, JobFuture, JobReport, Schedule, registry::JobDeps};
+use crate::auth::registration::PENDING_TTL;
 use crate::auth::session::Sessions;
 use crate::auth::{AuthState, now, timestamp};
 
@@ -17,8 +18,8 @@ pub const RUN_RETENTION: Duration = Duration::from_hours(720);
 
 const SESSION_CLEANUP_INTERVAL: Duration = Duration::from_mins(15);
 
-/// Removes expired and idle sessions, expired password reset tokens and expired email
-/// confirmation tokens.
+/// Removes expired and idle sessions, expired password reset tokens, expired email
+/// confirmation tokens and self-registered accounts that stayed unconfirmed for too long.
 pub struct SessionCleanup {
     db: Db,
     auth: Arc<AuthState>,
@@ -40,7 +41,7 @@ impl Job for SessionCleanup {
     }
 
     fn description(&self) -> &'static str {
-        "Remove expired sessions, password reset tokens and email confirmation tokens"
+        "Remove expired sessions, password reset and email confirmation tokens, and unconfirmed registrations older than 24 hours"
     }
 
     fn schedule(&self) -> Schedule {
@@ -57,8 +58,12 @@ impl Job for SessionCleanup {
             let confirmations = SqlEmailTokenRepo::new(self.db.clone())
                 .delete_expired(&at)
                 .await?;
+            let stale = timestamp(now() - PENDING_TTL);
+            let registrations = SqlUserRepo::new(self.db.clone())
+                .delete_stale_registrations(&stale)
+                .await?;
             Ok(JobReport::new(format!(
-                "{sessions} sessions, {tokens} reset tokens and {confirmations} confirmation tokens removed"
+                "{sessions} sessions, {tokens} reset tokens, {confirmations} confirmation tokens and {registrations} unconfirmed registrations removed"
             )))
         })
     }

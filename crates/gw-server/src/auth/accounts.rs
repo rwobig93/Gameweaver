@@ -161,10 +161,16 @@ impl<'a> Accounts<'a> {
                 .filter(|u| u.kind == UserKind::User)
                 .and_then(|u| u.password_hash.as_deref());
             let verified = self.auth.passwords.verify(password, stored).await?;
-            Ok::<_, AuthError>((user, verified))
+            // A self-registered account whose address is unconfirmed is refused like a wrong
+            // password, after the same hash work.
+            let unconfirmed = match &user {
+                Some(user) => self.users().is_pending_registration(&user.id).await?,
+                None => false,
+            };
+            Ok::<_, AuthError>((user, verified, unconfirmed))
         }
         .await;
-        let (user, verified) = match checked {
+        let (user, verified, unconfirmed) = match checked {
             Ok(checked) => checked,
             Err(error) => {
                 attempt.release();
@@ -172,7 +178,7 @@ impl<'a> Accounts<'a> {
             }
         };
         let user = match user {
-            Some(user) if verified.ok && !user.disabled => user,
+            Some(user) if verified.ok && !user.disabled && !unconfirmed => user,
             other => {
                 attempt.fail();
                 let mut event = AuditEvent::new("auth.login", AuditActor::Anonymous)

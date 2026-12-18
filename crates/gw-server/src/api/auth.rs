@@ -35,7 +35,6 @@ use crate::rbac::{Authorized, Authz, Policy, Routes, Verb, verb};
     setup,
     login,
     logout,
-    register,
     redeem_reset,
     session,
     logout_everywhere,
@@ -54,7 +53,6 @@ pub fn routes() -> Routes {
         .post("/v1/setup", setup, Policy::Public)
         .post("/v1/auth/login", login, Policy::Public)
         .post("/v1/auth/logout", logout, Policy::Public)
-        .post("/v1/auth/register", register, Policy::Public)
         .post("/v1/auth/reset", redeem_reset, Policy::Public)
         .get("/v1/session", session, Policy::Enrolment)
         .delete("/v1/sessions", logout_everywhere, Policy::Authenticated)
@@ -311,18 +309,6 @@ async fn logout_everywhere(
     );
     let cookie = state.auth.sessions.cookie.clear();
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response())
-}
-
-/// Self-registration stays unavailable until the runtime setting that enables it exists.
-#[utoipa::path(
-    post,
-    path = "/api/v1/auth/register",
-    operation_id = "auth_register",
-    tag = "auth",
-    responses(NotFound)
-)]
-async fn register() -> ApiError {
-    ApiError::not_found("not found")
 }
 
 /// The current session.

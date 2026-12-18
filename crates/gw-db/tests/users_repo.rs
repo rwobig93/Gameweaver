@@ -262,3 +262,44 @@ repo_suite!(user_email_repo_suite, |db: Db| async move {
         .await;
     assert!(matches!(missing, Err(DbError::NotFound)));
 });
+
+repo_suite!(user_pending_registration_repo_suite, |db: Db| async move {
+    let repo = SqlUserRepo::new(db.clone());
+    let (alice, bob, carol) = (user("alice"), user("bob"), user("carol"));
+    for row in [&alice, &bob, &carol] {
+        create(&db, &repo, row.clone()).await.expect("create");
+    }
+    assert!(!repo.is_pending_registration(&alice.id).await.expect("read"));
+
+    let (r, a, b) = (repo.clone(), alice.id.clone(), bob.id.clone());
+    db.tx(move |tx| {
+        Box::pin(async move {
+            r.mark_pending_registration_in(tx, &a, T0).await?;
+            r.mark_pending_registration_in(tx, &b, T2).await
+        })
+    })
+    .await
+    .expect("mark");
+    assert!(repo.is_pending_registration(&alice.id).await.expect("read"));
+    assert!(!repo.is_pending_registration(&carol.id).await.expect("read"));
+
+    // Only accounts registered at or before the cutoff go, and only the pending ones.
+    assert_eq!(repo.delete_stale_registrations(T1).await.expect("sweep"), 1);
+    assert!(matches!(repo.get(&alice.id).await, Err(DbError::NotFound)));
+    repo.get(&bob.id).await.expect("bob stays");
+    repo.get(&carol.id).await.expect("carol stays");
+
+    let (r, b) = (repo.clone(), bob.id.clone());
+    let cleared = db
+        .tx(move |tx| {
+            Box::pin(async move {
+                let first = r.clear_pending_registration_in(tx, &b).await?;
+                let second = r.clear_pending_registration_in(tx, &b).await?;
+                Ok((first, second))
+            })
+        })
+        .await
+        .expect("clear");
+    assert_eq!(cleared, (true, false));
+    assert!(!repo.is_pending_registration(&bob.id).await.expect("read"));
+});

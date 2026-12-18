@@ -902,11 +902,52 @@
 		"/api/v1/auth/register": {
 			"post": {
 				"tags": ["auth"],
-				"summary": "Self-registration stays unavailable until the runtime setting that enables it exists.",
+				"summary": "Create an account for yourself while registration is open.",
+				"description": "Answers 404 while `auth.registration_enabled` is off or SSO-only mode is on. Otherwise it\nanswers 202 with the same body whether or not the username or address is taken: the\naccount is created in the background only when both are free and SMTP is verified, and an\nemail with a confirmation link goes to the address. The account has no roles and cannot\nsign in until the link is opened (`POST /api/v1/auth/verify-email`); unconfirmed accounts\nare removed after 24 hours.",
 				"operationId": "auth_register",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RegisterRequest"
+							}
+						}
+					},
+					"required": true
+				},
 				"responses": {
+					"202": {
+						"description": "The request was accepted",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Accepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
 					"404": {
 						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4209,7 +4250,7 @@
 						}
 					},
 					"409": {
-						"description": "A key is forced by an environment variable (`setting_forced`)",
+						"description": "A key is forced by an environment variable (`setting_forced`), or registration cannot be turned on before SMTP is verified (`smtp_not_ready`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -6083,6 +6124,27 @@
 						"description": "Id of the request."
 					}
 				}
+			},
+			"RegisterRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/auth/register`.",
+				"required": ["username", "email", "password"],
+				"properties": {
+					"email": {
+						"type": "string",
+						"description": "The email address to confirm."
+					},
+					"password": {
+						"type": "string",
+						"format": "password",
+						"description": "Password of the new account."
+					},
+					"username": {
+						"type": "string",
+						"description": "Login name of the new account."
+					}
+				},
+				"additionalProperties": false
 			},
 			"ResetLinkView": {
 				"type": "object",

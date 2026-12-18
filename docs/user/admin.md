@@ -12,7 +12,7 @@ The server runs housekeeping in the background, such as removing expired session
 
 | Job | Default schedule | What it does |
 | --- | --- | --- |
-| `sessions.cleanup` | every 15 minutes | Removes expired and idle sessions, expired password reset tokens and expired email confirmation tokens |
+| `sessions.cleanup` | every 15 minutes | Removes expired and idle sessions, expired password reset tokens, expired email confirmation tokens and self-registered accounts still unconfirmed after 24 hours |
 | `jobs.prune` | daily at `jobs.daily_time` | Deletes run history older than 30 days |
 | `audit.retention` | daily at `jobs.daily_time` | Deletes audit entries older than `audit.retention_days` |
 | `notifications.retention` | daily at `jobs.daily_time` | Deletes in-app notifications older than 90 days |

@@ -174,7 +174,7 @@ fn refuse(status: StatusCode, code: &str, errors: &BTreeMap<String, String>) -> 
         (status = 200, description = "The settings after the change", body = Listing),
         (status = 400, description = "A key is unknown or a value is invalid (`validation`)", body = Refusal),
         (status = 403, description = "The caller may not change a key (`forbidden`, with `errors`), or must confirm a fresh second factor first (`mfa_stepup_required`)", body = Refusal),
-        (status = 409, description = "A key is forced by an environment variable (`setting_forced`)", body = Refusal),
+        (status = 409, description = "A key is forced by an environment variable (`setting_forced`), or registration cannot be turned on before SMTP is verified (`smtp_not_ready`)", body = Refusal),
         Unauthorized,
     ),
 )]
@@ -238,6 +238,10 @@ async fn update(
     }
     if changes.get(crate::auth::oidc::SSO_ONLY) == Some(&Value::Bool(true)) {
         crate::auth::oidc::providers::require_admin_verified_provider(&state).await?;
+    }
+
+    if changes.get(crate::auth::registration::REGISTRATION_ENABLED) == Some(&Value::Bool(true)) {
+        crate::auth::email_tokens::require_ready(&state).await?;
     }
 
     let prepared = match settings.prepare(&changes) {

@@ -14,6 +14,7 @@ pub mod mfa;
 pub mod oidc;
 pub mod password;
 pub mod password_reset;
+pub mod registration;
 pub mod session;
 pub mod setup;
 pub mod stepup;

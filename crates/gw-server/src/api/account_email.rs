@@ -1,11 +1,12 @@
-//! Account emails under `/api/v1`: password reset requests, email confirmation and change,
-//! and invitations.
+//! Account emails under `/api/v1`: password reset requests, self-registration, email
+//! confirmation and change, and invitations.
 //!
-//! The request routes (`forgot`, `verify-email/resend`) answer 202 with the same body for
+//! The request routes (`forgot`, `register`, `verify-email/resend`) answer 202 with the same body for
 //! every well-formed request, whether or not an account matches. Redeeming a password reset
 //! link is `POST /api/v1/auth/reset`.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
@@ -18,6 +19,7 @@ use crate::app::AppState;
 use crate::auth::email_verification::EmailVerification;
 use crate::auth::invitations::{InvitationView, Invitations};
 use crate::auth::password_reset::PasswordResets;
+use crate::auth::registration::Registrations;
 use crate::auth::session::{ClientInfo, CurrentSession, MaybeSession};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -27,6 +29,7 @@ use crate::rbac::{Authorized, Policy, Routes, Verb, verb};
 #[derive(OpenApi)]
 #[openapi(paths(
     forgot,
+    register,
     verify_email,
     resend_verification,
     change_email,
@@ -42,6 +45,7 @@ pub(super) struct Doc;
 pub fn routes() -> Routes {
     Routes::new()
         .post("/v1/auth/forgot", forgot, Policy::Public)
+        .post("/v1/auth/register", register, Policy::Public)
         .post("/v1/auth/verify-email", verify_email, Policy::Public)
         .post(
             "/v1/auth/verify-email/resend",
@@ -114,6 +118,55 @@ async fn forgot(
     JsonBody(request): JsonBody<EmailRequest>,
 ) -> Result<(StatusCode, Json<Accepted>), ApiError> {
     PasswordResets::new(&state).request(&request.email, ip.addr)?;
+    Ok((StatusCode::ACCEPTED, Json(Accepted::new())))
+}
+
+/// Body of `POST /api/v1/auth/register`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct RegisterRequest {
+    /// Login name of the new account.
+    username: String,
+    /// The email address to confirm.
+    email: String,
+    /// Password of the new account.
+    #[schema(value_type = String, format = Password)]
+    password: SecretString,
+}
+
+/// Create an account for yourself while registration is open.
+///
+/// Answers 404 while `auth.registration_enabled` is off or SSO-only mode is on. Otherwise it
+/// answers 202 with the same body whether or not the username or address is taken: the
+/// account is created in the background only when both are free and SMTP is verified, and an
+/// email with a confirmation link goes to the address. The account has no roles and cannot
+/// sign in until the link is opened (`POST /api/v1/auth/verify-email`); unconfirmed accounts
+/// are removed after 24 hours.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/register",
+    operation_id = "auth_register",
+    tag = "auth",
+    request_body = RegisterRequest,
+    responses((status = 202, description = "The request was accepted", body = Accepted), BadRequest, NotFound, RateLimited),
+)]
+async fn register(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Accepted>), ApiError> {
+    // The body is read only once registration is open, so a closed route answers 404 whatever
+    // it is sent.
+    let registrations = Registrations::new(&state);
+    registrations.ensure_open()?;
+    let request: RegisterRequest = serde_json::from_slice(&body)
+        .map_err(|error| ApiError::Validation(format!("invalid request body: {error}")))?;
+    registrations.request(
+        &request.username,
+        &request.email,
+        &request.password,
+        ip.addr,
+    )?;
     Ok((StatusCode::ACCEPTED, Json(Accepted::new())))
 }
 

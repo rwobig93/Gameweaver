@@ -76,7 +76,7 @@ The config file holds what the server needs before it can start: addresses, the 
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `auth.registration_enabled` | `false` | Let people create their own accounts from the sign-in page |
+| `auth.registration_enabled` | `false` | Let people create their own accounts from the sign-in page. Only an Admin can turn it on, after SMTP is verified (`409 smtp_not_ready` before); it has no effect while `auth.sso_only` is on. See [accounts](accounts.md#let-people-register) |
 | `auth.sso_only` | `false` | Hide the local sign-in form; it stays reachable at `/login?local=1`. Only an Admin can turn it on, after an Admin has used a provider; see [SSO](sso.md#use-sso-only-mode) |
 | `net.allowed_private_hosts` | `[]` | Private or loopback hosts the server may contact on behalf of users |
 | `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |

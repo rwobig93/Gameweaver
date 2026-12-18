@@ -76,6 +76,8 @@ pub struct MailLimits {
     pub verify: RateWindow,
     /// Email change confirmations per account.
     pub change: RateWindow,
+    /// Registration requests per address.
+    pub register: RateWindow,
 }
 
 impl MailLimits {
@@ -85,6 +87,7 @@ impl MailLimits {
             reset: RateWindow::new(MAIL_LIMIT, MAIL_WINDOW),
             verify: RateWindow::new(MAIL_LIMIT, MAIL_WINDOW),
             change: RateWindow::new(MAIL_LIMIT, MAIL_WINDOW),
+            register: RateWindow::new(MAIL_LIMIT, MAIL_WINDOW),
         }
     }
 }

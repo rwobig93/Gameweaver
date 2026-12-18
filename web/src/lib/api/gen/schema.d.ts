@@ -274,7 +274,15 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Self-registration stays unavailable until the runtime setting that enables it exists. */
+		/**
+		 * Create an account for yourself while registration is open.
+		 * @description Answers 404 while `auth.registration_enabled` is off or SSO-only mode is on. Otherwise it
+		 *     answers 202 with the same body whether or not the username or address is taken: the
+		 *     account is created in the background only when both are free and SMTP is verified, and an
+		 *     email with a confirmation link goes to the address. The account has no roles and cannot
+		 *     sign in until the link is opened (`POST /api/v1/auth/verify-email`); unconfirmed accounts
+		 *     are removed after 24 hours.
+		 */
 		post: operations["auth_register"];
 		delete?: never;
 		options?: never;
@@ -1738,6 +1746,18 @@ export interface components {
 			/** @description Id of the request. */
 			request_id: string;
 		};
+		/** @description Body of `POST /api/v1/auth/register`. */
+		RegisterRequest: {
+			/** @description The email address to confirm. */
+			email: string;
+			/**
+			 * Format: password
+			 * @description Password of the new account.
+			 */
+			password: string;
+			/** @description Login name of the new account. */
+			username: string;
+		};
 		/** @description A password reset link, shown once. */
 		ResetLinkView: {
 			/** @description The token is refused from this time. */
@@ -2760,10 +2780,41 @@ export interface operations {
 			path?: never;
 			cookie?: never;
 		};
-		requestBody?: never;
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["RegisterRequest"];
+			};
+		};
 		responses: {
+			/** @description The request was accepted */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Accepted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
 			/** @description No such resource, or not visible to the caller (`not_found`) */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -5354,7 +5405,7 @@ export interface operations {
 					"application/json": components["schemas"]["Refusal"];
 				};
 			};
-			/** @description A key is forced by an environment variable (`setting_forced`) */
+			/** @description A key is forced by an environment variable (`setting_forced`), or registration cannot be turned on before SMTP is verified (`smtp_not_ready`) */
 			409: {
 				headers: {
 					[name: string]: unknown;

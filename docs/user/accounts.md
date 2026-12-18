@@ -2,7 +2,7 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers creating the first admin account, the account emails (address confirmation, forgotten passwords, invitations and address changes) and recovering access from the server host when nobody can sign in. Creating the first admin and the recovery commands never need email, so they work before SMTP is set up. Everything else on this page needs [email](email.md) to be set up and verified first.
+This page covers creating the first admin account, the account emails (address confirmation, self-registration, forgotten passwords, invitations and address changes) and recovering access from the server host when nobody can sign in. Creating the first admin and the recovery commands never need email, so they work before SMTP is set up. Everything else on this page needs [email](email.md) to be set up and verified first.
 
 ## Create the first admin
 
@@ -28,9 +28,18 @@ Later starts do not print a new token. While setup is still pending they print w
 
 ## Confirm an email address
 
-An address counts as confirmed once its owner opens the link sent to it. The first admin's address starts unconfirmed; accounts created from an invitation start confirmed. Without a confirmed address an account gets no password reset emails.
+An address counts as confirmed once its owner opens the link sent to it. The first admin's address starts unconfirmed and the admin can still sign in; accounts created from an invitation start confirmed, and an account that registered itself cannot sign in until it confirms. Without a confirmed address an account gets no password reset emails.
 
 Someone who has not confirmed yet asks for a new link with `POST /api/v1/auth/verify-email/resend` and the address. The link opens `<public URL>/verify-email#token=...` and works for 24 hours; the page sends the token to `POST /api/v1/auth/verify-email`.
+
+## Let people register
+
+An Admin turns on `auth.registration_enabled` so people can create their own account with `POST /api/v1/auth/register`, sending a `username`, an `email` and a `password`. Turning it on needs verified SMTP (`409 smtp_not_ready` until then), is limited to Admins, is audited and notifies every Admin. While it is off the route answers `404`, and so it does while SSO-only mode is on.
+
+- The answer is always the same `202`, whether or not the username or address is already taken, so nobody can use the form to find out who has an account. The account is created afterwards, only when both are free, and a confirmation email goes to the address. Nothing is sent to an address that already has an account, and a name or address held by an account that is still waiting for its confirmation counts as taken
+- The new account has no roles. It cannot sign in until its address is confirmed: signing in before then fails exactly like a wrong password and counts against the sign-in limits. The link opens `<public URL>/verify-email#token=...`, works once for 24 hours and is redeemed like any other confirmation link (see [confirm an email address](#confirm-an-email-address)); a lost link is sent again with `POST /api/v1/auth/verify-email/resend`
+- Accounts that are still unconfirmed after 24 hours are removed by the `sessions.cleanup` job, which frees the name and address again
+- Each address is sent at most 3 registration emails per 30 minutes and each client address is limited to a short burst of requests; surplus requests for an address are dropped without changing the answer. If SMTP stops being verified, requests are still answered with `202` but no account is created
 
 ## Reset a forgotten password
 

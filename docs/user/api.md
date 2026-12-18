@@ -56,6 +56,7 @@ A service account is an account for automation: it has no password, cannot sign 
 These routes work with a browser session or, where they need no sign-in, without credentials; see [accounts](accounts.md) for how they behave.
 
 - `POST /api/v1/auth/forgot` and `POST /api/v1/auth/verify-email/resend` take `{"email": ...}` and always answer `202`
+- `POST /api/v1/auth/register` takes `{"username": ..., "email": ..., "password": ...}` and answers `404` while registration is off and `202` otherwise, whether or not the name or address is taken
 - `POST /api/v1/auth/reset` redeems a password reset token, and `POST /api/v1/auth/verify-email` redeems a confirmation token
 - `POST /api/v1/me/email` changes your address and needs a browser session
 - `GET` and `POST /api/v1/invitations`, `POST /api/v1/invitations/<id>/resend` and `DELETE /api/v1/invitations/<id>` manage invitations and need `user.manage`; `POST /api/v1/invitations/accept` takes the token, a `username` and a `password`

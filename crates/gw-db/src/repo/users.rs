@@ -199,6 +199,31 @@ pub trait UserRepo: Send + Sync {
         &self,
         now: &str,
     ) -> impl Future<Output = Result<u64, DbError>> + Send;
+    /// Mark an account as self-registered with its address not yet confirmed; such an
+    /// account cannot sign in until [`Self::clear_pending_registration_in`].
+    fn mark_pending_registration_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Lift the sign-in block of a self-registered account; `false` when it had none.
+    fn clear_pending_registration_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Whether the account registered itself and has not confirmed its address.
+    fn is_pending_registration(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Delete the unconfirmed self-registered accounts registered at or before `before`,
+    /// with everything that belongs to them; returns how many.
+    fn delete_stale_registrations(
+        &self,
+        before: &str,
+    ) -> impl Future<Output = Result<u64, DbError>> + Send;
 }
 
 /// [`UserRepo`] on the configured SQLite or PostgreSQL database.
@@ -288,6 +313,11 @@ mod sql {
         "DELETE FROM password_reset_tokens WHERE expires_at <= ?";
     pub const DELETE_EXPIRED_RESET_PG: &str =
         "DELETE FROM password_reset_tokens WHERE expires_at <= $1";
+    pub const MARK_PENDING: &str =
+        "INSERT INTO pending_registrations (user_id, created_at) VALUES ($1, $2)";
+    pub const CLEAR_PENDING: &str = "DELETE FROM pending_registrations WHERE user_id = $1";
+    pub const IS_PENDING: &str = "SELECT COUNT(*) FROM pending_registrations WHERE user_id = $1";
+    pub const DELETE_STALE: &str = "DELETE FROM users WHERE id IN (SELECT user_id FROM pending_registrations WHERE created_at <= $1)";
 }
 
 fn expect_one(rows_affected: u64) -> Result<(), DbError> {
@@ -645,6 +675,81 @@ impl UserRepo for SqlUserRepo {
                 .rows_affected(),
             Db::Postgres(p) => sqlx::query(sql::DELETE_EXPIRED_RESET_PG)
                 .bind(now)
+                .execute(&p.pool)
+                .await?
+                .rows_affected(),
+        };
+        Ok(affected)
+    }
+
+    async fn mark_pending_registration_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        at: &str,
+    ) -> Result<(), DbError> {
+        match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query(sql::MARK_PENDING)
+                    .bind(id)
+                    .bind(at)
+                    .execute(c)
+                    .await?;
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query(sql::MARK_PENDING)
+                    .bind(id)
+                    .bind(at)
+                    .execute(c)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn clear_pending_registration_in(&self, tx: &mut Tx, id: &str) -> Result<bool, DbError> {
+        let affected = match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query(sql::CLEAR_PENDING)
+                .bind(id)
+                .execute(c)
+                .await?
+                .rows_affected(),
+            TxConn::Postgres(c) => sqlx::query(sql::CLEAR_PENDING)
+                .bind(id)
+                .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        Ok(affected > 0)
+    }
+
+    async fn is_pending_registration(&self, id: &str) -> Result<bool, DbError> {
+        let count: i64 = match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_scalar(sql::IS_PENDING)
+                    .bind(id)
+                    .fetch_one(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_scalar(sql::IS_PENDING)
+                    .bind(id)
+                    .fetch_one(&p.pool)
+                    .await?
+            }
+        };
+        Ok(count > 0)
+    }
+
+    async fn delete_stale_registrations(&self, before: &str) -> Result<u64, DbError> {
+        let affected = match &self.db {
+            Db::Sqlite(p) => sqlx::query(sql::DELETE_STALE)
+                .bind(before)
+                .execute(&p.writer)
+                .await?
+                .rows_affected(),
+            Db::Postgres(p) => sqlx::query(sql::DELETE_STALE)
+                .bind(before)
                 .execute(&p.pool)
                 .await?
                 .rows_affected(),
