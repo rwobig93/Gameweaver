@@ -4,7 +4,7 @@
 #
 # Runs:
 #   - lint:rust-windows, test:rust-windows: required, merge requests and main/develop pushes
-#   - build:windows-smoke: merge requests and main/develop pushes
+#   - build:windows-smoke: merge requests, develop pushes and web runs
 #   - build:windows-arm64-smoke: develop pushes; manual on merge requests
 #   - maintenance:windows-sweep: scheduled pipelines only
 #
@@ -38,7 +38,10 @@ build:windows-smoke:
     PREFLIGHT_TOOLS: "rust msvc-x64"
   rules:
     - !reference [.no-fork-mr, rules]
-    - !reference [.mr-and-protected, rules]
+    # Not on main: main only receives develop merges, which already passed these builds.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_PIPELINE_SOURCE == "web"
   script:
     - ./scripts/ci/rust-windows.ps1 -Task build -Target x86_64-pc-windows-msvc
 

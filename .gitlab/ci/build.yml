@@ -4,7 +4,7 @@
 # Runs:
 #   - build:linux-smoke: merge requests, main and develop pushes, web runs; one job per musl
 #     target through parallel:matrix, the x86_64 binary is also run
-#   - build:windows-tls-smoke: main and develop pushes; manual on merge requests and web runs;
+#   - build:windows-tls-smoke: develop pushes; manual on merge requests and web runs;
 #     builds both Windows MSVC targets and runs the x64 binary
 #
 # Both build gw-testkit's tls_smoke binary, which pins the aws-lc-rs crypto provider, completes
@@ -53,7 +53,8 @@ build:windows-tls-smoke:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual
       allow_failure: true
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+    # Not on main: main only receives develop merges, which already passed this build.
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
     - if: $CI_PIPELINE_SOURCE == "web"
       when: manual
       allow_failure: true

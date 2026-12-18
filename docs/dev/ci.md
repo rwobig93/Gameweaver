@@ -218,7 +218,7 @@ Defined in `.gitlab/ci/build.yml`, stage `build`. Both jobs build the `tls_smoke
 | Job | Runs | Notes |
 | --- | --- | --- |
 | `build:linux-smoke` | MR, `main` and `develop` pushes, web | `parallel:matrix` over `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`; `scripts/ci/tls-smoke.sh <target>` adds the target, runs `cargo zigbuild` and runs the x86_64 binary. Target cache key `smoke-<target>`, refreshed on `develop` |
-| `build:windows-tls-smoke` | `main` and `develop` pushes; manual on MR and web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; shares `resource_group: windows-build` |
+| `build:windows-tls-smoke` | `develop` pushes; manual on MR and web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; shares `resource_group: windows-build` |
 
 Both jobs set `AWS_LC_SYS_USE_SYSTEM=0` so aws-lc-sys never links an AWS-LC found on the runner; the Windows job also sets `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
 
@@ -230,7 +230,7 @@ Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell e
 | --- | --- | --- |
 | `lint:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo clippy --locked --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` |
 | `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
-| `build:windows-smoke` | MR, `main` and `develop` pushes, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc` |
+| `build:windows-smoke` | MR, `develop` pushes, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc` |
 | `build:windows-arm64-smoke` | `develop` pushes; manual on MR | Same build for `aarch64-pc-windows-msvc` |
 | `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
 
