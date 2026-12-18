@@ -20,7 +20,7 @@ use axum::http::{Method, StatusCode, header};
 use gw_db::Db;
 use gw_db::repo::grants::GLOBAL_SCOPE;
 use gw_db::repo::grants::GrantPrincipal;
-use gw_db::repo::roles::{ADMIN_ROLE_ID, USER_ROLE_ID, VIEWER_ROLE_ID};
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo, USER_ROLE_ID, VIEWER_ROLE_ID};
 use gw_db::repo::secrets::SqlSecretRepo;
 use gw_server::app::AppState;
 use gw_server::audit::AuditActor;
@@ -765,12 +765,12 @@ fn totp(secret: &str) -> String {
 }
 
 /// Enrol an authenticator on `cookie`; returns its secret.
-async fn enrol(app: &TestApp, cookie: &str) -> String {
+async fn enrol(app: &TestApp, cookie: &str, password: &str) -> String {
     let begun = send(
         app,
         Call::post("/api/v1/me/mfa/totp/begin")
             .cookie(cookie)
-            .json(json!({})),
+            .json(json!({ "password": password })),
     )
     .await;
     assert_eq!(begun.status, StatusCode::OK, "{begun:?}");
@@ -794,7 +794,7 @@ async fn minting_asks_accounts_with_mfa_for_a_fresh_code() {
         let (login, cookie) = world.app.login("alice", &password, 70).await;
         assert_eq!(login.status, StatusCode::OK);
         let cookie = cookie.unwrap();
-        enrol(&world.app, &cookie).await;
+        enrol(&world.app, &cookie, &password).await;
         let body = json!({ "name": "ci", "scopes": ["game.view"] });
 
         // Enrolment counts as a fresh verification; eleven minutes later it does not.
@@ -862,6 +862,134 @@ async fn minting_asks_accounts_with_mfa_for_a_fresh_code() {
         let reply = create_own(&world.app, &pending_cookie.unwrap(), body).await;
         assert_eq!(reply.status, StatusCode::FORBIDDEN);
         assert_eq!(code_of(&reply), "mfa_required");
+    })
+    .await;
+}
+
+fn warning_codes(reply: &Reply) -> Vec<&str> {
+    reply.body["warnings"]
+        .as_array()
+        .expect("the mint reply always has a warnings array")
+        .iter()
+        .filter_map(|w| w["code"].as_str())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn admin_level_tokens_carry_a_warning_and_an_audit_flag() {
+    with_each_backend(|db, _| async move {
+        let mut world = World::new(db.clone()).await;
+        let all: Vec<&str> = Verb::ALL.iter().map(|v| v.as_str()).collect();
+        let admin = world.session_for(Who::Admin).await.unwrap();
+
+        let full = create_own(&world.app, &admin, json!({ "name": "all", "scopes": all })).await;
+        assert_eq!(full.status, StatusCode::CREATED, "{full:?}");
+        assert_eq!(warning_codes(&full), ["token_full_access"]);
+        assert!(
+            full.body["warnings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("full control of this server")
+        );
+        assert_eq!(full.body["token"]["admin_level"], true);
+        let full_id = full.body["token"]["id"].as_str().unwrap().to_owned();
+        let full_text = full.body["value"].as_str().unwrap().to_owned();
+
+        let scoped = create_own(
+            &world.app,
+            &admin,
+            json!({ "name": "narrow", "scopes": ["server.view"] }),
+        )
+        .await;
+        assert_eq!(scoped.status, StatusCode::CREATED, "{scoped:?}");
+        assert_eq!(scoped.body["warnings"], json!([]));
+        assert_eq!(scoped.body["token"]["admin_level"], false);
+        let scoped_id = scoped.body["token"]["id"].as_str().unwrap().to_owned();
+
+        // A non-Admin holding every verb through grants has no Admin role to keep.
+        world
+            .add_user("everything", &[USER_ROLE_ID], Verb::ALL)
+            .await;
+        let cookie = world.session_for(Who::Named("everything")).await.unwrap();
+        let plain = create_own(&world.app, &cookie, json!({ "name": "all", "scopes": all })).await;
+        assert_eq!(plain.status, StatusCode::CREATED, "{plain:?}");
+        assert_eq!(plain.body["warnings"], json!([]));
+        assert_eq!(plain.body["token"]["admin_level"], false);
+
+        let listed = send(&world.app, Call::get(MY_TOKENS).cookie(&admin)).await;
+        let flag = |id: &str| {
+            listed
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == id)
+                .map(|t| t["admin_level"].clone())
+        };
+        assert_eq!(flag(&full_id), Some(json!(true)));
+        assert_eq!(flag(&scoped_id), Some(json!(false)));
+
+        let events = world.app.audit.events();
+        let created = |id: &str| {
+            events
+                .iter()
+                .find(|e| {
+                    e.action == "token.create" && e.target.as_ref().is_some_and(|t| t.1 == id)
+                })
+                .unwrap()
+                .summary
+                .clone()
+        };
+        assert!(created(&full_id).contains("admin_level: true"));
+        assert!(created(&scoped_id).contains("admin_level: false"));
+        assert!(!format!("{events:?}").contains(&full_text[12..]));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_account_token_is_admin_level_when_the_account_holds_admin() {
+    with_each_backend(|db, _| async move {
+        let world = World::new(db.clone()).await;
+        let repo = SqlRoleRepo::new(db.clone());
+        let (user, role, at) = (
+            world.service.id.clone(),
+            ADMIN_ROLE_ID.to_owned(),
+            timestamp(now()),
+        );
+        db.tx(move |tx| Box::pin(async move { repo.assign_in(tx, &user, &role, &at).await }))
+            .await
+            .unwrap();
+        let path = format!("{SERVICE_ACCOUNTS}/{}/tokens", world.service.id);
+        let admin = world.session_for(Who::Admin).await.unwrap();
+        let all: Vec<&str> = Verb::ALL.iter().map(|v| v.as_str()).collect();
+        let full = send(
+            &world.app,
+            Call::post(&path)
+                .cookie(&admin)
+                .json(json!({ "name": "ci", "scopes": all })),
+        )
+        .await;
+        assert_eq!(full.status, StatusCode::CREATED, "{full:?}");
+        assert_eq!(warning_codes(&full), ["token_full_access"]);
+        let narrow = send(
+            &world.app,
+            Call::post(&path)
+                .cookie(&admin)
+                .json(json!({ "name": "ci2", "scopes": ["server.view"] })),
+        )
+        .await;
+        assert_eq!(narrow.body["warnings"], json!([]));
+        let listed = send(&world.app, Call::get(&path).cookie(&admin)).await;
+        let flags: Vec<bool> = listed
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["admin_level"].as_bool().unwrap())
+            .collect();
+        assert_eq!(flags.iter().filter(|f| **f).count(), 1);
+        assert_eq!(flags.len(), 3, "the fixture token plus the two new ones");
     })
     .await;
 }

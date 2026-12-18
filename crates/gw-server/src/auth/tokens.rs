@@ -55,6 +55,9 @@ pub const SESSION_REQUIRED: &str = "session_required";
 pub const AMBIGUOUS_CREDENTIALS: &str = "ambiguous_credentials";
 /// Error code of an account that holds [`MAX_ACTIVE_TOKENS`] already.
 pub const TOKEN_LIMIT: &str = "token_limit";
+/// Warning code of a token that keeps the owner's Admin role.
+pub const TOKEN_FULL_ACCESS: &str = "token_full_access";
+const TOKEN_FULL_ACCESS_MESSAGE: &str = "This token has full administrator access. If it leaks, whoever holds it has full control of this server and every connected host. Prefer a token with only the scopes it needs, or a service account with a scoped role for automation.";
 
 const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 /// Largest multiple of 62 that fits a byte; bytes at or above it are discarded so every
@@ -246,10 +249,13 @@ pub struct TokenView {
     pub revoked_at: Option<String>,
     /// Where the token stands now.
     pub status: TokenStatus,
+    /// The token has full administrator access: its scopes cover every permission and its
+    /// owner currently holds the Admin role.
+    pub admin_level: bool,
 }
 
 impl TokenView {
-    fn new(row: ApiTokenRow, at: &str) -> Self {
+    fn new(row: ApiTokenRow, at: &str, admin_level: bool) -> Self {
         let status = if row.revoked_at.is_some() {
             TokenStatus::Revoked
         } else if row.expires_at.as_str() <= at {
@@ -268,8 +274,18 @@ impl TokenView {
             last_used_ip: row.last_used_ip,
             revoked_at: row.revoked_at,
             status,
+            admin_level,
         }
     }
+}
+
+/// A caution about a token, shown to whoever creates it.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct TokenWarning {
+    /// Stable machine-readable code.
+    pub code: &'static str,
+    /// Text to show to the person creating the token.
+    pub message: &'static str,
 }
 
 /// A token just created: its details and, once, its text.
@@ -280,6 +296,8 @@ pub struct CreatedToken {
     /// The token text; shown only in this response.
     #[schema(format = Password)]
     pub value: String,
+    /// Cautions about this token; empty when there are none.
+    pub warnings: Vec<TokenWarning>,
 }
 
 fn clean_name(raw: &str) -> Result<String, ApiError> {
@@ -416,13 +434,25 @@ impl<'a> ApiTokens<'a> {
     /// Every token of `owner_id`, newest first.
     pub async fn list(&self, owner_id: &str) -> Result<Vec<TokenView>, ApiError> {
         let at = timestamp(now());
-        Ok(self
+        let rows = self
             .repo()
             .list_for_user(owner_id)
             .await
-            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
+        let grants = self
+            .state
+            .rbac
+            .cache
+            .get_or_load(self.db, owner_id)
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(rows
             .into_iter()
-            .map(|row| TokenView::new(row, &at))
+            .map(|row| {
+                let scopes: VerbSet = row.scopes.iter().filter_map(|v| Verb::parse(v)).collect();
+                let admin_level = grants.keeps_admin_under(&scopes);
+                TokenView::new(row, &at, admin_level)
+            })
             .collect())
     }
 
@@ -454,7 +484,8 @@ impl<'a> ApiTokens<'a> {
                 "expires_in_days must be 1 to {MAX_LIFETIME_DAYS}"
             )));
         }
-        let held = rbac.effective(&owner.id).await?.all_verbs();
+        let grants = rbac.effective(&owner.id).await?;
+        let held = grants.all_verbs();
         let missing: BTreeSet<_> = scopes.difference(&held).copied().collect();
         if !missing.is_empty() {
             return Err(ApiError::Validation(format!(
@@ -478,6 +509,7 @@ impl<'a> ApiTokens<'a> {
                 ),
             });
         }
+        let admin_level = grants.keeps_admin_under(&scopes);
         let expires_at = timestamp(at + time::Duration::days(i64::from(days)));
         let (row, secret) = self
             .store(&owner, &name, &scopes, &creator, &created_at, &expires_at)
@@ -487,15 +519,24 @@ impl<'a> ApiTokens<'a> {
                 .target("token", &row.id)
                 .ip(ip)
                 .summary(format!(
-                    "for {} ({}); scopes: {}; expires {expires_at}",
+                    "for {} ({}); scopes: {}; expires {expires_at}; admin_level: {admin_level}",
                     owner.username,
                     owner.id,
                     row.scopes.join(", ")
                 )),
         );
+        let warnings = if admin_level {
+            vec![TokenWarning {
+                code: TOKEN_FULL_ACCESS,
+                message: TOKEN_FULL_ACCESS_MESSAGE,
+            }]
+        } else {
+            Vec::new()
+        };
         Ok(CreatedToken {
-            token: TokenView::new(row, &created_at),
+            token: TokenView::new(row, &created_at, admin_level),
             value: secret.expose().to_owned(),
+            warnings,
         })
     }
 

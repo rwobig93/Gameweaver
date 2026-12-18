@@ -28,6 +28,16 @@ A token acts as your account, limited to the permissions you pick for it (its sc
 
 Each scope is a permission name from `GET /api/v1/permissions/catalog`, and you can only pick permissions you hold, globally or on some server, host or profile. A scope covers the same places your own permission does. If your account has a second factor, creating or revoking a token asks for a code entered in the last 10 minutes (`auth.stepup.tokens`, see [security](security.md#confirm-sensitive-changes)). An account can have 50 active tokens.
 
+### Full-access tokens
+
+A token is full access, or admin level, when its owner has the Admin role and its scopes cover every permission. Creating one still works, but the reply carries a warning in its `warnings` array (always present, empty for other tokens):
+
+```json
+{ "code": "token_full_access", "message": "This token has full administrator access. If it leaks, ..." }
+```
+
+If a full-access token leaks, whoever holds it has full control of this server and every connected host. Prefer a token with only the scopes it needs, or a service account with a scoped role for automation. Creating such a token is recorded in the audit log with `admin_level: true`, and `GET /api/v1/me/tokens` marks existing ones with `"admin_level": true`. Tokens do not ask for a second factor when used, so this flag is the signal to review them.
+
 Use the token in the `Authorization` header:
 
 ```bash

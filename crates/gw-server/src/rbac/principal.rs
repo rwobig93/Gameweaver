@@ -248,6 +248,12 @@ impl EffectiveGrants {
         verbs
     }
 
+    /// Whether the Admin role survives a restriction to `allowed`: the account holds it and
+    /// `allowed` covers every verb.
+    pub fn keeps_admin_under(&self, allowed: &VerbSet) -> bool {
+        self.admin && Verb::ALL.iter().all(|verb| allowed.contains(verb))
+    }
+
     /// These grants limited to `allowed`, as an API token with those scopes holds them.
     ///
     /// Verbs outside `allowed` are dropped everywhere. A level or ownership counts only when
@@ -283,7 +289,7 @@ impl EffectiveGrants {
             .cloned()
             .collect();
         Self {
-            admin: self.admin && Verb::ALL.iter().all(|verb| allowed.contains(verb)),
+            admin: self.keeps_admin_under(allowed),
             require_mfa: self.require_mfa,
             roles: self.roles.clone(),
             global: keep(&self.global),
