@@ -1,0 +1,49 @@
+@layer components {
+	.root {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.list {
+		display: flex;
+		gap: var(--gw-space-1);
+		overflow-x: auto;
+		border-bottom: 1px solid var(--gw-border);
+	}
+
+	.trigger {
+		min-height: 24px;
+		padding: var(--gw-space-2) var(--gw-space-4);
+		font: inherit;
+		font-weight: 500;
+		color: var(--gw-text-muted);
+		background: transparent;
+		border: 0;
+		border-bottom: 2px solid transparent;
+		cursor: pointer;
+	}
+
+	@media (pointer: coarse) {
+		.trigger {
+			min-height: 44px;
+		}
+	}
+
+	.trigger:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.trigger:not(:disabled):hover {
+		color: var(--gw-text);
+	}
+
+	.trigger[data-state="active"] {
+		color: var(--gw-color-primary);
+		border-bottom-color: var(--gw-color-primary);
+	}
+
+	.panel {
+		padding-top: var(--gw-space-4);
+	}
+}

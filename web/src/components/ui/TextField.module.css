@@ -1,0 +1,48 @@
+@layer components {
+	.wrap {
+		position: relative;
+		display: flex;
+		align-items: center;
+	}
+
+	.input {
+		flex: 1;
+		min-width: 0;
+		min-height: 32px;
+		padding: var(--gw-space-1) var(--gw-space-3);
+		font: inherit;
+		color: var(--gw-text);
+		background: transparent;
+		border: 1px solid var(--mud-palette-lines-inputs);
+		border-radius: var(--gw-radius);
+	}
+
+	@media (pointer: coarse) {
+		.input {
+			min-height: 44px;
+		}
+	}
+
+	.input:disabled {
+		opacity: 0.55;
+	}
+
+	.input:not(:disabled):hover {
+		border-color: var(--gw-text);
+	}
+
+	.input[aria-invalid="true"] {
+		border-color: var(--gw-color-error);
+	}
+
+	.padded {
+		padding-inline-end: 88px;
+	}
+
+	.adornment {
+		position: absolute;
+		inset-inline-end: var(--gw-space-1);
+		display: inline-flex;
+		gap: var(--gw-space-1);
+	}
+}

@@ -1,0 +1,41 @@
+@layer components {
+	.badge {
+		--tone: var(--gw-text-muted);
+		display: inline-flex;
+		align-items: center;
+		gap: var(--gw-space-1);
+		padding: 2px var(--gw-space-2);
+		font-size: 0.75rem;
+		font-weight: 500;
+		line-height: 1.5;
+		color: var(--tone);
+		background: color-mix(in srgb, var(--tone) 14%, transparent);
+		border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent);
+		border-radius: 999px;
+		white-space: nowrap;
+	}
+
+	.neutral {
+		--tone: var(--gw-text-muted);
+	}
+	.primary {
+		--tone: var(--gw-color-primary);
+	}
+	.success {
+		--tone: var(--gw-color-success);
+	}
+	.warning {
+		--tone: var(--gw-color-warning);
+	}
+	.error {
+		--tone: var(--gw-color-error);
+	}
+	.info {
+		--tone: var(--gw-color-info);
+	}
+
+	.icon {
+		display: inline-flex;
+		font-size: 1rem;
+	}
+}

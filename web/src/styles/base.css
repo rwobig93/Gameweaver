@@ -21,6 +21,11 @@
 		box-sizing: border-box;
 	}
 
+	:focus-visible {
+		outline: 2px solid var(--gw-color-primary);
+		outline-offset: 2px;
+	}
+
 	.gw-sr-only {
 		position: absolute;
 		width: 1px;

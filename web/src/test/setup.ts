@@ -12,3 +12,14 @@ window.matchMedia = (query: string): MediaQueryList =>
 		removeListener: () => undefined,
 		dispatchEvent: () => false,
 	}) as MediaQueryList;
+
+// jsdom lacks the pointer, scroll and resize APIs Radix primitives call
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.setPointerCapture ??= () => undefined;
+Element.prototype.releasePointerCapture ??= () => undefined;
+Element.prototype.scrollIntoView ??= () => undefined;
+globalThis.ResizeObserver ??= class {
+	observe(): void {}
+	unobserve(): void {}
+	disconnect(): void {}
+};

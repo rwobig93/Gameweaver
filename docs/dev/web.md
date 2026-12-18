@@ -6,7 +6,7 @@ React SPA in `web/`, built with Vite and served by the Rust backend in productio
 
 - Node 26.15.0 (`.node-version`), pnpm 12.29.0 (`packageManager`)
 - React 19.3.1 with the React Compiler (`babel-plugin-react-compiler` 1.0.0 through `@rolldown/plugin-babel` 0.3.2 and `reactCompilerPreset` from `@vitejs/plugin-react` 6.3.1)
-- Vite 8.4.4, TypeScript 6.0.3, Vitest 5.1.2 (jsdom), Testing Library, msw 3.0.11, Playwright 1.66.0 (`test:e2e`, no specs yet)
+- Vite 8.4.4, TypeScript 6.0.3, Vitest 5.1.2 (jsdom), Testing Library, msw 3.0.11, Playwright 1.66.0 (`test:e2e`)
 - Biome 2.6.11 for format and general lint; ESLint 10.17.0 with typescript-eslint 8.76.0 runs only `react-hooks` and `jsx-a11y` rules on `src`
 - All versions are exact pins (no `^` or `~`)
 
@@ -93,3 +93,29 @@ In development only, `/__style` shows the background, every effect, each theme a
 ### Fonts and assets
 
 Roboto 300, 400, 500 and 700 (latin subset, from `@fontsource/roboto` 5.3.1, OFL) are copied to `src/assets/fonts/` and declared in `styles/fonts.css`, so no third-party host is contacted. Default cover images and the favicon are in `public/`.
+
+## Component kit
+
+Shared components live in `web/src/components/`. Import from the barrels (`@/components/ui`, `@/components/status`, `@/components/safe`). Each component has a `.module.css` wrapped in `@layer components`, and a colocated test that uses role queries plus an axe check (`src/test/axe.ts`; colour contrast is left to the browser because jsdom has no layout).
+
+- `ui/`: Button (`outlined` default or `filled`; intents primary, secondary, tertiary, success, warning, error, info; `pending` disables and shows a spinner), IconButton (requires `label`), Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labelled danger button; rejecting `onConfirm` keeps it open), Tabs, Tooltip, Select (Radix), Combobox (own ARIA 1.2 implementation, no Radix primitive exists), Switch, Field, TextField, PasswordField (visibility toggle, 24 character `crypto.getRandomValues` generator, `autocomplete` set for password managers), Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, SectionHeader, CopyButton
+- Toasts: errors persist until dismissed, other tones close after 6 s; Radix pauses the timer on hover and focus
+- Targets are at least 24px and 44px on coarse pointers; the global `:focus-visible` outline lives in `base.css`
+- `status/StatusBadge` is the single status vocabulary: icon, text label and tone for every `ServerStatus` and `HostStatus` (`status.ts`). Failing states reuse the `border-pulse-*` effect classes. An unknown value renders as "Unknown"; extend the lists in `status.ts` when the runtime adds states
+- `safe/SafeRichText` is the only component that renders HTML. It converts markdown with marked, sanitises with DOMPurify against a named profile (`banner` or `store-description`), keeps only `https:` and `mailto:` links and forces `target="_blank"` with `rel="noopener noreferrer"`. Biome's `noDangerouslySetInnerHtml` is an error everywhere else; the one override is in `biome.json`
+- Icons come from `react-icons/md` (Material, tree-shaken per icon)
+- Radix packages are pinned to the newest versions older than `minimumReleaseAge`; a broad Radix release on 2026-12-17 means 1.3.4 for dialog and similar older patch versions for the rest
+
+### CSP smoke result
+
+`e2e/csp-smoke.spec.ts` serves a built page (`e2e/csp/`) with the server's policy and exercises Dialog, Popover, Tooltip, Select and an xterm.js terminal. Under `style-src 'self'` these inject inline `<style>` elements, which the browser blocks:
+
+| Source | Injected style | Nonce support |
+| --- | --- | --- |
+| `react-remove-scroll-bar` (Radix Dialog, AlertDialog, Select, Popover when modal) | `.with-scroll-bars-hidden` and the body scroll lock rule | global `__webpack_nonce__` |
+| Radix Select viewport | `[data-radix-select-viewport]` scrollbar hiding | `nonce` prop |
+| xterm.js 6.0.0 DOM renderer and scrollbars | `.xterm-dom-renderer-owner-N` rules, scrollable element styles, glyph dimension styles | none |
+
+Inline `style` attributes are not an issue: React and Radix set styles through the CSSOM, which CSP allows.
+
+xterm.js has no nonce hook, so a per-response nonce does not fix it. Chosen fix for 7-4 and the server CSP (needs the server change before the console ships): keep `style-src 'self'`, add `style-src-elem 'self' 'unsafe-inline'` and `style-src-attr 'none'`. Risk: injected markup could add `<style>` rules, but `default-src 'none'` with `img-src 'self' data:` and `font-src 'self'` stops CSS from requesting anything off-site, and scripts and attributes stay blocked. The second test in the spec proves zero violations under this policy; the first test pins the current behaviour (only `style-src-elem` violations) and will need updating when the server policy changes. The alternative is patching xterm.js to take a nonce, at the cost of maintaining a patch.

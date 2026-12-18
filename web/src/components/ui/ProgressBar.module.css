@@ -1,0 +1,37 @@
+@layer components {
+	.bar {
+		display: block;
+		width: 100%;
+		height: 8px;
+		overflow: hidden;
+		appearance: none;
+		background: var(--mud-palette-action-disabled-background);
+		border: 0;
+		border-radius: 4px;
+	}
+
+	.bar::-webkit-progress-bar {
+		background: var(--mud-palette-action-disabled-background);
+	}
+
+	.bar::-webkit-progress-value {
+		background: var(--gw-color-primary);
+		border-radius: 4px;
+	}
+
+	.bar::-moz-progress-bar {
+		background: var(--gw-color-primary);
+		border-radius: 4px;
+	}
+
+	.bar:indeterminate {
+		background: linear-gradient(90deg, transparent 0 30%, var(--gw-color-primary) 30% 60%, transparent 60%) 0 0 / 200% 100%;
+		animation: slide 1.4s linear infinite;
+	}
+
+	@keyframes slide {
+		to {
+			background-position: -200% 0;
+		}
+	}
+}

@@ -57,6 +57,10 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/ - React SPA (pnpm, Vite, TanStack Router/Query): src/{app,routes,features,components,lib,styles,test}, e2e/
 - web/src/styles/ - global CSS in layer order (layers, fonts, tokens, themes, base, background, animations, effects, reduced-motion); index.css is the entry
 - web/src/features/theme/ - ThemeProvider, themes catalogue and custom theme validation, motion preference, ThemeBackground, dev-only StylePreview (/__style)
+- web/src/components/ui/ - shared accessible kit on Radix and CSS Modules (Button, Dialog, AlertDialog, ConfirmDestructive, forms, Toaster, states); barrel index.ts
+- web/src/components/status/ - StatusBadge and the server and host status vocabulary (status.ts)
+- web/src/components/safe/ - SafeRichText, the only component allowed to render sanitised HTML
+- web/e2e/ - Playwright specs; csp-smoke.spec.ts with its test page and Vite config in e2e/csp/
 - web/public/, web/src/assets/fonts/ - static images, favicon and self-hosted Roboto
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)

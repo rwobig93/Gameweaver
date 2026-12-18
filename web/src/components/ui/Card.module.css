@@ -1,0 +1,11 @@
+@layer components {
+	.card {
+		position: relative;
+		padding: var(--gw-space-4);
+		color: var(--gw-text);
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+		box-shadow: var(--gw-elevation-2);
+	}
+}

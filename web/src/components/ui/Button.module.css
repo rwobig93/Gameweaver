@@ -1,0 +1,90 @@
+@layer components {
+	.button {
+		--intent: var(--gw-color-primary);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--gw-space-2);
+		min-width: 24px;
+		min-height: 24px;
+		padding: var(--gw-space-1) var(--gw-space-4);
+		font: inherit;
+		font-weight: 500;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		color: var(--intent);
+		background: transparent;
+		border: 1px solid var(--intent);
+		border-radius: var(--gw-radius);
+		cursor: pointer;
+		transition: background-color 0.15s;
+	}
+
+	@media (pointer: coarse) {
+		.button {
+			min-width: 44px;
+			min-height: 44px;
+		}
+	}
+
+	.primary {
+		--intent: var(--gw-color-primary);
+	}
+	.secondary {
+		--intent: var(--gw-color-secondary);
+	}
+	.tertiary {
+		--intent: var(--gw-color-tertiary);
+	}
+	.success {
+		--intent: var(--gw-color-success);
+	}
+	.warning {
+		--intent: var(--gw-color-warning);
+	}
+	.error {
+		--intent: var(--gw-color-error);
+	}
+	.info {
+		--intent: var(--gw-color-info);
+	}
+
+	.outlined:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--intent) 14%, transparent);
+	}
+
+	.filled {
+		color: #fff;
+		background: var(--intent);
+	}
+
+	@supports (color: oklch(from red l c h)) {
+		.filled {
+			color: oklch(from var(--intent) clamp(0, (0.62 - l) * 1000, 1) 0 0);
+		}
+	}
+
+	.filled:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--intent) 85%, var(--gw-text));
+	}
+
+	.button:disabled {
+		cursor: not-allowed;
+		opacity: 0.55;
+	}
+
+	.button[aria-busy="true"] {
+		cursor: progress;
+	}
+
+	.icon {
+		padding: var(--gw-space-1);
+		border-color: transparent;
+		border-radius: 50%;
+	}
+
+	.glyph {
+		display: inline-flex;
+		font-size: 1.25rem;
+	}
+}
