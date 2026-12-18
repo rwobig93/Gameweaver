@@ -228,7 +228,7 @@ async fn url_scheme_and_tls_rules() {
     ));
     let debug = format!(
         "{:?}",
-        gw_db::DbConfig::new(&["postgres://u:", "secret", "@h/d"].concat())
+        gw_db::DbConfig::new(["postgres://u:", "secret", "@h/d"].concat())
     );
     assert!(!debug.contains("secret"));
 }
