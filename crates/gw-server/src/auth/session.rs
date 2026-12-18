@@ -475,13 +475,17 @@ impl<'a> Sessions<'a> {
     }
 }
 
-/// The session of the request, or 401.
+/// The session of the request, or 401; 403 `session_required` for a bearer-token request,
+/// which never uses the cookie.
 impl FromRequestParts<AppState> for CurrentSession {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         if let Some(current) = parts.extensions.get::<Self>() {
             return Ok(current.clone());
+        }
+        if super::tokens::has_bearer(&parts.headers) {
+            return Err(super::tokens::session_required_error());
         }
         let cookie = state
             .auth
@@ -509,6 +513,9 @@ impl FromRequestParts<AppState> for MaybeSession {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        if super::tokens::has_bearer(&parts.headers) {
+            return Ok(Self(None));
+        }
         match CurrentSession::from_request_parts(parts, state).await {
             Ok(current) => Ok(Self(Some(current))),
             Err(ApiError::Unauthorized(_)) => Ok(Self(None)),

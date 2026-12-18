@@ -236,6 +236,9 @@ async fn update(
     {
         stepup::require_fresh_mfa(&state, &authz, OperationGroup::Secrets).await?;
     }
+    if changes.get(crate::auth::oidc::SSO_ONLY) == Some(&Value::Bool(true)) {
+        crate::auth::oidc::providers::require_admin_verified_provider(&state).await?;
+    }
 
     let prepared = match settings.prepare(&changes) {
         Ok(prepared) => prepared,
@@ -276,7 +279,7 @@ async fn update(
 
 /// Tell every enabled Admin that security settings changed. Failures are logged; the
 /// change itself has been made and audited.
-async fn notify_admins(state: &AppState, actor: &str, keys: &[&str]) {
+pub(crate) async fn notify_admins(state: &AppState, actor: &str, keys: &[&str]) {
     let (Ok(db), Ok(notifier)) = (state.db(), state.notifier()) else {
         return;
     };

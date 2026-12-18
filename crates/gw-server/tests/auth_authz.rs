@@ -72,12 +72,13 @@ fn cases() -> Vec<Case> {
             Own,
             StatusCode::UNAUTHORIZED,
         ),
+        // An API token authenticates but has no browser session to describe.
         case(
             Method::GET,
             "/api/v1/session",
             ServiceAccount,
             Own,
-            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
         ),
         case(
             Method::GET,

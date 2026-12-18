@@ -36,7 +36,8 @@ async fn routes_allow_signed_in_accounts_and_hide_other_peoples_notifications() 
         let ok = StatusCode::OK;
         let (unauth, hidden) = (StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND);
         let mut cases = Vec::new();
-        for who in [Admin, Operator, Owner, Unrelated] {
+        // A service account reads its own notifications with its API token.
+        for who in [Admin, Operator, Owner, Unrelated, ServiceAccount] {
             cases.push(case(Method::GET, LIST, who, Own, ok));
             cases.push(case(
                 Method::GET,
@@ -50,7 +51,7 @@ async fn routes_allow_signed_in_accounts_and_hide_other_peoples_notifications() 
             cases.push(case(Method::POST, READ_ONE, who, Own, hidden));
             cases.push(case(Method::POST, READ_ONE, who, Other, hidden));
         }
-        for who in [Anonymous, Disabled, ServiceAccount, Woven] {
+        for who in [Anonymous, Disabled, Woven] {
             cases.push(case(Method::GET, LIST, who, Own, unauth));
             cases.push(case(Method::POST, READ_ALL, who, Own, unauth));
             cases.push(case(Method::POST, READ_ONE, who, Own, unauth));

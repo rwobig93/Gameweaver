@@ -212,6 +212,10 @@ struct LoginRequest {
     username: String,
     #[schema(value_type = String, format = Password)]
     password: SecretString,
+    /// Sent by the local sign-in page opened as `/login?local=1`; needed while SSO-only mode
+    /// is on. This keeps the form out of everyday use; it is not a security boundary.
+    #[serde(default)]
+    local: bool,
 }
 
 /// Sign in with a username and password; sets the session cookie.
@@ -225,6 +229,7 @@ struct LoginRequest {
         (status = 200, description = "Signed in", body = SignedIn),
         BadRequest,
         Unauthorized,
+        (status = 403, description = "SSO-only mode is on and the request did not come from the local sign-in page (`sso_only`)", body = super::openapi::ApiErrorBody),
         RateLimited,
     ),
 )]
@@ -235,6 +240,13 @@ async fn login(
     headers: HeaderMap,
     JsonBody(request): JsonBody<LoginRequest>,
 ) -> Result<Response, ApiError> {
+    if !request.local && crate::auth::oidc::sso_only(state.settings.as_deref()) {
+        return Err(ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: crate::auth::oidc::SSO_ONLY_CODE,
+            message: "sign in with an identity provider".into(),
+        });
+    }
     let client = ClientInfo::new(ip, &headers);
     let (user, issued) = Accounts::new(state.db()?, &state.auth)
         .login(

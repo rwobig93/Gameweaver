@@ -18,9 +18,11 @@ axum = { workspace = true, features = ["http1", "tokio", "json", "query", "match
 clap = { workspace = true, features = ["derive", "help", "usage", "error-context", "suggestions"] }
 croner.workspace = true
 getrandom.workspace = true
+gw-common = { workspace = true, features = ["net"] }
 gw-db.workspace = true
 gw-protocol = { workspace = true, features = ["openapi"] }
 jiff.workspace = true
+jsonwebtoken.workspace = true
 lettre.workspace = true
 qrcode.workspace = true
 rcgen.workspace = true

@@ -79,6 +79,8 @@ pub struct AppState {
     pub events: Arc<EventBus>,
     /// Admission control and limits of the browser sockets.
     pub sockets: Arc<SocketHub>,
+    /// Identity-provider sign-in: outbound client and metadata caches.
+    pub oidc: Arc<crate::auth::oidc::OidcState>,
 }
 
 impl AppState {
@@ -102,6 +104,7 @@ impl AppState {
             email: None,
             events: Arc::new(EventBus::default()),
             sockets: Arc::new(SocketHub::default()),
+            oidc: Arc::default(),
         }
     }
 

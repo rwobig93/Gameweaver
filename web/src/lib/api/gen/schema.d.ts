@@ -167,6 +167,82 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/auth/oidc/{provider}/callback": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Where the provider sends the browser back. Validates the state and binding cookie (400
+		 *     `oidc_state_invalid` when they do not match), then redirects to the sign-in page with
+		 *     `result=ok` or `result=error&reason=...`.
+		 */
+		get: operations["oidc_callback"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/auth/oidc/{provider}/reauth": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). When
+		 *     the provider is trusted for MFA and vouches for a second factor, the session's second
+		 *     factor counts as fresh for step-up.
+		 */
+		post: operations["oidc_reauth"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/auth/oidc/{provider}/start": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Start signing in with a provider: sets the binding cookie and redirects to the provider. */
+		get: operations["oidc_start"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/auth/providers": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The enabled sign-in providers and whether SSO-only mode is on. */
+		get: operations["oidc_providers"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/auth/register": {
 		parameters: {
 			query?: never;
@@ -236,6 +312,52 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/identity-providers": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Every identity provider. Admins only. */
+		get: operations["oidc_admin_list"];
+		put?: never;
+		/**
+		 * Add an identity provider. Admins only; needs a fresh second factor
+		 *     (`auth.stepup.secrets`, and `auth.stepup.users_roles` with role mappings).
+		 */
+		post: operations["oidc_admin_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/identity-providers/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One identity provider. Admins only. */
+		get: operations["oidc_admin_get"];
+		/**
+		 * Replace an identity provider's settings. Admins only; credential changes need a fresh
+		 *     second factor (`auth.stepup.secrets`), mapping changes `auth.stepup.users_roles`.
+		 */
+		put: operations["oidc_admin_update"];
+		post?: never;
+		/**
+		 * Delete an identity provider with its linked identities. Admins only; needs a fresh
+		 *     second factor (`auth.stepup.secrets`).
+		 */
+		delete: operations["oidc_admin_delete"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/jobs": {
 		parameters: {
 			query?: never;
@@ -281,6 +403,63 @@ export interface paths {
 		put?: never;
 		/** Start a job now. */
 		post: operations["jobs_run"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/identities": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Identities linked to the signed-in account. */
+		get: operations["oidc_identities"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/identities/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Remove a linked identity. Refused with 409 `last_sign_in_method` when the account has no
+		 *     password and no other linked identity.
+		 */
+		delete: operations["oidc_unlink"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/identities/{provider}/link": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Link an identity at a provider to the signed-in account. Needs a fresh second factor
+		 *     when the account has one (`auth.stepup.secrets`).
+		 */
+		post: operations["oidc_link"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -392,6 +571,48 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/me/tokens": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The caller's tokens, newest first, including revoked and expired ones. */
+		get: operations["tokens_list"];
+		put?: never;
+		/**
+		 * Create a token acting as the caller with the given scopes. The token text is in this
+		 *     response only. Needs a browser session and, for accounts with a second factor, a fresh
+		 *     verification (`auth.stepup.tokens`).
+		 */
+		post: operations["tokens_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/tokens/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Revoke one of the caller's tokens. Needs a browser session and, for accounts with a
+		 *     second factor, a fresh verification (`auth.stepup.tokens`).
+		 */
+		delete: operations["tokens_revoke"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/notifications": {
 		parameters: {
 			query?: never;
@@ -495,6 +716,69 @@ export interface paths {
 		head?: never;
 		/** Change a role; refused with 412 `version_conflict` when `expected_version` is stale. */
 		patch: operations["roles_update"];
+		trace?: never;
+	};
+	"/api/v1/service-accounts": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Every service account. */
+		get: operations["service_accounts_list"];
+		put?: never;
+		/**
+		 * Create a service account without roles; give it roles and grants as for any account.
+		 *     Asks for a fresh second factor (`auth.stepup.users_roles`).
+		 */
+		post: operations["service_accounts_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/service-accounts/{id}/tokens": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The tokens of a service account, newest first. */
+		get: operations["service_accounts_list_tokens"];
+		put?: never;
+		/**
+		 * Create a token for a service account; the token text is in this response only. Needs a
+		 *     browser session, the grant ceiling (a superset of the account's permissions, or Admin)
+		 *     and, for actors with a second factor, a fresh verification (`auth.stepup.tokens`).
+		 */
+		post: operations["service_accounts_create_token"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/service-accounts/{id}/tokens/{token_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Revoke a token of a service account. Needs the grant ceiling and, for actors with a
+		 *     second factor, a fresh verification (`auth.stepup.tokens`).
+		 */
+		delete: operations["service_accounts_revoke_token"];
+		options?: never;
+		head?: never;
+		patch?: never;
 		trace?: never;
 	};
 	"/api/v1/session": {
@@ -755,6 +1039,16 @@ export interface components {
 			 */
 			code: string;
 		};
+		/** @description A token just created: its details and, once, its text. */
+		CreatedToken: {
+			/** @description The stored details. */
+			token: components["schemas"]["TokenView"];
+			/**
+			 * Format: password
+			 * @description The token text; shown only in this response.
+			 */
+			value: string;
+		};
 		/** @description The header requests that change state must send. */
 		CsrfHeader: {
 			/** @description Header name. */
@@ -825,6 +1119,21 @@ export interface components {
 			/** @description The part of the keys before the first dot. */
 			name: string;
 			settings: components["schemas"]["Entry"][];
+		};
+		/** @description An identity linked to the signed-in account. */
+		IdentityView: {
+			created_at: string;
+			/** @description Email address the provider reported when the link was made. */
+			email_at_link: string | null;
+			id: string;
+			kind: components["schemas"]["ProviderKind"];
+			last_used_at: string | null;
+			/** @description Provider name. */
+			provider: string;
+			/** @description Provider display name. */
+			provider_name: string;
+			/** @description The provider can confirm a second factor for step-up (`POST .../reauth`). */
+			reauth_supported: boolean;
 		};
 		/** @description A job's state for the admin API. */
 		JobView: {
@@ -915,6 +1224,11 @@ export interface components {
 		};
 		/** @description Body of `POST /api/v1/auth/login`. */
 		LoginRequest: {
+			/**
+			 * @description Sent by the local sign-in page opened as `/login?local=1`; needed while SSO-only mode
+			 *     is on. This keeps the form out of everyday use; it is not a security boundary.
+			 */
+			local?: boolean;
 			/** Format: password */
 			password: string;
 			username: string;
@@ -932,6 +1246,13 @@ export interface components {
 			/** @description `global`, `host`, `server` or `profile`. */
 			scope_type: string;
 		};
+		/** @description Body of `POST /api/v1/identity-providers`. */
+		NewProvider: components["schemas"]["ProviderInput"] & {
+			/** @description Provider kind. */
+			kind: components["schemas"]["ProviderKind"];
+			/** @description URL name, `a-z`, digits and `-`; part of the redirect URI. */
+			slug: string;
+		};
 		/** @description Body of `POST /api/v1/roles`. */
 		NewRole: {
 			/** @description Description. */
@@ -942,6 +1263,25 @@ export interface components {
 			require_mfa?: boolean;
 			/** @description Global verbs. */
 			verbs?: string[];
+		};
+		/** @description Body of `POST /api/v1/service-accounts`. */
+		NewServiceAccount: {
+			/** @description Name shown in the UI; the username when omitted. */
+			display_name?: string | null;
+			/** @description 2 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit; stored lowercase. */
+			username: string;
+		};
+		/** @description Body that creates a token. */
+		NewToken: {
+			/**
+			 * Format: int32
+			 * @description Lifetime in days, 1 to 365; 90 when omitted.
+			 */
+			expires_in_days?: number | null;
+			/** @description Label, 1 to 64 characters. */
+			name: string;
+			/** @description Verbs the token may use; each must be held by the account the token acts as. */
+			scopes: string[];
 		};
 		/**
 		 * @description Severity of a notification.
@@ -1018,6 +1358,105 @@ export interface components {
 			 */
 			recovery_code?: string | null;
 		};
+		/** @description Settings of a provider, as sent by an Admin. */
+		ProviderInput: {
+			/** @description Create accounts for unlinked identities with a verified, unused email address. */
+			allow_auto_provision?: boolean;
+			/** @description Override of the authorization endpoint (`discord`, `spotify`). */
+			authorization_url?: string | null;
+			/** @description On update, remove the stored client secret. */
+			clear_client_secret?: boolean;
+			/** @description OAuth client id. */
+			client_id: string;
+			/**
+			 * Format: password
+			 * @description OAuth client secret. On update, leave it out to keep the stored one.
+			 */
+			client_secret?: string | null;
+			/** @description Name shown on the sign-in page. */
+			display_name: string;
+			/** @description Sign-ins are accepted. */
+			enabled?: boolean;
+			/** @description ID-token claim listing the user's groups. */
+			groups_claim?: string | null;
+			/** @description Issuer URL (`oidc`); Google uses its fixed issuer. */
+			issuer?: string | null;
+			/** @description When trusted, the token's `acr` must equal this. */
+			required_acr?: string | null;
+			/** @description When trusted, the token's `amr` must contain one of these. */
+			required_amr?: string[];
+			/** @description Roles given per group at each sign-in. */
+			role_mappings?: components["schemas"]["RoleMapping"][];
+			/** @description Trust the provider's second factor (`oidc` and `google` only). */
+			satisfies_mfa?: boolean;
+			/** @description Scopes; defaults per kind. `openid` is always requested from OIDC providers. */
+			scopes?: string[] | null;
+			/** @description Override of the token endpoint (`discord`, `spotify`). */
+			token_url?: string | null;
+			/** @description Override of the profile endpoint (`discord`, `spotify`). */
+			userinfo_url?: string | null;
+			/** @description ID-token claim used as the username of provisioned accounts. */
+			username_claim?: string | null;
+		};
+		/**
+		 * @description What a provider speaks.
+		 * @enum {string}
+		 */
+		ProviderKind: "oidc" | "google" | "discord" | "spotify";
+		/** @description Providers on the sign-in page. */
+		ProviderList: {
+			providers: components["schemas"]["PublicProvider"][];
+			/** @description The local sign-in form is hidden; it stays reachable at `/login?local=1`. */
+			sso_only: boolean;
+		};
+		/** @description Body of `PUT /api/v1/identity-providers/{id}`: every setting, and the version read. */
+		ProviderUpdate: components["schemas"]["ProviderInput"] & {
+			/**
+			 * Format: int64
+			 * @description `version` of the provider as read; a newer stored version is refused with 412.
+			 */
+			version: number;
+		};
+		/** @description A provider as shown to Admins. The client secret is never returned. */
+		ProviderView: {
+			/** @description First sign-in by an Admin; SSO-only mode needs one. */
+			admin_verified_at: string | null;
+			allow_auto_provision: boolean;
+			authorization_url: string | null;
+			client_id: string;
+			/** @description A client secret is stored. */
+			client_secret_set: boolean;
+			created_at: string;
+			display_name: string;
+			enabled: boolean;
+			groups_claim: string | null;
+			id: string;
+			issuer: string | null;
+			kind: components["schemas"]["ProviderKind"];
+			/** @description The redirect URI to register at the provider; `null` until `http.public_url` is set. */
+			redirect_uri: string | null;
+			required_acr: string | null;
+			required_amr: string[];
+			role_mappings: components["schemas"]["RoleMapping"][];
+			satisfies_mfa: boolean;
+			scopes: string[];
+			slug: string;
+			token_url: string | null;
+			updated_at: string;
+			userinfo_url: string | null;
+			username_claim: string;
+			/** Format: int64 */
+			version: number;
+		};
+		/** @description A provider as listed on the sign-in page. */
+		PublicProvider: {
+			/** @description Name to show. */
+			display_name: string;
+			/** @description Provider kind, for an icon. */
+			kind: components["schemas"]["ProviderKind"];
+			/** @description URL name, for `/api/v1/auth/oidc/{slug}/start`. */
+			slug: string;
+		};
 		/** @description How many notifications were marked read. */
 		ReadAll: {
 			/** Format: int64 */
@@ -1041,6 +1480,11 @@ export interface components {
 			 */
 			token: string;
 		};
+		/** @description Where to send the browser for a provider round trip. */
+		Redirect: {
+			/** @description The provider's authorization URL; navigate the browser there. */
+			redirect_url: string;
+		};
 		/** @description The error body of a refused change: the usual fields plus the reason per key. */
 		Refusal: {
 			/** @description `validation`, `forbidden` or `setting_forced`. */
@@ -1062,6 +1506,13 @@ export interface components {
 			token: string;
 			/** @description Full link when `http.public_url` is set. */
 			url: string | null;
+		};
+		/** @description A group-to-role mapping entry. */
+		RoleMapping: {
+			/** @description Group name as the provider sends it in the groups claim. */
+			group: string;
+			/** @description Role given to members of the group. */
+			role_id: string;
 		};
 		/** @description Body of `PATCH /api/v1/roles/{id}`; absent fields stay unchanged. */
 		RolePatch: {
@@ -1128,6 +1579,19 @@ export interface components {
 		 * @enum {string}
 		 */
 		ScopeKind: "host" | "server" | "profile";
+		/** @description A service account. */
+		ServiceAccountView: {
+			/** @description Creation time. */
+			created_at: string;
+			/** @description Disabled accounts' tokens are refused. */
+			disabled: boolean;
+			/** @description Name shown in the UI. */
+			display_name: string;
+			/** @description Account id; roles and grants are managed through it like any account's. */
+			id: string;
+			/** @description Case-folded name, unique among all accounts. */
+			username: string;
+		};
 		/** @description The current session. */
 		SessionInfo: {
 			absolute_expiry: string;
@@ -1302,6 +1766,34 @@ export interface components {
 		 * @enum {string}
 		 */
 		TlsMode: "implicit" | "starttls" | "insecure_plain";
+		/**
+		 * @description Where a token stands.
+		 * @enum {string}
+		 */
+		TokenStatus: "active" | "expired" | "revoked";
+		/** @description A token as listed; never contains the token text. */
+		TokenView: {
+			/** @description Creation time. */
+			created_at: string;
+			/** @description Account that created it. */
+			created_by: string | null;
+			/** @description The token is refused from this time. */
+			expires_at: string;
+			/** @description Public id, also the 8 characters after `gw_` in the token. */
+			id: string;
+			/** @description Last use, updated at most once a minute. */
+			last_used_at: string | null;
+			/** @description Client address of the last use. */
+			last_used_ip: string | null;
+			/** @description Label. */
+			name: string;
+			/** @description Revocation time. */
+			revoked_at: string | null;
+			/** @description Verbs the token may use. */
+			scopes: string[];
+			/** @description Where the token stands now. */
+			status: components["schemas"]["TokenStatus"];
+		};
 		/** @description Body of `PATCH /api/v1/jobs/{name}`. */
 		UpdateRequest: {
 			/** @description Turn the schedule on or off. */
@@ -1694,6 +2186,15 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
+			/** @description SSO-only mode is on and the request did not come from the local sign-in page (`sso_only`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
 			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
 			429: {
 				headers: {
@@ -1788,6 +2289,176 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_callback: {
+		parameters: {
+			query?: {
+				/** @description Authorization code */
+				code?: string;
+				/** @description State from the start route */
+				state?: string;
+				/** @description The provider's error code */
+				error?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Provider name */
+				provider: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Redirect to the sign-in page with the result */
+			303: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Unknown, used, expired or foreign state (`oidc_state_invalid`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_reauth: {
+		parameters: {
+			query?: {
+				/** @description Same-origin path to continue at afterwards; anything else becomes `/`. */
+				return_to?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Provider name */
+				provider: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Navigate to `redirect_url` */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Redirect"];
+				};
+			};
+			/** @description The provider cannot confirm a second factor (`mfa_not_asserted`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_start: {
+		parameters: {
+			query?: {
+				/** @description Same-origin path to continue at afterwards; anything else becomes `/`. */
+				return_to?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Provider name */
+				provider: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Redirect to the provider */
+			303: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description `http.public_url` is not set (`public_url_missing`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_providers: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The providers */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProviderList"];
 				};
 			};
 		};
@@ -2043,6 +2714,274 @@ export interface operations {
 			};
 		};
 	};
+	oidc_admin_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The providers */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProviderView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_admin_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewProvider"];
+			};
+		};
+		responses: {
+			/** @description The provider */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProviderView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_admin_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Provider id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The provider */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProviderView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_admin_update: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Provider id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ProviderUpdate"];
+			};
+		};
+		responses: {
+			/** @description The provider */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProviderView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The provider changed since it was read (`version_conflict`) */
+			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_admin_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Provider id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The provider was deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	jobs_list: {
 		parameters: {
 			query?: never;
@@ -2194,6 +3133,154 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_identities: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The linked identities */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["IdentityView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_unlink: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Linked identity id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The identity was unlinked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	oidc_link: {
+		parameters: {
+			query?: {
+				/** @description Same-origin path to continue at afterwards; anything else becomes `/`. */
+				return_to?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Provider name */
+				provider: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Navigate to `redirect_url` */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Redirect"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -2553,6 +3640,152 @@ export interface operations {
 			};
 			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
 			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	tokens_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The tokens */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["TokenView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	tokens_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewToken"];
+			};
+		};
+		responses: {
+			/** @description The token, with its text shown once */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CreatedToken"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	tokens_revoke: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Token id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The token is revoked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -2990,6 +4223,276 @@ export interface operations {
 			};
 			/** @description The role changed since `expected_version` (`version_conflict`) */
 			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	service_accounts_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The service accounts */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServiceAccountView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	service_accounts_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewServiceAccount"];
+			};
+		};
+		responses: {
+			/** @description The service account */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServiceAccountView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	service_accounts_list_tokens: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Service account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The tokens */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["TokenView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	service_accounts_create_token: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Service account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewToken"];
+			};
+		};
+		responses: {
+			/** @description The token, with its text shown once */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CreatedToken"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	service_accounts_revoke_token: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Service account id */
+				id: string;
+				/** @description Token id */
+				token_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The token is revoked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};

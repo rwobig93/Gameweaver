@@ -4,13 +4,15 @@
 //! cross-site page cannot add that header without a CORS preflight, which the server never
 //! answers. Defence in depth on top of `SameSite=Lax`: a request body must be JSON (multipart
 //! only on upload routes), an `Origin` header must match the server, and browsers' `Sec-Fetch-Site:
-//! cross-site` is refused.
+//! cross-site` is refused. Requests that authenticate with an API token (`Authorization:
+//! Bearer`) and carry no session cookie skip only the header; sending both is refused.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use super::tokens;
 use crate::app::AppState;
 use crate::error::ApiError;
 
@@ -44,10 +46,35 @@ impl CsrfPolicy {
         path: &str,
         headers: &HeaderMap,
     ) -> Result<(), &'static str> {
-        if !is_state_changing(method) || !(path == "/api" || path.starts_with("/api/")) {
+        self.check_with(method, path, headers, true)
+    }
+
+    /// Check a request that authenticates with a bearer token and carries no session
+    /// cookie: like [`Self::check`] without the CSRF header. `Authorization` is not a
+    /// CORS-safelisted header either, so a cross-site page cannot send it without the
+    /// preflight the server never answers, and no ambient credential rides along.
+    pub fn check_bearer(
+        &self,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Result<(), &'static str> {
+        self.check_with(method, path, headers, false)
+    }
+
+    fn check_with(
+        &self,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+        require_header: bool,
+    ) -> Result<(), &'static str> {
+        if !is_state_changing(method) || !is_api(path) {
             return Ok(());
         }
-        if headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) != Some(CSRF_VALUE) {
+        if require_header
+            && headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) != Some(CSRF_VALUE)
+        {
             return Err("missing or invalid X-GW-CSRF header");
         }
         if headers
@@ -97,15 +124,30 @@ impl CsrfPolicy {
 }
 
 /// Middleware applying [`CsrfPolicy`] from the application state.
+///
+/// A request with a bearer token and no session cookie skips only the CSRF header. A request
+/// under `/api/` with both is refused with 400 `ambiguous_credentials`, whatever its method,
+/// so a cookie never accompanies a request that skipped the header.
 pub async fn enforce(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    match state
-        .auth
-        .csrf
-        .check(request.method(), request.uri().path(), request.headers())
-    {
+    let (method, path, headers) = (request.method(), request.uri().path(), request.headers());
+    let bearer = tokens::has_bearer(headers);
+    let cookie = state.auth.sessions.cookie.read(headers).is_some();
+    if bearer && cookie && is_api(path) {
+        return tokens::ambiguous_credentials_error().into_response();
+    }
+    let checked = if bearer && !cookie {
+        state.auth.csrf.check_bearer(method, path, headers)
+    } else {
+        state.auth.csrf.check(method, path, headers)
+    };
+    match checked {
         Ok(()) => next.run(request).await,
         Err(reason) => ApiError::Forbidden(reason.to_owned()).into_response(),
     }
+}
+
+fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
 }
 
 fn is_state_changing(method: &Method) -> bool {
@@ -261,6 +303,26 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn bearer_requests_skip_only_the_header() {
+        let p = CsrfPolicy::new(Some("https://gw.example.com"));
+        assert!(
+            p.check_bearer(&Method::POST, "/api/v1/me/tokens", &headers(&[JSON]))
+                .is_ok()
+        );
+        assert!(
+            p.check(&Method::POST, "/api/v1/me/tokens", &headers(&[JSON]))
+                .is_err()
+        );
+        for bad in [
+            headers(&[JSON, ("origin", "https://evil.example")]),
+            headers(&[JSON, ("sec-fetch-site", "cross-site")]),
+            headers(&[("content-type", "text/plain")]),
+        ] {
+            assert!(p.check_bearer(&Method::POST, "/api/x", &bad).is_err());
+        }
     }
 
     #[test]

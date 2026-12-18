@@ -19,6 +19,8 @@ use super::policy::{self, Decision};
 use super::scope::{Scope, ScopeKey, ScopeKind};
 use crate::app::AppState;
 use crate::auth::session::CurrentSession;
+use crate::auth::tokens;
+use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 
 /// An authenticated actor.
@@ -237,6 +239,60 @@ impl EffectiveGrants {
         ))
     }
 
+    /// Every verb held anywhere: globally or on any entity.
+    pub fn all_verbs(&self) -> VerbSet {
+        let mut verbs = self.global.clone();
+        for scoped in self.scoped.values() {
+            verbs.extend(scoped.iter().copied());
+        }
+        verbs
+    }
+
+    /// These grants limited to `allowed`, as an API token with those scopes holds them.
+    ///
+    /// Verbs outside `allowed` are dropped everywhere. A level or ownership counts only when
+    /// every verb it confers on that entity is allowed, and the Admin role only when every
+    /// verb is, so a narrow token of an Admin passes no Admin-only check or ceiling.
+    #[must_use]
+    pub fn restricted_to(&self, allowed: &VerbSet) -> Self {
+        let keep = |verbs: &VerbSet| -> VerbSet { verbs.intersection(allowed).copied().collect() };
+        let scoped = self
+            .scoped
+            .iter()
+            .filter_map(|(key, verbs)| {
+                let kept = keep(verbs);
+                (!kept.is_empty()).then(|| (key.clone(), kept))
+            })
+            .collect();
+        let levels = self
+            .levels
+            .iter()
+            .filter_map(|(key, levels)| {
+                let kept: BTreeSet<Level> = levels
+                    .iter()
+                    .filter(|level| level.verbs_at(key.kind).is_subset(allowed))
+                    .copied()
+                    .collect();
+                (!kept.is_empty()).then(|| (key.clone(), kept))
+            })
+            .collect();
+        let owned = self
+            .owned
+            .iter()
+            .filter(|key| Level::Admin.verbs_at(key.kind).is_subset(allowed))
+            .cloned()
+            .collect();
+        Self {
+            admin: self.admin && Verb::ALL.iter().all(|verb| allowed.contains(verb)),
+            require_mfa: self.require_mfa,
+            roles: self.roles.clone(),
+            global: keep(&self.global),
+            scoped,
+            levels,
+            owned,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn with_scoped(mut self, key: ScopeKey, verbs: VerbSet) -> Self {
         self.scoped.entry(key).or_default().extend(verbs);
@@ -336,10 +392,27 @@ impl Authz {
         ceiling::act_on(&self.ceiling_grants(), target).map_err(Ceiling::into_api)
     }
 
-    /// Resolve the context of the request in `parts`; 401 without a valid session.
+    /// Resolve the context of the request in `parts`; 401 without a valid session or API
+    /// token.
+    ///
+    /// A request with `Authorization: Bearer` authenticates by that token only, as the
+    /// token's owner with the token's scopes; it never falls back to the session cookie, and
+    /// sending both is refused (see [`crate::auth::tokens`]).
     pub async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         if let Some(authz) = parts.extensions.get::<Self>() {
             return Ok(authz.clone());
+        }
+        if let Some(credential) = tokens::bearer_credential(&parts.headers) {
+            if state.auth.sessions.cookie.read(&parts.headers).is_some() {
+                return Err(tokens::ambiguous_credentials_error());
+            }
+            let credential = credential.to_owned();
+            let ip = ClientIp::from_request_parts(parts, state).await?;
+            let authz = tokens::ApiTokens::new(state)?
+                .authenticate(&credential, ip.addr)
+                .await?;
+            parts.extensions.insert(authz.clone());
+            return Ok(authz);
         }
         let current = CurrentSession::from_request_parts(parts, state).await?;
         let grants = state

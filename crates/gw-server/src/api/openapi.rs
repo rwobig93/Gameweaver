@@ -11,7 +11,9 @@ use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::openapi::security::{
+    ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityRequirement, SecurityScheme,
+};
 use utoipa::{IntoResponses, OpenApi, ToSchema};
 
 use crate::app::AppState;
@@ -38,6 +40,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::notifications::Doc::openapi());
     doc.merge(super::settings::Doc::openapi());
     doc.merge(super::smtp::Doc::openapi());
+    doc.merge(super::oidc::Doc::openapi());
+    doc.merge(super::tokens::Doc::openapi());
+    doc.merge(super::service_accounts::Doc::openapi());
     doc.merge(super::health::Doc::openapi());
     doc.merge(crate::ws::browser::Doc::openapi());
     doc.merge(Doc::openapi());
@@ -50,7 +55,74 @@ pub fn document() -> utoipa::openapi::OpenApi {
                  `csrf.header` of `GET /api/v1/session`.",
         ))),
     );
+    accept_bearer(&mut doc);
     doc
+}
+
+/// Name of the security scheme of API tokens.
+pub const BEARER: &str = "bearer";
+
+/// Operations that need a browser session although their route admits any principal; a
+/// bearer token gets 403 `session_required` there. Every other operation that accepts the
+/// session cookie accepts a bearer token too.
+pub const SESSION_ONLY: &[&str] = &[
+    "auth_session",
+    "auth_logout_all",
+    "auth_change_password",
+    "mfa_status",
+    "mfa_begin",
+    "mfa_confirm",
+    "mfa_verify",
+    "mfa_disable",
+    "mfa_recovery_codes",
+    "realtime_connect",
+    "oidc_reauth",
+    "oidc_identities",
+    "oidc_link",
+    "oidc_unlink",
+    "tokens_create",
+    "tokens_revoke",
+    "service_accounts_create_token",
+];
+
+/// Register the bearer scheme and list it next to the session cookie on every operation
+/// outside [`SESSION_ONLY`].
+fn accept_bearer(doc: &mut utoipa::openapi::OpenApi) {
+    let mut http = Http::new(HttpAuthScheme::Bearer);
+    http.bearer_format = Some("gw_<id>_<secret>".into());
+    http.description = Some(
+        "An API token in `Authorization: Bearer <token>`, created under `/api/v1/me/tokens` \
+         or for a service account. Bearer requests need no CSRF header and must not also send \
+         the session cookie."
+            .into(),
+    );
+    doc.components
+        .get_or_insert_default()
+        .add_security_scheme(BEARER, SecurityScheme::Http(http));
+    let cookie = SecurityRequirement::new(SESSION_COOKIE, Vec::<String>::new());
+    let bearer = SecurityRequirement::new(BEARER, Vec::<String>::new());
+    for item in doc.paths.paths.values_mut() {
+        let operations = [
+            &mut item.get,
+            &mut item.put,
+            &mut item.post,
+            &mut item.delete,
+            &mut item.patch,
+        ];
+        for operation in operations.into_iter().flatten() {
+            let session_only = operation
+                .operation_id
+                .as_deref()
+                .is_some_and(|id| SESSION_ONLY.contains(&id));
+            if let Some(security) = &mut operation.security
+                && !session_only
+                && security.contains(&cookie)
+                && !security.contains(&bearer)
+            {
+                security.push(bearer.clone());
+            }
+        }
+    }
 }
 
 /// The document serialised once; `None` when serialisation failed.
@@ -83,6 +155,7 @@ pub fn pretty_json() -> serde_json::Result<String> {
         (name = "notifications", description = "The caller's notifications"),
         (name = "settings", description = "Runtime settings"),
         (name = "email", description = "SMTP settings checks and the outbound email queue"),
+        (name = "tokens", description = "API tokens and service accounts"),
         (name = "realtime", description = "Live updates"),
         (name = "system", description = "Health and API documentation"),
     ),
@@ -320,6 +393,41 @@ mod tests {
         assert!(value["openapi"].as_str().unwrap().starts_with("3.1"));
         let text = serde_json::to_string(&value).unwrap();
         assert!(!text.contains("\"example\""), "no examples in the document");
+    }
+
+    #[test]
+    fn bearer_tokens_are_documented_outside_session_only_operations() {
+        let value = serde_json::to_value(document()).unwrap();
+        assert_eq!(
+            value["components"]["securitySchemes"][BEARER]["scheme"],
+            "bearer"
+        );
+        let mut seen = BTreeSet::new();
+        for (path, item) in value["paths"].as_object().unwrap() {
+            for (method, operation) in item.as_object().unwrap() {
+                let id = operation["operationId"].as_str().unwrap_or_default();
+                let names: Vec<&str> = operation["security"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_object())
+                    .flat_map(|r| r.keys().map(String::as_str))
+                    .collect();
+                let cookie = names.contains(&SESSION_COOKIE);
+                let bearer = names.contains(&BEARER);
+                if SESSION_ONLY.contains(&id) {
+                    seen.insert(id.to_owned());
+                    assert!(cookie && !bearer, "{method} {path}");
+                } else {
+                    assert_eq!(cookie, bearer, "{method} {path}");
+                }
+            }
+        }
+        let listed: BTreeSet<String> = SESSION_ONLY.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(
+            seen, listed,
+            "SESSION_ONLY names operations that do not exist"
+        );
     }
 
     async fn fetch(public_spec: bool) -> (axum::http::StatusCode, Vec<u8>) {

@@ -10,9 +10,23 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# SSRF-guarded outbound HTTP client; the shim does not enable it.
+net = ["dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier", "dep:thiserror", "dep:tokio"]
+
+[dependencies]
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-platform-verifier = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["net", "time"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 tempfile.workspace = true

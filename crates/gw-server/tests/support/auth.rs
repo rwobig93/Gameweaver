@@ -207,6 +207,7 @@ pub struct Call {
     uri: String,
     ip: IpAddr,
     cookie: Option<String>,
+    bearer: Option<String>,
     body: Option<Value>,
     csrf: bool,
 }
@@ -218,6 +219,7 @@ impl Call {
             uri: uri.to_owned(),
             ip: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
             cookie: None,
+            bearer: None,
             body: None,
             csrf: true,
         }
@@ -251,6 +253,12 @@ impl Call {
         self
     }
 
+    /// Authenticate with an API token in `Authorization: Bearer`.
+    pub fn bearer(mut self, token: &str) -> Self {
+        self.bearer = Some(token.to_owned());
+        self
+    }
+
     pub fn json(mut self, body: Value) -> Self {
         self.body = Some(body);
         self
@@ -268,6 +276,9 @@ impl Call {
         }
         if let Some(cookie) = &self.cookie {
             builder = builder.header(header::COOKIE, format!("__Host-gw_session={cookie}"));
+        }
+        if let Some(token) = &self.bearer {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
         let body = match &self.body {
             Some(json) => {

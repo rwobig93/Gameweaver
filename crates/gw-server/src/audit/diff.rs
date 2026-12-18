@@ -19,8 +19,9 @@ pub const ENTITY_SECRETS: &[(&str, &[&str])] = &[
     ("user", &["password_hash", "password"]),
     ("server", &["rcon_password", "password", "admin_password"]),
     ("host", &["enrolment_token", "token_hash"]),
-    ("token", &["secret", "token_hash"]),
+    ("token", &["secret", "token_hash", "value"]),
     ("setting", &["value_sealed"]),
+    ("identity_provider", &["client_secret", "client_secret_id"]),
     (
         "mfa",
         &[

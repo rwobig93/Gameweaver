@@ -137,9 +137,23 @@ impl Throttle {
         self.with_bucket(scope, Subject::Ip(ip_key(ip)), Limit::PER_IP, Bucket::take)
     }
 
+    /// Whether `ip` is in a backoff, without counting an attempt. With [`Self::fail_ip`] this
+    /// limits failures per address while successful attempts stay unlimited.
+    pub fn check_ip(&self, scope: Scope, ip: IpAddr) -> Result<(), Duration> {
+        self.check(scope, Subject::Ip(ip_key(ip)))
+    }
+
+    /// Count a failed attempt from `ip` against the per-address limit.
+    pub fn fail_ip(&self, scope: Scope, ip: IpAddr) {
+        let _ = self.with_bucket(scope, Subject::Ip(ip_key(ip)), Limit::PER_IP, Bucket::take);
+    }
+
     /// Whether `account` is in a backoff, without counting an attempt.
     pub fn check_account(&self, scope: Scope, account: &str) -> Result<(), Duration> {
-        let subject = Subject::Account(account.to_owned());
+        self.check(scope, Subject::Account(account.to_owned()))
+    }
+
+    fn check(&self, scope: Scope, subject: Subject) -> Result<(), Duration> {
         let now = Instant::now();
         let buckets = self
             .buckets
@@ -273,6 +287,22 @@ mod tests {
         assert!(t.check_account(Scope::Login, "alice").is_err());
         t.succeed_account(Scope::Login, "alice");
         assert!(t.check_account(Scope::Login, "alice").is_ok());
+    }
+
+    #[test]
+    fn address_failures_block_only_their_scope() {
+        let t = Throttle::default();
+        let addr = ip("192.0.2.9");
+        for _ in 0..Limit::PER_IP.burst {
+            assert!(t.check_ip(Scope::Token, addr).is_ok());
+            t.fail_ip(Scope::Token, addr);
+        }
+        assert!(t.check_ip(Scope::Token, addr).is_ok());
+        t.fail_ip(Scope::Token, addr);
+        assert!(t.check_ip(Scope::Token, addr).is_err());
+        // Sign-in from the same address is a separate limit.
+        assert!(t.check_ip(Scope::Login, addr).is_ok());
+        assert!(t.hit_ip(Scope::Login, addr).is_ok());
     }
 
     #[test]

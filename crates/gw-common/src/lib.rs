@@ -5,5 +5,7 @@
 
 #[cfg(windows)]
 pub mod acl;
+#[cfg(feature = "net")]
+pub mod net;
 #[cfg(windows)]
 pub mod service;

@@ -12,7 +12,7 @@ There are no default credentials. On first start the server prints a one-time se
 - A failed sign-in always returns the same message, whether the account exists or not
 - Each address gets 5 rapid sign-in attempts, then one every 12 seconds; repeated bursts wait longer, up to 15 minutes. Each account gets 10 failed attempts before the same backoff applies. There is no permanent lockout. Behind a reverse proxy, list it in `http.trusted_proxies` so limits apply to the real client address
 - Sessions live on the server. The browser holds a random session id in a cookie the page scripts cannot read. A session ends after 30 minutes without use or 7 days after sign-in, whichever comes first (`security.session_idle_minutes`, `security.session_absolute_hours`)
-- Signing in, and changing your password, gives the session a new id. Changing your password signs out every other session; "sign out everywhere" ends them all. Disabling an account ends its sessions at once
+- Signing in, and changing your password, gives the session a new id. Changing your password signs out every other session; "sign out everywhere" ends them all. Disabling an account ends its sessions and revokes its [API tokens](api.md#create-an-api-token) at once
 - With an `https://` `http.public_url` the cookie is `__Host-gw_session` and is only sent over HTTPS. With an `http://` public URL the cookie is `gw_session` without the HTTPS-only flag, and the web UI warns about it; use HTTPS for anything beyond a trusted LAN
 - Requests that change data must come from the web UI's own origin; requests from other sites are refused
 
@@ -45,9 +45,10 @@ Each `auth.stepup.*` setting in [configuration](configuration.md#runtime-setting
 
 | Setting | Asks before |
 | --- | --- |
-| `auth.stepup.users_roles` | Changing roles, role assignments and grants, issuing a password reset link and resetting someone's second factor |
+| `auth.stepup.users_roles` | Changing roles, role assignments and grants, creating service accounts, issuing a password reset link and resetting someone's second factor |
 | `auth.stepup.updates` | Changing `updates.*` settings |
-| `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | API token, stored secret and host operations, as those features arrive |
+| `auth.stepup.tokens` | Creating and revoking API tokens, your own and service accounts' |
+| `auth.stepup.secrets`, `auth.stepup.hosts` | Stored secret and host operations, as those features arrive |
 
 Only an Admin can change these settings, and an Admin with a second factor always needs a fresh code to do so
 
@@ -56,6 +57,16 @@ Only an Admin can change these settings, and an Admin with a second factor alway
 When someone loses their authenticator and their recovery codes, a holder of `user.manage` can reset it with `DELETE /api/v1/users/<id>/mfa`, within the same limits as other account changes: only an Admin can reset an Admin. The reset removes the authenticator and the recovery codes and signs the account out everywhere. Without access to the web UI, use [`gw-server admin reset-mfa`](accounts.md#reset-the-second-factor) on the server host
 
 The authenticator secret is stored encrypted like other [secrets](#how-secrets-are-stored), and recovery codes only as hashes
+
+## Sign-in through identity providers
+
+People can also sign in through OIDC providers, Google, Discord and Spotify. See [sign in with an identity provider](sso.md) for the setup, how accounts are linked, when a provider counts as a second factor, and SSO-only mode.
+
+## Outbound connections
+
+When the server contacts another service for a user, such as an identity provider, it refuses addresses on your own network. Loopback, private, shared (`100.64.0.0/10`) and unique-local IPv6 addresses are refused unless listed in the runtime setting `net.allowed_private_hosts`. Link-local addresses, including the cloud metadata service at `169.254.169.254`, and other reserved ranges are always refused. Every address a host name resolves to is checked when the server connects, and every redirect is checked the same way. These connections ignore the `HTTP_PROXY` and `HTTPS_PROXY` environment variables, because behind a proxy the server could only check the proxy's address.
+
+Entries in `net.allowed_private_hosts` can be host names (`idp.lan`), wildcards (`*.lan`), addresses or ranges (`10.0.0.0/8`). A listed host name may resolve to private addresses and may use plain `http://`. A listed address or range only covers URLs that contain that address, never a host name that resolves to it.
 
 ## How secrets are stored
 

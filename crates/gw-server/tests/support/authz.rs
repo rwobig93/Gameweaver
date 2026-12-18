@@ -23,12 +23,14 @@ use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
+use gw_db::repo::api_tokens::{ApiTokenRepo, ApiTokenRow, SqlApiTokenRepo};
 use gw_db::repo::grants::{GLOBAL_SCOPE, GrantPrincipal, GrantRepo, GrantRow, SqlGrantRepo};
 use gw_db::repo::roles::{
     ADMIN_ROLE_ID, OPERATOR_ROLE_ID, RoleRepo, RoleRow, SqlRoleRepo, USER_ROLE_ID, VIEWER_ROLE_ID,
 };
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_server::auth::session::{ClientInfo, Sessions};
+use gw_server::auth::tokens::TokenSecret;
 use gw_server::auth::{now, timestamp};
 use gw_server::client_ip::ClientIp;
 use gw_server::rbac::catalog::{Level, Verb};
@@ -103,7 +105,8 @@ pub enum Who {
     Unrelated,
     /// Holds the User role but is disabled; its session is refused.
     Disabled,
-    /// A service account. It has no browser session; API tokens add credentials for it.
+    /// A service account holding the Viewer role. It has no browser session and sends an
+    /// API token scoped to every Viewer verb (`World::service_token`).
     ServiceAccount,
     /// A Woven host. It never uses the user API, so it sends no credentials here.
     Woven,
@@ -130,6 +133,8 @@ pub enum Relation {
 /// | `{role}` | a fresh custom role | the built-in Viewer role | random id |
 /// | `{grant}` | a fresh View grant on the `own` server | a fresh View grant on the `other` server | random id |
 /// | `{server}`, `{host}`, `{profile}` | the `own` entity | the `other` entity | random id |
+/// | `{service}` | the service account | a fresh member account (not a service account) | random id |
+/// | `{token}` | a fresh token of `{service}` when the route has one, else of the caller | a fresh token of the member | random token id |
 #[derive(Debug, Clone)]
 pub struct Ctx {
     pub user: String,
@@ -138,6 +143,8 @@ pub struct Ctx {
     pub server: String,
     pub host: String,
     pub profile: String,
+    pub service: String,
+    pub token: String,
     /// A fresh member account, for bodies that name a grantee.
     pub member: String,
     /// The caller's account and password, when it has one.
@@ -204,6 +211,8 @@ pub struct World {
     pub unrelated: (UserRow, String),
     pub disabled: (UserRow, String),
     pub service: UserRow,
+    /// API token of the service account, scoped to every verb of its Viewer role.
+    pub service_token: String,
     pub levels: BTreeMap<Level, (UserRow, String)>,
     pub named: HashMap<&'static str, (UserRow, String)>,
     /// The Woven principal's host.
@@ -262,6 +271,12 @@ impl World {
         let unrelated = app.user_with_roles("w-unrelated", &[USER_ROLE_ID]).await;
         let disabled = app.user_with_roles("w-disabled", &[USER_ROLE_ID]).await;
         let service = create_service_account(&db, "w-service").await;
+        let (_, service_token) = mint_token(
+            &db,
+            &service.id,
+            &["host.view", "game.view", "profile.view", "server.view"],
+        )
+        .await;
 
         for (kind, own, other) in [
             (ScopeKind::Host, &entities.host_own, &entities.host_other),
@@ -325,6 +340,7 @@ impl World {
             unrelated,
             disabled,
             service,
+            service_token,
             levels,
             named: HashMap::new(),
         }
@@ -426,13 +442,38 @@ impl World {
     async fn resolve(&self, case: &Case) -> Ctx {
         let template = case.route.1;
         let caller = self.account(case.principal).cloned();
+        let caller_id = match case.principal {
+            Who::ServiceAccount => Some(self.service.id.clone()),
+            _ => caller.as_ref().map(|(u, _)| u.id.clone()),
+        };
         let needs = |p: &str| template.contains(p);
         let member = self.fresh_member().await;
+        let (service, token) = match case.relation {
+            Relation::Own => {
+                let owner = if needs("{service}") {
+                    Some(self.service.id.clone())
+                } else {
+                    caller_id.clone()
+                };
+                let token = match owner.filter(|_| needs("{token}")) {
+                    Some(owner) => mint_token(self.db(), &owner, &["game.view"]).await.0,
+                    None => random_token_id(),
+                };
+                (self.service.id.clone(), token)
+            }
+            Relation::Other => {
+                let token = if needs("{token}") {
+                    mint_token(self.db(), &member, &["game.view"]).await.0
+                } else {
+                    random_token_id()
+                };
+                (member.clone(), token)
+            }
+            Relation::Unknown => (random_id(), random_token_id()),
+        };
         let (user, role, grant, server, host, profile) = match case.relation {
             Relation::Own => (
-                caller
-                    .as_ref()
-                    .map_or_else(random_id, |(u, _)| u.id.clone()),
+                caller_id.clone().unwrap_or_else(random_id),
                 if needs("{role}") {
                     self.fresh_role().await
                 } else {
@@ -475,6 +516,8 @@ impl World {
             server,
             host,
             profile,
+            service,
+            token,
             member,
             caller,
             unique: random_id().replace('-', "")[16..].to_owned(),
@@ -504,12 +547,17 @@ impl World {
             .replace("{grant}", &ctx.grant)
             .replace("{server}", &ctx.server)
             .replace("{host}", &ctx.host)
-            .replace("{profile}", &ctx.profile);
+            .replace("{profile}", &ctx.profile)
+            .replace("{service}", &ctx.service)
+            .replace("{token}", &ctx.token);
         let index = u32::try_from(index).unwrap();
         let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + index + 1));
         let mut call = Call::new(case.route.0.clone(), &path).ip_addr(ip);
         if let Some(cookie) = self.session_for(case.principal).await {
             call = call.cookie(&cookie);
+        }
+        if case.principal == Who::ServiceAccount {
+            call = call.bearer(&self.service_token);
         }
         if let Some(body) = case.body {
             call = call.json(body(&ctx));
@@ -529,6 +577,36 @@ pub async fn authz_cases(world: &World, cases: &[Case]) {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// An id in the token id format that no token has.
+pub fn random_token_id() -> String {
+    TokenSecret::generate().unwrap().id().to_owned()
+}
+
+/// Store an API token of `owner_id` with `scopes`, valid for 90 days, directly in the
+/// database; returns its id and text.
+pub async fn mint_token(db: &Db, owner_id: &str, scopes: &[&str]) -> (String, String) {
+    let secret = TokenSecret::generate().unwrap();
+    let at = now();
+    let row = ApiTokenRow {
+        id: secret.id().to_owned(),
+        user_id: owner_id.to_owned(),
+        name: "test token".into(),
+        token_hash: secret.hash().to_vec(),
+        scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
+        created_by: None,
+        created_at: timestamp(at),
+        expires_at: timestamp(at + time::Duration::days(90)),
+        last_used_at: None,
+        last_used_ip: None,
+        revoked_at: None,
+    };
+    let (repo, insert) = (SqlApiTokenRepo::new(db.clone()), row.clone());
+    db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &insert).await }))
+        .await
+        .unwrap();
+    (row.id, secret.expose().to_owned())
 }
 
 async fn create_service_account(db: &Db, name: &str) -> UserRow {

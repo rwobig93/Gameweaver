@@ -184,12 +184,14 @@ pub struct GrantQuery {
 /// Audit actor for an authorization context.
 pub fn audit_actor(authz: &Authz) -> AuditActor {
     match &authz.principal {
-        Principal::User { id, username } | Principal::ServiceAccount { id, username } => {
-            AuditActor::User {
-                id: id.clone(),
-                username: username.clone(),
-            }
-        }
+        Principal::User { id, username } => AuditActor::User {
+            id: id.clone(),
+            username: username.clone(),
+        },
+        Principal::ServiceAccount { id, username } => AuditActor::Service {
+            id: id.clone(),
+            name: username.clone(),
+        },
         Principal::Woven { .. } => AuditActor::Anonymous,
     }
 }

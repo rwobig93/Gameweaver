@@ -61,11 +61,11 @@ Nobody can give away more than they hold. A refused request returns `403` with t
 - Only the owner or an Admin can grant the Admin level on an entity or transfer ownership
 - The owner's own grant cannot be deleted; transfer ownership instead
 
-Acting on another account - issuing a password reset, resetting the second factor or sessions, disabling it, changing its email, or changing its roles or global grants - also needs every permission that account holds, globally and on every entity. An account with `user.manage` can therefore manage accounts with the same or fewer permissions, but not an Admin or anyone with more access. An Admin can act on any account.
+Acting on another account - issuing a password reset, resetting the second factor or sessions, disabling it, changing its email, changing its roles or global grants, or creating or revoking its API tokens - also needs every permission that account holds, globally and on every entity. An account with `user.manage` can therefore manage accounts with the same or fewer permissions, but not an Admin or anyone with more access. An Admin can act on any account.
 
 ## When changes take effect
 
-- Changes to roles, role assignments and grants apply live: the next request uses the new permissions and nobody is signed out, including when you change your own
+- Changes to roles, role assignments and grants apply live: the next request uses the new permissions and nobody is signed out, including when you change your own. API tokens follow the same rule: a token holds its scopes only as far as its account still holds them
 - Within one server process every change applies at once. Other server processes sharing the database pick it up within 30 seconds
 - A request already in progress finishes with the permissions it started with
 - Disabling an account is not a permission change; it still ends the account's sessions at once

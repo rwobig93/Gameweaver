@@ -7,6 +7,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use gw_db::Db;
+use gw_db::repo::api_tokens::{ApiTokenRepo, SqlApiTokenRepo};
 use gw_db::repo::roles::SqlRoleRepo;
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_db::repo::users::{ResetTokenRow, SqlUserRepo, UserKind, UserRepo, UserRow};
@@ -309,7 +310,8 @@ impl<'a> Accounts<'a> {
         Ok(())
     }
 
-    /// Enable or disable `user_id`. Disabling ends every session at once and is refused with
+    /// Enable or disable `user_id`. Disabling ends every session and revokes every API token
+    /// at once, and is refused with
     /// [`AuthError::LastAdmin`] when the account is the only enabled Admin.
     ///
     /// Callers acting for a signed-in user check the grant ceiling first; the recovery CLI
@@ -322,6 +324,7 @@ impl<'a> Accounts<'a> {
     ) -> Result<(), AuthError> {
         let (users, sessions) = (self.users(), SqlSessionRepo::new(self.db.clone()));
         let roles = SqlRoleRepo::new(self.db.clone());
+        let api_tokens = SqlApiTokenRepo::new(self.db.clone());
         let (id, at) = (user_id.to_owned(), timestamp(now()));
         let changed = self
             .db
@@ -332,6 +335,10 @@ impl<'a> Accounts<'a> {
                     }
                     users.set_disabled_in(tx, &id, disabled, &at).await?;
                     sessions.delete_for_user_in(tx, &id, None).await?;
+                    // Re-enabling does not bring revoked API tokens back.
+                    if disabled {
+                        api_tokens.revoke_for_user_in(tx, &id, &at).await?;
+                    }
                     Ok(true)
                 })
             })
