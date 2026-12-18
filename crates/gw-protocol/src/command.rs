@@ -1,0 +1,375 @@
+//! Commands the server leases to Woven.
+//!
+//! Payloads carry ids and typed data only. They never hold an executable command line: how a
+//! game server is launched comes from the validated game definition on the host.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::limits::{
+    self, MAX_CONFIG_FILE_BYTES, MAX_CONFIG_FILES, MAX_CONSOLE_LINE_BYTES, MAX_FILE_CHUNK_BYTES,
+    MAX_GRACEFUL_TIMEOUT_SECS, MAX_LEASE_SECS, MAX_LIST_ITEMS, MAX_LOG_TAIL_LINES,
+    MAX_MANIFEST_BYTES, MAX_URL_BYTES, Validate, ValidationError, ValidationResult,
+};
+
+/// A secret value. `Debug` never prints it; use [`Sensitive::expose`] to read it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Sensitive<T>(T);
+
+impl<T> Sensitive<T> {
+    /// Wraps a secret.
+    pub const fn new(value: T) -> Self {
+        Self(value)
+    }
+
+    /// Reads the secret.
+    pub const fn expose(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> fmt::Debug for Sensitive<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Sensitive(<redacted>)")
+    }
+}
+
+/// A unit of work leased to Woven.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    /// Id the acknowledgement, progress and result refer to.
+    pub command_id: Uuid,
+    /// Seconds Woven may hold the command before the server may hand it out again.
+    pub lease_secs: u32,
+    /// Delivery attempt, starting at 1; Woven deduplicates on `command_id`.
+    pub attempt: u32,
+    /// What to do.
+    pub kind: CommandKind,
+}
+
+/// What a command asks Woven to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CommandKind {
+    /// Install a game server.
+    ServerInstall {
+        /// The server.
+        server_id: Uuid,
+        /// Game definition to install.
+        game_id: String,
+        /// Branch or beta channel, when the game has them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// Update an installed game server.
+    ServerUpdate {
+        /// The server.
+        server_id: Uuid,
+        /// Branch or beta channel, when the game has them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        /// Verify existing files while updating.
+        validate: bool,
+    },
+    /// Remove a game server.
+    ServerUninstall {
+        /// The server.
+        server_id: Uuid,
+        /// Also delete saves and configuration.
+        delete_data: bool,
+    },
+    /// Start a game server.
+    ServerStart {
+        /// The server.
+        server_id: Uuid,
+    },
+    /// Stop a game server gracefully, then forcefully after the timeout.
+    ServerStop {
+        /// The server.
+        server_id: Uuid,
+        /// Seconds to wait for a clean exit.
+        graceful_timeout_secs: u32,
+    },
+    /// Stop and start a game server.
+    ServerRestart {
+        /// The server.
+        server_id: Uuid,
+        /// Seconds to wait for a clean exit.
+        graceful_timeout_secs: u32,
+    },
+    /// Kill a game server's processes immediately.
+    ServerKill {
+        /// The server.
+        server_id: Uuid,
+    },
+    /// Write configuration files for a game server.
+    ConfigApply {
+        /// The server.
+        server_id: Uuid,
+        /// Whether the files replace the whole configuration or one resource.
+        scope: ConfigScope,
+        /// Revision of the configuration these files belong to.
+        revision: u64,
+        /// The files, paths relative to the server directory.
+        files: Vec<ConfigFile>,
+    },
+    /// Send a line to a game server's console input.
+    ConsoleInput {
+        /// The server.
+        server_id: Uuid,
+        /// The line, without a line ending.
+        line: String,
+    },
+    /// Send a command over a game server's RCON connection.
+    RconCommand {
+        /// The server.
+        server_id: Uuid,
+        /// The game command, interpreted by the game and never by a shell.
+        command: Sensitive<String>,
+    },
+    /// Create a backup.
+    BackupCreate {
+        /// The server.
+        server_id: Uuid,
+        /// Id to record the backup under.
+        backup_id: Uuid,
+    },
+    /// Restore a backup.
+    BackupRestore {
+        /// The server.
+        server_id: Uuid,
+        /// The backup.
+        backup_id: Uuid,
+    },
+    /// Delete a backup from the host.
+    BackupDelete {
+        /// The server.
+        server_id: Uuid,
+        /// The backup.
+        backup_id: Uuid,
+    },
+    /// List a directory in a server's directory.
+    FileList {
+        /// The server.
+        server_id: Uuid,
+        /// Directory, relative to the server directory.
+        path: String,
+    },
+    /// Read a chunk of a file.
+    FileRead {
+        /// The server.
+        server_id: Uuid,
+        /// File, relative to the server directory.
+        path: String,
+        /// Byte offset to start at.
+        offset: u64,
+        /// Most bytes to return.
+        max_bytes: u32,
+    },
+    /// Write a chunk of a file.
+    FileWrite {
+        /// The server.
+        server_id: Uuid,
+        /// File, relative to the server directory.
+        path: String,
+        /// Byte offset to write at.
+        offset: u64,
+        /// The chunk, base64 encoded.
+        data_base64: String,
+        /// Cut the file to the end of this chunk.
+        truncate: bool,
+    },
+    /// Delete a file or directory.
+    FileDelete {
+        /// The server.
+        server_id: Uuid,
+        /// Target, relative to the server directory.
+        path: String,
+        /// Delete directories with their contents.
+        recursive: bool,
+    },
+    /// Fetch recent log lines.
+    LogFetch {
+        /// The server.
+        server_id: Uuid,
+        /// Which log.
+        source: LogSource,
+        /// Most lines to return.
+        tail_lines: u32,
+    },
+    /// Download and apply a new Woven release through the host update helper.
+    WovenUpdate {
+        /// Signed update manifest, as published.
+        manifest: String,
+        /// Where to download the artifact; verified against the manifest before use.
+        artifact_url: String,
+    },
+    /// Report hardware and installed servers again.
+    InventoryRefresh,
+    /// Answer a Steam Guard prompt of a running install.
+    SteamGuardCode {
+        /// The install command waiting for the code.
+        command_id: Uuid,
+        /// The one-time code.
+        code: Sensitive<String>,
+    },
+    /// Reconcile the host with the server's desired state.
+    DesiredStateSync {
+        /// Desired state of every server on the host.
+        servers: Vec<DesiredServer>,
+    },
+}
+
+/// How much of a configuration a `ConfigApply` replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum ConfigScope {
+    /// The whole configuration.
+    Full,
+    /// One named resource of it.
+    Resource {
+        /// Resource name from the game definition.
+        resource: String,
+    },
+}
+
+/// A configuration file to write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigFile {
+    /// Path relative to the server directory.
+    pub path: String,
+    /// File content; it can hold passwords.
+    pub content: Sensitive<String>,
+}
+
+/// Which log a `LogFetch` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSource {
+    /// The game server's console log.
+    Console,
+    /// Woven's own log.
+    Woven,
+}
+
+/// Desired state of one server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesiredServer {
+    /// The server.
+    pub server_id: Uuid,
+    /// Whether it should run.
+    pub running: bool,
+    /// Revision of the configuration it should have.
+    pub config_revision: u64,
+}
+
+impl Validate for Command {
+    fn validate(&self) -> ValidationResult {
+        if self.lease_secs == 0 || self.lease_secs > MAX_LEASE_SECS {
+            return Err(ValidationError::new("lease_secs", "out of range"));
+        }
+        if self.attempt == 0 {
+            return Err(ValidationError::new("attempt", "must be at least 1"));
+        }
+        self.kind.validate()
+    }
+}
+
+fn timeout(value: u32) -> ValidationResult {
+    if value > MAX_GRACEFUL_TIMEOUT_SECS {
+        return Err(ValidationError::new("graceful_timeout_secs", "too long"));
+    }
+    Ok(())
+}
+
+impl Validate for CommandKind {
+    fn validate(&self) -> ValidationResult {
+        match self {
+            Self::ServerInstall {
+                game_id, branch, ..
+            } => {
+                limits::name("game_id", game_id)?;
+                limits::opt_name("branch", branch.as_ref())
+            }
+            Self::ServerUpdate { branch, .. } => limits::opt_name("branch", branch.as_ref()),
+            Self::ServerStop {
+                graceful_timeout_secs,
+                ..
+            }
+            | Self::ServerRestart {
+                graceful_timeout_secs,
+                ..
+            } => timeout(*graceful_timeout_secs),
+            Self::ServerUninstall { .. }
+            | Self::ServerStart { .. }
+            | Self::ServerKill { .. }
+            | Self::BackupCreate { .. }
+            | Self::BackupRestore { .. }
+            | Self::BackupDelete { .. }
+            | Self::InventoryRefresh => Ok(()),
+            Self::ConfigApply { scope, files, .. } => {
+                if let ConfigScope::Resource { resource } = scope {
+                    limits::name("resource", resource)?;
+                }
+                limits::count("files", files.len(), MAX_CONFIG_FILES)?;
+                files.iter().try_for_each(|f| {
+                    limits::path("files.path", &f.path)?;
+                    limits::max_len("files.content", f.content.expose(), MAX_CONFIG_FILE_BYTES)
+                })
+            }
+            Self::ConsoleInput { line, .. } => {
+                limits::max_len("line", line, MAX_CONSOLE_LINE_BYTES)?;
+                if line.contains(['\n', '\r']) {
+                    return Err(ValidationError::new("line", "line break"));
+                }
+                Ok(())
+            }
+            Self::RconCommand { command, .. } => {
+                limits::non_empty("command", command.expose(), MAX_CONSOLE_LINE_BYTES)
+            }
+            Self::FileList { path, .. } | Self::FileDelete { path, .. } => {
+                limits::path("path", path)
+            }
+            Self::FileRead {
+                path, max_bytes, ..
+            } => {
+                limits::path("path", path)?;
+                if usize::try_from(*max_bytes).is_ok_and(|n| n <= MAX_FILE_CHUNK_BYTES) {
+                    Ok(())
+                } else {
+                    Err(ValidationError::new("max_bytes", "too large"))
+                }
+            }
+            Self::FileWrite {
+                path, data_base64, ..
+            } => {
+                limits::path("path", path)?;
+                limits::max_len("data_base64", data_base64, MAX_FILE_CHUNK_BYTES)
+            }
+            Self::LogFetch { tail_lines, .. } => {
+                if *tail_lines > MAX_LOG_TAIL_LINES {
+                    return Err(ValidationError::new("tail_lines", "too many"));
+                }
+                Ok(())
+            }
+            Self::WovenUpdate {
+                manifest,
+                artifact_url,
+            } => {
+                limits::non_empty("manifest", manifest, MAX_MANIFEST_BYTES)?;
+                limits::non_empty("artifact_url", artifact_url, MAX_URL_BYTES)?;
+                if artifact_url.chars().any(char::is_control) {
+                    return Err(ValidationError::new("artifact_url", "control character"));
+                }
+                Ok(())
+            }
+            Self::SteamGuardCode { code, .. } => limits::non_empty("code", code.expose(), 32),
+            Self::DesiredStateSync { servers } => {
+                limits::count("servers", servers.len(), MAX_LIST_ITEMS)
+            }
+        }
+    }
+}

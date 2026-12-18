@@ -87,6 +87,7 @@ cap-std = { version = "4.0.3", default-features = false }
 
 # Test support
 tempfile = { version = "3.27.0", default-features = false }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 tokio-tungstenite = { version = "0.29.0", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 

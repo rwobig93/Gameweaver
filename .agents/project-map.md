@@ -40,6 +40,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/api/openapi.rs - OpenAPI document, spec route and route-versus-operation drift tests
 - crates/gw-server/src/bin/gen_openapi.rs - writes web/src/lib/api/gen/openapi.json
 - crates/gw-protocol/src/browser.rs - browser WebSocket and notification wire types; generated TypeScript in web/src/lib/protocol/gen/browser/
+- crates/gw-protocol/src/{envelope,version,command,event,inventory,metrics,limits}.rs - Woven <-> server wire protocol (frame, handshake, commands, events, limits); generated TypeScript in web/src/lib/protocol/gen/woven/; tests/roundtrip.rs
 - web/src/lib/api/gen/, web/src/lib/protocol/gen/ - generated and committed: openapi.json, schema.d.ts and ts-rs protocol types; regenerate with just gen
 - crates/gw-server/src/audit/ - AuditSink, DbAuditSink (queue plus batch writer), diff and redaction, retention job
 - crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)

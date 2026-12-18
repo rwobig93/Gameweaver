@@ -11,6 +11,7 @@ Audience: contributors and maintainers.
 | Database layer | [database.md](database.md) |
 | REST API documentation and generated clients | [api.md](api.md) |
 | Realtime: event bus, WebSocket, notifications | [realtime.md](realtime.md) |
+| Woven <-> server wire protocol | [protocol.md](protocol.md) |
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
 | Setup | [setup.md](setup.md) |

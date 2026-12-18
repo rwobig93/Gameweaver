@@ -1,0 +1,639 @@
+//! Round-trip, limit and unknown-message tests for the Woven protocol.
+
+use gw_protocol::command::{
+    Command, CommandKind, ConfigFile, ConfigScope, DesiredServer, LogSource, Sensitive,
+};
+use gw_protocol::envelope::{
+    Body, Envelope, Hello, ProtocolError, Reject, RejectReason, UpdateOutcome, UpdatePhase, Welcome,
+};
+use gw_protocol::event::{
+    Ack, Busy, BusyReason, CommandResult, ConsoleLine, ConsoleStream, Event, FileEntry, Heartbeat,
+    LogLevel, Outcome, Progress, ResultData, ServerRunState,
+};
+use gw_protocol::inventory::{InstalledServer, Inventory};
+use gw_protocol::limits::{MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FRAME_BYTES, Validate};
+use gw_protocol::metrics::{DiskUsage, HostMetrics, ServerMetrics};
+use proptest::prelude::*;
+use uuid::Uuid;
+
+fn uuid() -> BoxedStrategy<Uuid> {
+    any::<u128>().prop_map(Uuid::from_u128).boxed()
+}
+
+fn word() -> impl Strategy<Value = String> {
+    "[a-z][a-z0-9_]{0,23}"
+}
+
+fn text() -> impl Strategy<Value = String> {
+    "[ -~]{0,64}"
+}
+
+fn path() -> impl Strategy<Value = String> {
+    "[a-z0-9_]{1,12}(/[a-z0-9_.]{1,12}){0,3}"
+}
+
+fn semver() -> impl Strategy<Value = String> {
+    (0u16..100, 0u16..100, 0u16..100).prop_map(|(a, b, c)| format!("{a}.{b}.{c}"))
+}
+
+fn percent() -> impl Strategy<Value = f32> {
+    0.0f32..400.0
+}
+
+fn opt<S: Strategy>(s: S) -> impl Strategy<Value = Option<S::Value>> {
+    proptest::option::of(s)
+}
+
+fn sensitive() -> impl Strategy<Value = Sensitive<String>> {
+    "[a-z0-9]{1,16}".prop_map(Sensitive::new)
+}
+
+fn console_line() -> impl Strategy<Value = ConsoleLine> {
+    (
+        any::<i64>(),
+        prop_oneof![
+            Just(ConsoleStream::Stdout),
+            Just(ConsoleStream::Stderr),
+            Just(ConsoleStream::Input)
+        ],
+        text(),
+    )
+        .prop_map(|(at, stream, text)| ConsoleLine { at, stream, text })
+}
+
+fn disk() -> impl Strategy<Value = DiskUsage> {
+    (path(), any::<u64>(), any::<u64>()).prop_map(|(mount, total_bytes, free_bytes)| DiskUsage {
+        mount,
+        total_bytes,
+        free_bytes,
+    })
+}
+
+fn hello() -> impl Strategy<Value = Hello> {
+    let outcome = (
+        semver(),
+        semver(),
+        prop_oneof![
+            Just(UpdatePhase::Confirmed),
+            Just(UpdatePhase::RolledBack),
+            Just(UpdatePhase::Failed),
+            Just(UpdatePhase::Interrupted)
+        ],
+        opt(text()),
+    )
+        .prop_map(|(from_version, to_version, phase, reason)| UpdateOutcome {
+            from_version,
+            to_version,
+            phase,
+            reason,
+        });
+    (
+        semver(),
+        1u16..4,
+        0u16..4,
+        (word(), word(), word()),
+        proptest::collection::vec(word(), 0..4),
+        opt(outcome),
+        proptest::collection::vec(semver(), 0..4),
+    )
+        .prop_map(
+            |(
+                woven_version,
+                protocol_min,
+                span,
+                (os, arch, hostname),
+                capabilities,
+                update_outcome,
+                failed_versions,
+            )| {
+                Hello {
+                    woven_version,
+                    protocol_min,
+                    protocol_max: protocol_min + span,
+                    os,
+                    arch,
+                    hostname,
+                    capabilities,
+                    update_outcome,
+                    failed_versions,
+                }
+            },
+        )
+}
+
+fn welcome() -> impl Strategy<Value = Welcome> {
+    (1u16..4, semver(), 1u32..3600, uuid(), any::<bool>()).prop_map(
+        |(protocol, server_version, heartbeat_secs, host_id, restored)| Welcome {
+            protocol,
+            server_version,
+            heartbeat_secs,
+            host_id,
+            db_restored_since_last_session: restored,
+        },
+    )
+}
+
+fn reject() -> impl Strategy<Value = Reject> {
+    prop_oneof![
+        semver().prop_map(|min_version| RejectReason::UpdateRequired { min_version }),
+        Just(RejectReason::Revoked),
+        Just(RejectReason::Unsupported),
+    ]
+    .prop_map(|reason| Reject { reason })
+}
+
+fn command_kind() -> BoxedStrategy<CommandKind> {
+    let id = uuid();
+    let simple = prop_oneof![
+        (id.clone(), word(), opt(word())).prop_map(|(server_id, game_id, branch)| {
+            CommandKind::ServerInstall {
+                server_id,
+                game_id,
+                branch,
+            }
+        }),
+        (id.clone(), opt(word()), any::<bool>()).prop_map(|(server_id, branch, validate)| {
+            CommandKind::ServerUpdate {
+                server_id,
+                branch,
+                validate,
+            }
+        }),
+        (id.clone(), any::<bool>()).prop_map(|(server_id, delete_data)| {
+            CommandKind::ServerUninstall {
+                server_id,
+                delete_data,
+            }
+        }),
+        id.clone()
+            .prop_map(|server_id| CommandKind::ServerStart { server_id }),
+        (id.clone(), 0u32..3600).prop_map(|(server_id, graceful_timeout_secs)| {
+            CommandKind::ServerStop {
+                server_id,
+                graceful_timeout_secs,
+            }
+        }),
+        (id.clone(), 0u32..3600).prop_map(|(server_id, graceful_timeout_secs)| {
+            CommandKind::ServerRestart {
+                server_id,
+                graceful_timeout_secs,
+            }
+        }),
+        id.clone()
+            .prop_map(|server_id| CommandKind::ServerKill { server_id }),
+        (id.clone(), text())
+            .prop_map(|(server_id, line)| CommandKind::ConsoleInput { server_id, line }),
+        (id.clone(), "[a-z]{1,20}".prop_map(Sensitive::new))
+            .prop_map(|(server_id, command)| CommandKind::RconCommand { server_id, command }),
+        (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupCreate {
+            server_id,
+            backup_id
+        }),
+        (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupRestore {
+            server_id,
+            backup_id
+        }),
+        (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupDelete {
+            server_id,
+            backup_id
+        }),
+    ];
+    let files = prop_oneof![
+        (id.clone(), path())
+            .prop_map(|(server_id, path)| CommandKind::FileList { server_id, path }),
+        (id.clone(), path(), any::<u64>(), 0u32..4096).prop_map(
+            |(server_id, path, offset, max_bytes)| CommandKind::FileRead {
+                server_id,
+                path,
+                offset,
+                max_bytes
+            }
+        ),
+        (
+            id.clone(),
+            path(),
+            any::<u64>(),
+            "[A-Za-z0-9+/]{0,64}",
+            any::<bool>()
+        )
+            .prop_map(|(server_id, path, offset, data_base64, truncate)| {
+                CommandKind::FileWrite {
+                    server_id,
+                    path,
+                    offset,
+                    data_base64,
+                    truncate,
+                }
+            }),
+        (id.clone(), path(), any::<bool>()).prop_map(|(server_id, path, recursive)| {
+            CommandKind::FileDelete {
+                server_id,
+                path,
+                recursive,
+            }
+        }),
+        (
+            id.clone(),
+            prop_oneof![Just(LogSource::Console), Just(LogSource::Woven)],
+            0u32..10_000
+        )
+            .prop_map(|(server_id, source, tail_lines)| CommandKind::LogFetch {
+                server_id,
+                source,
+                tail_lines
+            }),
+        (
+            id.clone(),
+            prop_oneof![
+                Just(ConfigScope::Full),
+                word().prop_map(|resource| ConfigScope::Resource { resource })
+            ],
+            any::<u64>(),
+            proptest::collection::vec(
+                (path(), sensitive()).prop_map(|(path, content)| ConfigFile { path, content }),
+                0..3
+            )
+        )
+            .prop_map(
+                |(server_id, scope, revision, files)| CommandKind::ConfigApply {
+                    server_id,
+                    scope,
+                    revision,
+                    files
+                }
+            ),
+        (
+            text().prop_filter("non-empty", |s| !s.is_empty()),
+            "https://[a-z]{1,10}\\.example/[a-z]{1,10}"
+        )
+            .prop_map(|(manifest, artifact_url)| CommandKind::WovenUpdate {
+                manifest,
+                artifact_url
+            }),
+        Just(CommandKind::InventoryRefresh),
+        (id.clone(), sensitive())
+            .prop_map(|(command_id, code)| CommandKind::SteamGuardCode { command_id, code }),
+        proptest::collection::vec(
+            (id, any::<bool>(), any::<u64>()).prop_map(|(server_id, running, config_revision)| {
+                DesiredServer {
+                    server_id,
+                    running,
+                    config_revision,
+                }
+            }),
+            0..4
+        )
+        .prop_map(|servers| CommandKind::DesiredStateSync { servers }),
+    ];
+    prop_oneof![simple, files].boxed()
+}
+
+fn command() -> impl Strategy<Value = Command> {
+    (uuid(), 1u32..86_400, 1u32..10, command_kind()).prop_map(
+        |(command_id, lease_secs, attempt, kind)| Command {
+            command_id,
+            lease_secs,
+            attempt,
+            kind,
+        },
+    )
+}
+
+fn result_data() -> impl Strategy<Value = ResultData> {
+    prop_oneof![
+        proptest::collection::vec(
+            (word(), any::<bool>(), any::<u64>(), any::<i64>()).prop_map(
+                |(name, is_dir, size_bytes, modified_at)| FileEntry {
+                    name,
+                    is_dir,
+                    size_bytes,
+                    modified_at
+                }
+            ),
+            0..4
+        )
+        .prop_map(|entries| ResultData::FileList { entries }),
+        ("[A-Za-z0-9+/]{0,64}", any::<bool>())
+            .prop_map(|(data_base64, eof)| ResultData::FileContent { data_base64, eof }),
+        proptest::collection::vec(console_line(), 0..4)
+            .prop_map(|lines| ResultData::Logs { lines }),
+        (uuid(), any::<u64>(), "[0-9a-f]{64}").prop_map(|(backup_id, size_bytes, sha256)| {
+            ResultData::Backup {
+                backup_id,
+                size_bytes,
+                sha256,
+            }
+        }),
+    ]
+}
+
+fn command_result() -> impl Strategy<Value = CommandResult> {
+    (
+        uuid(),
+        prop_oneof![
+            Just(Outcome::Succeeded),
+            Just(Outcome::Cancelled),
+            (word(), text()).prop_map(|(code, message)| Outcome::Failed { code, message }),
+        ],
+        opt(result_data()),
+    )
+        .prop_map(|(command_id, outcome, data)| CommandResult {
+            command_id,
+            outcome,
+            data,
+        })
+}
+
+fn event() -> impl Strategy<Value = Event> {
+    let state = prop_oneof![
+        Just(ServerRunState::NotInstalled),
+        Just(ServerRunState::Installing),
+        Just(ServerRunState::Stopped),
+        Just(ServerRunState::Starting),
+        Just(ServerRunState::Running),
+        Just(ServerRunState::Stopping),
+        Just(ServerRunState::Updating),
+        Just(ServerRunState::Crashed),
+        Just(ServerRunState::Failed),
+    ];
+    let level = prop_oneof![
+        Just(LogLevel::Debug),
+        Just(LogLevel::Info),
+        Just(LogLevel::Warn),
+        Just(LogLevel::Error)
+    ];
+    prop_oneof![
+        (uuid(), state, opt(text()), opt(any::<i32>())).prop_map(
+            |(server_id, state, detail, exit_code)| {
+                Event::ServerState {
+                    server_id,
+                    state,
+                    detail,
+                    exit_code,
+                }
+            }
+        ),
+        (
+            uuid(),
+            any::<u64>(),
+            proptest::collection::vec(console_line(), 0..6)
+        )
+            .prop_map(|(server_id, from_seq, lines)| Event::ConsoleLines {
+                server_id,
+                from_seq,
+                lines
+            }),
+        (
+            percent(),
+            any::<u64>(),
+            any::<u64>(),
+            proptest::collection::vec(disk(), 0..3),
+            any::<u64>(),
+            any::<u64>(),
+            any::<u64>()
+        )
+            .prop_map(
+                |(
+                    cpu_percent,
+                    memory_used_bytes,
+                    memory_total_bytes,
+                    disks,
+                    net_rx_bytes_per_sec,
+                    net_tx_bytes_per_sec,
+                    uptime_secs,
+                )| {
+                    Event::HostMetrics(HostMetrics {
+                        cpu_percent,
+                        memory_used_bytes,
+                        memory_total_bytes,
+                        disks,
+                        net_rx_bytes_per_sec,
+                        net_tx_bytes_per_sec,
+                        uptime_secs,
+                    })
+                }
+            ),
+        (
+            uuid(),
+            percent(),
+            any::<u64>(),
+            any::<u64>(),
+            opt(any::<u32>()),
+            opt(any::<u32>())
+        )
+            .prop_map(
+                |(server_id, cpu_percent, memory_bytes, uptime_secs, players, max_players)| {
+                    Event::ServerMetrics(ServerMetrics {
+                        server_id,
+                        cpu_percent,
+                        memory_bytes,
+                        uptime_secs,
+                        players,
+                        max_players,
+                    })
+                }
+            ),
+        (
+            any::<u32>(),
+            text(),
+            any::<u64>(),
+            proptest::collection::vec(disk(), 0..3),
+            proptest::collection::vec(
+                (uuid(), word(), opt(word()), any::<u64>()).prop_map(
+                    |(server_id, game_id, version, size_bytes)| {
+                        InstalledServer {
+                            server_id,
+                            game_id,
+                            version,
+                            size_bytes,
+                        }
+                    }
+                ),
+                0..3
+            )
+        )
+            .prop_map(
+                |(cpu_cores, cpu_model, memory_total_bytes, disks, servers)| {
+                    Event::Inventory(Inventory {
+                        cpu_cores,
+                        cpu_model,
+                        memory_total_bytes,
+                        disks,
+                        servers,
+                    })
+                }
+            ),
+        (level, text(), opt(uuid())).prop_map(|(level, message, server_id)| Event::Log {
+            level,
+            message,
+            server_id
+        }),
+    ]
+}
+
+fn body() -> impl Strategy<Value = Body> {
+    prop_oneof![
+        hello().prop_map(Body::Hello),
+        welcome().prop_map(Body::Welcome),
+        reject().prop_map(Body::Reject),
+        command().prop_map(Body::Command),
+        uuid().prop_map(|command_id| Body::Ack(Ack { command_id })),
+        (uuid(), word(), opt(0u8..=100), text()).prop_map(
+            |(command_id, phase, percent, message)| {
+                Body::Progress(Progress {
+                    command_id,
+                    phase,
+                    percent,
+                    message,
+                })
+            }
+        ),
+        command_result().prop_map(Body::Result),
+        event().prop_map(Body::Event),
+        (
+            prop_oneof![Just(BusyReason::Maintenance), Just(BusyReason::DbRestored)],
+            any::<u32>()
+        )
+            .prop_map(|(reason, retry_after_secs)| Body::Busy(Busy {
+                reason,
+                retry_after_secs
+            })),
+        proptest::collection::vec(uuid(), 0..5)
+            .prop_map(|running| Body::Heartbeat(Heartbeat { running })),
+    ]
+}
+
+fn envelope() -> impl Strategy<Value = Envelope> {
+    (
+        1u16..4,
+        uuid(),
+        opt(uuid()),
+        any::<u64>(),
+        any::<i64>(),
+        body(),
+    )
+        .prop_map(|(v, id, correlation_id, seq, sent_at, body)| Envelope {
+            v,
+            id,
+            correlation_id,
+            seq,
+            sent_at,
+            body,
+        })
+}
+
+proptest! {
+    #[test]
+    fn every_body_round_trips(envelope in envelope()) {
+        let text = envelope.encode().expect("generated messages are valid");
+        prop_assert!(text.len() <= MAX_FRAME_BYTES);
+        let decoded = Envelope::decode(&text).expect("encoded frames decode");
+        prop_assert_eq!(decoded, envelope);
+    }
+
+    #[test]
+    fn arbitrary_text_never_panics(text in "\\PC{0,200}") {
+        let _ = Envelope::decode(&text);
+    }
+}
+
+fn frame(body: &str) -> String {
+    format!(
+        r#"{{"v":1,"id":"00000000-0000-0000-0000-000000000001","seq":1,"sent_at":0,"body":{body}}}"#
+    )
+}
+
+#[test]
+fn unknown_body_type_is_a_typed_error() {
+    let text = frame(r#"{"type":"teleport","data":{}}"#);
+    assert!(matches!(
+        Envelope::decode(&text),
+        Err(ProtocolError::Malformed(_))
+    ));
+}
+
+#[test]
+fn unknown_command_kind_is_a_typed_error() {
+    let text = frame(
+        r#"{"type":"command","data":{"command_id":"00000000-0000-0000-0000-000000000002","lease_secs":30,"attempt":1,"kind":{"kind":"run_shell","line":"x"}}}"#,
+    );
+    assert!(matches!(
+        Envelope::decode(&text),
+        Err(ProtocolError::Malformed(_))
+    ));
+}
+
+#[test]
+fn oversized_frame_is_rejected_before_parsing() {
+    let text = "x".repeat(MAX_FRAME_BYTES + 1);
+    assert!(matches!(
+        Envelope::decode(&text),
+        Err(ProtocolError::FrameTooLarge { .. })
+    ));
+}
+
+#[test]
+fn oversized_console_batch_and_line_are_invalid() {
+    let line = |text: String| ConsoleLine {
+        at: 0,
+        stream: ConsoleStream::Stdout,
+        text,
+    };
+    let batch = Event::ConsoleLines {
+        server_id: Uuid::nil(),
+        from_seq: 0,
+        lines: (0..=MAX_CONSOLE_BATCH)
+            .map(|_| line(String::new()))
+            .collect(),
+    };
+    assert!(batch.validate().is_err());
+    let long = Event::ConsoleLines {
+        server_id: Uuid::nil(),
+        from_seq: 0,
+        lines: vec![line("a".repeat(MAX_CONSOLE_LINE_BYTES + 1))],
+    };
+    assert!(long.validate().is_err());
+}
+
+#[test]
+fn encode_refuses_an_oversized_frame() {
+    let envelope = Envelope {
+        v: 1,
+        id: Uuid::nil(),
+        correlation_id: None,
+        seq: 1,
+        sent_at: 0,
+        body: Body::Command(Command {
+            command_id: Uuid::nil(),
+            lease_secs: 30,
+            attempt: 1,
+            kind: CommandKind::FileWrite {
+                server_id: Uuid::nil(),
+                path: "a".into(),
+                offset: 0,
+                data_base64: "A".repeat(600 * 1024),
+                truncate: false,
+            },
+        }),
+    };
+    assert!(envelope.encode().is_err());
+}
+
+#[test]
+fn secrets_are_redacted_in_debug_output() {
+    let command = CommandKind::SteamGuardCode {
+        command_id: Uuid::nil(),
+        code: Sensitive::new("zzqq1".to_owned()),
+    };
+    assert!(!format!("{command:?}").contains("zzqq1"));
+}
+
+#[test]
+fn heartbeat_and_missing_optionals_decode() {
+    let text = frame(r#"{"type":"heartbeat","data":{}}"#);
+    let envelope = Envelope::decode(&text).expect("heartbeat without running list");
+    assert_eq!(
+        envelope.body,
+        Body::Heartbeat(Heartbeat { running: vec![] })
+    );
+}
