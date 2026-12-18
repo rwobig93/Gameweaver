@@ -20,7 +20,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 
 ## Operate
 
-- Secure your installation - security (coming soon)
+- Secure your installation - [security](security.md)
 - Fix common problems - troubleshooting (coming soon)
 
 Back to the [documentation index](../README.md).

@@ -11,6 +11,7 @@ use axum::handler::Handler;
 use axum::http::{StatusCode, header};
 use axum::middleware;
 use axum::serve::ListenerExt;
+use gw_db::Db;
 use tokio_util::sync::CancellationToken;
 use tower_http::compression::CompressionLayer;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -20,6 +21,9 @@ use tower_http::timeout::TimeoutLayer;
 use crate::api;
 use crate::client_ip::ClientIpResolver;
 use crate::config::ServerConfig;
+use crate::crypto::SecretStore;
+use crate::database::DbProbe;
+use crate::error::ApiError;
 use crate::http::headers::{self, SecurityHeaders};
 use crate::http::spa::{self, SpaAssets};
 use crate::http::tls::{self, TlsListener};
@@ -49,6 +53,10 @@ pub struct AppState {
     pub spa: Arc<SpaAssets>,
     /// Probes that must pass for `/readyz` to succeed.
     pub probes: Arc<Vec<Arc<dyn ReadinessProbe>>>,
+    /// The database; attached at startup, absent in router-only tests.
+    pub db: Option<Db>,
+    /// Sealing and opening of secrets at rest; attached at startup with the database.
+    pub secrets: Option<Arc<SecretStore>>,
 }
 
 impl AppState {
@@ -62,7 +70,38 @@ impl AppState {
             client_ip: Arc::new(client_ip),
             spa: Arc::new(spa),
             probes: Arc::new(Vec::new()),
+            db: None,
+            secrets: None,
         }
+    }
+
+    /// Attach the database and gate `/readyz` on it.
+    #[must_use]
+    pub fn with_db(mut self, db: Db) -> Self {
+        self = self.with_probe(Arc::new(DbProbe(db.clone())));
+        self.db = Some(db);
+        self
+    }
+
+    /// Attach the secret store.
+    #[must_use]
+    pub fn with_secrets(mut self, store: SecretStore) -> Self {
+        self.secrets = Some(Arc::new(store));
+        self
+    }
+
+    /// The database, or an internal error when the state was built without one.
+    pub fn db(&self) -> Result<&Db, ApiError> {
+        self.db
+            .as_ref()
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no database is attached")))
+    }
+
+    /// The secret store, or an internal error when the state was built without one.
+    pub fn secrets(&self) -> Result<&SecretStore, ApiError> {
+        self.secrets
+            .as_deref()
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no secret store is attached")))
     }
 
     /// Add a readiness probe.

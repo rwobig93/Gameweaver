@@ -194,10 +194,14 @@ async fn postgres_objects_stay_in_the_dedicated_schema() {
         .await
         .expect("tables")
     };
-    assert_eq!(
-        tables(pg.schema.clone()).await,
-        ["_sqlx_migrations", "schema_meta"]
-    );
+    let own = tables(pg.schema.clone()).await;
+    for expected in ["_sqlx_migrations", "schema_meta"] {
+        assert!(
+            own.iter().any(|t| t == expected),
+            "{expected} missing: {own:?}"
+        );
+    }
+    assert!(!own.iter().any(|t| t == "keep"), "{own:?}");
     assert_eq!(tables(other.clone()).await, ["keep"]);
     let leaked: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('schema_meta', '_sqlx_migrations')",

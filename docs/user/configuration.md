@@ -41,7 +41,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `database.url` | SQLite file in the data directory | Connection URL |
 | `database.url_file` | unset | File holding the connection URL |
 | `database.max_connections` | `10` | Maximum pooled connections |
-| `security.kek_file` | unset | File holding the key-encryption key |
+| `security.kek_file` | unset | File holding the key-encryption key for secrets at rest; see [security](security.md) |
 | `security.session_idle_minutes` | `60` | Idle session lifetime |
 | `security.session_absolute_hours` | `24` | Maximum session lifetime |
 | `security.cookie_secure` | `true` | Send session cookies over HTTPS only |
@@ -72,6 +72,47 @@ Keep secrets out of the config file and the environment. `database.url_file` and
 
 On Linux, make secret files readable only by the service user (mode 0600 or 0640). The server logs a warning when a file is readable by all users.
 
+## Database
+
+The server uses a SQLite file, `gameweaver.db` in the data directory, unless `database.url` or `database.url_file` names another database. At every start it connects and applies pending schema migrations. If either step fails, the server stops with a message that never includes the connection URL.
+
+A database last used by a newer Gameweaver version stops start-up with `the database schema is newer than this server`. Upgrade the server, or restore a database backup taken with this version.
+
+### Use PostgreSQL
+
+Put the URL in a file so the password stays out of the config file:
+
+```text
+postgres://<user>:<password>@<host>:5432/<database>?sslmode=verify-full
+```
+
+Then point `database.url_file` at that file.
+
+TLS is required. The `sslmode` parameter decides how:
+
+| `sslmode` | Result |
+| --- | --- |
+| not set | same as `require` |
+| `require` | TLS required; the certificate is checked only when `sslrootcert` names a CA file |
+| `verify-ca` | TLS required, certificate checked against trusted CAs |
+| `verify-full` | TLS required, certificate and host name checked |
+| `disable` | plain connection; use only on the same host or a trusted private network |
+| `prefer`, `allow` | rejected at start-up |
+
+Every Gameweaver table, including the migrations table, lives in a dedicated `gameweaver` schema. The server creates the schema if it does not exist and never touches other schemas, so you can share a database with other applications and back up or restore Gameweaver on its own.
+
+The database role needs the `CREATE` privilege on the database, because the server checks for the schema with `CREATE SCHEMA IF NOT EXISTS` at every start. The simplest setup is a database owned by the role:
+
+```sql
+CREATE DATABASE gameweaver OWNER gameweaver;
+```
+
+For an existing database, grant the privilege instead:
+
+```sql
+GRANT CREATE ON DATABASE gameweaver TO gameweaver;
+```
+
 ## Reverse proxies
 
 The server uses the connection's address as the client address. Behind a reverse proxy, list the proxy in `http.trusted_proxies` so the forwarded client address is used. If a peer that is not listed sends forwarding headers, the server ignores them and logs a warning.
@@ -82,6 +123,6 @@ See [reverse-proxy](reverse-proxy.md) for `public_url`, built-in TLS (an empty `
 
 ## Health endpoints
 
-`GET /healthz` reports that the process is running. `GET /readyz` reports that dependencies such as the database are reachable. Neither returns version details. The Docker image uses `gw-server healthcheck --url http://127.0.0.1:8080/healthz`.
+`GET /healthz` reports that the process is running. `GET /readyz` reports that dependencies such as the database are reachable; it returns 503 while the database does not answer. Neither returns version details. The Docker image uses `gw-server healthcheck --url http://127.0.0.1:8080/healthz`.
 
 Back to the [user guide](README.md).

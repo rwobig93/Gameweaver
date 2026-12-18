@@ -1,12 +1,16 @@
 //! Command-line interface.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+use crate::config::{ServerConfig, config_dir};
+use crate::crypto::{self, KekLocation, KekLocator};
 
 const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/healthz";
 const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -35,6 +39,12 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Key-encryption key tools for secrets at rest.
+    Secrets {
+        /// The secrets action.
+        #[command(subcommand)]
+        action: SecretsAction,
+    },
     /// Probe a running server and exit non-zero when it is unhealthy.
     Healthcheck {
         /// Plain-HTTP health URL to request.
@@ -50,6 +60,30 @@ pub enum Command {
 pub enum ConfigAction {
     /// Validate the configuration and exit.
     Check {
+        /// Config file; defaults to `GW_CONFIG` or the platform location.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+}
+
+/// Actions under `secrets`.
+#[derive(Debug, Subcommand)]
+pub enum SecretsAction {
+    /// Generate a new key-encryption key; fails if the file exists.
+    InitKek {
+        /// Target file; defaults to `security.kek_file`, else the default file in the config
+        /// directory. A `.dpapi` file is DPAPI-protected (Windows only).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Config file; defaults to `GW_CONFIG` or the platform location.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Rewrap every stored secret under a new key-encryption key. Stop the server first.
+    RotateKek {
+        /// File holding the new key, for example one written by `init-kek --out`.
+        #[arg(long)]
+        new_kek_file: PathBuf,
         /// Config file; defaults to `GW_CONFIG` or the platform location.
         #[arg(long)]
         config: Option<PathBuf>,
@@ -105,4 +139,55 @@ pub async fn healthcheck(url: &str) -> anyhow::Result<()> {
     } else {
         bail!("unhealthy: {}", status.lines().next().unwrap_or_default())
     }
+}
+
+/// `secrets init-kek`: write a new KEK to `out` or the location the server reads it from.
+pub fn init_kek(config_file: Option<&Path>, out: Option<PathBuf>) -> anyhow::Result<()> {
+    let config = ServerConfig::load(config_file)?;
+    let target = out.unwrap_or_else(|| {
+        KekLocator::new(&config, &config_dir(config_file))
+            .generation_target()
+            .to_path_buf()
+    });
+    let kek = crypto::kek::generate(&target)?;
+    if let Some(warning) = crypto::kek::data_dir_warning(&target, &config.paths.data_dir) {
+        eprintln!("warning: {warning}");
+    }
+    println!(
+        "wrote a new key-encryption key (id {}) to {}",
+        kek.id(),
+        target.display()
+    );
+    println!(
+        "back it up now and keep it apart from database backups; without it encrypted secrets cannot be recovered"
+    );
+    Ok(())
+}
+
+/// `secrets rotate-kek`: rewrap every secret from the current KEK to the one in `new_kek_file`.
+pub async fn rotate_kek(config_file: Option<&Path>, new_kek_file: &Path) -> anyhow::Result<()> {
+    let config = ServerConfig::load(config_file)?;
+    let KekLocation::Found { path, .. } =
+        KekLocator::new(&config, &config_dir(config_file)).locate()
+    else {
+        bail!("no current key-encryption key was found; nothing to rotate");
+    };
+    let current = Arc::new(crypto::kek::load(&path)?);
+    let next = Arc::new(crypto::kek::load(new_kek_file)?);
+    let db = crate::database::open(&config)
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot open the database: {e}"))?;
+    let result = crypto::rotate_kek(&db, current, Arc::clone(&next)).await;
+    db.close().await;
+    let count = result?;
+    println!(
+        "rewrapped {count} secrets; the active key-encryption key is now {}",
+        next.id()
+    );
+    println!(
+        "replace {} with {} before starting the server, and back up the new key",
+        path.display(),
+        new_kek_file.display()
+    );
+    Ok(())
 }

@@ -9,6 +9,8 @@ bind = "127.0.0.1:7443"
 
 [security]
 cookie_secure = false
+# Generated on first run; kept under temp/ so it is never committed or placed in data_dir.
+kek_file = "temp/dev-kek"
 
 [log]
 level = "debug"

@@ -3,8 +3,10 @@
 use anyhow::Context;
 use clap::Parser;
 
-use gw_server::cli::{Cli, Command, ConfigAction};
+use gw_db::repo::secrets::SqlSecretRepo;
+use gw_server::cli::{Cli, Command, ConfigAction, SecretsAction};
 use gw_server::config::ServerConfig;
+use gw_server::crypto::{self, SecretStore};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -22,12 +24,32 @@ async fn main() -> anyhow::Result<()> {
             println!("configuration ok");
             Ok(())
         }
+        Command::Secrets { action } => match action {
+            SecretsAction::InitKek { out, config } => {
+                let path = gw_server::cli::resolve_config_path(config);
+                gw_server::cli::init_kek(path.as_deref(), out)
+            }
+            SecretsAction::RotateKek {
+                new_kek_file,
+                config,
+            } => {
+                let path = gw_server::cli::resolve_config_path(config);
+                gw_server::cli::rotate_kek(path.as_deref(), &new_kek_file).await
+            }
+        },
         Command::Run { config } => run(config).await,
     }
 }
 
+/// Log a fatal startup error and turn its message into the process error.
+fn fatal(context: &str, error: &dyn std::fmt::Display) -> anyhow::Error {
+    tracing::error!(%error, "{context}");
+    anyhow::anyhow!("{context}: {error}")
+}
+
 async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let path = gw_server::cli::resolve_config_path(config_path);
+    let config_dir = gw_server::config::config_dir(path.as_deref());
     let mut config = ServerConfig::load(path.as_deref())?;
     if let Some(dir) = std::env::var_os("GW_WEB_DIR") {
         config.http.web_dir = Some(dir.into());
@@ -40,7 +62,25 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     for warning in config.startup_warnings() {
         tracing::warn!("{warning}");
     }
-    let state = gw_server::app::AppState::new(config);
+
+    let db = gw_server::database::open(&config)
+        .await
+        .map_err(|e| fatal("cannot open the database", &e))?;
+    let repo = SqlSecretRepo::new(db.clone());
+    let kek = match crypto::load_or_create_kek(&config, &config_dir, &repo).await {
+        Ok(loaded) => loaded.kek,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal("cannot load the key-encryption key", &e));
+        }
+    };
+
+    let state = gw_server::app::AppState::new(config)
+        .with_db(db.clone())
+        .with_secrets(SecretStore::new(repo, kek));
     gw_server::app::cancel_on_signal(state.shutdown.clone());
-    gw_server::app::serve(state).await
+    let result = gw_server::app::serve(state).await;
+    db.close().await;
+    tracing::info!("database closed");
+    result
 }

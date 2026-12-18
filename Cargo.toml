@@ -51,6 +51,9 @@ time = { version = "0.3.55", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "custom-provider"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+secrecy = { version = "0.10.3", default-features = false }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 # Database. sqlite-bundled compiles SQLite from source; the sqlite umbrella feature is
 # avoided because it also enables extension loading.

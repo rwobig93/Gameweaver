@@ -1,6 +1,6 @@
 # Security scanning
 
-Scanner coverage, the gaps GitLab Free leaves, and how the scheduled audit is set up
+Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up, and how secrets are encrypted at rest
 
 ## Coverage
 
@@ -41,3 +41,52 @@ Every ignore needs a reason and an expiry date, and is reviewed when it lapses.
 - `osv-scanner.toml`: a `[[IgnoredVulns]]` table with `id`, `effectiveUntil` and `reason`
 
 An expired entry stops applying, so the finding returns and the audit fails.
+
+## Secrets at rest
+
+User-facing behaviour (key locations, backup, rotation) is in [docs/user/security.md](../user/security.md). This section covers the design and the contract for code that stores secrets.
+
+### Envelope encryption
+
+| Piece | Choice | Why |
+| --- | --- | --- |
+| Cipher | AES-256-GCM from `aws-lc-rs` (`RandomizedNonceKey`) | aws-lc-rs is already the only crypto provider ([ADR 0001](adr/0001-tls-crypto-provider.md)); a second AES implementation would add crates without adding safety |
+| Data key (DEK) | 32 random bytes per seal | a DEK encrypts one value, so random 96-bit nonces never repeat under a key |
+| DEK wrap | AES-256-GCM under the KEK, stored as `nonce \|\| ciphertext \|\| tag` | rotation rewraps DEKs without decrypting values |
+| Binding | AAD = length-prefixed `table`, `row_id`, `column`; its SHA-256 is stored as `aad_hash` and also authenticates the DEK wrap | a sealed value copied to another row or column fails to open |
+| Key id | first 8 bytes of a domain-separated SHA-256 of the KEK, hex | detects a wrong or rotated KEK without revealing it |
+
+Rows live in `secrets(id, key_id, wrapped_dek, nonce, ciphertext, aad_hash, created_at)`; `secret_kek` records the active key id. Owning rows store `secrets.id`.
+
+### Where the code lives
+
+- `crates/gw-server/src/crypto/envelope.rs` - seal, open and rewrap of one value; no I/O
+- `crates/gw-server/src/crypto/kek.rs` - key material, KEK sources and lookup order, file creation (0400 on Unix)
+- `crates/gw-server/src/crypto/kek_windows.rs` - `.dpapi` KEK files through `gw_common::dpapi`
+- `crates/gw-server/src/crypto/mod.rs` - `SecretStore`, start-up key checks, rotation
+- `crates/gw-common/src/dpapi.rs` - the only FFI for DPAPI and the owner-only file ACL; `gw-server` stays free of `unsafe`
+- `crates/gw-db/src/repo/secrets.rs` - `SecretRepo`, ciphertext storage only
+
+### Store a secret from a feature
+
+Take the store from `AppState::secrets()` and bind every secret to the column that references it:
+
+```rust
+let binding = SecretBinding::new("servers", &server_id, "rcon_password_secret_id");
+let secret_id = store.seal(&binding, &password).await?;
+let password = store.open(&secret_id, &binding).await?; // secrecy::SecretString
+```
+
+To commit the secret with its owning row, seal first with `SecretStore::seal_row`, then call `SecretStore::insert_in` and the owner's `*_in` write inside one `Db::tx`. The closure passed to `Db::tx` cannot borrow from the caller, so move clones in; `SecretStore` is cheap to clone.
+
+Delete the secret in the same transaction that deletes or replaces the owning row.
+
+### Start-up checks
+
+The server refuses to start when the KEK does not wrap every stored secret, when the KEK is missing but secrets exist, or when no KEK exists and none can be written. It generates a KEK only when the database holds no secrets. `secret_kek` tracks the active key id.
+
+### Hygiene rules
+
+- Key material is held in `zeroize` buffers and secret values in `secrecy::SecretString`; `Debug` for every secret-bearing type prints `[redacted]`.
+- Decryption failures log the secret id, table and column, never ciphertext or plaintext.
+- Never log a KEK, a DEK or an opened value, and never copy the KEK into `data_dir`.

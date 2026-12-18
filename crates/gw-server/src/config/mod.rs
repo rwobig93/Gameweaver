@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::client_ip::IpNet;
-use secrets::{Secret, SecretError, read_secret_file};
+use secrets::{SecretError, read_secret_file};
 
 const ENV_PREFIX: &str = "GW__";
 
@@ -264,15 +264,6 @@ impl ServerConfig {
         })
     }
 
-    /// Read the key-encryption key from `security.kek_file`, if configured.
-    pub fn load_kek(&self) -> Result<Option<Secret>, SecretError> {
-        self.security
-            .kek_file
-            .as_deref()
-            .map(read_secret_file)
-            .transpose()
-    }
-
     fn resolve_secret_files(&mut self) -> Result<(), ConfigError> {
         if let Some(file) = &self.database.url_file {
             if self.database.url.is_some() {
@@ -332,9 +323,6 @@ impl ServerConfig {
                 "HTTP listener {} is not loopback and serves plain HTTP; put a TLS terminating proxy in front",
                 self.http.bind
             ));
-        }
-        if self.security.kek_file.is_none() {
-            out.push("security.kek_file is not set".into());
         }
         out
     }
@@ -396,6 +384,16 @@ fn platform_config_path() -> PathBuf {
 #[cfg(not(windows))]
 fn platform_config_path() -> PathBuf {
     PathBuf::from("/etc/gameweaver/server.toml")
+}
+
+/// Directory holding the config file in use, or the platform config directory when no file is
+/// loaded. The key-encryption key defaults to this directory, never the data directory.
+pub fn config_dir(config_file: Option<&Path>) -> PathBuf {
+    let file = config_file.map_or_else(default_config_path, Path::to_path_buf);
+    match file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
 }
 
 /// Data directory used when `paths.data_dir` is not set.
@@ -495,6 +493,14 @@ mod tests {
         std::fs::write(&secret, "x").unwrap();
         let text = format!("[database]\nurl = 'a'\nurl_file = '{}'\n", secret.display());
         assert!(load(&text, &[]).is_err());
+    }
+
+    #[test]
+    fn config_dir_is_the_config_file_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("server.toml");
+        assert_eq!(config_dir(Some(&file)), dir.path());
+        assert_eq!(config_dir(Some(Path::new("server.toml"))), Path::new("."));
     }
 
     #[test]
