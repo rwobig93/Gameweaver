@@ -45,6 +45,8 @@ build:windows-smoke:
   script:
     - ./scripts/ci/rust-windows.ps1 -Task build -Target x86_64-pc-windows-msvc
 
+# aws-lc-sys needs clang-cl (LLVM) to assemble the ARMv8 sources on Windows ARM64; the aws-lc-rs
+# preflight feature provides it.
 build:windows-arm64-smoke:
   extends: [.windows-preflight, .interruptible]
   stage: build
@@ -52,7 +54,8 @@ build:windows-arm64-smoke:
   timeout: 45m
   resource_group: windows-build
   variables:
-    PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64"
+    PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"
+    AWS_LC_SYS_USE_SYSTEM: "0"
   rules:
     - !reference [.no-fork-mr, rules]
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
