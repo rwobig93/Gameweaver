@@ -44,27 +44,29 @@ An expired entry stops applying, so the finding returns and the audit fails.
 
 ## Secrets at rest
 
-User-facing behaviour (key locations, backup, rotation) is in [docs/user/security.md](../user/security.md). This section covers the design and the contract for code that stores secrets.
+User-facing behaviour (key locations, backup, restore, rotation) is in [docs/user/security.md](../user/security.md). This section covers the design and the contract for code that stores secrets.
 
 ### Envelope encryption
 
 | Piece | Choice | Why |
 | --- | --- | --- |
-| Cipher | AES-256-GCM from `aws-lc-rs` (`RandomizedNonceKey`) | aws-lc-rs is already the only crypto provider ([ADR 0001](adr/0001-tls-crypto-provider.md)); a second AES implementation would add crates without adding safety |
+| Cipher | AES-256-GCM from `aws-lc-rs` (`LessSafeKey`) | aws-lc-rs is already the only crypto provider ([ADR 0001](adr/0001-tls-crypto-provider.md)); a second AES implementation would add crates without adding safety |
+| Randomness | keys and nonces from `getrandom` (the OS generator), never aws-lc's RNG | aws-lc zeroises its per-thread DRBG at process exit, and on Windows a thread still drawing from it then aborts the process (`0xC0000409`); `RandomizedNonceKey` draws from that RNG, so it is not used |
 | Data key (DEK) | 32 random bytes per seal | a DEK encrypts one value, so random 96-bit nonces never repeat under a key |
-| DEK wrap | AES-256-GCM under the KEK, stored as `nonce \|\| ciphertext \|\| tag` | rotation rewraps DEKs without decrypting values |
+| DEK wrap | AES-256-GCM under the KEK with a random nonce, stored as `nonce \|\| ciphertext \|\| tag` | rotation rewraps DEKs without decrypting values; one wrap per stored secret stays far below the 2^32 random-nonce limit |
 | Binding | AAD = length-prefixed `table`, `row_id`, `column`; its SHA-256 is stored as `aad_hash` and also authenticates the DEK wrap | a sealed value copied to another row or column fails to open |
 | Key id | first 8 bytes of a domain-separated SHA-256 of the KEK, hex | detects a wrong or rotated KEK without revealing it |
+| KEK file | 64 hex characters on every OS; mode 0400 on Unix, protected DACL for `SYSTEM`, `Administrators` and the owner on Windows | a backed-up KEK restores on new hardware; the file permissions keep other local users out |
 
 Rows live in `secrets(id, key_id, wrapped_dek, nonce, ciphertext, aad_hash, created_at)`; `secret_kek` records the active key id. Owning rows store `secrets.id`.
 
 ### Where the code lives
 
+- `crates/gw-server/src/crypto/aead.rs` - AES-256-GCM key with `getrandom` nonces, and the random source for key material
 - `crates/gw-server/src/crypto/envelope.rs` - seal, open and rewrap of one value; no I/O
-- `crates/gw-server/src/crypto/kek.rs` - key material, KEK sources and lookup order, file creation (0400 on Unix)
-- `crates/gw-server/src/crypto/kek_windows.rs` - `.dpapi` KEK files through `gw_common::dpapi`
+- `crates/gw-server/src/crypto/kek.rs` - key material, KEK sources and lookup order, file creation (0400 on Unix, owner-only DACL on Windows)
 - `crates/gw-server/src/crypto/mod.rs` - `SecretStore`, start-up key checks, rotation
-- `crates/gw-common/src/dpapi.rs` - the only FFI for DPAPI and the owner-only file ACL; `gw-server` stays free of `unsafe`
+- `crates/gw-common/src/acl.rs` - the only FFI for the owner-only file ACL; `gw-server` stays free of `unsafe`
 - `crates/gw-db/src/repo/secrets.rs` - `SecretRepo`, ciphertext storage only
 
 ### Store a secret from a feature
@@ -90,6 +92,7 @@ The server refuses to start when the KEK does not wrap every stored secret, when
 - Key material is held in `zeroize` buffers and secret values in `secrecy::SecretString`; `Debug` for every secret-bearing type prints `[redacted]`.
 - Decryption failures log the secret id, table and column, never ciphertext or plaintext.
 - Never log a KEK, a DEK or an opened value, and never copy the KEK into `data_dir`.
+- Draw key material and nonces with `getrandom`, not `aws_lc_rs::rand` or `RandomizedNonceKey`.
 
 ## Authentication and sessions
 
