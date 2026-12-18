@@ -57,8 +57,8 @@ use crate::app::AppState;
 use crate::auth::now;
 use crate::error::ApiError;
 
-/// Path of the Woven WebSocket.
-pub const WS_PATH: &str = "/woven/v1/ws";
+pub use gw_protocol::listener::WS_PATH;
+
 /// Error code of a WebSocket upgrade refused because the host check could not run.
 pub const CHECK_UNAVAILABLE: &str = "woven_check_unavailable";
 /// Time a client has to complete the TLS handshake.
@@ -113,7 +113,8 @@ pub async fn bind(state: AppState) -> Result<ListenerHandle> {
 }
 
 /// Serve the Woven listener on `tcp` until the shutdown token fires: the routes, the session
-/// hub's revocation watch and the renewal of the listener certificate.
+/// hub's revocation watch, the command dispatcher and the renewal of the listener
+/// certificate.
 pub fn start(state: AppState, tcp: TcpListener) -> Result<ListenerHandle> {
     let woven = Arc::clone(state.woven.as_ref().context("no Woven state is attached")?);
     let hub = Arc::clone(woven.hub());
@@ -122,6 +123,8 @@ pub fn start(state: AppState, tcp: TcpListener) -> Result<ListenerHandle> {
     let listener = WovenListener::new(tcp, config, Arc::clone(&hub));
     let shutdown = state.shutdown.clone();
     let app = router(state).into_make_service_with_connect_info::<WovenConnection>();
+    // Subscribed before the first session can start, so no answer from Woven is missed.
+    let dispatcher = super::dispatcher::start(Arc::clone(woven.commands()));
     let task = tokio::spawn(async move {
         let watch =
             tokio::spawn(Arc::clone(&hub).watch(woven.subscribe_revocations(), shutdown.clone()));
@@ -137,6 +140,7 @@ pub fn start(state: AppState, tcp: TcpListener) -> Result<ListenerHandle> {
         hub.drain(SESSION_DRAIN).await;
         let _ = watch.await;
         let _ = refresh.await;
+        dispatcher.join().await;
         tracing::info!("woven listener stopped");
     });
     Ok(ListenerHandle { local, task })

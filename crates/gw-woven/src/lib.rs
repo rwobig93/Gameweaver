@@ -1,0 +1,15 @@
+//! Woven, the Gameweaver host service that runs on each game host and executes commands from the server.
+//!
+//! The library holds every module so integration tests can drive them; `main.rs` is the
+//! command-line entry point.
+
+pub mod cli;
+pub mod config;
+pub mod conn;
+pub mod keystore;
+#[cfg(windows)]
+mod keystore_windows_ffi;
+pub mod logging;
+pub mod paths;
+pub mod service;
+pub mod state;

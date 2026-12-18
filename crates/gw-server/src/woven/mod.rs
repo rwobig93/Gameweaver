@@ -14,6 +14,8 @@ pub mod hosts;
 pub mod hub;
 pub mod listener;
 pub mod session;
+pub mod commands;
+pub mod dispatcher;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -98,11 +100,18 @@ pub struct WovenState {
     pub enrol_limit: RateWindow,
     revocations: broadcast::Sender<String>,
     hub: Arc<WovenHub>,
+    commands: Arc<commands::CommandService>,
 }
 
 impl WovenState {
-    /// State over `ca` for `config`, with `hub` tracking the live sessions.
-    pub fn new(ca: WovenCa, config: &ServerConfig, hub: Arc<WovenHub>) -> Self {
+    /// State over `ca` for `config`, with `hub` tracking the live sessions and `commands`
+    /// queueing work for them.
+    pub fn new(
+        ca: WovenCa,
+        config: &ServerConfig,
+        hub: Arc<WovenHub>,
+        commands: Arc<commands::CommandService>,
+    ) -> Self {
         let endpoint = WovenEndpoint::from_config(config);
         Self {
             ca,
@@ -112,6 +121,7 @@ impl WovenState {
             enrol_limit: RateWindow::new(ENROL_LIMIT, ENROL_WINDOW),
             revocations: broadcast::channel(REVOCATION_BUFFER).0,
             hub,
+            commands,
         }
     }
 
@@ -119,6 +129,12 @@ impl WovenState {
     /// diagnostics.
     pub fn hub(&self) -> &Arc<WovenHub> {
         &self.hub
+    }
+
+    /// The command queue: enqueueing work for hosts, activities, cancellation and the
+    /// dispatcher's state.
+    pub fn commands(&self) -> &Arc<commands::CommandService> {
+        &self.commands
     }
 
     /// The certificate authority and trust bundle.
@@ -175,11 +191,20 @@ pub async fn start(state: AppState) -> anyhow::Result<AppState> {
         .secrets
         .clone()
         .context("no secret store is attached")?;
-    let ca = WovenCa::load_or_create(&db, store)
+    let ca = WovenCa::load_or_create(&db, Arc::clone(&store))
         .await
         .context("cannot load the Woven certificate authority")?;
     let hub = Arc::new(WovenHub::new(db.clone(), Arc::clone(&state.events)));
-    let woven = WovenState::new(ca, &state.config, hub);
+    let commands = Arc::new(commands::CommandService::new(
+        db.clone(),
+        Arc::clone(&store),
+        Arc::clone(&hub),
+        Arc::clone(&state.events),
+        Arc::clone(&state.auth),
+        Arc::clone(&state.rbac),
+        state.shutdown.clone(),
+    ));
+    let woven = WovenState::new(ca, &state.config, hub, commands);
     if woven.endpoint().is_none() {
         tracing::warn!(
             "woven.public_host is not set and http.public_url has no usable host; hosts cannot be enrolled until one is configured"

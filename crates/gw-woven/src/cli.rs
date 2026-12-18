@@ -1,13 +1,17 @@
 //! Command-line interface.
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 
 use crate::config::{ConfigSource, WovenConfig};
+use crate::conn::client::{self, ConnState, StatusRecord};
+use crate::conn::enroll::{Enrolment, Token, TokenSource};
+use crate::conn::{Identity, ListenerHttp, format_utc, renew, tls, unix_secs};
 use crate::keystore::{Keystore, KeystoreStatus, Principal};
 use crate::paths::WovenPaths;
 
@@ -35,8 +39,46 @@ pub enum Command {
     },
     /// Print the configuration, paths and connectivity checks; never prints secrets.
     Diagnose(LocationArgs),
+    /// Enrol this host with a server using a one-time token from the server.
+    Enroll(EnrollArgs),
     /// Print the version.
     Version,
+}
+
+/// Arguments of `enroll`.
+#[derive(Debug, Clone, Args)]
+pub struct EnrollArgs {
+    /// The server from the enrolment command, `https://host:port`.
+    #[arg(long, value_name = "URL")]
+    pub server: String,
+    /// The one-time token. --token-file or standard input keep it out of the shell history.
+    #[arg(long, value_parser = Token::from_arg, conflicts_with = "token_file")]
+    pub token: Option<Token>,
+    /// Read the token from this file; `-` reads standard input. Without --token or
+    /// --token-file the token is read from standard input.
+    #[arg(long, value_name = "PATH")]
+    pub token_file: Option<PathBuf>,
+    /// SHA-256 fingerprint of the server's Woven CA, from the enrolment command.
+    #[arg(long = "ca-sha256", value_name = "FINGERPRINT")]
+    pub ca_sha256: String,
+    /// Replace this host's existing identity; the old host stays on the server until removed.
+    #[arg(long)]
+    pub force: bool,
+    /// Config and state locations.
+    #[command(flatten)]
+    pub location: LocationArgs,
+}
+
+impl LocationArgs {
+    /// Whose account identity files belong to: the current user for a development state dir,
+    /// otherwise the Woven service.
+    pub fn principal(&self) -> Principal {
+        if self.state_dir.is_some() {
+            Principal::CurrentUser
+        } else {
+            Principal::WovenService
+        }
+    }
 }
 
 /// Config and state locations.
@@ -83,6 +125,7 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
         Command::Run(args) => crate::service::run(&args),
         Command::Service { action } => crate::service::manage(action),
         Command::Diagnose(location) => diagnose(&location),
+        Command::Enroll(args) => enroll(args),
         Command::Version => {
             println!("gw-woven {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -167,24 +210,33 @@ fn diagnose(location: &LocationArgs) -> anyhow::Result<()> {
         Report::line("log.level", &config.log.level);
     }
 
-    let principal = if location.state_dir.is_some() {
-        Principal::CurrentUser
-    } else {
-        Principal::WovenService
-    };
-    let identity = Keystore::new(paths.identity_dir(), principal)
-        .and_then(|store| store.status())
-        .map(|status| match status {
+    let keystore = Keystore::new(paths.identity_dir(), location.principal());
+    let status = keystore
+        .as_ref()
+        .map_err(ToString::to_string)
+        .and_then(|store| store.status().map_err(|error| error.to_string()));
+    report.check(
+        "identity",
+        status.clone().map(|status| match status {
             KeystoreStatus::Enrolled => "enrolled; files are protected".to_owned(),
             KeystoreStatus::NotEnrolled => "not enrolled".to_owned(),
-        })
-        .map_err(|error| error.to_string());
-    report.check("identity", identity);
+        }),
+    );
 
-    match config.as_ref().and_then(|c| c.server_url.as_deref()) {
-        Some(url) => report.check("server reachable", probe(url)),
-        None => Report::line("server reachable", "skipped - server_url not set"),
+    match (&keystore, status) {
+        (Ok(store), Ok(KeystoreStatus::Enrolled)) => match Identity::load(store) {
+            Ok(identity) => diagnose_identity(&mut report, &identity, config.as_ref()),
+            Err(error) => report.check("client certificate", Err(error.to_string())),
+        },
+        _ => match config.as_ref().and_then(|c| c.server_url.as_deref()) {
+            Some(url) => report.check("server reachable", probe(url)),
+            None => Report::line(
+                "server reachable",
+                "skipped - not enrolled and server_url not set",
+            ),
+        },
     }
+    diagnose_connection(&mut report, &paths.state_dir.join(client::STATUS_FILE_NAME));
 
     if report.failures > 0 {
         bail!("{} check(s) failed", report.failures);
@@ -192,8 +244,145 @@ fn diagnose(location: &LocationArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Resolve the server host and open a TCP connection to it. TLS and enrolment checks belong to
-/// the connection code.
+/// The enrolled server, the certificate's validity and whether the server accepts it.
+fn diagnose_identity(report: &mut Report, identity: &Identity, config: Option<&WovenConfig>) {
+    Report::line("enrolled server", &identity.server.server_url);
+    Report::line("host id", &identity.server.host_id);
+    if let Some(configured) = config.and_then(|c| c.server_url.as_deref())
+        && configured.trim_end_matches('/') != identity.server.server_url
+    {
+        Report::line(
+            "note",
+            "woven.toml server_url differs from the enrolled server; Woven uses the enrolled server",
+        );
+    }
+    let validity = identity.validity;
+    let until = format_utc(unix_secs(validity.not_after));
+    if SystemTime::now() < validity.not_after {
+        report.check(
+            "client certificate",
+            Ok(format!(
+                "valid until {until}; renewal due from {}",
+                format_utc(unix_secs(renew::due_at(&validity)))
+            )),
+        );
+    } else {
+        report.check(
+            "client certificate",
+            Err(format!(
+                "expired {until}; enrol the host again with a new token"
+            )),
+        );
+    }
+    report.check("server accepts this host", probe_identity(identity));
+}
+
+/// TLS with the stored bundle and client certificate, then a request the listener answers
+/// with 401 when it refuses the certificate. No session is opened, so a running service
+/// keeps its connection.
+fn probe_identity(identity: &Identity) -> Result<String, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("cannot start a runtime: {e}"))?;
+    let server = identity.server.url().map_err(|e| e.to_string())?;
+    let config = identity.client_config().map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        let started = Instant::now();
+        tls::connect(&server, Arc::new(config.clone()), CONNECT_TIMEOUT)
+            .await
+            .map_err(|e| e.to_string())?;
+        let handshake = started.elapsed().as_millis();
+        let http = ListenerHttp::new(&server, config).map_err(|e| e.to_string())?;
+        match http.status_of(gw_protocol::listener::WS_PATH).await {
+            Ok(401) => Err(
+                "the server refused the client certificate (401); the host may have been removed"
+                    .to_owned(),
+            ),
+            Ok(503) => Err("the server cannot check hosts right now (503)".to_owned()),
+            Ok(_) => Ok(format!(
+                "TLS 1.3 to {} in {handshake} ms; server trusted and certificate accepted",
+                server.authority()
+            )),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+}
+
+/// The state the service last recorded for its connection.
+fn diagnose_connection(report: &mut Report, status_file: &Path) {
+    let Some(record) = StatusRecord::read(status_file) else {
+        Report::line(
+            "connection",
+            "no state recorded; the service has not run since enrolment",
+        );
+        return;
+    };
+    let since = format_utc(record.at);
+    let result = match record.state {
+        ConnState::Connected {
+            session,
+            server_version,
+            heartbeat_secs,
+        } => Ok(format!(
+            "connected since {since} (session {session}, server {server_version}, heartbeat every {heartbeat_secs} s)"
+        )),
+        ConnState::Waiting {
+            attempt, reason, ..
+        } => Err(format!(
+            "not connected since {since}: {reason} (attempt {attempt})"
+        )),
+        ConnState::UpdateRequired {
+            min_version,
+            retry_secs,
+        } => Err(format!(
+            "the server requires Woven {min_version} or later; update this host (retrying every {} min)",
+            retry_secs / 60
+        )),
+        ConnState::Revoked => Err(format!(
+            "the server revoked this host at {since}; enrol it again with a new token"
+        )),
+        ConnState::Starting | ConnState::Connecting { .. } => {
+            Ok(format!("connecting since {since}"))
+        }
+        ConnState::Stopped => Ok(format!("service stopped at {since}")),
+    };
+    report.check("connection", result);
+}
+
+/// `enroll`: read the token, enrol over the pinned CA and store the identity.
+fn enroll(args: EnrollArgs) -> anyhow::Result<()> {
+    let paths = WovenPaths::resolve(
+        args.location.config.clone(),
+        args.location.state_dir.clone(),
+    )?;
+    let keystore = Keystore::new(paths.identity_dir(), args.location.principal())?;
+    let enrolment = Enrolment::new(&args.server, &args.ca_sha256, args.force)?;
+    let source = match (args.token, args.token_file) {
+        (Some(token), _) => TokenSource::Arg(token),
+        (None, Some(path)) if path.as_os_str() == "-" => TokenSource::Stdin,
+        (None, Some(path)) => TokenSource::File(path),
+        (None, None) => TokenSource::Stdin,
+    };
+    let token = source.read()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the async runtime")?;
+    let server = runtime.block_on(enrolment.run(&keystore, token))?;
+    println!(
+        "Enrolled as host {} with {}",
+        server.host_id, server.server_url
+    );
+    println!("Identity stored in {}", keystore.dir().display());
+    println!(
+        "A running Woven service connects within a few seconds; otherwise start it with `gw-woven service start`."
+    );
+    Ok(())
+}
+
+/// Resolve the server host and open a TCP connection to it; used before enrolment, when no
+/// identity is there to check TLS with.
 fn probe(url: &str) -> Result<String, String> {
     let authority = host_port(url).ok_or_else(|| "cannot read host and port".to_owned())?;
     let addresses: Vec<SocketAddr> = authority
@@ -261,6 +450,60 @@ mod tests {
             }
         ));
         assert!(Cli::try_parse_from(["gw-woven", "service", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn enroll_takes_the_server_command_shape() {
+        let fp = "ab".repeat(32);
+        let cli = Cli::try_parse_from([
+            "gw-woven",
+            "enroll",
+            "--server",
+            "https://gw.example.test:7443",
+            "--token",
+            "not-checked-by-clap",
+            "--ca-sha256",
+            &fp,
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        let Command::Enroll(args) = cli.command else {
+            panic!("expected enroll");
+        };
+        assert_eq!(args.server, "https://gw.example.test:7443");
+        assert!(args.token.is_some() && !args.force);
+        assert!(!format!("{args:?}").contains("not-checked-by-clap"));
+
+        let cli = Cli::try_parse_from([
+            "gw-woven",
+            "enroll",
+            "--server",
+            "https://gw.example.test:7443",
+            "--token-file",
+            "-",
+            "--ca-sha256",
+            &fp,
+            "--force",
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(
+            cli.command,
+            Command::Enroll(EnrollArgs { force: true, .. })
+        ));
+        assert!(
+            Cli::try_parse_from([
+                "gw-woven",
+                "enroll",
+                "--server",
+                "https://x.test",
+                "--token",
+                "a",
+                "--token-file",
+                "f",
+                "--ca-sha256",
+                &fp,
+            ])
+            .is_err()
+        );
     }
 
     #[test]

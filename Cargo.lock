@@ -1013,10 +1013,19 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "axum",
  "clap",
+ "futures-util",
  "getrandom 0.4.4",
+ "gw-db",
+ "gw-protocol",
+ "gw-server",
+ "rcgen",
+ "reqwest",
  "rustix",
+ "rustls",
  "sd-notify",
+ "secrecy",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -1024,14 +1033,20 @@ dependencies = [
  "sqlx",
  "tempfile",
  "thiserror",
+ "time",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tokio-util",
  "toml",
+ "tower",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "uuid",
  "windows-service",
  "windows-sys 0.101.0",
+ "x509-parser",
  "zeroize",
 ]
 
@@ -2887,6 +2902,7 @@ dependencies = [
  "serde_spanned",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -2907,6 +2923,12 @@ checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "totp-rs"

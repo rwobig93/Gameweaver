@@ -6,6 +6,7 @@
 
 pub mod api_tokens;
 pub mod audit;
+pub mod commands;
 pub mod email_outbox;
 pub mod email_tokens;
 pub mod enrol_tokens;

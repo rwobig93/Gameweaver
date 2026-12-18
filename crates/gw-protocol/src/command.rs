@@ -221,6 +221,94 @@ pub enum CommandKind {
         /// Desired state of every server on the host.
         servers: Vec<DesiredServer>,
     },
+    /// Stop working on another command. Woven answers that command with a `cancelled`
+    /// result, and ignores the request when the command already finished.
+    Cancel {
+        /// The command to stop.
+        command_id: Uuid,
+    },
+}
+
+impl CommandKind {
+    /// The wire tag of the kind, such as `server_start`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::ServerInstall { .. } => "server_install",
+            Self::ServerUpdate { .. } => "server_update",
+            Self::ServerUninstall { .. } => "server_uninstall",
+            Self::ServerStart { .. } => "server_start",
+            Self::ServerStop { .. } => "server_stop",
+            Self::ServerRestart { .. } => "server_restart",
+            Self::ServerKill { .. } => "server_kill",
+            Self::ConfigApply { .. } => "config_apply",
+            Self::ConsoleInput { .. } => "console_input",
+            Self::RconCommand { .. } => "rcon_command",
+            Self::BackupCreate { .. } => "backup_create",
+            Self::BackupRestore { .. } => "backup_restore",
+            Self::BackupDelete { .. } => "backup_delete",
+            Self::FileList { .. } => "file_list",
+            Self::FileRead { .. } => "file_read",
+            Self::FileWrite { .. } => "file_write",
+            Self::FileDelete { .. } => "file_delete",
+            Self::LogFetch { .. } => "log_fetch",
+            Self::WovenUpdate { .. } => "woven_update",
+            Self::InventoryRefresh => "inventory_refresh",
+            Self::SteamGuardCode { .. } => "steam_guard_code",
+            Self::DesiredStateSync { .. } => "desired_state_sync",
+            Self::Cancel { .. } => "cancel",
+        }
+    }
+
+    /// The game server the command acts on; `None` for host-wide kinds and for kinds that
+    /// refer to another command.
+    pub const fn server_id(&self) -> Option<Uuid> {
+        match self {
+            Self::ServerInstall { server_id, .. }
+            | Self::ServerUpdate { server_id, .. }
+            | Self::ServerUninstall { server_id, .. }
+            | Self::ServerStart { server_id }
+            | Self::ServerStop { server_id, .. }
+            | Self::ServerRestart { server_id, .. }
+            | Self::ServerKill { server_id }
+            | Self::ConfigApply { server_id, .. }
+            | Self::ConsoleInput { server_id, .. }
+            | Self::RconCommand { server_id, .. }
+            | Self::BackupCreate { server_id, .. }
+            | Self::BackupRestore { server_id, .. }
+            | Self::BackupDelete { server_id, .. }
+            | Self::FileList { server_id, .. }
+            | Self::FileRead { server_id, .. }
+            | Self::FileWrite { server_id, .. }
+            | Self::FileDelete { server_id, .. }
+            | Self::LogFetch { server_id, .. } => Some(*server_id),
+            Self::WovenUpdate { .. }
+            | Self::InventoryRefresh
+            | Self::SteamGuardCode { .. }
+            | Self::DesiredStateSync { .. }
+            | Self::Cancel { .. } => None,
+        }
+    }
+
+    /// The command this one refers to, for kinds that act on another command.
+    pub const fn target_command(&self) -> Option<Uuid> {
+        match self {
+            Self::SteamGuardCode { command_id, .. } | Self::Cancel { command_id } => {
+                Some(*command_id)
+            }
+            _ => None,
+        }
+    }
+
+    /// Every secret field of the command in a stable order, so a stored copy can swap them
+    /// for references and put them back before sending.
+    pub fn sensitive_fields_mut(&mut self) -> Vec<&mut Sensitive<String>> {
+        match self {
+            Self::RconCommand { command, .. } => vec![command],
+            Self::SteamGuardCode { code, .. } => vec![code],
+            Self::ConfigApply { files, .. } => files.iter_mut().map(|f| &mut f.content).collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// How much of a configuration a `ConfigApply` replaces.
@@ -309,7 +397,8 @@ impl Validate for CommandKind {
             | Self::BackupCreate { .. }
             | Self::BackupRestore { .. }
             | Self::BackupDelete { .. }
-            | Self::InventoryRefresh => Ok(()),
+            | Self::InventoryRefresh
+            | Self::Cancel { .. } => Ok(()),
             Self::ConfigApply { scope, files, .. } => {
                 if let ConfigScope::Resource { resource } = scope {
                     limits::name("resource", resource)?;

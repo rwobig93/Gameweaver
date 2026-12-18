@@ -26,8 +26,8 @@ use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo, WovenCertRow};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use tower_http::limit::RequestBodyLimitLayer;
 
 use super::WovenState;
@@ -41,14 +41,13 @@ use crate::rbac::Scope;
 use crate::rbac::cache::Invalidation;
 use crate::rbac::manage::owner_row;
 
+pub use gw_protocol::listener::{
+    ENROLL_PATH, EnrollRequest, EnrollResponse, RENEW_PATH, RENEWAL_NOT_DUE, RenewRequest,
+    RenewResponse,
+};
+
 /// Largest request body on these routes.
 pub const BODY_LIMIT: usize = 16 * 1024;
-/// Path of the enrolment route.
-pub const ENROLL_PATH: &str = "/woven/v1/enroll";
-/// Path of the renewal route.
-pub const RENEW_PATH: &str = "/woven/v1/renew";
-/// Error code of a renewal before two thirds of the certificate's validity have passed.
-pub const RENEWAL_NOT_DUE: &str = "renewal_not_due";
 /// Message of every refused enrolment token, whatever the reason.
 const REFUSED: &str = "enrolment refused";
 
@@ -59,69 +58,6 @@ pub fn routes() -> Router<AppState> {
         .route(RENEW_PATH, post(renew))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
-}
-
-/// Body of `POST /woven/v1/enroll`.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct EnrollRequest {
-    /// The one-time enrolment token.
-    pub token: String,
-    /// PEM CSR over a key generated on the host (ECDSA P-256 or Ed25519).
-    pub csr_pem: String,
-    /// The host's name; used as the host name unless the token has a label.
-    pub hostname: String,
-    /// Operating system, such as `linux` or `windows`.
-    pub os: String,
-    /// CPU architecture, such as `x86_64` or `aarch64`.
-    pub arch: String,
-    /// Woven version.
-    pub woven_version: String,
-}
-
-impl std::fmt::Debug for EnrollRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EnrollRequest")
-            .field("hostname", &self.hostname)
-            .field("os", &self.os)
-            .field("arch", &self.arch)
-            .field("woven_version", &self.woven_version)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Answer of `POST /woven/v1/enroll`.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct EnrollResponse {
-    /// The new host's id, also the common name of its certificate.
-    pub host_id: String,
-    /// The client certificate, PEM.
-    pub cert_pem: String,
-    /// Every trusted CA certificate, PEM; Woven trusts only these for the server.
-    pub ca_bundle_pem: String,
-}
-
-/// Body of `POST /woven/v1/renew`.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RenewRequest {
-    /// PEM CSR over a new key.
-    pub csr_pem: String,
-}
-
-impl std::fmt::Debug for RenewRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("RenewRequest([redacted])")
-    }
-}
-
-/// Answer of `POST /woven/v1/renew`.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct RenewResponse {
-    /// The new client certificate, PEM.
-    pub cert_pem: String,
-    /// Every trusted CA certificate, PEM.
-    pub ca_bundle_pem: String,
 }
 
 /// The TCP peer address. Forwarding headers are ignored: the Woven listener terminates TLS

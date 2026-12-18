@@ -25,6 +25,7 @@ These actions are recorded:
 | Roles | `role.create`, `role.update`, `role.require_mfa`, `role.delete`, `role.assign`, `role.unassign` |
 | Grants | `grant.create`, `grant.delete`, `grant.owner_transfer` |
 | Hosts | `host.enrol_token_create`, `host.enrol` (recorded with the new host as the actor; refused attempts are anonymous), `host.cert_renew`, `host.disable`, `host.delete` |
+| Activities | `command.enqueue` (mutating activities and cancellations), `command.cancel`, `command.steam_guard` (refused for anyone but the starter or the Steam account's owner), `woven.command_rejected` and `woven.server_state_rejected` (a host answering for another host's activity or server) |
 | Refusals | `authz.denied` for a request the caller's permissions do not allow, and the refused variant of the actions above |
 | Housekeeping | `audit.purge` when retention deletes old entries |
 

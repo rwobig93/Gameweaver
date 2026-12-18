@@ -10,6 +10,7 @@ mod windows_ffi;
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -17,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cli::{RunArgs, ServiceAction};
 use crate::config::{ConfigSource, WovenConfig};
+use crate::conn::client::{self, ConnectionConfig, ConnectionEnd, SessionEvent};
 use crate::keystore::{Keystore, KeystoreStatus, Principal};
 use crate::logging::{self, LogTarget};
 use crate::paths::WovenPaths;
@@ -191,7 +193,7 @@ impl StatusSink for ConsoleSink {
 pub struct Woven {
     paths: WovenPaths,
     config: WovenConfig,
-    keystore: Keystore,
+    keystore: Arc<Keystore>,
 }
 
 impl Woven {
@@ -201,14 +203,45 @@ impl Woven {
         config: WovenConfig,
         principal: Principal,
     ) -> anyhow::Result<Self> {
-        let keystore = Keystore::new(paths.identity_dir(), principal)?;
+        let keystore = Arc::new(Keystore::new(paths.identity_dir(), principal)?);
         Ok(Self {
             paths,
             config,
             keystore,
         })
     }
+
+    /// Wait until the host is enrolled, so `gw-woven enroll` works while the service runs;
+    /// `false` when stopped first.
+    async fn wait_for_enrolment(&self, stop: &CancellationToken) -> bool {
+        let mut logged = false;
+        loop {
+            match self.keystore.status() {
+                Ok(KeystoreStatus::Enrolled) => return true,
+                Err(error) if !logged => {
+                    tracing::error!(%error, "cannot read the identity; waiting for it to be fixed");
+                    logged = true;
+                }
+                Ok(KeystoreStatus::NotEnrolled) | Err(_) => {}
+            }
+            tokio::select! {
+                () = stop.cancelled() => return false,
+                () = tokio::time::sleep(ENROLMENT_POLL) => {}
+            }
+        }
+    }
+
+    fn connection_config(&self) -> ConnectionConfig {
+        ConnectionConfig {
+            heartbeat: Duration::from_secs(self.config.heartbeat_secs),
+            status_file: Some(self.paths.state_dir.join(client::STATUS_FILE_NAME)),
+            ..ConnectionConfig::default()
+        }
+    }
 }
+
+/// How often a service without an identity checks whether `gw-woven enroll` has run.
+const ENROLMENT_POLL: Duration = Duration::from_secs(10);
 
 impl HostedService for Woven {
     fn start(&mut self) -> impl Future<Output = anyhow::Result<()>> {
@@ -217,7 +250,38 @@ impl HostedService for Woven {
 
     async fn serve(&mut self, stop: CancellationToken) -> anyhow::Result<()> {
         tracing::info!(state = %self.paths.state_dir.display(), "Woven running");
-        stop.cancelled().await;
+        if self.wait_for_enrolment(&stop).await {
+            let mut connection = client::start(
+                Arc::clone(&self.keystore),
+                self.connection_config(),
+                stop.clone(),
+            );
+            loop {
+                tokio::select! {
+                    () = stop.cancelled() => break,
+                    event = connection.events.recv() => match event {
+                        Some(SessionEvent::Frame { envelope, .. }) => {
+                            // Commands are executed once the executor is attached; until then
+                            // they are left to expire on the server.
+                            tracing::debug!(frame = %envelope.id, "no executor for an inbound frame");
+                        }
+                        Some(_) => {}
+                        None => break,
+                    },
+                }
+            }
+            drop(connection.events);
+            match connection.task.await {
+                Ok(ConnectionEnd::Revoked) => {
+                    // Running game servers are left alone; only the connection stops.
+                    stop.cancelled().await;
+                }
+                Ok(ConnectionEnd::Stopped) => {}
+                Err(error) => tracing::error!(%error, "the connection task failed"),
+            }
+        } else {
+            stop.cancelled().await;
+        }
         tracing::info!("Woven stopping");
         Ok(())
     }

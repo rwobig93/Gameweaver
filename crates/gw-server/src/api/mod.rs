@@ -13,6 +13,7 @@ pub mod grants;
 pub mod health;
 pub mod hosts_enrol;
 pub mod jobs;
+pub mod jobs_activity;
 pub mod list;
 pub mod mfa;
 pub mod notifications;
@@ -43,6 +44,7 @@ pub fn router() -> Routes {
         .merge(account_email::routes())
         .merge(crate::ws::routes())
         .merge(hosts_enrol::routes())
+        .merge(jobs_activity::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

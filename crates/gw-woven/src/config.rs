@@ -227,7 +227,7 @@ impl WovenConfig {
 
 /// Accept `https://` and `wss://` URLs with a host, without credentials, query or fragment, so
 /// the URL is safe to print and log.
-fn validate_server_url(url: &str) -> Result<(), &'static str> {
+pub fn validate_server_url(url: &str) -> Result<(), &'static str> {
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("must not contain whitespace or control characters");
     }
@@ -249,7 +249,7 @@ fn validate_server_url(url: &str) -> Result<(), &'static str> {
 }
 
 /// Lowercase 64-hex SHA-256 fingerprint; `:` separators are accepted and removed.
-fn normalize_fingerprint(raw: &str) -> Result<String, &'static str> {
+pub fn normalize_fingerprint(raw: &str) -> Result<String, &'static str> {
     let hex: String = raw.chars().filter(|c| *c != ':').collect();
     if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("must be a SHA-256 fingerprint: 64 hex characters");

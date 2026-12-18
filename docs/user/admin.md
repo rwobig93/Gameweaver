@@ -16,6 +16,7 @@ The server runs housekeeping in the background, such as removing expired session
 | `jobs.prune` | daily at `jobs.daily_time` | Deletes run history older than 30 days |
 | `audit.retention` | daily at `jobs.daily_time` | Deletes audit entries older than `audit.retention_days` |
 | `notifications.retention` | daily at `jobs.daily_time` | Deletes in-app notifications older than 90 days |
+| `commands.lease_expiry` | every 15 seconds | Retries host activities whose host stopped reporting on them, or expires them when no attempts are left; see [activity](activity.md) |
 
 ### What the jobs page shows
 

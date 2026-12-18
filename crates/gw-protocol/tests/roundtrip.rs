@@ -284,6 +284,7 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             0..4
         )
         .prop_map(|servers| CommandKind::DesiredStateSync { servers }),
+        uuid().prop_map(|command_id| CommandKind::Cancel { command_id }),
     ];
     prop_oneof![simple, files].boxed()
 }
@@ -535,6 +536,54 @@ proptest! {
     fn arbitrary_text_never_panics(text in "\\PC{0,200}") {
         let _ = Envelope::decode(&text);
     }
+
+    #[test]
+    fn kind_names_match_the_wire_tag(kind in command_kind()) {
+        let value = serde_json::to_value(&kind).expect("kinds serialize");
+        prop_assert_eq!(value["kind"].as_str(), Some(kind.name()));
+    }
+
+    #[test]
+    fn sensitive_fields_can_be_swapped_and_restored(kind in command_kind()) {
+        let mut stored = kind.clone();
+        let originals: Vec<String> = stored
+            .sensitive_fields_mut()
+            .into_iter()
+            .enumerate()
+            .map(|(i, field)| {
+                let original = field.expose().clone();
+                *field = Sensitive::new(format!("ref-{i}"));
+                original
+            })
+            .collect();
+        let text = serde_json::to_string(&stored).expect("kinds serialize");
+        for i in 0..originals.len() {
+            let wanted = format!("\"ref-{i}\"");
+            prop_assert!(text.contains(&wanted));
+        }
+        let mut restored: CommandKind = serde_json::from_str(&text).expect("kinds deserialize");
+        for (field, original) in restored.sensitive_fields_mut().into_iter().zip(&originals) {
+            *field = Sensitive::new(original.clone());
+        }
+        prop_assert_eq!(restored, kind);
+    }
+}
+
+#[test]
+fn cancel_names_its_target_and_no_server() {
+    let target = Uuid::from_u128(7);
+    let cancel = CommandKind::Cancel { command_id: target };
+    assert_eq!(cancel.name(), "cancel");
+    assert_eq!(cancel.target_command(), Some(target));
+    assert_eq!(cancel.server_id(), None);
+    let text = serde_json::to_string(&cancel).unwrap();
+    assert_eq!(
+        text,
+        r#"{"kind":"cancel","command_id":"00000000-0000-0000-0000-000000000007"}"#
+    );
+    let start = CommandKind::ServerStart { server_id: target };
+    assert_eq!(start.server_id(), Some(target));
+    assert_eq!(start.target_command(), None);
 }
 
 fn frame(body: &str) -> String {

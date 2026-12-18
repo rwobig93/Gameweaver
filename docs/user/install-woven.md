@@ -2,13 +2,13 @@
 
 Audience: people who install and run Gameweaver.
 
-Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. The installers and the `gw-woven enroll` command are coming soon. This page covers creating the enrolment token on the server, then running and managing the service once the binary is installed.
+Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. The installers are coming soon. This page covers enrolling a host with a token from the server, then running and managing the service once the binary is installed.
 
 Game servers run outside the Woven service, so stopping, restarting or updating Woven does not stop them.
 
 ## Enrol a host
 
-Enrolment connects a host to the server. An account with the `host.enrol` permission creates a one-time token on the server, and the host trades that token for its own certificate. The `gw-woven enroll` command that uses the token is coming soon; the server side described here is available today.
+Enrolment connects a host to the server. An account with the `host.enrol` permission creates a one-time token on the server, and the host trades that token for its own certificate with `gw-woven enroll`.
 
 Before you create a token, set `woven.public_host` in the [server configuration](configuration.md) to the name hosts use to reach the server. Without it, and without a public URL to fall back on, creating a token fails with `woven_public_host_unset`. Hosts connect to the Woven listener (`woven.bind`, port 7443 by default), so that port must be reachable from the host.
 
@@ -33,11 +33,27 @@ The commands have this shape, with the values filled in for you:
 gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
 ```
 
-On Windows the command starts with `gw-woven.exe`. The command is coming soon; until it ships, a host cannot be enrolled.
+On Windows the command starts with `gw-woven.exe`. Run it on the host with `sudo` on Linux, or from an elevated PowerShell on Windows, so the identity files go to the Woven service account. On Linux the `gameweaver-woven` account must exist first; enrolment stops if it does not.
+
+A token on the command line can end up in the shell history. To keep it out, put the token in a file and use `--token-file` in place of `--token`, or leave both out and paste the token when asked. `--token-file -` reads it from standard input:
+
+```bash
+sudo gw-woven enroll --server <server> --token-file /root/woven-token --ca-sha256 <fingerprint>
+```
+
+Delete the token file afterwards; Woven never stores the token.
+
+Woven checks the server's certificate authority against `--ca-sha256` before it sends anything, so a wrong fingerprint or a server in the middle never sees the token. On success it prints the host's id and the server:
+
+```text
+Enrolled as host 0193f1c2-... with https://gw.example.test:7443
+```
+
+A running Woven service picks the new identity up within 10 seconds and connects; otherwise start it with `gw-woven service start`. A host that is already enrolled refuses to enrol again; add `--force` to replace its identity, then remove the old host on the server. If enrolment or the connection fails, see [troubleshooting](troubleshooting.md).
 
 Keep the token private until it is used. A token that is wrong, already used, expired or created by a disabled account is refused with the same `enrolment refused` answer, so a failed attempt tells nothing about the token. One account can have at most 20 unused tokens; past that, creating another fails with `enrol_token_limit` until some expire.
 
-After enrolment the host holds a certificate that is valid for 90 days. Woven asks the server for a new one once two thirds of that time has passed; the old certificate stays valid until it expires.
+After enrolment the host holds a certificate that is valid for 90 days. Woven asks the server for a new one, with a new key, once two thirds of that time has passed; the old certificate stays valid until it expires.
 
 ### Disable or remove a host
 
@@ -152,13 +168,13 @@ gw-woven run --console
 
 ## Check the setup
 
-`diagnose` prints the paths, the configuration, whether the host identity is protected, and whether the server address answers. It never prints keys or tokens, and it exits non-zero when a check fails.
+`diagnose` prints the paths, the configuration, whether the host identity is protected, the enrolled server and certificate, whether the server accepts the host, and the state of its connection. It never prints keys or tokens, and it exits non-zero when a check fails.
 
 ```bash
 gw-woven diagnose
 ```
 
-On Windows run it from an elevated PowerShell, because only the service and Administrators can read the state folder.
+On Windows run it from an elevated PowerShell, because only the service and Administrators can read the state folder. For what each check means and how to fix a failed one, see [troubleshooting](troubleshooting.md).
 
 ## How the host identity is protected
 

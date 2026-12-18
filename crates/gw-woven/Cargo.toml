@@ -14,21 +14,30 @@ workspace = true
 anyhow.workspace = true
 aws-lc-rs.workspace = true
 clap = { workspace = true, features = ["derive", "help", "usage", "error-context", "suggestions"] }
+futures-util.workspace = true
 getrandom.workspace = true
+gw-protocol.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net"] }
+tokio-rustls.workspace = true
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tokio-util.workspace = true
-toml = { workspace = true, features = ["parse", "serde"] }
+toml = { workspace = true, features = ["parse", "display", "serde"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }
+uuid = { workspace = true, features = ["v4"] }
+x509-parser.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "process", "system"] }
 sd-notify.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -45,4 +54,11 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+axum.workspace = true
+gw-db.workspace = true
+gw-server = { path = "../gw-server" }
+secrecy.workspace = true
+sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
 tempfile.workspace = true
+time = { workspace = true, features = ["std"] }
+tower = { workspace = true, features = ["util"] }

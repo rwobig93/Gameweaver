@@ -6,5 +6,6 @@ pub mod envelope;
 pub mod event;
 pub mod inventory;
 pub mod limits;
+pub mod listener;
 pub mod metrics;
 pub mod version;

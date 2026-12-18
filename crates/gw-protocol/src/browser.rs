@@ -190,6 +190,47 @@ pub enum EventPayload {
         #[ts(optional)]
         reason: Option<String>,
     },
+    /// A queued or running activity (a command for a host) changed state or reported
+    /// progress; refetch it over REST for the full record.
+    Activity {
+        /// What changed.
+        activity: Box<ActivityEvent>,
+    },
+}
+
+/// The live part of an activity, as published on `server:{id}` and `jobs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "browser/")]
+pub struct ActivityEvent {
+    /// Activity id.
+    pub id: String,
+    /// Command kind, such as `server_install`.
+    pub kind: String,
+    /// The game server, for server activities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_id: Option<String>,
+    /// `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+    /// `expired`.
+    pub state: String,
+    /// Machine-readable phase while running, such as `downloading`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub phase: Option<String>,
+    /// Completion of the phase, 0 to 100, when it can be measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub percent: Option<u8>,
+    /// Human-readable detail of the latest progress or of the failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
+    /// Stable error code of a failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error_code: Option<String>,
+    /// When the change happened, RFC 3339 UTC.
+    pub at: String,
 }
 
 /// Severity of a notification.

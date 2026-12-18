@@ -15,6 +15,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Run manual (non-Steam) games - manual-games (coming soon)
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
+- Follow and cancel activities on your hosts - [activity](activity.md)
 - Configure the server - [configuration](configuration.md)
 - Create the first admin and sign in - [getting-started](getting-started.md)
 - Find your way around the interface - [getting-around](getting-around.md)
@@ -31,6 +32,6 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Run and schedule background jobs - [admin](admin.md)
 - Roles, sharing and permission limits - [permissions](permissions.md)
 - Use the REST API - [api](api.md)
-- Fix common problems - troubleshooting (coming soon)
+- Fix common problems - [troubleshooting](troubleshooting.md)
 
 Back to the [documentation index](../README.md).

@@ -29,17 +29,7 @@ use crate::auth::{now, timestamp};
 /// Time allowed to write the closing frames.
 const CLOSE_WRITE: Duration = Duration::from_secs(2);
 
-/// WebSocket close codes the server sends to Woven.
-pub mod close_code {
-    /// Normal closure: the session was replaced or ended by the server.
-    pub const NORMAL: u16 = 1000;
-    /// The server is shutting down; reconnect later.
-    pub const GOING_AWAY: u16 = 1001;
-    /// Woven broke the protocol, a limit or its admission; see the reason text.
-    pub const POLICY: u16 = 1008;
-    /// The server could not keep up; reconnect with backoff.
-    pub const TRY_AGAIN_LATER: u16 = 1013;
-}
+pub use gw_protocol::listener::close_code;
 
 /// Why a session ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

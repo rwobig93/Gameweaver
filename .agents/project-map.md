@@ -21,7 +21,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
-- crates/gw-db/src/repo/ - repository traits and SQL per table (users, pending_registrations, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations, hosts, enrol_tokens, woven_certs incl. woven_ca); repo/mod.rs is the append-only module list
+- crates/gw-db/src/repo/ - repository traits and SQL per table (users, pending_registrations, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations, hosts, enrol_tokens, woven_certs incl. woven_ca, commands incl. command_secrets); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
 - crates/gw-server/src/auth/mfa.rs, auth/stepup.rs - TOTP second factor (gate, enrolment, verification, recovery codes, reset) and step-up checks per auth.stepup.* group
@@ -33,6 +33,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/woven/ - Woven PKI: internal CA and certificate issuance (ca.rs), enrolment tokens, peer check, disable and delete with revocation, token cleanup job (hosts.rs), /woven/v1/enroll and /woven/v1/renew routes for the Woven listener (enrol.rs)
 - crates/gw-server/src/woven/{listener,session,hub}.rs - Woven listener on woven.bind (TLS 1.3, optional client certs enforced per route, /woven/v1/ws), one session (hello, heartbeats, limits, close reasons), WovenHub (send, inbound handlers, presence, connection diagnostics); tests/woven_listener.rs
 - crates/gw-server/src/api/hosts_enrol.rs - /api/v1/hosts/enrolments and host disable and delete routes
+- crates/gw-server/src/woven/{commands,dispatcher}.rs - durable Woven command queue: kind policy, enqueue with sealed secrets, per-server serialisation, leases and the commands.lease_expiry job, ack/progress/result/heartbeat handling, cancel and Steam Guard relay, pre-dispatch hooks; dispatcher claims and sends; tests/woven_commands.rs with the fake Woven in tests/support/woven_session.rs
+- crates/gw-server/src/api/jobs_activity.rs - /api/v1/activity list, detail, cancel and steam-guard routes
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
 - crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list
 - crates/gw-server/src/events/ - in-process event bus (bus.rs), topic registry and per-topic access rules (topics.rs, append-only)
@@ -43,7 +45,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/api/openapi.rs - OpenAPI document, spec route and route-versus-operation drift tests
 - crates/gw-server/src/bin/gen_openapi.rs - writes web/src/lib/api/gen/openapi.json
 - crates/gw-protocol/src/browser.rs - browser WebSocket and notification wire types; generated TypeScript in web/src/lib/protocol/gen/browser/
-- crates/gw-protocol/src/{envelope,version,command,event,inventory,metrics,limits}.rs - Woven <-> server wire protocol (frame, handshake, commands, events, limits); generated TypeScript in web/src/lib/protocol/gen/woven/; tests/roundtrip.rs
+- crates/gw-protocol/src/{envelope,version,command,event,inventory,metrics,limits,listener}.rs - Woven <-> server wire protocol (frame, handshake, commands, events, limits, listener paths, enrol/renew bodies and close codes); generated TypeScript in web/src/lib/protocol/gen/woven/; tests/roundtrip.rs
 - web/src/lib/api/gen/, web/src/lib/protocol/gen/ - generated and committed: openapi.json, schema.d.ts and ts-rs protocol types; regenerate with just gen
 - crates/gw-server/src/audit/ - AuditSink, DbAuditSink (queue plus batch writer), diff and redaction, retention job
 - crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)
@@ -54,7 +56,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/config/ - server.example.toml, the annotated config reference example
 - dev/ - development-only config such as server.dev.toml (loopback, plain HTTP)
 - crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update
-- crates/gw-woven/src/{cli,paths,config,logging,keystore}.rs - Woven commands and diagnose, platform paths, woven.toml, logging and Sensitive redaction, identity files and Windows ACL policy; module map in docs/dev/woven.md
+- crates/gw-woven/src/{lib,main,cli,paths,config,logging,keystore}.rs - library root (all modules, for integration tests) and binary entry, Woven commands (incl. enroll) and diagnose, platform paths, woven.toml, logging and Sensitive redaction, identity files (incl. server.toml, staged swap files, Unix hand-over to gameweaver-woven) and Windows ACL policy; module map in docs/dev/woven.md
+- crates/gw-woven/src/conn/ - enrolment (CSR, CA pin verifier), the mTLS session supervisor (hello, heartbeats, backoff, events and FrameSender for the executor and outbox), certificate renewal with key rotation; tests/conn.rs runs it against the real server listener
 - crates/gw-woven/src/state/ - Woven local state: woven.db (servers, outbox, local_secrets, settings) and runtime.db (server_runtime, runtime_secrets, command_journal, host_boot) repositories, sealing (secrets.rs), runtime schema lint (runtime_db.rs)
 - crates/gw-woven/migrations/ - embedded SQL migrations: woven/ (restored by update rollback) and runtime/ (additive only, never restored)
 - crates/gw-woven/src/service/ - service life cycle (ServiceHost), systemd notify, Windows SCM and service install; FFI only in service/windows_ffi.rs and src/keystore_windows_ffi.rs

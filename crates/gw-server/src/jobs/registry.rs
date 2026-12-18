@@ -15,6 +15,7 @@ use crate::auth::AuthState;
 use crate::config::ServerConfig;
 use crate::email::outbox::EmailRetention;
 use crate::notifications::retention::NotificationRetention;
+use crate::woven::commands::LeaseExpiry;
 use crate::woven::hosts::EnrolTokenCleanup;
 
 /// What jobs capture when they are built.
@@ -30,6 +31,8 @@ pub struct JobDeps {
     pub daily: Schedule,
     /// The configured time zone.
     pub tz: TimeZone,
+    /// Woven state, when the server runs it; jobs that need it do nothing without it.
+    pub woven: Option<Arc<crate::woven::WovenState>>,
 }
 
 impl JobDeps {
@@ -43,7 +46,15 @@ impl JobDeps {
             auth,
             daily: Schedule::DailyAt(time, tz.clone()),
             tz,
+            woven: None,
         })
+    }
+
+    /// The same dependencies with the Woven state attached.
+    #[must_use]
+    pub fn with_woven(mut self, woven: Option<Arc<crate::woven::WovenState>>) -> Self {
+        self.woven = woven;
+        self
     }
 }
 
@@ -101,6 +112,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(NotificationRetention::new(deps));
     registry.add(EmailRetention::new(deps));
     registry.add(EnrolTokenCleanup::new(deps));
+    registry.add(LeaseExpiry::new(deps));
 }
 
 /// The registry of the server's jobs.

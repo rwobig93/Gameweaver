@@ -1,5 +1,5 @@
-//! Client identity files in `state/identity/`: the private key, the certificate and the CA
-//! bundle.
+//! Client identity files in `state/identity/`: the private key, the certificate, the CA bundle
+//! and the enrolled server.
 //!
 //! Files are written so that only Woven's account can read them: mode 0600 owned by the Woven
 //! user on Unix; on Windows a protected DACL for Woven's service SID plus SYSTEM and
@@ -25,15 +25,18 @@ pub enum IdentityFile {
     CaBundle,
     /// Raw key that seals the secrets kept in the local databases.
     LocalKey,
+    /// The enrolled server: its URL, the CA fingerprint pinned at enrolment and the host id.
+    Server,
 }
 
 impl IdentityFile {
     /// Every identity file.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ClientKey,
         Self::ClientCert,
         Self::CaBundle,
         Self::LocalKey,
+        Self::Server,
     ];
 
     /// File name inside the identity directory.
@@ -43,9 +46,13 @@ impl IdentityFile {
             Self::ClientCert => "client.crt",
             Self::CaBundle => "ca.pem",
             Self::LocalKey => "local.key",
+            Self::Server => "server.toml",
         }
     }
 }
+
+/// Unix account the Woven service runs as; identity files written by root are given to it.
+pub const SERVICE_ACCOUNT: &str = "gameweaver-woven";
 
 /// Failure to read, write or trust an identity file.
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +73,9 @@ pub enum KeystoreError {
         /// What is wrong with its protection.
         reason: String,
     },
+    /// Files written now would belong to an account the Woven service does not run as.
+    #[error("{0}")]
+    Account(String),
 }
 
 /// Whether the host holds a client identity.
@@ -108,7 +118,6 @@ impl Keystore {
     }
 
     /// The identity directory.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -149,7 +158,58 @@ impl Keystore {
     /// Read `file` after checking its protection on the opened handle; `None` when it does not
     /// exist.
     pub fn read(&self, file: IdentityFile) -> Result<Option<SecretBytes>, KeystoreError> {
-        let path = self.path(file);
+        self.read_path(&self.path(file))
+    }
+
+    /// Fail unless files written now will belong to the account the service runs as. On Unix,
+    /// root writing for the service needs the `gameweaver-woven` account to hand files to.
+    pub fn require_service_owner(&self) -> Result<(), KeystoreError> {
+        self.policy.require_owner().map_err(KeystoreError::Account)
+    }
+
+    /// Create the state directory that holds the identity directory when it is missing,
+    /// owner-only and owned like the identity files. Its own parent must exist.
+    pub fn ensure_parent(&self) -> Result<(), KeystoreError> {
+        match self.dir.parent() {
+            Some(parent) => self.policy.ensure_parent(parent),
+            None => Ok(()),
+        }
+    }
+
+    /// Path where `file` is staged before [`Keystore::commit_staged`] moves it into place.
+    pub fn staged_path(&self, file: IdentityFile) -> PathBuf {
+        self.dir.join(format!("{}.new", file.file_name()))
+    }
+
+    /// Write `contents` as the staged copy of `file`, protected like the live file.
+    pub fn write_staged(&self, file: IdentityFile, contents: &[u8]) -> Result<(), KeystoreError> {
+        self.write_path(&self.staged_path(file), file, contents)
+    }
+
+    /// Read the staged copy of `file`; `None` when nothing is staged.
+    pub fn read_staged(&self, file: IdentityFile) -> Result<Option<SecretBytes>, KeystoreError> {
+        self.read_path(&self.staged_path(file))
+    }
+
+    /// Replace `file` with its staged copy in one rename.
+    pub fn commit_staged(&self, file: IdentityFile) -> Result<(), KeystoreError> {
+        let (staged, target) = (self.staged_path(file), self.path(file));
+        drop(self.policy.open_checked(&staged)?);
+        std::fs::rename(&staged, &target).map_err(io_at(&target))?;
+        platform::sync_dir(&self.dir).map_err(io_at(&self.dir))
+    }
+
+    /// Remove the staged copy of `file`, if any.
+    pub fn discard_staged(&self, file: IdentityFile) -> Result<(), KeystoreError> {
+        let staged = self.staged_path(file);
+        match std::fs::remove_file(&staged) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_at(&staged)(error)),
+            _ => Ok(()),
+        }
+    }
+
+    fn read_path(&self, path: &Path) -> Result<Option<SecretBytes>, KeystoreError> {
+        let path = path.to_path_buf();
         let mut handle = match self.policy.open_checked(&path) {
             Ok(handle) => handle,
             Err(KeystoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
@@ -170,7 +230,6 @@ impl Keystore {
     /// Make sure `path` exists as a protected file and verify its protection on the opened
     /// handle; the parent directory is created when missing. For files another library opens
     /// afterwards (the databases), so they never exist with default permissions.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by the state store"))]
     pub fn prepare_file(&self, path: &Path) -> Result<(), KeystoreError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(io_at(parent))?;
@@ -188,10 +247,17 @@ impl Keystore {
     }
 
     /// Replace `file` atomically with `contents`, protected for the principal.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn write(&self, file: IdentityFile, contents: &[u8]) -> Result<(), KeystoreError> {
+        self.write_path(&self.path(file), file, contents)
+    }
+
+    fn write_path(
+        &self,
+        target: &Path,
+        file: IdentityFile,
+        contents: &[u8],
+    ) -> Result<(), KeystoreError> {
         self.policy.ensure_dir(&self.dir)?;
-        let target = self.path(file);
         let temp = self.dir.join(format!(
             ".{}.tmp-{}-{}",
             file.file_name(),
@@ -207,7 +273,7 @@ impl Keystore {
             handle.write_all(contents).map_err(io_error(&temp))?;
             handle.sync_all().map_err(io_error(&temp))?;
             drop(handle);
-            std::fs::rename(&temp, &target).map_err(io_error(&target))?;
+            std::fs::rename(&temp, target).map_err(io_error(target))?;
             platform::sync_dir(&self.dir).map_err(io_error(&self.dir))
         })();
         if result.is_err() {
@@ -217,7 +283,6 @@ impl Keystore {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn io_at(path: &Path) -> impl FnOnce(io::Error) -> KeystoreError + '_ {
@@ -225,6 +290,22 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> KeystoreError + '_ {
         path: path.to_path_buf(),
         source,
     }
+}
+
+/// Uid and gid of `name` in `/etc/passwd` text. Only local accounts are looked up: the
+/// package creates the service account as a local system user.
+#[cfg(any(unix, test))]
+fn passwd_entry(passwd: &str, name: &str) -> Option<(u32, u32)> {
+    passwd.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        if fields.next()? != name {
+            return None;
+        }
+        let _password = fields.next()?;
+        let uid = fields.next()?.parse().ok()?;
+        let gid = fields.next()?.parse().ok()?;
+        Some((uid, gid))
+    })
 }
 
 fn insecure(path: &Path, reason: impl Into<String>) -> KeystoreError {
@@ -245,19 +326,66 @@ mod platform {
 
     use super::{KeystoreError, Principal, insecure, io_at};
 
-    /// The process user owns every identity file; nobody else may have any access.
+    /// Woven's account owns every identity file; nobody else may have any access. That account
+    /// is the process user, except when root acts for the service: then files are handed to
+    /// the service account.
     #[derive(Debug)]
     pub struct Policy {
         uid: u32,
+        /// Owner and group given to new files and directories.
+        chown: Option<(u32, u32)>,
+        /// Root acts for the service but the service account does not exist.
+        missing_account: bool,
     }
 
     impl Policy {
         // Fallible on Windows, where the current user SID is looked up.
         #[allow(clippy::unnecessary_wraps)]
-        pub fn new(_principal: Principal) -> io::Result<Self> {
+        pub fn new(principal: Principal) -> io::Result<Self> {
+            let euid = rustix::process::geteuid().as_raw();
+            if principal == Principal::WovenService && euid == 0 {
+                let account = std::fs::read_to_string("/etc/passwd")
+                    .ok()
+                    .and_then(|passwd| super::passwd_entry(&passwd, super::SERVICE_ACCOUNT));
+                if let Some((uid, gid)) = account {
+                    return Ok(Self {
+                        uid,
+                        chown: Some((uid, gid)),
+                        missing_account: false,
+                    });
+                }
+                return Ok(Self {
+                    uid: euid,
+                    chown: None,
+                    missing_account: true,
+                });
+            }
             Ok(Self {
-                uid: rustix::process::geteuid().as_raw(),
+                uid: euid,
+                chown: None,
+                missing_account: false,
             })
+        }
+
+        pub fn require_owner(&self) -> Result<(), String> {
+            if self.missing_account {
+                return Err(format!(
+                    "the `{}` account does not exist, so files written as root would belong to root and the service would refuse them; install the Woven package first, or pass --state-dir for a development identity",
+                    super::SERVICE_ACCOUNT
+                ));
+            }
+            Ok(())
+        }
+
+        fn hand_over(&self, path: &Path, file: Option<&File>) -> Result<(), KeystoreError> {
+            let Some((uid, gid)) = self.chown else {
+                return Ok(());
+            };
+            match file {
+                Some(file) => std::os::unix::fs::fchown(file, Some(uid), Some(gid)),
+                None => std::os::unix::fs::lchown(path, Some(uid), Some(gid)),
+            }
+            .map_err(io_at(path))
         }
 
         pub fn check_dir(&self, dir: &Path) -> Result<(), KeystoreError> {
@@ -289,26 +417,38 @@ mod platform {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     impl Policy {
         pub fn ensure_dir(&self, dir: &Path) -> Result<(), KeystoreError> {
             match DirBuilder::new().mode(0o700).create(dir) {
-                Ok(()) => {}
+                Ok(()) => self.hand_over(dir, None)?,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(source) => return Err(io_at(dir)(source)),
             }
             self.check_dir(dir)
         }
 
-        #[allow(clippy::unused_self)]
+        pub fn ensure_parent(&self, dir: &Path) -> Result<(), KeystoreError> {
+            match DirBuilder::new().mode(0o700).create(dir) {
+                Ok(()) => self.hand_over(dir, None),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+                Err(source) => Err(io_at(dir)(source)),
+            }
+        }
+
         pub fn create_protected(&self, path: &Path) -> Result<File, KeystoreError> {
-            OpenOptions::new()
+            let file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .custom_flags(nofollow())
                 .open(path)
-                .map_err(io_at(path))
+                .map_err(io_at(path))?;
+            if let Err(error) = self.hand_over(path, Some(&file)) {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+                return Err(error);
+            }
+            Ok(file)
         }
     }
 
@@ -316,7 +456,6 @@ mod platform {
         i32::try_from(OFlags::NOFOLLOW.bits()).unwrap_or(0)
     }
 
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn sync_dir(dir: &Path) -> io::Result<()> {
         File::open(dir)?.sync_all()
     }
@@ -350,7 +489,6 @@ mod platform {
     /// SYSTEM, Administrators and the principal get full control; nothing is inherited.
     #[derive(Debug)]
     pub struct Policy {
-        #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
         grant: String,
         allowed: AccessSet,
     }
@@ -379,9 +517,21 @@ mod platform {
             windows_acl::check(&file, &self.allowed).map_err(|r| insecure(path, r))?;
             Ok(file)
         }
+
+        // The service SID is granted directly, so any elevated writer produces usable files.
+        #[allow(clippy::unused_self, clippy::unnecessary_wraps)]
+        pub fn require_owner(&self) -> Result<(), String> {
+            Ok(())
+        }
+
+        /// `service install` secures the state directory; a missing one is created plainly and
+        /// the identity directory below it still gets its own protected access list.
+        #[allow(clippy::unused_self)]
+        pub fn ensure_parent(&self, dir: &Path) -> Result<(), KeystoreError> {
+            std::fs::create_dir_all(dir).map_err(io_at(dir))
+        }
     }
 
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     impl Policy {
         pub fn ensure_dir(&self, dir: &Path) -> Result<(), KeystoreError> {
             match std::fs::create_dir(dir) {
@@ -410,7 +560,6 @@ mod platform {
 
     /// NTFS persists directory entries without an explicit directory flush.
     #[allow(clippy::unnecessary_wraps)]
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn sync_dir(_dir: &Path) -> io::Result<()> {
         Ok(())
     }
@@ -489,13 +638,11 @@ pub mod windows_acl {
 
     /// Protected DACL for a directory: SYSTEM, Administrators and `grant` get full control,
     /// inherited by new children.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn dir_sddl(grant: &str) -> String {
         format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{grant})")
     }
 
     /// Protected DACL for a file: SYSTEM, Administrators and `grant` get full control.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn file_sddl(grant: &str) -> String {
         format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{grant})")
     }
@@ -506,7 +653,6 @@ pub mod windows_acl {
         /// Read owner and DACL.
         Read,
         /// Also replace the DACL.
-        #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
         Dacl,
         /// Also replace the DACL and the owner.
         DaclAndOwner,
@@ -554,7 +700,6 @@ pub mod windows_acl {
     }
 
     /// Create a new file whose DACL the caller sets before writing.
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by enrolment"))]
     pub fn create_file(path: &Path) -> io::Result<File> {
         OpenOptions::new()
             .write(true)
@@ -657,6 +802,73 @@ mod tests {
             .filter(|n| n.to_string_lossy().contains(".tmp-"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn staged_files_commit_or_discard_without_touching_the_live_file() {
+        let state = tempfile::tempdir().unwrap();
+        let store = keystore(state.path());
+        store.write(IdentityFile::ClientCert, b"old").unwrap();
+        store
+            .write_staged(IdentityFile::ClientCert, b"new")
+            .unwrap();
+        let live = store.read(IdentityFile::ClientCert).unwrap().unwrap();
+        assert_eq!(live.expose().as_slice(), b"old");
+        let staged = store
+            .read_staged(IdentityFile::ClientCert)
+            .unwrap()
+            .unwrap();
+        assert_eq!(staged.expose().as_slice(), b"new");
+
+        store.commit_staged(IdentityFile::ClientCert).unwrap();
+        let live = store.read(IdentityFile::ClientCert).unwrap().unwrap();
+        assert_eq!(live.expose().as_slice(), b"new");
+        assert!(
+            store
+                .read_staged(IdentityFile::ClientCert)
+                .unwrap()
+                .is_none()
+        );
+
+        store
+            .write_staged(IdentityFile::ClientKey, PLACEHOLDER)
+            .unwrap();
+        store.discard_staged(IdentityFile::ClientKey).unwrap();
+        store.discard_staged(IdentityFile::ClientKey).unwrap();
+        assert!(
+            store
+                .read_staged(IdentityFile::ClientKey)
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.read(IdentityFile::ClientKey).unwrap().is_none());
+    }
+
+    #[test]
+    fn missing_state_dir_is_created_for_the_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Keystore::new(
+            root.path().join("state").join("identity"),
+            Principal::CurrentUser,
+        )
+        .unwrap();
+        store.require_service_owner().unwrap();
+        store.ensure_parent().unwrap();
+        store.write(IdentityFile::Server, b"x").unwrap();
+        assert!(root.path().join("state").is_dir());
+    }
+
+    #[test]
+    fn passwd_lookup_finds_local_accounts_only_by_exact_name() {
+        let passwd = "root:x:0:0:root:/root:/bin/sh\n\
+                      gameweaver-woven-old:x:997:997::/:/usr/sbin/nologin\n\
+                      gameweaver-woven:x:998:996::/var/lib/gameweaver-woven:/usr/sbin/nologin\n";
+        assert_eq!(passwd_entry(passwd, SERVICE_ACCOUNT), Some((998, 996)));
+        assert_eq!(passwd_entry(passwd, "nobody"), None);
+        assert_eq!(
+            passwd_entry("gameweaver-woven:x:bad:1::/:", SERVICE_ACCOUNT),
+            None
+        );
     }
 
     #[cfg(unix)]

@@ -14,6 +14,7 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/event.rs` | `Ack`, `Progress`, `CommandResult`, `Event`, `Heartbeat`, `Busy` |
 | `crates/gw-protocol/src/inventory.rs`, `metrics.rs` | Host inventory and metrics payloads |
 | `crates/gw-protocol/src/limits.rs` | Size limits and the `Validate` trait |
+| `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enrol and renew request and response bodies, session close codes |
 | `crates/gw-protocol/tests/roundtrip.rs` | Property round-trip tests and limit tests |
 
 ## Envelope
@@ -44,7 +45,7 @@ The server supports the current protocol and the one before it (N-1) so a fleet 
 | `heartbeat` | Woven to server | Commands in progress; the server extends their leases |
 | `busy` | server to Woven | Hold ingest messages (`maintenance`, `db_restored`) and resend after `retry_after_secs` |
 
-Command kinds: server install, update, uninstall, start, stop, restart, kill; config apply; console input; RCON; backup create, restore, delete; file list, read, write, delete; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync.
+Command kinds: server install, update, uninstall, start, stop, restart, kill; config apply; console input; RCON; backup create, restore, delete; file list, read, write, delete; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync; cancel (stop another command).
 
 ## Limits
 
@@ -57,7 +58,7 @@ Defined in `limits.rs`: frame 1 MiB, console batch 256 lines, console line 4 KiB
 
 ## Sessions
 
-The server side lives in `crates/gw-server/src/woven/`: `listener.rs` (TLS, routes, certificate check), `session.rs` (one connection) and `hub.rs` (live sessions and routing). Tests are in `crates/gw-server/tests/woven_listener.rs`.
+The server side lives in `crates/gw-server/src/woven/`: `listener.rs` (TLS, routes, certificate check), `session.rs` (one connection) and `hub.rs` (live sessions and routing). Tests are in `crates/gw-server/tests/woven_listener.rs`. Woven's side is `crates/gw-woven/src/conn/` (see [woven](woven.md#connection)); its end-to-end tests against this listener are in `crates/gw-woven/tests/conn.rs`.
 
 1. Woven opens `wss://<woven.public_host>:7443/woven/v1/ws` with its client certificate. Without an admitted certificate the upgrade answers 401; while the host check cannot run it answers 503.
 2. The first frame must be `hello` within 10 seconds. The server answers `welcome`, or `reject` and closes. A disabled or revoked host gets `reject` `revoked`; a Woven whose newest protocol or release is below the server's floor gets `update_required`; a protocol range the server does not speak, or a first frame that is not a valid `hello`, gets `unsupported`.
@@ -104,3 +105,74 @@ Woven stops reconnecting after `reject` `revoked`, retries `update_required` slo
 | `last_error(host_id)`, `unattributed_errors()` | Diagnostics: the last failure per host (TLS, certificate, handshake or session stage) and recent failures that name no host |
 
 Presence changes are also published on the `host:{id}` topic as `host_presence` events. `hosts.last_seen_at` is written at most once a minute per host.
+
+## Command queue
+
+`crates/gw-server/src/woven/commands.rs` (`CommandService`, the kind policy, hooks, Woven answer handling, lease expiry) and `woven/dispatcher.rs` (claiming and sending) keep a durable queue in the `commands` table (`crates/gw-db/src/repo/commands.rs`). `WovenState::commands()` returns the service; the listener starts the dispatcher. Tests are in `crates/gw-server/tests/woven_commands.rs` (a fake Woven from `tests/support/woven_session.rs`) and `crates/gw-db/tests/commands_repo.rs`.
+
+### Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: enqueue
+    queued --> dispatched: claim and send
+    queued --> cancelled: cancel
+    queued --> expired: deadline passed
+    dispatched --> queued: send failed (attempt returned) or lease lapsed, retryable
+    dispatched --> acked: ack
+    dispatched --> running: progress
+    acked --> running: progress
+    acked --> queued: lease lapsed or woven_restarted, retryable
+    running --> queued: lease lapsed or woven_restarted, retryable
+    dispatched --> succeeded: result
+    acked --> succeeded: result
+    running --> succeeded: result
+    running --> failed: result or woven_restarted, not retryable
+    running --> cancelled: result cancelled
+    running --> expired: lease lapsed, no attempts left
+    expired --> succeeded: late result (completed_after_expiry)
+    expired --> failed: late result
+    succeeded --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+- Every transition is a compare-and-set on the expected states. A `result` is accepted from `queued`, `dispatched`, `acked`, `running` and `expired`; one for a command already `succeeded`, `failed` or `cancelled` is ignored, so duplicates are harmless.
+- `ack`, `progress`, `result` and heartbeat ids count only from the host the command belongs to; anything else is dropped and audited as `woven.command_rejected`. `server_state` events for a server not assigned to the host are audited as `woven.server_state_rejected`; consumers check `CommandService::server_on_host`.
+- A partial unique index allows one mutating command per server in `dispatched`, `acked` or `running`. The dispatcher takes each server's oldest queued mutating command; a claim that loses the race leaves the command queued. Bypass and read-only kinds skip the index.
+- The lease is 60 seconds from dispatch, `ack`, `progress` or a heartbeat listing the command, and never shrinks. The `commands.lease_expiry` job runs every 15 seconds: a lapsed command with attempts left goes back to `queued` with its id (a pending cancellation ends it as `cancelled`), otherwise it becomes `expired` and its actor gets a notification. The job pauses while Woven ingest is closed (`CommandService::set_ingest_open`); reopening renews every active lease.
+- `woven_update` is resumable: its lease is a fixed 15-minute deadline from dispatch that heartbeats cannot extend, `woven_restarted` does not end it, and the next `hello` decides it (`woven_version` equals `expect_version` or the helper outcome is `confirmed` -> `succeeded`; `rolled_back` -> `failed` `update_rolled_back`; `failed`, or the version in `failed_versions` -> `failed` `update_failed`). Otherwise it expires at the deadline.
+- `steam_guard_code` must be delivered within 5 minutes of being queued.
+
+### Kind policy
+
+| Kinds | Serialised per server | Retried | Attempts | Cancel needs |
+| --- | --- | --- | --- | --- |
+| `server_start` | yes | yes | 3 | `server.stop` |
+| `server_stop`, `server_restart` | yes | stop yes, restart no | 3, 1 | `server.stop` |
+| `server_uninstall` | yes | yes | 3 | `server.delete` |
+| `backup_create`, `backup_delete` | yes | yes | 3 | `server.backup` |
+| `server_install`, `server_update`, `config_apply` | yes | no | 1 | `server.edit` |
+| `backup_restore` | yes | no | 1 | `server.backup` |
+| `file_write`, `file_delete` | yes | no | 1 | `server.files.write` |
+| `woven_update` | no (host-wide) | no, resumable | 1 | `host.manage` on the host |
+| `server_kill` | bypass | yes | 3 | `server.stop` |
+| `cancel` | bypass | yes | 3 | not cancellable |
+| `console_input`, `rcon_command`, `steam_guard_code` | bypass | no | 1 | not cancellable |
+| `file_list`, `file_read`, `log_fetch`, `inventory_refresh`, `desired_state_sync` | read-only | yes | 3 | not cancellable |
+
+`Failed{code: "woven_restarted"}` from an active command requeues retried kinds while attempts remain and fails the others; it never ends a `woven_update`.
+
+### What Woven must do
+
+- Deduplicate on `command_id`: a requeued command comes back with the same id and `attempt` + 1.
+- Send `ack` on receipt, `progress` while working and exactly one `result` per command id; list the ids it is working on in every heartbeat.
+- After a restart, answer every command it had taken but cannot resume with `failed` `woven_restarted`, except a `woven_update`, which the next `hello` settles.
+- On `cancel {command_id}`, stop that command and answer it with `cancelled`, or ignore the request when it already finished; then answer the `cancel` command itself.
+- `steam_guard_code {command_id, code}` names the install or update waiting for the code.
+
+### Secrets and hooks
+
+`Sensitive` fields (RCON command, config file content, Steam Guard code) are sealed in `secrets` when the command is queued, bound to `("commands", id, "payload.{n}")`; `payload_json` holds only their ids and `command_secrets` links them. The dispatcher opens them just before sending and the secrets are deleted in the transaction that ends the command. Before that, a `PreDispatchAuthorize` hook registered for the kind (`CommandService::hooks().register_pre_dispatch`) can refuse; the command then fails with the hook's code and nothing is opened. `register_steam_owner` lets the owner of a Steam account relay Steam Guard codes besides the command's actor.
+
+Command state is published as `activity` events on `jobs` and, for server commands, on `server:{id}`. Result data is not stored except for `file_list` and backup results; `subscribe_finished()` delivers it in process.
