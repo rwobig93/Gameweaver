@@ -238,3 +238,15 @@ Endpoints that change another account (password reset, second-factor reset, sess
 - Each job runs at most once at a time per process and, through a `job_locks` lease, across server instances.
 - Run history is pruned after 30 days by the `jobs.prune` job.
 - Run messages are single-line and capped at 500 characters; job error text is stored as-is, so jobs must not put secrets in errors.
+
+## Runtime settings
+
+- Sensitive settings are sealed through `SecretStore` and never appear in API responses (shown as `********`) or in audit changes.
+- PATCH enforces `admin_only` and a per-key required verb (`updates.*` also needs `system.update`); a request with any refused key writes nothing.
+- Settings forced by `GW_SETTING__` environment variables are read-only through the API (409 `setting_forced`), and an unknown or invalid override stops the server at start.
+- Changes to `auth.*` and `net.*` settings notify the Admins; settings events carry keys only, never values.
+- Every changed key is audited as `setting.update`, and `setting.*` events are security events that survive audit queue pressure.
+
+## API document
+
+`/api/openapi.json` requires a session unless `api.public_spec` is true. The document lists routes and field names, with no examples or secrets.

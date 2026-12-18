@@ -20,7 +20,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
-- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants, audit, job_runs, notifications); repo/mod.rs is the append-only module list
+- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants, audit, job_runs, notifications, settings); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
@@ -28,7 +28,11 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/events/ - in-process event bus (bus.rs), topic registry and per-topic access rules (topics.rs, append-only)
 - crates/gw-server/src/ws/ - browser WebSocket GET /api/ws (browser.rs) and connection limits (mod.rs)
 - crates/gw-server/src/notifications/ - Notifier, validation, retention job
+- crates/gw-server/src/settings/ - runtime settings store: types.rs (definitions and kinds), registry.rs (append-only register list), builtin.rs (core definitions), mod.rs (snapshot, apply, refresher); env override GW_SETTING__<GROUP>__<NAME>
+- crates/gw-server/src/api/openapi.rs - OpenAPI document, spec route and route-versus-operation drift tests
+- crates/gw-server/src/bin/gen_openapi.rs - writes web/src/lib/api/gen/openapi.json
 - crates/gw-protocol/src/browser.rs - browser WebSocket and notification wire types; generated TypeScript in web/src/lib/protocol/gen/browser/
+- web/src/lib/api/gen/, web/src/lib/protocol/gen/ - generated and committed: openapi.json, schema.d.ts and ts-rs protocol types; regenerate with just gen
 - crates/gw-server/src/audit/ - AuditSink, DbAuditSink (queue plus batch writer), diff and redaction, retention job
 - crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)
 - crates/gw-server/tests/support/ - shared integration test helpers: authz.rs (allow/deny/404 table runner), ws.rs (live WebSocket client)
@@ -45,11 +49,11 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
 - scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, setup-gitlab-project, verify-release)
-- scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release)
+- scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release, codegen (gen.sh, check-codegen.sh))
 - scripts/lib/ - shared shell and PowerShell helpers
 - .gitlab-ci.yml, .gitlab/ci/ - pipeline split by concern
 - .gitlab/merge_request_templates/ - merge request templates
 - ci/image-pins.env - digest-pinned images for release jobs
 - ci/tool-versions.env - pinned CI tool versions shared by the linux and windows preflights
-- docs/ - human-only docs: user/, dev/ (conventions.md, adr/, security/), images/screenshots/, screenshots.md
+- docs/ - human-only docs: user/, dev/ (conventions.md, adr/, security/, api.md, realtime.md), images/screenshots/, screenshots.md
 - temp/ - agent scratch, plans, never committed

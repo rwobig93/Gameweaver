@@ -53,7 +53,7 @@ flowchart LR
 | `error` | `ApiError` with stable codes; the request-context middleware adds `request_id` to every error body |
 | `client_ip` | `ClientIp` resolver for throttling, audit and IP rules; honours `http.trusted_proxies` only |
 | `app` | `AppState`, router layers (body limit, timeout, tracing), serve loop and graceful shutdown |
-| `api` | Router composition root; each feature adds one `.merge(...)` line. `api/health.rs` serves `/healthz` and `/readyz` |
+| `api` | Router composition root; each feature adds one `.merge(...)` line. `api/health.rs` serves `/healthz` and `/readyz` The module also owns the OpenAPI document (api/openapi.rs), built from `#[utoipa::path]` handlers and checked against the route table by tests. |
 | `http` | Serves the web UI (embedded `web/dist` in release, read from disk in debug or from `http.web_dir` / `GW_WEB_DIR`); adds CSP and security headers to every response; sends HSTS only over https; terminates TLS directly when `[http.tls]` is set (aws-lc-rs provider) |
 | `crypto` | Envelope encryption of secrets at rest: KEK location and creation, rotation, and `SecretStore` |
 | `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
@@ -63,6 +63,7 @@ flowchart LR
 | `events` | In-process event bus with per-topic sequence numbers and access rules |
 | `ws` | Browser WebSocket at /api/ws: session-bound, origin-checked, bounded |
 | `notifications` | In-app notifications and their retention |
+| `settings` | Runtime settings: typed definitions registered per feature, a memory snapshot read by handlers, live updates through the event bus and a 2 s change poll across processes, environment overrides that lock a key |
 | `rbac` | Central authorization: API modules return rbac::Routes with a policy per method and path; the router guard refuses routes without a policy (deny by default); `Authorized<verb>` and Authz extractors; grant cache; ceiling and superset rules; role and grant management |
 | `cli_admin` | `gw-server admin` recovery commands (`reset-password`, `reset-mfa`) |
 
