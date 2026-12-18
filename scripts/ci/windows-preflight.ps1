@@ -137,9 +137,12 @@ class Preflight {
 	}
 
 	static [string] FirstVersion([string]$text) {
-		$match = [regex]::Match($text, "\d+\.\d+\.\d+")
-		if ($match.Success) {
-			return $match.Value
+		# Prefer major.minor.patch; some tools (nasm) print only major.minor.
+		foreach ($pattern in @("\d+\.\d+\.\d+", "\d+\.\d+")) {
+			$match = [regex]::Match($text, $pattern)
+			if ($match.Success) {
+				return $match.Value
+			}
 		}
 		return ""
 	}
