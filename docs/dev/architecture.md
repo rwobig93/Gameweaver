@@ -59,6 +59,7 @@ flowchart LR
 | `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
 | `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end |
 | `audit` | `AuditSink`, the interface that records audit events (log and stderr sinks until the durable audit log) |
+| `rbac` | Central authorization: API modules return rbac::Routes with a policy per method and path; the router guard refuses routes without a policy (deny by default); `Authorized<verb>` and Authz extractors; grant cache; ceiling and superset rules; role and grant management |
 | `cli_admin` | `gw-server admin` recovery commands (`reset-password`, `reset-mfa`) |
 
 Startup order: config -> telemetry -> database open and migrate -> KEK locate or create and check against the database -> `AppState` with database and secrets -> serve -> close database on shutdown. `config check` does not connect to the database.
@@ -66,3 +67,5 @@ Startup order: config -> telemetry -> database open and migrate -> KEK locate or
 Readiness checks implement `app::ReadinessProbe` and are registered with `AppState::with_probe`.
 
 The server connects through `gw-db` at startup, runs migrations, and refuses to start on a database stamped by a newer version. See [database](database.md).
+
+AppState.rbac holds the grant cache and the EntityLookup registry; features register an EntityLookup per entity kind and call rbac::manage::grant_owner_in when they create an entity. ApiError::Coded carries stable error codes such as grant_exceeds_actor, last_admin and version_conflict.
