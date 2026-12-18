@@ -502,7 +502,8 @@ impl<'a> Mfa<'a> {
                 "two-factor authentication is already on; turn it off first to replace the authenticator",
             ));
         }
-        self.auth.audit(Self::event("mfa.enroll_begin", current, ip));
+        self.auth
+            .audit(Self::event("mfa.enroll_begin", current, ip));
         Ok(Enrollment {
             secret: encoded,
             otpauth_uri,

@@ -122,7 +122,11 @@ impl Rig {
         let reply = self
             .world
             .app
-            .send(Call::new(Method::GET, "/api/v1/auth/providers").ip(79).build())
+            .send(
+                Call::new(Method::GET, "/api/v1/auth/providers")
+                    .ip(79)
+                    .build(),
+            )
             .await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
         reply.body["registration_enabled"].clone()
