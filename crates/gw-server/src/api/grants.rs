@@ -7,10 +7,8 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
 
 use super::auth::JsonBody;
-use super::roles::changed;
 use crate::app::AppState;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -49,13 +47,11 @@ async fn create_grant(
     ip: ClientIp,
     authz: Authz,
     JsonBody(request): JsonBody<NewGrant>,
-) -> Result<Response, ApiError> {
-    let change = Rbac::new(&state)?
+) -> Result<(StatusCode, Json<GrantView>), ApiError> {
+    let grant = Rbac::new(&state)?
         .create_grant(&authz, request, ip.addr)
         .await?;
-    Ok(changed(&state, StatusCode::CREATED, change, |grant| {
-        serde_json::to_value(grant).ok()
-    }))
+    Ok((StatusCode::CREATED, Json(grant)))
 }
 
 async fn delete_grant(
@@ -63,9 +59,9 @@ async fn delete_grant(
     ip: ClientIp,
     authz: Authz,
     Path(id): Path<String>,
-) -> Result<Response, ApiError> {
-    let change = Rbac::new(&state)?
+) -> Result<StatusCode, ApiError> {
+    Rbac::new(&state)?
         .delete_grant(&authz, &id, ip.addr)
         .await?;
-    Ok(changed(&state, StatusCode::NO_CONTENT, change, |()| None))
+    Ok(StatusCode::NO_CONTENT)
 }

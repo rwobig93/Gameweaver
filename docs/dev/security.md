@@ -60,6 +60,10 @@ User-facing behaviour (key locations, backup, restore, rotation) is in [docs/use
 
 Rows live in `secrets(id, key_id, wrapped_dek, nonce, ciphertext, aad_hash, created_at)`; `secret_kek` records the active key id. Owning rows store `secrets.id`.
 
+### aws-lc randomness on Windows
+
+rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroisation has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead.
+
 ### Where the code lives
 
 - `crates/gw-server/src/crypto/aead.rs` - AES-256-GCM key with `getrandom` nonces, and the random source for key material
@@ -141,7 +145,7 @@ async fn handler(State(state): State<AppState>, current: CurrentSession) -> Resu
 
 ### Revoke sessions
 
-Anything that changes credentials or access deletes the affected rows inside its own transaction with `SessionRepo::delete_for_user_in`, then calls `Sessions::published_user_revocation` after the commit. Long-lived connections subscribe with `state.auth.hub.subscribe()` and receive `SessionRevoked::{Session, User, Rotated}`. Revocations made by the recovery CLI run in another process and only reach the database, so connections must also re-check their session periodically.
+Anything that changes credentials or disables an account deletes the affected rows inside its own transaction with `SessionRepo::delete_for_user_in`, then calls `Sessions::published_user_revocation` after the commit. Role and grant changes never end, revoke or rotate a session; they apply live through the grant cache (see [Authorization](#authorization)). Long-lived connections subscribe with `state.auth.hub.subscribe()` and receive `SessionRevoked::{Session, User, Rotated}`. Revocations made by the recovery CLI run in another process and only reach the database, so connections must also re-check their session periodically.
 
 ### Throttle a new route
 
@@ -186,8 +190,8 @@ User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). 
 | Admin | The built-in Admin role; holders get every verb, including verbs added later, without stored rows. Replaces the `users.is_admin` column, which the RBAC migration copies into `user_roles` and drops | One mechanism for every permission check |
 | Last Admin | Removing the Admin role or disabling an account locks the Admin role row, then refuses with 409 `last_admin` if no other enabled user account would hold it; service accounts do not count | Concurrent removals cannot both pass |
 | Ceiling | `rbac::ceiling`: conferred verbs must be held by the actor at that scope; the Admin role and the Admin level need Admin (or ownership for the level); acting on another account needs a superset of its grants | Delegated managers cannot escalate or take over stronger accounts |
-| Session change | Changing a user's role assignments or global grants deletes their sessions in the same transaction; the actor's own session is kept and rotated. Entity grants and role verb edits only invalidate the cache | Privilege changes never ride on an old session id; entity sharing stays cheap |
-| Caching | `EffectiveGrants` load once per request; the cross-request cache keeps them at most 30 s and drops them on every change made by this process | Bounded staleness across processes; immediate within one |
+| Live changes | Role assignments, role edits and deletions, and global and entity grants never end, revoke or rotate a session; the writer drops the affected cache entries after its transaction commits, so the same session's next request is allowed or denied under the new grants | Permission changes apply without signing anyone out; a session id carries no privileges because grants are resolved per request |
+| Caching | `EffectiveGrants` load once per request, so a request already in flight finishes with the grants it started with. The cross-request cache keeps an entry at most 30 s (`cache::MAX_TTL`); every change made by this process drops it after the commit, and a load that overlaps an invalidation is not cached. Long-lived connections re-check grants through the cache instead of keeping the ones they started with | Immediate within one process; another server process on the same database applies a change at most 30 s after the commit |
 
 ### Protect a new route
 

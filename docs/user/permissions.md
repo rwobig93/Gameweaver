@@ -65,6 +65,7 @@ Acting on another account - issuing a password reset, resetting the second facto
 
 ## When changes take effect
 
-- Role assignments and global grants for an account sign that account out everywhere. If you change your own, your current session stays signed in with a new session id
-- Entity grants and changes to a role's verbs apply from the next request without signing anyone out
-- Within one server process every change applies at once. Other server processes pick it up within 30 seconds
+- Changes to roles, role assignments and grants apply live: the next request uses the new permissions and nobody is signed out, including when you change your own
+- Within one server process every change applies at once. Other server processes sharing the database pick it up within 30 seconds
+- A request already in progress finishes with the permissions it started with
+- Disabling an account is not a permission change; it still ends the account's sessions at once

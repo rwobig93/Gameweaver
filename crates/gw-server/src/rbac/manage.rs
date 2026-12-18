@@ -1,10 +1,11 @@
 //! Role, assignment, grant and ownership changes, each checked against the actor's grants
 //! and the grant ceiling, audited, and followed by cache invalidation.
 //!
-//! Session rule: when an account's roles or global grants change, its sessions end in the
-//! same transaction, except the session making the change, which gets a new id. Role verb
-//! edits, grants held by roles and entity grants end no sessions; grants are resolved per
-//! request, so the next request sees the change.
+//! Changes apply live: no role, assignment or grant change ends, revokes or rotates a
+//! session. Grants are resolved per request through the grant cache, and every change drops
+//! the affected entries after its transaction commits, so the next request of an affected
+//! account in this process sees the change. Other processes see it once their cached entry
+//! expires (see [`super::cache::MAX_TTL`]).
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;
@@ -13,7 +14,6 @@ use gw_db::repo::grants::{
     ADMIN_LEVEL, GLOBAL_SCOPE, GrantPrincipal, GrantRepo, GrantRow, SqlGrantRepo,
 };
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, RoleRow, SqlRoleRepo};
-use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_db::{Db, DbError, Tx};
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,6 @@ use super::scope::{Scope, ScopeKey, ScopeKind};
 use super::{last_admin_error, sole_enabled_admin_in};
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent, AuditOutcome};
-use crate::auth::session::{IssuedSession, SessionKey, Sessions};
 use crate::auth::{now, timestamp};
 use crate::error::ApiError;
 
@@ -178,15 +177,6 @@ pub struct GrantQuery {
     pub principal_type: Option<String>,
     /// Account or role id.
     pub principal_id: Option<String>,
-}
-
-/// A result plus the new session of the actor when the change affected their own access.
-#[derive(Debug)]
-pub struct Changed<T> {
-    /// The result.
-    pub value: T,
-    /// Replacement session for the actor, when theirs was rotated.
-    pub rotated: Option<IssuedSession>,
 }
 
 /// Audit actor for an authorization context.
@@ -439,32 +429,6 @@ impl<'a> Rbac<'a> {
         Ok(target)
     }
 
-    /// After a committed access change of `user_id`: publish the revocation and, when the
-    /// actor changed their own access, rotate their session.
-    async fn after_access_change(
-        &self,
-        authz: &Authz,
-        user_id: &str,
-        keep: Option<SessionKey>,
-    ) -> Result<Option<IssuedSession>, ApiError> {
-        let sessions = Sessions::new(self.db, &self.state.auth);
-        sessions.published_user_revocation(user_id, keep);
-        self.invalidate(&Invalidation::User(user_id.to_owned()));
-        match (&authz.session, keep) {
-            (Some(current), Some(_)) => Ok(Some(sessions.rotate(current).await?)),
-            _ => Ok(None),
-        }
-    }
-
-    /// The actor's session to keep when `user_id` is the actor.
-    fn keep_for(authz: &Authz, user_id: &str) -> Option<SessionKey> {
-        authz
-            .session
-            .as_ref()
-            .filter(|s| s.user.id == user_id)
-            .map(|s| s.key)
-    }
-
     /// Every role with its verbs.
     pub async fn list_roles(&self) -> Result<Vec<RoleView>, ApiError> {
         let rows = self.roles().list().await.map_err(db_error)?;
@@ -654,14 +618,9 @@ impl<'a> Rbac<'a> {
         self.get_role(id).await
     }
 
-    /// Delete a custom role. The actor must hold everything it confers; its holders' sessions
-    /// end, except the actor's, which is rotated.
-    pub async fn delete_role(
-        &self,
-        authz: &Authz,
-        id: &str,
-        ip: IpAddr,
-    ) -> Result<Changed<()>, ApiError> {
+    /// Delete a custom role. The actor must hold everything it confers; its holders lose it
+    /// from their next request and stay signed in.
+    pub async fn delete_role(&self, authz: &Authz, id: &str, ip: IpAddr) -> Result<(), ApiError> {
         authz.authorize(Verb::RoleManage, None)?;
         let role = self.role(id).await?;
         if role.builtin {
@@ -673,40 +632,17 @@ impl<'a> Rbac<'a> {
         ceiling::assign_role(&authz.ceiling_grants(), false, &global, &scoped)
             .map_err(|e| self.refuse(authz, "role.delete", ("role", id), Some(ip), e.into_api()))?;
         let holders = self.roles().holders(id).await.map_err(db_error)?;
-        let keep = authz.session.as_ref().map(|s| (s.user.id.clone(), s.key));
-        let (repo, sessions, role_id, affected) = (
-            self.roles(),
-            SqlSessionRepo::new(self.db.clone()),
-            id.to_owned(),
-            holders.clone(),
-        );
-        let keep_in = keep.clone();
+        let (repo, role_id) = (self.roles(), id.to_owned());
         self.db
-            .tx(move |tx| {
-                Box::pin(async move {
-                    repo.delete_in(tx, &role_id).await?;
-                    for user in &affected {
-                        let keep = keep_in.as_ref().filter(|(u, _)| u == user).map(|(_, k)| *k);
-                        end_sessions_in(tx, &sessions, user, keep).await?;
-                    }
-                    Ok(())
-                })
-            })
+            .tx(move |tx| Box::pin(async move { repo.delete_in(tx, &role_id).await }))
             .await
             .map_err(db_error)?;
         self.invalidate(&Invalidation::All);
-        let mut rotated = None;
-        for user in &holders {
-            let keep = Self::keep_for(authz, user);
-            if let Some(issued) = self.after_access_change(authz, user, keep).await? {
-                rotated = Some(issued);
-            }
-        }
         self.audit(
             Self::event(authz, "role.delete", ("role", id), Some(ip))
-                .summary(format!("{} holders signed out", holders.len())),
+                .summary(format!("{} holders", holders.len())),
         );
-        Ok(Changed { value: (), rotated })
+        Ok(())
     }
 
     /// Roles held by an account.
@@ -757,44 +693,29 @@ impl<'a> Rbac<'a> {
         user_id: &str,
         role_id: &str,
         ip: IpAddr,
-    ) -> Result<Changed<bool>, ApiError> {
+    ) -> Result<bool, ApiError> {
         let (target, role) = self
             .check_assignment(authz, user_id, role_id, "role.assign", ip)
             .await?;
-        let keep = Self::keep_for(authz, &target.id);
-        let (repo, sessions, uid, rid, at) = (
+        let (repo, uid, rid, at) = (
             self.roles(),
-            SqlSessionRepo::new(self.db.clone()),
             target.id.clone(),
             role.id.clone(),
             timestamp(now()),
         );
         let added = self
             .db
-            .tx(move |tx| {
-                Box::pin(async move {
-                    let added = repo.assign_in(tx, &uid, &rid, &at).await?;
-                    if added {
-                        end_sessions_in(tx, &sessions, &uid, keep).await?;
-                    }
-                    Ok(added)
-                })
-            })
+            .tx(move |tx| Box::pin(async move { repo.assign_in(tx, &uid, &rid, &at).await }))
             .await
             .map_err(db_error)?;
-        let rotated = if added {
+        if added {
+            self.invalidate(&Invalidation::User(target.id.clone()));
             self.audit(
                 Self::event(authz, "role.assign", ("user", &target.id), Some(ip))
-                    .summary(format!("role {}; sessions revoked", role.name)),
+                    .summary(format!("role {}", role.name)),
             );
-            self.after_access_change(authz, &target.id, keep).await?
-        } else {
-            None
-        };
-        Ok(Changed {
-            value: added,
-            rotated,
-        })
+        }
+        Ok(added)
     }
 
     /// Take `role_id` from `user_id`, with the same checks as assigning, and 409
@@ -805,17 +726,11 @@ impl<'a> Rbac<'a> {
         user_id: &str,
         role_id: &str,
         ip: IpAddr,
-    ) -> Result<Changed<bool>, ApiError> {
+    ) -> Result<bool, ApiError> {
         let (target, role) = self
             .check_assignment(authz, user_id, role_id, "role.unassign", ip)
             .await?;
-        let keep = Self::keep_for(authz, &target.id);
-        let (repo, sessions, uid, rid) = (
-            self.roles(),
-            SqlSessionRepo::new(self.db.clone()),
-            target.id.clone(),
-            role.id.clone(),
-        );
+        let (repo, uid, rid) = (self.roles(), target.id.clone(), role.id.clone());
         let removed = self
             .db
             .tx(move |tx| {
@@ -823,11 +738,7 @@ impl<'a> Rbac<'a> {
                     if rid == ADMIN_ROLE_ID && sole_enabled_admin_in(tx, &repo, &uid).await? {
                         return Ok(None);
                     }
-                    let removed = repo.unassign_in(tx, &uid, &rid).await?;
-                    if removed {
-                        end_sessions_in(tx, &sessions, &uid, keep).await?;
-                    }
-                    Ok(Some(removed))
+                    Ok(Some(repo.unassign_in(tx, &uid, &rid).await?))
                 })
             })
             .await
@@ -841,19 +752,14 @@ impl<'a> Rbac<'a> {
                 last_admin_error(),
             ));
         };
-        let rotated = if removed {
+        if removed {
+            self.invalidate(&Invalidation::User(target.id.clone()));
             self.audit(
                 Self::event(authz, "role.unassign", ("user", &target.id), Some(ip))
-                    .summary(format!("role {}; sessions revoked", role.name)),
+                    .summary(format!("role {}", role.name)),
             );
-            self.after_access_change(authz, &target.id, keep).await?
-        } else {
-            None
-        };
-        Ok(Changed {
-            value: removed,
-            rotated,
-        })
+        }
+        Ok(removed)
     }
 
     /// Grants on an entity (needs its permissions verb) or of a principal (the caller's own,
@@ -985,7 +891,7 @@ impl<'a> Rbac<'a> {
         authz: &Authz,
         request: NewGrant,
         ip: IpAddr,
-    ) -> Result<Changed<GrantView>, ApiError> {
+    ) -> Result<GrantView, ApiError> {
         let principal = parse_principal(&request.principal_type, &request.principal_id)?;
         let permission = Permission::parse(request.permission.trim()).ok_or_else(|| {
             ApiError::Validation(format!(
@@ -1016,7 +922,7 @@ impl<'a> Rbac<'a> {
             created_by: authz.account_id().map(str::to_owned),
             created_at: timestamp(now()),
         };
-        let rotated = self.write_grant(authz, &row, true).await?;
+        self.write_grant(&row, true).await?;
         self.audit(
             Self::event(
                 authz,
@@ -1035,43 +941,20 @@ impl<'a> Rbac<'a> {
                 }
             )),
         );
-        Ok(Changed {
-            value: row.into(),
-            rotated,
-        })
+        Ok(row.into())
     }
 
-    /// Insert or delete `row`, ending sessions for global user grants; returns the actor's
-    /// rotated session when theirs changed.
-    async fn write_grant(
-        &self,
-        authz: &Authz,
-        row: &GrantRow,
-        insert: bool,
-    ) -> Result<Option<IssuedSession>, ApiError> {
-        let account = match &row.principal {
-            GrantPrincipal::User(id) if row.scope_type == GLOBAL_SCOPE => Some(id.clone()),
-            _ => None,
-        };
-        let keep = account.as_deref().and_then(|id| Self::keep_for(authz, id));
-        let (repo, sessions, grant, ends) = (
-            self.grants(),
-            SqlSessionRepo::new(self.db.clone()),
-            row.clone(),
-            account.clone(),
-        );
+    /// Insert or delete `row`, then drop the cached grants it affects once committed.
+    async fn write_grant(&self, row: &GrantRow, insert: bool) -> Result<(), ApiError> {
+        let (repo, grant) = (self.grants(), row.clone());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
                     if insert {
-                        repo.create_in(tx, &grant).await?;
+                        repo.create_in(tx, &grant).await
                     } else {
-                        repo.delete_in(tx, &grant.id).await?;
+                        repo.delete_in(tx, &grant.id).await
                     }
-                    if let Some(user) = &ends {
-                        end_sessions_in(tx, &sessions, user, keep).await?;
-                    }
-                    Ok(())
                 })
             })
             .await
@@ -1079,26 +962,15 @@ impl<'a> Rbac<'a> {
                 DbError::Conflict => ApiError::Conflict("the grant exists".into()),
                 other => db_error(other),
             })?;
-        match (&row.principal, account) {
-            (_, Some(user)) => self.after_access_change(authz, &user, keep).await,
-            (GrantPrincipal::User(user), None) => {
-                self.invalidate(&Invalidation::User(user.clone()));
-                Ok(None)
-            }
-            (GrantPrincipal::Role(_), None) => {
-                self.invalidate(&Invalidation::All);
-                Ok(None)
-            }
-        }
+        self.invalidate(&match &row.principal {
+            GrantPrincipal::User(user) => Invalidation::User(user.clone()),
+            GrantPrincipal::Role(_) => Invalidation::All,
+        });
+        Ok(())
     }
 
     /// Delete a grant. Owner rows are removed only by transferring ownership.
-    pub async fn delete_grant(
-        &self,
-        authz: &Authz,
-        id: &str,
-        ip: IpAddr,
-    ) -> Result<Changed<()>, ApiError> {
+    pub async fn delete_grant(&self, authz: &Authz, id: &str, ip: IpAddr) -> Result<(), ApiError> {
         let row = self.grants().get(id).await.map_err(db_error)?;
         let key = parse_scope(&row.scope_type, Some(&row.scope_id))
             .map_err(|_| ApiError::not_found("not found"))?;
@@ -1107,9 +979,9 @@ impl<'a> Rbac<'a> {
             if !authz.is_admin() {
                 return Err(ApiError::not_found("not found"));
             }
-            let rotated = self.write_grant(authz, &row, false).await?;
+            self.write_grant(&row, false).await?;
             self.audit(Self::event(authz, "grant.delete", ("grant", id), Some(ip)));
-            return Ok(Changed { value: (), rotated });
+            return Ok(());
         };
         self.check_grant(
             authz,
@@ -1125,7 +997,7 @@ impl<'a> Rbac<'a> {
                 "the owner keeps the Admin level; transfer ownership instead".into(),
             ));
         }
-        let rotated = self.write_grant(authz, &row, false).await?;
+        self.write_grant(&row, false).await?;
         self.audit(
             Self::event(
                 authz,
@@ -1138,7 +1010,7 @@ impl<'a> Rbac<'a> {
                 row.permission, row.scope_type, row.scope_id
             )),
         );
-        Ok(Changed { value: (), rotated })
+        Ok(())
     }
 
     /// Transfer ownership of `scope` to `new_owner_id`. Only the current owner or an Admin
@@ -1195,18 +1067,6 @@ impl<'a> Rbac<'a> {
         );
         Ok(())
     }
-}
-
-/// End the sessions of `user_id` inside `tx`, keeping `keep`.
-async fn end_sessions_in(
-    tx: &mut Tx,
-    sessions: &SqlSessionRepo,
-    user_id: &str,
-    keep: Option<SessionKey>,
-) -> Result<u64, DbError> {
-    sessions
-        .delete_for_user_in(tx, user_id, keep.as_ref().map(|k| k.0.as_slice()))
-        .await
 }
 
 /// The owner row for `key` held by `user_id`.

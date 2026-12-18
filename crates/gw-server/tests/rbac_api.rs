@@ -1,5 +1,5 @@
 //! Roles, role assignments, grants and the catalogue: allow, deny and not-found rows, the
-//! grant ceiling, last-admin protection, session rotation and cache invalidation.
+//! grant ceiling, last-admin protection, and changes applying live to existing sessions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "support/auth.rs"]
@@ -9,7 +9,7 @@ mod authz;
 #[path = "../../gw-db/tests/harness.rs"]
 mod harness;
 
-use auth_support::Call;
+use auth_support::{Call, Reply, all_sessions};
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case, insert_grant};
 use axum::http::{Method, StatusCode};
 use gw_db::repo::grants::{GLOBAL_SCOPE, GrantPrincipal};
@@ -540,7 +540,7 @@ async fn the_last_enabled_admin_cannot_be_removed() {
             "{disabled:?}"
         );
 
-        // With a second enabled Admin, the first can step down; its session gets a new id.
+        // With a second enabled Admin, the first can step down and stays signed in.
         let second = world.app.user("second-admin", true).await.0;
         let cookie = world.session_for(Who::Admin).await.unwrap();
         let reply = world
@@ -548,16 +548,12 @@ async fn the_last_enabled_admin_cannot_be_removed() {
             .send(Call::delete(&path).cookie(&cookie).build())
             .await;
         assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
-        let rotated = reply.session_cookie().expect("rotated cookie");
-        assert_eq!(
-            world.app.session_status(&cookie).await,
-            StatusCode::UNAUTHORIZED
-        );
-        assert_eq!(world.app.session_status(&rotated).await, StatusCode::OK);
+        assert_eq!(reply.session_cookie(), None);
         let session = world
             .app
-            .send(Call::get("/api/v1/session").cookie(&rotated).build())
+            .send(Call::get("/api/v1/session").cookie(&cookie).build())
             .await;
+        assert_eq!(session.status, StatusCode::OK);
         assert_eq!(session.body["permissions"]["admin"], false);
         // Now the second Admin is the last one.
         let refused = Accounts::new(world.db(), &world.app.state.auth)
@@ -568,93 +564,254 @@ async fn the_last_enabled_admin_cannot_be_removed() {
     .await;
 }
 
+/// Send a request carrying the session `cookie`.
+async fn send_as(
+    world: &World,
+    cookie: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Reply {
+    let mut call = Call::new(method, path).ip(78).cookie(cookie);
+    if let Some(body) = body {
+        call = call.json(body);
+    }
+    world.app.send(call.build()).await
+}
+
+/// `GET /api/v1/session` with `cookie`, which must still be signed in.
+async fn signed_in(world: &World, cookie: &str) -> Value {
+    let reply = send_as(world, cookie, Method::GET, "/api/v1/session", None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(reply.session_cookie(), None, "the session id is unchanged");
+    reply.body
+}
+
+/// Stored session id hashes of `user_id`, sorted.
+async fn sessions_of(world: &World, user_id: &str) -> Vec<Vec<u8>> {
+    let mut hashes: Vec<_> = all_sessions(world.db())
+        .await
+        .into_iter()
+        .filter(|(_, user, _, _)| user == user_id)
+        .map(|(hash, _, _, _)| hash)
+        .collect();
+    hashes.sort();
+    hashes
+}
+
+/// Create a custom role holding `verbs` with the Admin session `admin`; returns its id.
+async fn custom_role(world: &World, admin: &str, name: &str, verbs: &[&str]) -> String {
+    let body = Some(json!({ "name": name, "verbs": verbs }));
+    let role = change(world, admin, Method::POST, ROLES, body).await;
+    role["id"].as_str().unwrap().to_owned()
+}
+
+/// Send a change as `actor` and check it succeeded without touching the actor's cookie.
+async fn change(
+    world: &World,
+    actor: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Value {
+    let reply = send_as(world, actor, method.clone(), path, body).await;
+    assert!(
+        reply.status.is_success(),
+        "{method} {path}: {} {:?}",
+        reply.status,
+        reply.body
+    );
+    assert_eq!(reply.session_cookie(), None, "{method} {path} set a cookie");
+    reply.body
+}
+
+fn global_grant(user_id: &str, verb: &str) -> Value {
+    json!({
+        "principal_type": "user",
+        "principal_id": user_id,
+        "permission": verb,
+        "scope_type": GLOBAL_SCOPE,
+    })
+}
+
+fn server_grant(user_id: &str, server: &str) -> Value {
+    json!({
+        "principal_type": "user",
+        "principal_id": user_id,
+        "permission": "level:permission",
+        "scope_type": "server",
+        "scope_id": server,
+    })
+}
+
+fn has_verb(session: &Value, verb: &str) -> bool {
+    session["permissions"]["verbs"]
+        .as_array()
+        .is_some_and(|verbs| verbs.iter().any(|v| v == verb))
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn role_and_global_grant_changes_end_the_target_sessions() {
+async fn granted_access_applies_to_the_existing_session() {
     with_each_backend(|db, _| async move {
         let mut world = World::new(db).await;
-        let target = Who::Named("target");
         let target_id = world.add_user("target", &[USER_ROLE_ID], &[]).await.0.id;
-        let cookie = world.session_for(target).await.unwrap();
-        let reply = call(
-            &world,
-            Who::Admin,
-            Method::PUT,
-            &format!("/api/v1/users/{target_id}/roles/{VIEWER_ROLE_ID}"),
-            None,
-        )
-        .await;
-        assert_eq!(reply.0, StatusCode::NO_CONTENT, "{reply:?}");
-        assert_eq!(
-            world.app.session_status(&cookie).await,
-            StatusCode::UNAUTHORIZED
-        );
-
-        let cookie = world.session_for(target).await.unwrap();
-        let reply = call(
-            &world,
-            Who::Admin,
-            Method::POST,
-            "/api/v1/grants",
-            Some(json!({
-                "principal_type": "user",
-                "principal_id": target_id,
-                "permission": "audit.read",
-                "scope_type": GLOBAL_SCOPE,
-            })),
-        )
-        .await;
-        assert_eq!(reply.0, StatusCode::CREATED, "{reply:?}");
-        assert_eq!(
-            world.app.session_status(&cookie).await,
-            StatusCode::UNAUTHORIZED
-        );
-
-        // Entity grants end no sessions; the change applies on the next request.
-        let (target, target_id) = (Who::Unrelated, world.unrelated.0.id.clone());
-        let cookie = world.session_for(target).await.unwrap();
+        let cookie = world.session_for(Who::Named("target")).await.unwrap();
+        let admin = world.session_for(Who::Admin).await.unwrap();
+        let sessions = sessions_of(&world, &target_id).await;
+        let own_roles = format!("/api/v1/users/{target_id}/roles");
         let server = world.entities.server_own.clone();
-        let grants_path = format!("/api/v1/grants?scope_type=server&scope_id={server}");
-        let before = world
-            .app
-            .send(Call::get(&grants_path).cookie(&cookie).build())
-            .await;
-        assert_eq!(before.status, StatusCode::NOT_FOUND);
-        let reply = call(
+        let server_grants = format!("/api/v1/grants?scope_type=server&scope_id={server}");
+        let new_role = |name: &str| Some(json!({ "name": name }));
+
+        // Each request is denied first, which also caches the target's grants.
+        let reply = send_as(&world, &cookie, Method::GET, &own_roles, None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.body);
+        let reply = send_as(&world, &cookie, Method::POST, ROLES, new_role("a")).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.body);
+        let reply = send_as(&world, &cookie, Method::GET, &server_grants, None).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{:?}", reply.body);
+
+        // A role assignment applies on the next request of the same session.
+        let role = custom_role(&world, &admin, "managers", &["user.manage"]).await;
+        let path = format!("/api/v1/users/{target_id}/roles/{role}");
+        change(&world, &admin, Method::PUT, &path, None).await;
+        let reply = send_as(&world, &cookie, Method::GET, &own_roles, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+
+        // So does a global grant.
+        let grant = global_grant(&target_id, "role.manage");
+        change(&world, &admin, Method::POST, GRANTS, Some(grant)).await;
+        let reply = send_as(&world, &cookie, Method::POST, ROLES, new_role("b")).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+
+        // And an entity grant.
+        let grant = server_grant(&target_id, &server);
+        change(&world, &admin, Method::POST, GRANTS, Some(grant)).await;
+        let reply = send_as(&world, &cookie, Method::GET, &server_grants, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+
+        let session = signed_in(&world, &cookie).await;
+        assert!(has_verb(&session, "user.manage"), "{session}");
+        assert!(has_verb(&session, "role.manage"), "{session}");
+        assert_eq!(sessions_of(&world, &target_id).await, sessions);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoked_access_applies_to_the_existing_session_without_signing_out() {
+    with_each_backend(|db, _| async move {
+        let mut world = World::new(db).await;
+        let admin = world.session_for(Who::Admin).await.unwrap();
+        let managers = custom_role(&world, &admin, "managers", &["user.manage"]).await;
+        let target_id = world
+            .add_user("target", &[USER_ROLE_ID, managers.as_str()], &[])
+            .await
+            .0
+            .id;
+        let cookie = world.session_for(Who::Named("target")).await.unwrap();
+        let sessions = sessions_of(&world, &target_id).await;
+        let own_roles = format!("/api/v1/users/{target_id}/roles");
+        let server = world.entities.server_own.clone();
+        let server_grants = format!("/api/v1/grants?scope_type=server&scope_id={server}");
+        let new_role = |name: &str| Some(json!({ "name": name }));
+        let global = change(
             &world,
-            Who::Owner,
+            &admin,
             Method::POST,
-            "/api/v1/grants",
-            Some(json!({
-                "principal_type": "user",
-                "principal_id": target_id,
-                "permission": "level:permission",
-                "scope_type": "server",
-                "scope_id": server,
-            })),
+            GRANTS,
+            Some(global_grant(&target_id, "role.manage")),
         )
         .await;
-        assert_eq!(reply.0, StatusCode::CREATED, "{reply:?}");
-        let grant_id = reply.1["id"].as_str().unwrap().to_owned();
-        let after = world
-            .app
-            .send(Call::get(&grants_path).cookie(&cookie).build())
-            .await;
-        assert_eq!(after.status, StatusCode::OK, "{:?}", after.body);
-        // Revoking takes effect on the very next request despite the cache.
-        let reply = call(
+        let entity = change(
             &world,
-            Who::Owner,
+            &admin,
+            Method::POST,
+            GRANTS,
+            Some(server_grant(&target_id, &server)),
+        )
+        .await;
+
+        // Allowed first, which also caches the target's grants.
+        let reply = send_as(&world, &cookie, Method::GET, &own_roles, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let reply = send_as(&world, &cookie, Method::POST, ROLES, new_role("a")).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        let reply = send_as(&world, &cookie, Method::GET, &server_grants, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+
+        // Removing the role denies its verbs on the next request; the session stays.
+        let path = format!("/api/v1/users/{target_id}/roles/{managers}");
+        change(&world, &admin, Method::DELETE, &path, None).await;
+        let reply = send_as(&world, &cookie, Method::GET, &own_roles, None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.body);
+        assert!(!has_verb(&signed_in(&world, &cookie).await, "user.manage"));
+
+        // Deleting a role the account holds does the same.
+        let doomed = custom_role(&world, &admin, "doomed", &["user.manage"]).await;
+        let path = format!("/api/v1/users/{target_id}/roles/{doomed}");
+        change(&world, &admin, Method::PUT, &path, None).await;
+        let reply = send_as(&world, &cookie, Method::GET, &own_roles, None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let path = format!("/api/v1/roles/{doomed}");
+        change(&world, &admin, Method::DELETE, &path, None).await;
+        let reply = send_as(&world, &cookie, Method::GET, &own_roles, None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.body);
+        signed_in(&world, &cookie).await;
+
+        // Removing a global grant.
+        let path = format!("/api/v1/grants/{}", global["id"].as_str().unwrap());
+        change(&world, &admin, Method::DELETE, &path, None).await;
+        let reply = send_as(&world, &cookie, Method::POST, ROLES, new_role("b")).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.body);
+        assert!(!has_verb(&signed_in(&world, &cookie).await, "role.manage"));
+
+        // Removing an entity grant hides the entity again.
+        let path = format!("/api/v1/grants/{}", entity["id"].as_str().unwrap());
+        change(&world, &admin, Method::DELETE, &path, None).await;
+        let reply = send_as(&world, &cookie, Method::GET, &server_grants, None).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{:?}", reply.body);
+
+        signed_in(&world, &cookie).await;
+        assert_eq!(sessions_of(&world, &target_id).await, sessions);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_own_access_keeps_the_session_id() {
+    with_each_backend(|db, _| async move {
+        let world = World::new(db).await;
+        let admin_id = world.admin.0.id.clone();
+        let cookie = world.session_for(Who::Admin).await.unwrap();
+        let sessions = sessions_of(&world, &admin_id).await;
+
+        let viewer = format!("/api/v1/users/{admin_id}/roles/{VIEWER_ROLE_ID}");
+        change(&world, &cookie, Method::PUT, &viewer, None).await;
+        change(&world, &cookie, Method::DELETE, &viewer, None).await;
+
+        let grant = global_grant(&admin_id, "audit.read");
+        let grant = change(&world, &cookie, Method::POST, GRANTS, Some(grant)).await;
+        let path = format!("/api/v1/grants/{}", grant["id"].as_str().unwrap());
+        change(&world, &cookie, Method::DELETE, &path, None).await;
+
+        let role = custom_role(&world, &cookie, "mine", &["server.view"]).await;
+        let path = format!("/api/v1/users/{admin_id}/roles/{role}");
+        change(&world, &cookie, Method::PUT, &path, None).await;
+        change(
+            &world,
+            &cookie,
             Method::DELETE,
-            &format!("/api/v1/grants/{grant_id}"),
+            &format!("/api/v1/roles/{role}"),
             None,
         )
         .await;
-        assert_eq!(reply.0, StatusCode::NO_CONTENT, "{reply:?}");
-        let revoked = world
-            .app
-            .send(Call::get(&grants_path).cookie(&cookie).build())
-            .await;
-        assert_eq!(revoked.status, StatusCode::NOT_FOUND);
+
+        assert_eq!(
+            signed_in(&world, &cookie).await["permissions"]["admin"],
+            true
+        );
+        assert_eq!(sessions_of(&world, &admin_id).await, sessions);
     })
     .await;
 }

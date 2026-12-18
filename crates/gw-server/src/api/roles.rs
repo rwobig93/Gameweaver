@@ -3,8 +3,6 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::http::header::SET_COOKIE;
-use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use super::auth::JsonBody;
@@ -12,7 +10,7 @@ use crate::app::AppState;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::{Level, Verb};
-use crate::rbac::manage::{Changed, NewRole, Rbac, RolePatch, RoleView};
+use crate::rbac::manage::{NewRole, Rbac, RolePatch, RoleView};
 use crate::rbac::scope::ScopeKind;
 use crate::rbac::{Authorized, Policy, Routes, verb};
 
@@ -50,27 +48,6 @@ pub fn routes() -> Routes {
             unassign_role,
             Policy::Global(Verb::UserManage),
         )
-}
-
-/// Respond with `body`, setting the rotated session cookie when the actor's session changed.
-pub(crate) fn changed<T>(
-    state: &AppState,
-    status: StatusCode,
-    change: Changed<T>,
-    body: impl FnOnce(T) -> Option<serde_json::Value>,
-) -> Response {
-    let cookie = change
-        .rotated
-        .as_ref()
-        .map(|issued| issued.cookie(state.auth.sessions.cookie));
-    let mut response = match body(change.value) {
-        Some(json) => (status, Json(json)).into_response(),
-        None => status.into_response(),
-    };
-    if let Some(cookie) = cookie {
-        response.headers_mut().insert(SET_COOKIE, cookie);
-    }
-    response
 }
 
 #[derive(Debug, Serialize)]
@@ -154,9 +131,9 @@ async fn delete_role(
     ip: ClientIp,
     Authorized(authz, _): Authorized<verb::RoleManage>,
     Path(id): Path<String>,
-) -> Result<Response, ApiError> {
-    let change = Rbac::new(&state)?.delete_role(&authz, &id, ip.addr).await?;
-    Ok(changed(&state, StatusCode::NO_CONTENT, change, |()| None))
+) -> Result<StatusCode, ApiError> {
+    Rbac::new(&state)?.delete_role(&authz, &id, ip.addr).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn user_roles(
@@ -171,11 +148,11 @@ async fn assign_role(
     ip: ClientIp,
     Authorized(authz, _): Authorized<verb::UserManage>,
     Path((id, role_id)): Path<(String, String)>,
-) -> Result<Response, ApiError> {
-    let change = Rbac::new(&state)?
+) -> Result<StatusCode, ApiError> {
+    Rbac::new(&state)?
         .assign_role(&authz, &id, &role_id, ip.addr)
         .await?;
-    Ok(changed(&state, StatusCode::NO_CONTENT, change, |_| None))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn unassign_role(
@@ -183,9 +160,9 @@ async fn unassign_role(
     ip: ClientIp,
     Authorized(authz, _): Authorized<verb::UserManage>,
     Path((id, role_id)): Path<(String, String)>,
-) -> Result<Response, ApiError> {
-    let change = Rbac::new(&state)?
+) -> Result<StatusCode, ApiError> {
+    Rbac::new(&state)?
         .unassign_role(&authz, &id, &role_id, ip.addr)
         .await?;
-    Ok(changed(&state, StatusCode::NO_CONTENT, change, |_| None))
+    Ok(StatusCode::NO_CONTENT)
 }
