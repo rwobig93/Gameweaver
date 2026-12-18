@@ -20,10 +20,20 @@ impl Db {
             Self::Sqlite(pools) => SQLITE.run(&pools.writer).await?,
             Self::Postgres(pools) => {
                 validate_schema_name(&pools.schema)?;
-                let create = format!("CREATE SCHEMA IF NOT EXISTS \"{}\"", pools.schema);
-                sqlx::query(AssertSqlSafe(create))
-                    .execute(&pools.pool)
-                    .await?;
+                // CREATE SCHEMA IF NOT EXISTS checks the database CREATE privilege even
+                // when the schema exists, so look it up first and keep least privilege.
+                let exists: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)",
+                )
+                .bind(&pools.schema)
+                .fetch_one(&pools.pool)
+                .await?;
+                if !exists {
+                    let create = format!("CREATE SCHEMA IF NOT EXISTS \"{}\"", pools.schema);
+                    sqlx::query(AssertSqlSafe(create))
+                        .execute(&pools.pool)
+                        .await?;
+                }
                 POSTGRES.run(&pools.pool).await?;
             }
         }

@@ -17,7 +17,7 @@ Connection URLs can carry passwords. `DbConfig` redacts the URL in `Debug` outpu
 
 ## PostgreSQL schema
 
-Every object, including the `_sqlx_migrations` table, lives in one schema (`gameweaver` by default, `DbConfig::pg_schema`). The schema is created before the first migration and `search_path` is set to it on every connection, so restores drop and recreate that schema without touching other schemas in the database. The connecting role needs `CREATE` on the database for the first start. The schema name is validated as `[a-z_][a-z0-9_]{0,62}` because it is interpolated into DDL.
+Every object, including the `_sqlx_migrations` table, lives in one schema (`gameweaver` by default, `DbConfig::pg_schema`). The schema is created before the first migration and `search_path` is set to it on every connection, so restores drop and recreate that schema without touching other schemas in the database. The migrator looks the schema up in `pg_namespace` and only runs `CREATE SCHEMA` when it is missing, so `CREATE` on the database is needed only on the first start; afterwards owning the schema is enough. The schema name is validated as `[a-z_][a-z0-9_]{0,62}` because it is interpolated into DDL.
 
 ## Dialect rules
 
@@ -52,7 +52,9 @@ Contended rows that users edit carry `version INTEGER`. Update with `WHERE id = 
 `Db::tx` runs a closure in one transaction across several repositories:
 
 ```rust
-db.tx(|tx| {
+let (users, grants) = (users.clone(), grants.clone());
+let (user, grant) = (user.clone(), grant.clone());
+db.tx(move |tx| {
     Box::pin(async move {
         users.create_in(tx, &user).await?;
         grants.create_in(tx, &grant).await
@@ -60,6 +62,8 @@ db.tx(|tx| {
 })
 .await?;
 ```
+
+The closure bound is `for<'t> FnOnce(&'t mut Tx) -> TxFuture<'t, T>`, so the future may borrow only the `Tx`; anything else it uses must be owned, so move cheap clones (`Arc` handles, cloned values) into the closure instead of borrowing locals.
 
 - Repositories expose `*_in(&mut Tx, ...)` variants next to their pool-based methods. `Tx::conn()` yields the backend connection for the SQL.
 - Commit happens once when the closure returns `Ok`; any error rolls back every write.

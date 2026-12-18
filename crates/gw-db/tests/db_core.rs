@@ -232,3 +232,74 @@ async fn url_scheme_and_tls_rules() {
     );
     assert!(!debug.contains("secret"));
 }
+
+/// Replace the user info of a PostgreSQL URL with `role` (no password, trust auth).
+fn url_for_role(url: &str, role: &str) -> String {
+    let (scheme, rest) = url.split_once("://").expect("scheme");
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    let url = format!("{scheme}://{role}@{rest}");
+    if url.to_ascii_lowercase().contains("sslmode=") {
+        url
+    } else if url.contains('?') {
+        format!("{url}&sslmode=disable")
+    } else {
+        format!("{url}?sslmode=disable")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_migrates_without_database_create_privilege() {
+    let Some(pg) = TestDb::postgres_unmigrated().await else {
+        eprintln!("GW_TEST_PG_URL is not set; skipping");
+        return;
+    };
+    let Db::Postgres(pools) = &pg.db else {
+        panic!("postgres expected")
+    };
+    pg.db.migrate().await.expect("migrate as superuser");
+
+    let role = format!("gw_role_{}", gw_db::new_id().replace('-', ""));
+    let admin =
+        |sql: String| async move { sqlx::query(AssertSqlSafe(sql)).execute(&pools.pool).await };
+    admin(format!(
+        "CREATE ROLE \"{role}\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"
+    ))
+    .await
+    .expect("create role");
+    admin(format!(
+        "ALTER SCHEMA \"{}\" OWNER TO \"{role}\"",
+        pg.schema
+    ))
+    .await
+    .expect("schema owner");
+    admin(format!(
+        "GRANT ALL ON ALL TABLES IN SCHEMA \"{}\" TO \"{role}\"",
+        pg.schema
+    ))
+    .await
+    .expect("table grants");
+    let has_create: bool =
+        sqlx::query_scalar("SELECT has_database_privilege($1, current_database(), 'CREATE')")
+            .bind(&role)
+            .fetch_one(&pools.pool)
+            .await
+            .expect("privilege check");
+    assert!(!has_create, "role must not hold CREATE on the database");
+
+    let url = std::env::var(harness::PG_URL_VAR).expect("url");
+    let mut config = gw_db::DbConfig::new(url_for_role(&url, &role));
+    config.pg_schema = pg.schema.clone();
+    let result = async {
+        let limited = Db::connect(&config).await?;
+        let migrated = limited.migrate().await;
+        limited.close().await;
+        migrated
+    }
+    .await;
+
+    let _ = admin(format!("REASSIGN OWNED BY \"{role}\" TO CURRENT_USER")).await;
+    let _ = admin(format!("DROP OWNED BY \"{role}\"")).await;
+    let _ = admin(format!("DROP ROLE IF EXISTS \"{role}\"")).await;
+    pg.cleanup().await;
+    result.expect("migrate as a role without database CREATE");
+}
