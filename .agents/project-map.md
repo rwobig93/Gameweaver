@@ -8,6 +8,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - AGENTS.md - read-first index for developers and coding agents
 - .agents/ - this map and non-commit-specific memories/
 - Cargo.toml, Cargo.lock, rust-toolchain.toml - Rust workspace manifest, lockfile and pinned toolchain
+- .cargo/config.toml - cargo aliases and build env (ts-rs export dir, AWS_LC_SYS_NO_JITTER_ENTROPY)
 - rustfmt.toml, clippy.toml, deny.toml, cliff.toml, osv-scanner.toml - formatter, lint, dependency policy, changelog and vulnerability scan config
 - justfile - development entry point; run `just --list`
 - .editorconfig, .node-version - editor settings and pinned Node version
@@ -19,13 +20,18 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
-- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants); repo/mod.rs is the append-only module list
+- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants, audit, job_runs, notifications); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
-- crates/gw-server/src/audit/ - AuditSink (log and stderr sinks until the durable audit log)
+- crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list
+- crates/gw-server/src/events/ - in-process event bus (bus.rs), topic registry and per-topic access rules (topics.rs, append-only)
+- crates/gw-server/src/ws/ - browser WebSocket GET /api/ws (browser.rs) and connection limits (mod.rs)
+- crates/gw-server/src/notifications/ - Notifier, validation, retention job
+- crates/gw-protocol/src/browser.rs - browser WebSocket and notification wire types; generated TypeScript in web/src/lib/protocol/gen/browser/
+- crates/gw-server/src/audit/ - AuditSink, DbAuditSink (queue plus batch writer), diff and redaction, retention job
 - crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)
-- crates/gw-server/tests/support/ - shared integration test helpers, including authz.rs (table-driven allow/deny/404 runner)
+- crates/gw-server/tests/support/ - shared integration test helpers: authz.rs (allow/deny/404 table runner), ws.rs (live WebSocket client)
 - crates/gw-server/src/http/ - SPA serving (embedded web/dist), security headers and CSP, direct TLS
 - crates/gw-server/src/crypto/ - envelope encryption of secrets at rest, KEK location and creation, rotation, SecretStore
 - crates/gw-server/src/database.rs - database open and migrate at startup, database readiness probe

@@ -62,7 +62,7 @@ Rows live in `secrets(id, key_id, wrapped_dek, nonce, ciphertext, aad_hash, crea
 
 ### aws-lc randomness on Windows
 
-rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroisation has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead.
+rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroisation has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead. Builds set `AWS_LC_SYS_NO_JITTER_ENTROPY=1` in `.cargo/config.toml`, so aws-lc is compiled without CPU jitter entropy and seeds its DRBG from the OS generator; any build that bypasses the repository's cargo config (for example a container build from another directory) must set the same variable.
 
 ### Where the code lives
 
@@ -113,7 +113,7 @@ User-facing behaviour is in [docs/user/security.md](../user/security.md) and [do
 - `crates/gw-server/src/auth/accounts.rs` - sign-in, password change, reset links, enable and disable
 - `crates/gw-server/src/api/auth.rs` - the `/api/v1` routes
 - `crates/gw-server/src/cli_admin.rs` - `gw-server admin ...` recovery commands
-- `crates/gw-server/src/audit/mod.rs` - `AuditSink`, `AuditEvent` and the log and stderr sinks
+- `crates/gw-server/src/audit/` - `AuditSink`, `AuditEvent` (`mod.rs`), the durable `DbAuditSink` (`sink.rs`), field diffs and redaction (`diff.rs`), retention (`retention.rs`)
 - `crates/gw-db/src/repo/users.rs`, `crates/gw-db/src/repo/sessions.rs` - accounts, reset tokens, the setup claim and sessions
 
 ### Decisions
@@ -129,7 +129,7 @@ User-facing behaviour is in [docs/user/security.md](../user/security.md) and [do
 | CSRF | `X-GW-CSRF: 1` on `POST`, `PUT`, `PATCH`, `DELETE` under `/api/`; a body must be `application/json`; `Origin`, when sent, must equal `public_url` (or the `Host` when unset); `Sec-Fetch-Site: cross-site` is refused | The custom header forces a CORS preflight the server never answers |
 | Throttle | Per IP (IPv6 by /64): burst 5, one per 12 s. Per account, failures only: burst 10, one per minute. A violation blocks for the refill time doubled per repeat, capped at 15 min | Backoff instead of lockout, so an attacker cannot lock a victim out for long |
 | Setup race | `setup_claim` has a singleton primary key inserted in the same transaction as the admin | Of two concurrent setups exactly one commits |
-| Randomness | Tokens and salts come from the OS CSPRNG through `getrandom` | `aws_lc_rs::rand` keeps a per-thread DRBG; on Windows, aws-lc-sys 0.48.0 aborts the process (`STATUS_STACK_BUFFER_OVERRUN`) when many threads that used it exit concurrently, and the blocking pool's threads exit when idle |
+| Randomness | Tokens and salts come from the OS CSPRNG through `getrandom` | aws-lc's CPU jitter entropy setup can abort the process on Windows when it first runs under CPU load; secret-bearing values use the OS generator |
 
 ### Use the session from a feature
 
@@ -157,11 +157,26 @@ The CSRF middleware refuses `multipart/form-data` except under the prefixes in `
 
 ### Audit
 
-Call `state.auth.audit(AuditEvent::new(action, actor)...)`. Events never carry passwords, tokens or hashes. Until the durable audit store exists, `LogAuditSink` writes them to the server log under the `gw_audit` target and the CLI writes them to standard error.
+Call `state.auth.audit(AuditEvent::new(action, actor)...)` from a handler or service. Events never carry passwords, tokens or hashes.
+
+- `DbAuditSink` (`audit/sink.rs`) is the server's sink. `record` writes the `gw_audit` log line and pushes onto a bounded queue (4096) that one writer task drains in batches of up to 128 rows per transaction, retrying a failed batch twice. A full queue drops routine events and counts them (`dropped()`); security events (`AuditEvent::is_security`: any non-success outcome and the `auth.`, `user.`, `role.`, `grant.`, `token.`, `mfa.` prefixes) wait up to 2 s on a helper task instead. `shutdown()` flushes and stops the writer and runs before the database closes
+- The recovery CLI runs in its own process and uses a `DbAuditSink` next to the stderr sink, flushed before exit, so its rows land in the same table
+- `LogAuditSink` and `StderrAuditSink` remain for tests and tools without a database; `FanoutAuditSink` combines sinks
+- Field changes go through `audit::diff::diff(entity, &before, &after)`. Secret fields are redacted by name: `ENTITY_SECRETS` lists them per entity type (add a line when an entity gets a secret field), and any field whose name contains `password`, `secret`, `token`, `hash`, `rcon`, `sealed` and similar is redacted regardless. The sink runs `diff::scrub` over `changes` again as a last defence. `diff::secret_changed(field)` builds the changes of a replaced secret when only the fact matters
+- The request id is attached from a task-local set by `telemetry::request_context`; events created outside a request carry none
+- Stored text is escaped (`escape_text`) and capped; the table has no CHECK on `actor_type` or `outcome`, schema changes are additive only (nullable columns or tables), and a trigger refuses `UPDATE`. `INSERT ... ON CONFLICT (id) DO NOTHING` lets a restore re-append rows
+- The recovery CLI is stored as actor type `system` with display `local-cli`; unauthenticated callers use type `anonymous`
+- Retention: `audit.retention_days` (default 365, `0` keeps everything), applied by `AuditRetention` (`audit/retention.rs`) at start and every 6 hours, recording `audit.purge`
+- The route guard records `authz.denied` for every 403 from a route policy. Refusals raised inside handlers are audited with a specific action where they happen (for example `Rbac::refuse`); a handler that returns 403 itself should do the same
+- `GET /api/v1/audit` (`api/audit.rs`, `audit.read`) pages with `cursor` (the last id, time-ordered `UUIDv7`); the repository is `gw-db/src/repo/audit.rs`
 
 ### Recovery CLI trust boundary
 
 `gw-server admin` works on the database directly, so host access is the trust boundary: anyone with the config file, the data directory and database write access can take over any account, and with the KEK can also open every sealed secret, including second-factor secrets once they are stored. Password reset itself needs no KEK.
+
+### Browser WebSocket
+
+The WebSocket upgrade takes the session from the cookie only and never from the URL. Because browsers send cookies on cross-site WebSocket handshakes and cannot add the CSRF header, `Origin` must be present and equal the origin of `http.public_url` (the `Host` when unset), and `Sec-Fetch-Site: cross-site` is refused. A socket is bound to its session: sign-out, sign-out-everywhere, password change and account disable close it with code 4401; a rotated session id moves it to the new id; and each socket re-checks its session every 15 seconds without counting as session activity, so revocations made by the recovery CLI or another instance also close it. Messages and frames are limited to 64 KiB, a connection holds at most 64 subscriptions, 16 sockets per account and 1024 in total are admitted, inbound messages are rate limited, and idle sockets close after 60 seconds.
 
 ## Authorization
 
@@ -190,8 +205,8 @@ User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). 
 | Admin | The built-in Admin role; holders get every verb, including verbs added later, without stored rows. Replaces the `users.is_admin` column, which the RBAC migration copies into `user_roles` and drops | One mechanism for every permission check |
 | Last Admin | Removing the Admin role or disabling an account locks the Admin role row, then refuses with 409 `last_admin` if no other enabled user account would hold it; service accounts do not count | Concurrent removals cannot both pass |
 | Ceiling | `rbac::ceiling`: conferred verbs must be held by the actor at that scope; the Admin role and the Admin level need Admin (or ownership for the level); acting on another account needs a superset of its grants | Delegated managers cannot escalate or take over stronger accounts |
-| Live changes | Role assignments, role edits and deletions, and global and entity grants never end, revoke or rotate a session; the writer drops the affected cache entries after its transaction commits, so the same session's next request is allowed or denied under the new grants | Permission changes apply without signing anyone out; a session id carries no privileges because grants are resolved per request |
-| Caching | `EffectiveGrants` load once per request, so a request already in flight finishes with the grants it started with. The cross-request cache keeps an entry at most 30 s (`cache::MAX_TTL`); every change made by this process drops it after the commit, and a load that overlaps an invalidation is not cached. Long-lived connections re-check grants through the cache instead of keeping the ones they started with | Immediate within one process; another server process on the same database applies a change at most 30 s after the commit |
+| Live changes | Role assignments, role edits and deletions, and global and entity grants never end, revoke or rotate a session; the writer drops the affected cache entries after its transaction commits, so the same session's next request is allowed or denied under the new grants. Open WebSockets re-authorize each subscription and every delivered event through the grant cache; role and grant changes apply to the next event and end only the affected subscriptions (`unsubscribed`), the user stays signed in and no session revocation is published. | Permission changes apply without signing anyone out; a session id carries no privileges because grants are resolved per request |
+| Caching | `EffectiveGrants` load once per request, so a request already in flight finishes with the grants it started with. The cross-request cache keeps an entry at most 30 s (`cache::MAX_TTL`); every change made by this process drops it after the commit, and a load that overlaps an invalidation is not cached. Long-lived connections re-check grants through the cache instead of keeping the ones they started with. Every cache invalidation is also published on a change feed (`GrantCache::subscribe`) that wakes open sockets; `EventBus::access_changed` uses the same invalidation. A change written by another process is picked up when the cached entry expires (at most 30 seconds). | Immediate within one process; another server process on the same database applies a change at most 30 s after the commit |
 
 ### Protect a new route
 
@@ -215,3 +230,11 @@ pub fn routes() -> Routes {
 ### Act on another account
 
 Endpoints that change another account (password reset, second-factor reset, session reset, disable, email change) call `Rbac::target_account(&authz, id, action, ip)` first. It returns 404 for an unknown account and 403 `grant_exceeds_actor`, audited as denied, when the actor's grants are not a superset of the target's.
+
+## Background jobs
+
+- There is no unauthenticated job dashboard: `GET /api/v1/jobs`, `POST /api/v1/jobs/{name}/run` and `PATCH /api/v1/jobs/{name}` all require the global `jobs.manage` verb.
+- Manual starts (`job.run`, including refused ones) and setting changes (`job.update`) are audited with the actor and client address.
+- Each job runs at most once at a time per process and, through a `job_locks` lease, across server instances.
+- Run history is pruned after 30 days by the `jobs.prune` job.
+- Run messages are single-line and capped at 500 characters; job error text is stored as-is, so jobs must not put secrets in errors.

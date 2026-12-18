@@ -58,7 +58,11 @@ flowchart LR
 | `crypto` | Envelope encryption of secrets at rest: KEK location and creation, rotation, and `SecretStore` |
 | `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
 | `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end |
-| `audit` | `AuditSink`, the interface that records audit events (log and stderr sinks until the durable audit log) |
+| `audit` | Audit events: AuditSink API, database sink with a bounded queue and batch writer, change diffs with secret redaction, retention job |
+| `jobs` | Background job scheduler: interval, daily and cron schedules in the configured time zone, one run per job via a database lease, run history |
+| `events` | In-process event bus with per-topic sequence numbers and access rules |
+| `ws` | Browser WebSocket at /api/ws: session-bound, origin-checked, bounded |
+| `notifications` | In-app notifications and their retention |
 | `rbac` | Central authorization: API modules return rbac::Routes with a policy per method and path; the router guard refuses routes without a policy (deny by default); `Authorized<verb>` and Authz extractors; grant cache; ceiling and superset rules; role and grant management |
 | `cli_admin` | `gw-server admin` recovery commands (`reset-password`, `reset-mfa`) |
 
@@ -69,3 +73,7 @@ Readiness checks implement `app::ReadinessProbe` and are registered with `AppSta
 The server connects through `gw-db` at startup, runs migrations, and refuses to start on a database stamped by a newer version. See [database](database.md).
 
 AppState.rbac holds the grant cache and the EntityLookup registry; features register an EntityLookup per entity kind and call rbac::manage::grant_owner_in when they create an entity. ApiError::Coded carries stable error codes such as grant_exceeds_actor, last_admin and version_conflict.
+
+## Realtime
+
+The browser holds one WebSocket (`/api/ws`) per tab. Features publish typed events on topics (`server:{id}`, `host:{id}`, `jobs`, `notifications:{user}`, `system`) on an in-process bus, with a sequence number per topic. A subscriber that falls behind, or reconnects past the replay window or across a server restart, receives `resync_required` and refetches over REST. Details: [realtime.md](realtime.md).
