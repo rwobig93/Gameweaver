@@ -57,7 +57,7 @@ flowchart LR
 | `http` | Serves the web UI (embedded `web/dist` in release, read from disk in debug or from `http.web_dir` / `GW_WEB_DIR`); adds CSP and security headers to every response; sends HSTS only over https; terminates TLS directly when `[http.tls]` is set (aws-lc-rs provider) |
 | `crypto` | Envelope encryption of secrets at rest: KEK location and creation, rotation, and `SecretStore` |
 | `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
-| `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end |
+| `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end. MFA lives in `auth/mfa.rs` (TOTP, recovery codes, a gate run by the route guard on every request and socket) and `auth/stepup.rs` (fresh MFA within 10 minutes for sensitive groups). |
 | `audit` | Audit events: AuditSink API, database sink with a bounded queue and batch writer, change diffs with secret redaction, retention job |
 | `jobs` | Background job scheduler: interval, daily and cron schedules in the configured time zone, one run per job via a database lease, run history |
 | `events` | In-process event bus with per-topic sequence numbers and access rules |
@@ -66,6 +66,7 @@ flowchart LR
 | `settings` | Runtime settings: typed definitions registered per feature, a memory snapshot read by handlers, live updates through the event bus and a 2 s change poll across processes, environment overrides that lock a key |
 | `rbac` | Central authorization: API modules return rbac::Routes with a policy per method and path; the router guard refuses routes without a policy (deny by default); `Authorized<verb>` and Authz extractors; grant cache; ceiling and superset rules; role and grant management |
 | `cli_admin` | `gw-server admin` recovery commands (`reset-password`, `reset-mfa`) |
+| `email` | SMTP settings, durable outbound queue with retries, templates and a staged SMTP check; `lettre` over `rustls` (`aws-lc-rs`); the outbox worker is a supervised task started in `main`; SMTP status is derived from sealed configuration digests |
 
 Startup order: config -> telemetry -> database open and migrate -> KEK locate or create and check against the database -> `AppState` with database and secrets -> serve -> close database on shutdown. `config check` does not connect to the database.
 

@@ -20,15 +20,17 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
-- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants, audit, job_runs, notifications, settings); repo/mod.rs is the append-only module list
+- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
+- crates/gw-server/src/auth/mfa.rs, auth/stepup.rs - TOTP second factor (gate, enrolment, verification, recovery codes, reset) and step-up checks per auth.stepup.* group
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
 - crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list
 - crates/gw-server/src/events/ - in-process event bus (bus.rs), topic registry and per-topic access rules (topics.rs, append-only)
 - crates/gw-server/src/ws/ - browser WebSocket GET /api/ws (browser.rs) and connection limits (mod.rs)
 - crates/gw-server/src/notifications/ - Notifier, validation, retention job
 - crates/gw-server/src/settings/ - runtime settings store: types.rs (definitions and kinds), registry.rs (append-only register list), builtin.rs (core definitions), mod.rs (snapshot, apply, refresher); env override GW_SETTING__<GROUP>__<NAME>
+- crates/gw-server/src/email/ - SMTP email: settings.rs (smtp.* definitions), transport.rs (staged check and send over lettre and rustls), outbox.rs (queue worker and retention job), templates.rs, status.rs (derived SMTP status), limiter.rs
 - crates/gw-server/src/api/openapi.rs - OpenAPI document, spec route and route-versus-operation drift tests
 - crates/gw-server/src/bin/gen_openapi.rs - writes web/src/lib/api/gen/openapi.json
 - crates/gw-protocol/src/browser.rs - browser WebSocket and notification wire types; generated TypeScript in web/src/lib/protocol/gen/browser/

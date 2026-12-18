@@ -178,6 +178,15 @@ Call `state.auth.audit(AuditEvent::new(action, actor)...)` from a handler or ser
 
 The WebSocket upgrade takes the session from the cookie only and never from the URL. Because browsers send cookies on cross-site WebSocket handshakes and cannot add the CSRF header, `Origin` must be present and equal the origin of `http.public_url` (the `Host` when unset), and `Sec-Fetch-Site: cross-site` is refused. A socket is bound to its session: sign-out, sign-out-everywhere, password change and account disable close it with code 4401; a rotated session id moves it to the new id; and each socket re-checks its session every 15 seconds without counting as session activity, so revocations made by the recovery CLI or another instance also close it. Messages and frames are limited to 64 KiB, a connection holds at most 64 subscriptions, 16 sockets per account and 1024 in total are admitted, inbound messages are rate limited, and idle sockets close after 60 seconds.
 
+### Second factor (TOTP)
+
+- The gate runs on every request in `rbac::routes` from live enrolment plus `EffectiveGrants.require_mfa`, so role changes apply without signing anyone out. Exempt routes use `Policy::Enrolment` or `Policy::SecondFactor`; logout is always allowed.
+- Sessions record `mfa_satisfied`, `mfa_verified_at` and `mfa_enrolment_required`. A successful verification rotates the session id; confirming or disabling MFA ends the account's other sessions.
+- TOTP secrets are 20 random bytes from `getrandom`, sealed through `SecretStore` and bound to `user_mfa.totp_secret_id`; a trigger removes orphaned secrets. Recovery codes are stored as domain-separated SHA-256 and compared in constant time.
+- Replay protection is an atomic `last_used_step` update with one step of skew. Attempts are throttled with `Scope::Mfa` per address, account and session.
+- Step-up asks only accounts with MFA for a verification within the last 10 minutes; `auth.stepup.*` writes need the Admin role plus a fresh code. Identity-provider sign-ins satisfy MFA only when the provider is trusted and its `amr` or `acr` claims match.
+- Open WebSockets are closed with code 4403 when MFA becomes required; the session stays valid. `mfa.*` audit events are security events; gate refusals are not audited, to avoid flooding the log.
+
 ## Authorization
 
 User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). Every API route is deny by default: a route without a declared policy is refused, and a principal without a matching grant is refused.
@@ -250,3 +259,12 @@ Endpoints that change another account (password reset, second-factor reset, sess
 ## API document
 
 `/api/openapi.json` requires a session unless `api.public_spec` is true. The document lists routes and field names, with no examples or secrets.
+
+## Outbound email
+
+- The SMTP password is a sealed runtime setting (`smtp.password`): masked in the API and redacted in the audit trail.
+- Validate and test make the server connect to a host an Admin names. They require `settings.manage` plus the Admin role, are rate limited per account (test 5 and validate 10 per 10 minutes) and are audited. Connection failures return one fixed message with no refused, filtered or timeout distinction; sign-in and send failures show only the server's reply line. Private hosts are allowed so LAN relays work.
+- The stored password is reused for an unsaved check only while the host, port, TLS mode and username match the saved ones.
+- TLS: `starttls` is required with no downgrade, `implicit` is TLS from the first byte, and `insecure_plain` must be chosen explicitly. Certificates are verified against bundled public roots and the host name, with `aws-lc-rs` only.
+- One-time tokens are sealed in the outbox, rendered at send time and deleted once the message is sent or has failed. Message bodies are never logged, template variables are escaped, links are built only from `http.public_url`, and control characters are stripped from subjects.
+- A change to any `smtp.*` setting needs fresh MFA (the `secrets` step-up group) and notifies every Admin.
