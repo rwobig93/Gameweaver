@@ -145,6 +145,49 @@ impl ServerRepo {
         rows.iter().map(ServerRecord::from_row).collect()
     }
 
+    /// Set the desired state and, when given, `auto_start_on_boot`, leaving every other column
+    /// as it is. Returns the desired state it replaced, or `None` when the server is not
+    /// managed.
+    pub async fn set_desired(
+        &self,
+        server_id: &str,
+        desired_state: &str,
+        auto_start_on_boot: Option<bool>,
+        now: i64,
+    ) -> Result<Option<String>, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let previous: Option<String> =
+            sqlx::query_scalar("SELECT desired_state FROM servers WHERE server_id = ?1")
+                .bind(server_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if previous.is_some() {
+            sqlx::query(
+                "UPDATE servers SET desired_state = ?2, \
+                 auto_start_on_boot = COALESCE(?3, auto_start_on_boot), updated_at = ?4 \
+                 WHERE server_id = ?1",
+            )
+            .bind(server_id)
+            .bind(desired_state)
+            .bind(auto_start_on_boot)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(previous)
+    }
+
+    /// Whether the server starts again after a host reboot; `None` when it is not managed.
+    pub async fn auto_start_on_boot(&self, server_id: &str) -> Result<Option<bool>, StateError> {
+        Ok(
+            sqlx::query_scalar("SELECT auto_start_on_boot FROM servers WHERE server_id = ?1")
+                .bind(server_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     /// Forget a server; returns whether it existed.
     pub async fn delete(&self, server_id: &str) -> Result<bool, StateError> {
         let mut tx = self.pool.begin().await?;

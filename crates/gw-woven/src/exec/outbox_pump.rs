@@ -1,12 +1,17 @@
 //! Delivery of the outbox: results, progress, events and metrics wait in `woven.db` until the
 //! server has them.
 //!
-//! The pump sends rows in id order while a session is up and deletes them only once delivery
-//! is confirmed. The protocol has no receipt for these frames, so a row counts as delivered
-//! when it was written to the socket and its session then stayed up for
-//! [`ExecConfig::confirm_after`] without a `busy` answer. A session that ends, or a `busy`,
-//! sends every unconfirmed row again. Delivery is therefore at least once; the server makes
-//! repeats harmless (a result for a finished command is ignored, progress for it too).
+//! The pump sends rows in id order while a session is up, at most
+//! [`ExecConfig::max_in_flight`] of them waiting for an answer, and deletes a row only once
+//! the server sent a `receipt` naming the frame that carried it. The server receipts a frame
+//! after storing what it carried, or after deciding to ignore it as a repeat. Rows are deleted
+//! in order: a receipted row behind one still waiting stays until that one is receipted, so a
+//! resend never replays an older state event after a newer one.
+//!
+//! A session that ends, a `busy`, or a row that waits longer than
+//! [`ExecConfig::resend_after`] for its receipt sends every row not yet deleted again.
+//! Delivery is therefore at least once; the server makes repeats harmless (a result for a
+//! finished command is ignored, progress for it too).
 //!
 //! On `busy` the pump holds everything, waiting the longer of the server's `retry_after_secs`
 //! and its own backoff (doubling from [`ExecConfig::busy_backoff_base`] up to
@@ -119,6 +124,7 @@ enum Signal {
     Connected(SessionInfo),
     Disconnected(u64),
     Busy(Duration),
+    Receipt { session: u64, ids: Vec<Uuid> },
 }
 
 /// The running pump.
@@ -180,7 +186,12 @@ impl OutboxPump {
             ))));
     }
 
-    /// Stop the pump; unconfirmed rows stay queued.
+    /// The server receipted frames `ids` sent on `session`.
+    pub fn receipt(&self, session: u64, ids: Vec<Uuid>) {
+        let _ = self.signals.send(Signal::Receipt { session, ids });
+    }
+
+    /// Stop the pump; rows not receipted stay queued.
     pub async fn shutdown(self) {
         self.stop.cancel();
         if let Err(error) = self.task.await {
@@ -189,13 +200,14 @@ impl OutboxPump {
     }
 }
 
-/// A row written to the socket and not yet confirmed.
+/// A row written to the socket on the current session and not yet deleted.
 #[derive(Debug)]
 struct Pending {
     id: i64,
-    session: u64,
+    frame_id: Uuid,
     written_at: Instant,
     result_of: Option<Uuid>,
+    receipted: bool,
 }
 
 struct Pump {
@@ -224,7 +236,8 @@ impl Pump {
             while let Ok(signal) = self.signals.try_recv() {
                 self.apply(signal).await;
             }
-            self.confirm().await;
+            self.settle().await;
+            self.resend_overdue().await;
             if self.can_send(Instant::now()) && self.send_batch().await {
                 tokio::task::yield_now().await;
                 continue;
@@ -250,22 +263,29 @@ impl Pump {
         if self.retry_at.is_some_and(|t| now >= t) {
             self.retry_at = None;
         }
-        self.session.is_some() && self.held_until.is_none() && self.retry_at.is_none()
+        self.session.is_some()
+            && self.held_until.is_none()
+            && self.retry_at.is_none()
+            && self.has_room()
+    }
+
+    fn has_room(&self) -> bool {
+        self.pending.len() < self.config.max_in_flight.max(1)
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        let confirm = self
+        let resend = self
             .pending
             .front()
-            .map(|p| p.written_at + self.config.confirm_after);
-        [confirm, self.held_until, self.retry_at]
+            .map(|p| p.written_at + self.config.resend_after);
+        [resend, self.held_until, self.retry_at]
             .into_iter()
             .flatten()
             .min()
     }
 
     /// Forget what was sent on this session; the rows are sent again from the start. Rows
-    /// written and not confirmed count one more delivery attempt.
+    /// written and not deleted count one more delivery attempt.
     async fn rewind(&mut self) {
         if let Some(last) = self.pending.back()
             && let Err(error) = self.outbox.outbox.record_attempt(last.id).await
@@ -308,6 +328,17 @@ impl Pump {
                     "the server is busy; holding the outbox"
                 );
             }
+            Signal::Receipt { session, ids } => {
+                if self.session != Some(session) {
+                    return;
+                }
+                let ids: HashSet<Uuid> = ids.into_iter().collect();
+                for pending in &mut self.pending {
+                    if ids.contains(&pending.frame_id) {
+                        pending.receipted = true;
+                    }
+                }
+            }
         }
     }
 
@@ -327,31 +358,27 @@ impl Pump {
         }
     }
 
-    /// Delete the rows whose delivery is confirmed.
-    async fn confirm(&mut self) {
-        if self.held_until.is_some() {
-            return;
-        }
-        let now = Instant::now();
-        let mut through = None;
+    /// Delete the receipted rows at the front of the queue and record their results as
+    /// delivered in the journal.
+    async fn settle(&mut self) {
+        let mut rows = Vec::new();
         let mut results = Vec::new();
-        while let Some(front) = self.pending.front() {
-            if Some(front.session) != self.session {
-                self.rewind().await;
-                return;
-            }
-            if now < front.written_at + self.config.confirm_after {
+        while let Some(front) = self.pending.pop_front() {
+            if !front.receipted {
+                self.pending.push_front(front);
                 break;
             }
-            through = Some(front.id);
+            rows.push(front.id);
             results.extend(front.result_of);
-            self.pending.pop_front();
         }
-        let Some(through) = through else {
+        if rows.is_empty() {
             return;
-        };
-        if let Err(error) = self.outbox.outbox.ack_through(through).await {
+        }
+        if let Err(error) = self.outbox.outbox.remove(&rows).await {
             tracing::error!(%error, "cannot remove delivered outbox rows");
+            // The rows stay queued and are sent again; the server treats them as repeats.
+            self.rewind().await;
+            self.retry_at = Some(Instant::now() + SEND_RETRY);
             return;
         }
         self.backoff = self.config.busy_backoff_base;
@@ -360,6 +387,19 @@ impl Pump {
             if let Err(error) = self.state.journal.acknowledge(&id.to_string(), at).await {
                 tracing::warn!(%error, command = %id, "cannot record a delivered result");
             }
+        }
+    }
+
+    /// Send everything again when the oldest row waiting for a receipt waited too long: the
+    /// server withheld it (it could not store it) or the receipt was lost.
+    async fn resend_overdue(&mut self) {
+        let overdue = self
+            .pending
+            .front()
+            .is_some_and(|p| Instant::now() >= p.written_at + self.config.resend_after);
+        if overdue {
+            tracing::debug!("no receipt from the server in time; sending the outbox again");
+            self.rewind().await;
         }
     }
 
@@ -380,6 +420,9 @@ impl Pump {
         };
         let full = i64::try_from(rows.len()).is_ok_and(|n| n >= self.config.batch);
         for row in rows {
+            if !self.has_room() {
+                return false;
+            }
             let Ok(body) = serde_json::from_str::<Body>(&row.envelope_json) else {
                 tracing::error!(row = row.id, "dropping an unreadable outbox row");
                 self.discard(row.id).await;
@@ -397,14 +440,22 @@ impl Pump {
                 _ => None,
             };
             match self.link.send(body, None).await {
-                Ok(delivery) => {
+                Ok(delivery) if Some(delivery.session) == self.session => {
                     self.cursor = row.id;
                     self.pending.push_back(Pending {
                         id: row.id,
-                        session: delivery.session,
+                        frame_id: delivery.frame_id,
                         written_at: Instant::now(),
                         result_of,
+                        receipted: false,
                     });
+                }
+                // Written on a session the pump has not heard of yet: wait for its
+                // `Connected`, which sends everything again on it.
+                Ok(_) => {
+                    self.rewind().await;
+                    self.retry_at = Some(Instant::now() + SEND_RETRY);
+                    return false;
                 }
                 Err(SendError::Invalid(reason)) => {
                     tracing::error!(row = row.id, %reason, "dropping an outbox row the protocol refuses");
@@ -426,8 +477,8 @@ impl Pump {
             // next one starts again from the rewound cursor.
             let mut changed = false;
             while let Ok(signal) = self.signals.try_recv() {
+                changed |= !matches!(signal, Signal::Receipt { .. });
                 self.apply(signal).await;
-                changed = true;
             }
             if changed {
                 return true;

@@ -8,7 +8,9 @@ use crate::limits::{self, MAX_LIST_ITEMS, Validate, ValidationResult};
 use crate::metrics::DiskUsage;
 
 /// Hardware and installed game servers of one host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+///
+/// Fields after `servers` are optional so an older Woven's inventory still parses.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "woven/")]
 pub struct Inventory {
     /// Logical CPU cores.
@@ -22,6 +24,105 @@ pub struct Inventory {
     pub disks: Vec<DiskUsage>,
     /// Game servers installed on the host.
     pub servers: Vec<InstalledServer>,
+    /// Operating system and kernel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub os: Option<OsInfo>,
+    /// Network interfaces with their addresses; MAC addresses are never reported.
+    #[serde(default)]
+    pub nics: Vec<Nic>,
+    /// How this Woven was built and installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub woven_build: Option<WovenBuild>,
+}
+
+/// Operating system of a host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "woven/")]
+pub struct OsInfo {
+    /// Distribution or product name.
+    pub name: String,
+    /// Release or build version.
+    pub version: String,
+    /// Kernel version.
+    pub kernel: String,
+    /// CPU architecture.
+    pub arch: String,
+    /// Host name.
+    pub hostname: String,
+}
+
+/// A network interface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "woven/")]
+pub struct Nic {
+    /// Interface name.
+    pub name: String,
+    /// Addresses with their prefix length, such as `192.0.2.10/24`.
+    pub addresses: Vec<String>,
+}
+
+/// How a Woven binary was installed; selects the update artifact the server offers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "woven/")]
+pub enum InstallKind {
+    /// Linux tarball install under `/opt/gameweaver`.
+    Tarball,
+    /// Debian package.
+    Deb,
+    /// RPM package.
+    Rpm,
+    /// Windows zip install.
+    Zip,
+    /// Windows NSIS installer.
+    Nsis,
+    /// No install marker, or one this server does not know; Woven cannot be updated
+    /// automatically.
+    #[default]
+    #[serde(other)]
+    Unmanaged,
+}
+
+impl InstallKind {
+    /// The wire and storage name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tarball => "tarball",
+            Self::Deb => "deb",
+            Self::Rpm => "rpm",
+            Self::Zip => "zip",
+            Self::Nsis => "nsis",
+            Self::Unmanaged => "unmanaged",
+        }
+    }
+
+    /// The kind named `text`; anything unknown is [`InstallKind::Unmanaged`].
+    pub fn parse(text: &str) -> Self {
+        match text.trim() {
+            "tarball" => Self::Tarball,
+            "deb" => Self::Deb,
+            "rpm" => Self::Rpm,
+            "zip" => Self::Zip,
+            "nsis" => Self::Nsis,
+            _ => Self::Unmanaged,
+        }
+    }
+}
+
+/// The Woven build and how it is installed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "woven/")]
+pub struct WovenBuild {
+    /// Commit the build was made from, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sha: Option<String>,
+    /// Rust target triple the binary was compiled for, such as `x86_64-unknown-linux-gnu`.
+    pub target: String,
+    /// How the binary was installed.
+    pub install_kind: InstallKind,
 }
 
 /// A game server installation found on the host.
@@ -48,7 +149,48 @@ impl Validate for Inventory {
         limits::count("disks", self.disks.len(), MAX_LIST_ITEMS)?;
         self.disks.iter().try_for_each(Validate::validate)?;
         limits::count("servers", self.servers.len(), MAX_LIST_ITEMS)?;
-        self.servers.iter().try_for_each(Validate::validate)
+        self.servers.iter().try_for_each(Validate::validate)?;
+        if let Some(os) = &self.os {
+            os.validate()?;
+        }
+        limits::count("nics", self.nics.len(), MAX_LIST_ITEMS)?;
+        self.nics.iter().try_for_each(Validate::validate)?;
+        if let Some(build) = &self.woven_build {
+            build.validate()?;
+        }
+        Ok(())
+    }
+}
+
+impl Validate for OsInfo {
+    fn validate(&self) -> ValidationResult {
+        for (field, value) in [
+            ("os.name", &self.name),
+            ("os.version", &self.version),
+            ("os.kernel", &self.kernel),
+            ("os.arch", &self.arch),
+            ("os.hostname", &self.hostname),
+        ] {
+            limits::max_len(field, value, limits::MAX_NAME_BYTES)?;
+        }
+        Ok(())
+    }
+}
+
+impl Validate for Nic {
+    fn validate(&self) -> ValidationResult {
+        limits::max_len("nics.name", &self.name, limits::MAX_NAME_BYTES)?;
+        limits::count("nics.addresses", self.addresses.len(), MAX_LIST_ITEMS)?;
+        self.addresses
+            .iter()
+            .try_for_each(|a| limits::max_len("nics.addresses", a, limits::MAX_NAME_BYTES))
+    }
+}
+
+impl Validate for WovenBuild {
+    fn validate(&self) -> ValidationResult {
+        limits::opt_name("woven_build.sha", self.sha.as_ref())?;
+        limits::name("woven_build.target", &self.target)
     }
 }
 
@@ -56,5 +198,43 @@ impl Validate for InstalledServer {
     fn validate(&self) -> ValidationResult {
         limits::name("game_id", &self.game_id)?;
         limits::opt_name("version", self.version.as_ref())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_inventory_without_the_newer_fields_parses() {
+        let old = r#"{"cpu_cores":4,"cpu_model":"x","memory_total_bytes":1,"disks":[{"mount":"/","total_bytes":2,"free_bytes":1}],"servers":[]}"#;
+        let inventory: Inventory = serde_json::from_str(old).unwrap();
+        assert_eq!(inventory.woven_build, None);
+        assert_eq!(inventory.nics, Vec::new());
+        assert_eq!(inventory.disks[0].fs, None);
+        inventory.validate().unwrap();
+    }
+
+    #[test]
+    fn the_build_round_trips_and_unknown_install_kinds_are_unmanaged() {
+        let inventory = Inventory {
+            woven_build: Some(WovenBuild {
+                sha: Some("abc123".into()),
+                target: "x86_64-unknown-linux-gnu".into(),
+                install_kind: InstallKind::Deb,
+            }),
+            ..Inventory::default()
+        };
+        let json = serde_json::to_string(&inventory).unwrap();
+        assert_eq!(serde_json::from_str::<Inventory>(&json).unwrap(), inventory);
+        let future = json.replace("\"deb\"", "\"snap\"");
+        let parsed: Inventory = serde_json::from_str(&future).unwrap();
+        assert_eq!(
+            parsed.woven_build.unwrap().install_kind,
+            InstallKind::Unmanaged
+        );
+        assert_eq!(InstallKind::parse("rpm"), InstallKind::Rpm);
+        assert_eq!(InstallKind::parse("bogus"), InstallKind::Unmanaged);
     }
 }

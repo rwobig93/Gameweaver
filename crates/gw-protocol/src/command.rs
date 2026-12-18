@@ -232,6 +232,10 @@ pub enum CommandKind {
     DesiredStateSync {
         /// Desired state of every server on the host.
         servers: Vec<DesiredServer>,
+        /// Grows with every sync the server builds, so Woven can ignore a sync older than one
+        /// it already applied when two run at once. Zero means unordered.
+        #[serde(default)]
+        generation: u64,
     },
     /// Stop working on another command. Woven answers that command with a `cancelled`
     /// result, and ignores the request when the command already finished.
@@ -365,6 +369,14 @@ pub struct DesiredServer {
     pub running: bool,
     /// Revision of the configuration it should have.
     pub config_revision: u64,
+    /// Whether a server that should run is started again after the host reboots. A Woven
+    /// restart never stops a server, whatever this says.
+    #[serde(default = "auto_start_default")]
+    pub auto_start_on_boot: bool,
+}
+
+const fn auto_start_default() -> bool {
+    true
 }
 
 impl Validate for Command {
@@ -470,7 +482,7 @@ impl Validate for CommandKind {
                 Ok(())
             }
             Self::SteamGuardCode { code, .. } => limits::non_empty("code", code.expose(), 32),
-            Self::DesiredStateSync { servers } => {
+            Self::DesiredStateSync { servers, .. } => {
                 limits::count("servers", servers.len(), MAX_LIST_ITEMS)
             }
         }

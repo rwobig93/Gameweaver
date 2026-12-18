@@ -79,6 +79,7 @@ The config file holds what the server needs before it can start: addresses, the 
 | `auth.registration_enabled` | `false` | Let people create their own accounts from the sign-in page. Only an Admin can turn it on, after SMTP is verified (`409 smtp_not_ready` before); it has no effect while `auth.sso_only` is on. See [accounts](accounts.md#let-people-register) |
 | `auth.sso_only` | `false` | Hide the local sign-in form; it stays reachable at `/login?local=1`. Only an Admin can turn it on, after an Admin has used a provider; see [SSO](sso.md#use-sso-only-mode) |
 | `net.allowed_private_hosts` | `[]` | Private or loopback hosts the server may contact on behalf of users |
+| `metrics.host_retention_days` | `14` | Days to keep one-minute host metric history, 1 to 365; see [hosts](hosts.md#live-metrics) |
 | `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |
 | `smtp.host`, `smtp.port`, `smtp.tls_mode`, `smtp.username`, `smtp.password`, `smtp.from_address`, `smtp.from_name`, `smtp.timeout_secs`, `smtp.max_per_minute` | see [email](email.md) | Outbound email; only an Admin can change them, and changing them notifies every Admin |
 

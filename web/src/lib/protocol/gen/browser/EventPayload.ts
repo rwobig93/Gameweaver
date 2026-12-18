@@ -37,7 +37,31 @@ at: string,
 /**
  * Why the session ended, such as `heartbeat timeout` or `host revoked`.
  */
-reason?: string, } | { "type": "activity", 
+reason?: string, } | { "type": "host_metrics", 
+/**
+ * When the sample was received, RFC 3339 UTC.
+ */
+at: string, 
+/**
+ * CPU use across all cores in tenths of a percent, 0 to 1000.
+ */
+cpu_tenths: number, 
+/**
+ * Memory in use, in bytes.
+ */
+memory_used_bytes: number, 
+/**
+ * Total memory, in bytes.
+ */
+memory_total_bytes: number, 
+/**
+ * Network receive rate, in bytes per second.
+ */
+net_rx_bytes_per_sec: number, 
+/**
+ * Network send rate, in bytes per second.
+ */
+net_tx_bytes_per_sec: number, } | { "type": "activity", 
 /**
  * What changed.
  */

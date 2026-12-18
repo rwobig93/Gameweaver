@@ -6,6 +6,7 @@
 //! [`SessionHandle::close`]; the first reason wins and decides the close frame.
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -13,8 +14,10 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use gw_protocol::envelope::{Body, Envelope, Hello, Reject, RejectReason, Welcome};
+use gw_protocol::event::Receipt;
+use gw_protocol::limits::MAX_RECEIPT_IDS;
 use rustls::pki_types::CertificateDer;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -28,6 +31,11 @@ use crate::auth::{now, timestamp};
 
 /// Time allowed to write the closing frames.
 const CLOSE_WRITE: Duration = Duration::from_secs(2);
+/// How long handled frame ids gather before a `receipt` carries them.
+pub const RECEIPT_DELAY: Duration = Duration::from_millis(100);
+/// Handled frame ids a session keeps waiting for a `receipt`; more are dropped and Woven
+/// sends those frames again, which the handlers treat as repeats.
+const MAX_PENDING_RECEIPTS: usize = 4096;
 
 pub use gw_protocol::listener::close_code;
 
@@ -145,6 +153,49 @@ impl Admission {
     }
 }
 
+/// Ids of the frames a session's handlers are done with, waiting for the writer to send them
+/// in `receipt` frames. Ids handed in after the session ended are dropped: Woven sends those
+/// frames again on its next session.
+#[derive(Debug, Default)]
+pub struct Receipts {
+    ids: Mutex<Vec<Uuid>>,
+    ready: Notify,
+    closed: AtomicBool,
+}
+
+impl Receipts {
+    pub(super) fn push(&self, id: Uuid) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let first = {
+            let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+            if ids.len() >= MAX_PENDING_RECEIPTS {
+                return;
+            }
+            ids.push(id);
+            ids.len() == 1
+        };
+        if first {
+            self.ready.notify_one();
+        }
+    }
+
+    /// Take every waiting id, in `receipt`-sized chunks.
+    fn take(&self) -> Vec<Vec<Uuid>> {
+        let ids = std::mem::take(&mut *self.ids.lock().unwrap_or_else(PoisonError::into_inner));
+        ids.chunks(MAX_RECEIPT_IDS).map(<[Uuid]>::to_vec).collect()
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+}
+
 /// The hub's handle on a live session.
 #[derive(Debug)]
 pub struct SessionHandle {
@@ -159,6 +210,7 @@ pub struct SessionHandle {
     stall: Duration,
     closed: CancellationToken,
     reason: Mutex<Option<CloseReason>>,
+    receipts: Arc<Receipts>,
 }
 
 impl SessionHandle {
@@ -432,6 +484,7 @@ pub(super) async fn run(state: AppState, socket: WebSocket, admission: Admission
         stall: config.stall_limit,
         closed: CancellationToken::new(),
         reason: Mutex::new(None),
+        receipts: Arc::new(Receipts::default()),
     });
     hub.register(&handle);
     tracing::info!(host = %handle.host_id, session = handle.id, %remote, "woven session started");
@@ -454,34 +507,77 @@ pub(super) async fn run(state: AppState, socket: WebSocket, admission: Admission
     tracing::info!(host = %handle.host_id, session = handle.id, reason = reason.as_str(), "woven session ended");
 }
 
+/// Write `out` as frame `seq` within the stall limit; `false` once the session is over.
+async fn write_frame(sink: &mut Sink, handle: &SessionHandle, seq: u64, out: Outbound) -> bool {
+    let Some(message) = frame(handle.protocol, seq, out) else {
+        return true;
+    };
+    match timeout(handle.stall, sink.send(message)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) => {
+            handle.close(CloseReason::ConnectionLost);
+            false
+        }
+        Err(_) => {
+            handle.close(CloseReason::OutboundStalled);
+            false
+        }
+    }
+}
+
+fn receipt(ids: Vec<Uuid>) -> Outbound {
+    Outbound::new(Body::Receipt(Receipt { ids }))
+}
+
 async fn write_loop(mut sink: Sink, mut rx: mpsc::Receiver<Outbound>, handle: Arc<SessionHandle>) {
     let mut seq = 0u64;
+    // Handled frame ids gather for RECEIPT_DELAY after the first one, so one receipt names
+    // many frames.
+    let mut receipt_due: Option<Instant> = None;
     loop {
         let out = tokio::select! {
             biased;
             () = handle.closed.cancelled() => break,
+            () = handle.receipts.ready.notified(), if receipt_due.is_none() => {
+                receipt_due = Some(Instant::now() + RECEIPT_DELAY);
+                continue;
+            }
+            () = sleep_until_due(receipt_due), if receipt_due.is_some() => {
+                receipt_due = None;
+                let mut open = true;
+                for ids in handle.receipts.take() {
+                    seq += 1;
+                    open = write_frame(&mut sink, &handle, seq, receipt(ids)).await;
+                    if !open {
+                        break;
+                    }
+                }
+                if open {
+                    continue;
+                }
+                break;
+            }
             out = rx.recv() => match out {
                 Some(out) => out,
                 None => break,
             },
         };
         seq += 1;
-        let Some(message) = frame(handle.protocol, seq, out) else {
-            continue;
-        };
-        match timeout(handle.stall, sink.send(message)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) => {
-                handle.close(CloseReason::ConnectionLost);
-                break;
-            }
-            Err(_) => {
-                handle.close(CloseReason::OutboundStalled);
-                break;
-            }
+        if !write_frame(&mut sink, &handle, seq, out).await {
+            break;
         }
     }
     let reason = handle.reason().unwrap_or(CloseReason::ConnectionLost);
+    if reason.writes_close() {
+        // Frames handled before the end are receipted so Woven does not send them again.
+        for ids in handle.receipts.take() {
+            seq += 1;
+            if let Some(message) = frame(handle.protocol, seq, receipt(ids)) {
+                let _ = timeout(CLOSE_WRITE, sink.send(message)).await;
+            }
+        }
+    }
+    handle.receipts.close();
     if !reason.writes_close() {
         return;
     }
@@ -494,6 +590,12 @@ async fn write_loop(mut sink: Sink, mut rx: mpsc::Receiver<Outbound>, handle: Ar
         }
     }
     send_close(&mut sink, reason.code(), reason.as_str()).await;
+}
+
+async fn sleep_until_due(due: Option<Instant>) {
+    if let Some(due) = due {
+        tokio::time::sleep_until(due).await;
+    }
 }
 
 /// Inbound rate limit: a token bucket that throttles a session above its rate and reports
@@ -599,11 +701,12 @@ async fn read_loop(
             deadline.as_mut().reset(Instant::now() + window);
             hub.touch_last_seen(&handle.host_id).await;
         }
-        let inbound = Arc::new(Inbound {
-            host_id: handle.host_id.clone(),
-            session_id: handle.id,
+        let inbound = Arc::new(Inbound::new(
+            handle.host_id.clone(),
+            handle.id,
             envelope,
-        });
+            kind.receipted().then(|| Arc::clone(&handle.receipts)),
+        ));
         if hub
             .dispatch(kind, inbound, config.stall_limit)
             .await
@@ -637,6 +740,67 @@ mod tests {
             bucket.throttled_for(start + Duration::from_secs(2)),
             Duration::ZERO
         );
+    }
+
+    fn inbound(receipts: Option<&Arc<Receipts>>) -> Inbound {
+        let envelope = Envelope {
+            v: 1,
+            id: Uuid::new_v4(),
+            correlation_id: None,
+            seq: 1,
+            sent_at: 0,
+            body: Body::Progress(gw_protocol::event::Progress {
+                command_id: Uuid::nil(),
+                phase: "starting".into(),
+                percent: None,
+                message: String::new(),
+            }),
+        };
+        Inbound::new("host".into(), 1, envelope, receipts.map(Arc::clone))
+    }
+
+    #[test]
+    fn frames_are_receipted_when_the_last_handler_drops_them_unless_withheld() {
+        let receipts = Arc::new(Receipts::default());
+        let handled = Arc::new(inbound(Some(&receipts)));
+        let handled_id = handled.envelope.id;
+        let second_handler = Arc::clone(&handled);
+        drop(handled);
+        assert!(
+            receipts.take().is_empty(),
+            "receipted before every handler was done"
+        );
+        drop(second_handler);
+
+        let failed = inbound(Some(&receipts));
+        failed.withhold();
+        drop(failed);
+        // Kinds Woven does not keep carry no receipt.
+        drop(inbound(None));
+        assert_eq!(receipts.take(), vec![vec![handled_id]]);
+        assert_eq!(receipts.take(), Vec::<Vec<Uuid>>::new());
+    }
+
+    #[test]
+    fn receipts_are_chunked_capped_and_dropped_after_the_session() {
+        let receipts = Receipts::default();
+        for _ in 0..MAX_PENDING_RECEIPTS + 10 {
+            receipts.push(Uuid::new_v4());
+        }
+        let chunks = receipts.take();
+        assert_eq!(
+            chunks.iter().map(Vec::len).sum::<usize>(),
+            MAX_PENDING_RECEIPTS
+        );
+        assert!(
+            chunks
+                .iter()
+                .all(|c| !c.is_empty() && c.len() <= MAX_RECEIPT_IDS)
+        );
+        receipts.push(Uuid::new_v4());
+        receipts.close();
+        receipts.push(Uuid::new_v4());
+        assert_eq!(receipts.take(), Vec::<Vec<Uuid>>::new());
     }
 
     #[test]

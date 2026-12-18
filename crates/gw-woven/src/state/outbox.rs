@@ -1,6 +1,7 @@
 //! The outbound queue in `woven.db`: messages for the server that could not be sent yet.
 //!
-//! Rows are delivered in id order and survive restarts. The queue holds at most
+//! Rows are delivered in id order, survive restarts and are removed once the server
+//! receipted them. The queue holds at most
 //! [`OUTBOX_CAP`] rows; when full it drops the oldest metrics, then the oldest events, and
 //! never a command result.
 
@@ -164,6 +165,22 @@ impl Outbox {
             .rows_affected();
         tx.commit().await?;
         Ok(removed > 0)
+    }
+
+    /// Remove the messages `ids` once the server receipted them; returns how many were
+    /// removed.
+    pub async fn remove(&self, ids: &[i64]) -> Result<u64, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let mut removed = 0;
+        for id in ids {
+            removed += sqlx::query("DELETE FROM outbox WHERE id = ?1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        }
+        tx.commit().await?;
+        Ok(removed)
     }
 
     /// Count one delivery attempt for every message up to and including `through_id`.

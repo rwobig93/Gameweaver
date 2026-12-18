@@ -9,6 +9,10 @@ export type DiskUsage = {
  */
 mount: string, 
 /**
+ * File system name, when known.
+ */
+fs?: string, 
+/**
  * Total capacity in bytes.
  */
 total_bytes: number, 

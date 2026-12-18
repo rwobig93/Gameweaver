@@ -30,6 +30,10 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/exec/supervisor_tasks.rs` | the `JoinSet` the commands run in, outcome mapping (panics, aborts), the watchdog |
 | `src/exec/outbox_pump.rs` | `OutboxWriter` and the pump: ordered delivery, confirmation, `busy` hold and backoff, replay after a server restore |
 | `src/exec/handlers.rs` | `Handler`, `CommandContext` and the append-only `HandlerRegistry::builtin` list |
+| `src/inventory.rs` | the host inventory (OS, CPU, memory, disks, interfaces, Woven build and install kind), `inventory_refresh` handler |
+| `src/metrics.rs` | host metric sampling, network rates, 15 s averaging and the reporter that sends inventory on connect and metrics while a session is up |
+| `src/runtime/mod.rs` | the `Runtime` trait (attach, start, stop, kill, status, orphans) and its contract; `runtime/fake.rs` is the test runtime |
+| `src/reconcile.rs` | the reconciler: boot re-attach and classification, the 10 s pass, crash-loop policy, host reboot detection, the per-server gate and the `desired_state_sync` handler |
 | `config/woven.example.toml` | annotated config reference |
 | `packaging/systemd/gameweaver-woven.service` | the systemd unit |
 
@@ -114,8 +118,8 @@ The remaining exposure comes from settings Woven needs: network access, AF_UNIX 
 
 | File | Tables | Update rollback |
 | --- | --- | --- |
-| `woven.db` | `servers`, `outbox`, `local_secrets`, `settings` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
-| `runtime.db` | `server_runtime`, `runtime_secrets`, `command_journal`, `host_boot` | never touched: game servers keep running through a rollback |
+| `woven.db` | `servers` (with `desired_state` and `auto_start_on_boot`), `outbox`, `local_secrets`, `settings` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
+| `runtime.db` | `server_runtime`, `runtime_secrets`, `command_journal`, `host_boot`, `server_reconcile` | never touched: game servers keep running through a rollback |
 
 Both files are created as owner-only before SQLite opens them and the protection is re-checked on every open (the same Unix mode and Windows ACL rules as the identity files); a file that others can read stops Woven. Secrets are sealed with AES-256-GCM, bound to their table and name, under `identity/local.key`. Woven refuses to start when the key is missing but sealed secrets exist, instead of silently making a new key. `runtime.db` follows the additive-only schema contract in [ADR 0003](adr/0003-persistent-game-processes.md#runtime-state-schema-contract); a test lints every migration in `migrations/runtime/`.
 
@@ -203,13 +207,54 @@ Every result is journaled first, then queued in the outbox. On start, `Executor:
 
 ### Outbox delivery
 
-The pump sends outbox rows in id order while a session is up, paced by the connection. The protocol has no receipt for `result`, `progress` or `event` frames, so a row is deleted, and a result marked acknowledged in the journal, once it was written to the socket and its session stayed up for 15 seconds (`ExecConfig::confirm_after`) without a `busy`. The server closes a session whose frame handler stalls for 10 seconds, so a frame written longer ago on a session that is still open has reached its handler. A session that ends, or a `busy`, sends every unconfirmed row again.
+The pump sends outbox rows in id order while a session is up, paced by the connection, with at most 256 frames waiting for an answer (`ExecConfig::max_in_flight`). The server answers `result`, `progress` and `event` frames with a `receipt` naming their envelope ids once it has stored them or deliberately ignored them (see [protocol](protocol.md#delivery)). Only then is the row deleted and, for a result, the journal entry marked acknowledged. Rows are deleted in id order: a receipted row behind one still waiting stays until that one is receipted, so a resend never replays an older state event after a newer one.
+
+A session that ends, a `busy`, or a row that waits 30 seconds for its receipt (`ExecConfig::resend_after`) sends every row not yet deleted again. A receipt that arrives for a frame of an earlier session is ignored.
 
 Delivery is therefore at least once. Repeats are safe because the server ignores a result for a finished command and progress for a command that is no longer active. Before a result row is sent it is checked against the journal: a result the journal no longer stands behind (the command was reopened and runs again) is dropped.
 
-- `busy` holds every row and retries after the longer of `retry_after_secs` and a backoff that doubles from 1 s to 60 s; the backoff resets once rows are confirmed. Nothing is dropped while held; only the outbox cap drops metrics, then events, never results
+- `busy` holds every row and retries after the longer of `retry_after_secs` and a backoff that doubles from 1 s to 60 s; the backoff resets once rows are receipted. Nothing is dropped while held; only the outbox cap drops metrics, then events, never results
 - A `welcome` with `db_restored_since_last_session` marks every retained journal result (7 days) as unacknowledged again and queues the ones not already in the outbox, so the server can settle commands whose results it lost
 - `Exec::outbox()` returns the `OutboxWriter` other modules use to queue events and metrics
+
+## Inventory and metrics
+
+`inventory::InventoryCollector` reads the host with sysinfo (blocking, run in `spawn_blocking`) and `inventory::report` queues it as an `inventory` event. It leaves out MAC addresses, serial numbers and pseudo file systems, caps disks and interfaces, and records the Woven build: the target triple exported by `build.rs` (`GW_TARGET`) and the install kind read from the first readable `install-kind` file (`/opt/gameweaver`, `/usr/lib/gameweaver`, or next to the Windows binary; at most 64 bytes, a regular file), `unmanaged` when none is. GPUs are not reported because sysinfo does not cover them. Game server sizes are reported as 0 for now.
+
+`metrics::run` is started by the service next to the executor. It watches the connection state: when a session starts it reports the inventory, then every 5 s it samples CPU, memory and non-loopback network counters and every third sample it queues a `host_metrics` event (CPU and rates averaged, memory the latest, plus disks, uptime and the load average on Unix). It samples nothing while disconnected, so the outbox holds no stale readings. `RateTracker` turns cumulative interface counters into bytes per second: a new interface contributes nothing until seen twice and a counter that went down (interface restart) counts its new value instead of wrapping. `inventory_refresh` is answered by `inventory::RefreshHandler`, registered in `HandlerRegistry::builtin()`; handlers reach the outbox through `CommandContext::outbox()`.
+
+On the server, `woven/telemetry.rs` subscribes to `inventory` and `host_metrics` frames and to presence. `hello` details and the latest inventory are written to the `hosts` row (`woven_version`, `os`, `arch`, `failed_versions`, `inventory_json`, `install_kind`, `target`). The latest sample stays in memory and goes out on `host:{id}` as `host_metrics`. Samples are averaged per host and minute and written to `host_metrics_1m` when the minute ends (a quiet host is flushed every 15 s); `hosts.metrics_retention` deletes rows past `metrics.host_retention_days`. `woven/update_target.rs` holds the `UpdateTargets` provider in `WovenState`; the default compares the host with the server version and `WovenState::set_update_targets` replaces it.
+
+`tests/telemetry.rs` runs Woven against the real server: the inventory and metrics arrive, the install kind comes from the marker file, and `inventory_refresh` makes Woven report again. `gw-server/tests/hosts.rs` covers the API, rollups and retention with a fake Woven.
+
+## Reconciliation
+
+`src/reconcile.rs` keeps each game server's actual state at its desired state. `src/runtime/mod.rs` is the seam it drives: the `Runtime` trait (`attach_all`, `start`, `stop`, `kill`, `status`, `orphans`) and the contract every implementation keeps, written on the module. The native runtime implements it; `runtime/fake.rs` is the in-memory runtime the tests use. Woven reconciles only when a runtime is set with `Woven::with_runtime`.
+
+Boot order in `Woven::serve`, before any server connection:
+
+1. `Reconciler::boot` stores the host boot id in `host_boot` (Linux `/proc/sys/kernel/random/boot_id`, elsewhere `boot_time:<secs>` from the boot time, matched within 60 s) and compares it with the previous one
+2. `attach_all` adopts servers that kept running (reported once with reason `reattached`) and reports the ones that ended while Woven was down or whose identity no longer matches (never signalled). `orphans` are logged as host warnings and never killed
+3. A server that ended while Woven was down is a host reboot when the boot id changed (no crash count, no crash event; `auto_start_on_boot` decides the start, and a server it keeps down is held until a user starts it or its desired state changes), otherwise a crash unless the exit followed a stop request
+4. One pass runs, then the loop runs every 10 s and when woken, with or without a connection
+
+Each pass, per server in `woven.db` (servers in `not_installed`, `installing` or `updating` are skipped):
+
+| Desired | Actual | Action |
+| --- | --- | --- |
+| running | stopped, or crashed | start when the backoff allows; a new crash is counted first |
+| running | starting, running, stopping | none |
+| stopped | running | none; reported once as drift after 30 s |
+| stopped | stopped or crashed | none |
+
+- Crash-loop policy (`RestartPolicy`): 5 restarts per 10-minute window, waiting 5 s, 15 s, 45 s, 2 min and 5 min; the next crash stops restarts until a user start or a changed desired state. A failed start counts like a crash. Counters, the next start time, the reboot hold and the stop live in `runtime.db` `server_reconcile`, kept across launches and Woven restarts
+- `ServerGate` is one lock per server. `Reconciler::install` wraps the handlers of every kind the executor serialises per server so they hold the lock while they run, and the reconciler skips a locked server. The wrappers of `server_start`, `server_restart`, `server_stop` and the unlocked `server_kill` also record the user's intent (desired state and lifting a hold) before the handler runs
+- `desired_state_sync` stores `desired_state` and `auto_start_on_boot` for servers in local state and ignores the rest; a sync older than one already applied (by `generation`, within 10 minutes) is ignored, because two syncs can run at once
+- `server_state` events go out on transitions only (the stored `actual_state` is the baseline) with the reason in `detail`: `user`, `reconcile`, `crash`, `boot`, `host_reboot` or `reattached`. Before the executor starts they are written to the outbox directly; afterwards through `Exec::outbox()`
+
+A restart interrupted by a Woven restart is answered `woven_restarted` by the executor and `server_restart` is not retried, so the reconciler alone brings the game back, once.
+
+`src/reconcile/tests.rs` covers boot without a connection, adoption without a start or stop, crash restarts through the whole policy, failed starts, the gate and a running command, a sync applied within one loop through the executor, stale syncs, the loop while offline, host reboot with and without auto start, a same-boot crash, mismatches and orphans, and the interrupted restart. On the server, `servers/desired_state.rs` (`DesiredStates`, `WovenState::desired_states`) queues `desired_state_sync` commands on connect and on `changed` while the host is online, from a `DesiredStateSource` the game server feature registers; `gw-server/tests/servers_desired_state.rs` drives it with a fake Woven.
 
 ## Tests
 

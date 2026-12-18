@@ -16,7 +16,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use gw_protocol::command::Command;
 use gw_protocol::envelope::{Body, Envelope, Hello};
-use gw_protocol::event::{Ack, CommandResult, Heartbeat, Outcome, Progress};
+use gw_protocol::event::{Ack, Busy, CommandResult, Heartbeat, Outcome, Progress};
 use gw_protocol::version::PROTOCOL_VERSION;
 use gw_server::http::tls;
 use gw_server::woven::enroll::ENROLL_PATH;
@@ -141,6 +141,11 @@ impl FakeWoven {
 
     /// Send one frame carrying `body`.
     pub async fn send(&mut self, body: Body) {
+        self.send_frame(body).await;
+    }
+
+    /// Send one frame carrying `body`; returns its envelope id.
+    pub async fn send_frame(&mut self, body: Body) -> Uuid {
         self.seq += 1;
         let frame = Envelope {
             v: 1,
@@ -154,6 +159,48 @@ impl FakeWoven {
             .send(Message::Text(frame.encode().unwrap().into()))
             .await
             .unwrap();
+        frame.id
+    }
+
+    /// Frame ids named by `receipt` frames within `wait`, skipping other frames.
+    pub async fn receipts_within(&mut self, wait: Duration) -> Vec<Uuid> {
+        let deadline = tokio::time::Instant::now() + wait;
+        let mut ids = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match self.frame(left).await {
+                Some(Envelope {
+                    body: Body::Receipt(receipt),
+                    ..
+                }) => ids.extend(receipt.ids),
+                Some(_) => {}
+                None => return ids,
+            }
+        }
+    }
+
+    /// Wait until receipts named every frame of `ids`, skipping other frames; panics when
+    /// they do not in time.
+    pub async fn receipted(&mut self, ids: &[Uuid]) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let mut missing: Vec<Uuid> = ids.to_vec();
+        while !missing.is_empty() {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if let Body::Receipt(receipt) = self.frame(left).await.expect("a receipt").body {
+                missing.retain(|id| !receipt.ids.contains(id));
+            }
+        }
+    }
+
+    /// The next `busy` frame within `wait`, skipping other frames.
+    pub async fn busy_within(&mut self, wait: Duration) -> Option<Busy> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if let Body::Busy(busy) = self.frame(left).await?.body {
+                return Some(busy);
+            }
+        }
     }
 
     /// The next frame within `wait`; `None` on silence or a closed connection.

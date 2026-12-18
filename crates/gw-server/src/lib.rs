@@ -17,6 +17,7 @@ pub mod http;
 pub mod jobs;
 pub mod notifications;
 pub mod rbac;
+pub mod servers;
 pub mod settings;
 pub mod telemetry;
 pub mod woven;

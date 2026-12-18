@@ -1,5 +1,5 @@
 //! Messages Woven sends about work and state: acknowledgements, progress, results, events,
-//! heartbeats, and the server's `busy` answer.
+//! heartbeats, and the server's `busy` and `receipt` answers.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::inventory::Inventory;
 use crate::limits::{
     self, MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FILE_CHUNK_BYTES, MAX_LIST_ITEMS,
-    Validate, ValidationError, ValidationResult,
+    MAX_RECEIPT_IDS, Validate, ValidationError, ValidationResult,
 };
 use crate::metrics::{HostMetrics, ServerMetrics};
 
@@ -246,6 +246,15 @@ pub enum BusyReason {
     DbRestored,
 }
 
+/// The server has handled these Woven frames: what they carried is stored, or they were
+/// ignored on purpose (a duplicate, a late answer, an answer for another host's command).
+/// Woven deletes the outbox rows behind them and stops sending them again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    /// Envelope ids of the handled frames, as Woven sent them on this session.
+    pub ids: Vec<Uuid>,
+}
+
 impl Validate for Ack {
     fn validate(&self) -> ValidationResult {
         Ok(())
@@ -327,5 +336,14 @@ impl Validate for Heartbeat {
 impl Validate for Busy {
     fn validate(&self) -> ValidationResult {
         Ok(())
+    }
+}
+
+impl Validate for Receipt {
+    fn validate(&self) -> ValidationResult {
+        if self.ids.is_empty() {
+            return Err(ValidationError::new("ids", "empty"));
+        }
+        limits::count("ids", self.ids.len(), MAX_RECEIPT_IDS)
     }
 }

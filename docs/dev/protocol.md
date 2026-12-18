@@ -11,7 +11,7 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/envelope.rs` | `Envelope`, `Body`, the handshake messages, `ProtocolError`, `Envelope::{encode, decode}` |
 | `crates/gw-protocol/src/version.rs` | `PROTOCOL_VERSION`, `negotiate`, `is_semver` |
 | `crates/gw-protocol/src/command.rs` | `Command`, `CommandKind`, `Sensitive` |
-| `crates/gw-protocol/src/event.rs` | `Ack`, `Progress`, `CommandResult`, `Event`, `Heartbeat`, `Busy` |
+| `crates/gw-protocol/src/event.rs` | `Ack`, `Progress`, `CommandResult`, `Event`, `Heartbeat`, `Busy`, `Receipt` |
 | `crates/gw-protocol/src/inventory.rs`, `metrics.rs` | Host inventory and metrics payloads |
 | `crates/gw-protocol/src/limits.rs` | Size limits and the `Validate` trait |
 | `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enroll and renew request and response bodies, session close codes |
@@ -30,7 +30,7 @@ Every frame is `{ "v", "id", "correlation_id"?, "seq", "sent_at", "body": { "typ
 1. Woven sends `hello` (version, supported protocol range, host facts, capabilities, mirrored update helper outcome, failed versions).
 2. The server calls `version::negotiate` and answers `welcome` (chosen protocol, heartbeat interval, host id, database-restored flag) or `reject` (`update_required`, `revoked`, `unsupported`).
 
-The server supports the current protocol and the one before it (N-1) so a fleet updates server first. Breaking changes bump `PROTOCOL_VERSION`; additive changes (new optional fields with `#[serde(default)]`, new variants Woven never receives from older servers) do not. Raise `MIN_PROTOCOL_VERSION` and `MIN_WOVEN_VERSION` only when dropping an old version.
+The server supports the current protocol and the one before it (N-1) so a fleet updates server first. Nothing is deployed before 1.0.0, so until then protocol 1 changes in place without a bump or capability gate. From 1.0.0, breaking changes bump `PROTOCOL_VERSION`; additive changes (new optional fields with `#[serde(default)]`, new variants Woven never receives from older servers) do not. Raise `MIN_PROTOCOL_VERSION` and `MIN_WOVEN_VERSION` only when dropping an old version.
 
 ## Message catalogue
 
@@ -44,12 +44,13 @@ The server supports the current protocol and the one before it (N-1) so a fleet 
 | `event` | Woven to server | `server_state`, `console_lines`, `host_metrics`, `server_metrics`, `inventory`, `log` |
 | `heartbeat` | Woven to server | Commands in progress; the server extends their leases |
 | `busy` | server to Woven | Hold ingest messages (`maintenance`, `db_restored`) and resend after `retry_after_secs` |
+| `receipt` | server to Woven | Envelope ids (1 to 256) of `progress`, `result` and `event` frames the server has handled; Woven deletes them from its outbox |
 
 Command kinds: server install, update, uninstall, start, stop, restart, kill; config apply; console input; RCON; backup create, restore, delete; file list, read, write, delete; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync; cancel (stop another command).
 
 ## Limits
 
-Defined in `limits.rs`: frame 1 MiB, console batch 256 lines, console line 4 KiB, names 128 bytes, messages 4 KiB, paths 4 KiB, file chunks 512 KiB of base64, 16 config files of 128 KiB. Every message type implements `Validate`. Path fields are checked for shape only; the receiver confines them to the server directory.
+Defined in `limits.rs`: frame 1 MiB, receipt 256 ids, console batch 256 lines, console line 4 KiB, names 128 bytes, messages 4 KiB, paths 4 KiB, file chunks 512 KiB of base64, 16 config files of 128 KiB. Every message type implements `Validate`. Path fields are checked for shape only; the receiver confines them to the server directory.
 
 ## Security
 
@@ -75,9 +76,22 @@ The server side lives in `crates/gw-server/src/woven/`: `listener.rs` (TLS, rout
 | Malformed or misdirected frames | 16 per session | Dropped and not logged; the 17th closes the session (1008) |
 | Binary frames | none | The session closes (1008) |
 | Outbound queue | 256 frames | A queue full, or a write blocked, for 10 seconds closes the session (1013) |
-| Inbound handler | 1024 frames queued per handler | A handler that does not take a frame within 10 seconds closes the session (1013); Woven resends from its outbox |
+| Inbound handler | 1024 frames queued per handler | A handler that does not take a frame within 10 seconds closes the session (1013) and the frame is not receipted; Woven resends from its outbox |
 
 Woven should pace outbox replay below the inbound rate, or a large backlog ends the session every time it reconnects.
+
+### Delivery
+
+Woven keeps every `progress`, `result` and `event` frame in its outbox until a `receipt` names the frame's envelope id. The server sends the receipt on the session that carried the frame, once every inbound handler subscribed to the frame's kind has dropped it ([`Inbound`](../../crates/gw-server/src/woven/hub.rs)):
+
+- A handler drops a frame only after what it carried is committed, or after deciding to ignore it: a duplicate, a late answer, an answer for an unknown command or another host's command. Ignored frames are receipted too, so Woven stops sending them
+- A handler that could not take the frame calls `Inbound::withhold` (a database error, or ingest closed while the server answers `busy`); a frame a handler never received because the session closed for a stalled handler is withheld as well. Withheld frames are not receipted and Woven sends them again
+- A kind with no subscriber is receipted at once
+- `ack` and `heartbeat` frames are not kept by Woven and get no receipt
+- Handled ids gather for 100 ms and go out in `receipt` frames of up to 256 ids; up to 4096 ids wait per session, more are dropped and come back as repeats. Ids handled after their session ended are dropped too. Receipts already gathered are sent before a close frame
+- Woven deletes rows in id order and sends every row not yet deleted again after a reconnect, a `busy`, or 30 seconds without the oldest row's receipt
+
+Delivery is at least once, so every handler treats repeats as harmless. A subscriber must read promptly and must not keep a frame after handling it, or its receipt waits with it.
 
 ### Close codes
 
@@ -96,10 +110,10 @@ Woven stops reconnecting after `reject` `revoked`, retries `update_required` slo
 
 | Call | Purpose |
 | --- | --- |
-| `send(host_id, Outbound)` | Queue a `command` or `busy` frame, waiting up to 10 seconds for room; `NotConnected`, `Backpressure` (the session was closed), `NotServerMessage` or `Invalid` otherwise |
+| `send(host_id, Outbound)` | Queue a `command` or `busy` frame (receipts are sent by the session itself), waiting up to 10 seconds for room; `NotConnected`, `Backpressure` (the session was closed), `NotServerMessage` or `Invalid` otherwise |
 | `try_send(host_id, Outbound)` | The same without waiting; a full queue is `Backpressure` and leaves the session open |
 | `is_online`, `presence`, `online_hosts` | Live sessions: session id, connect time, protocol, the `hello` (version, capabilities, update outcome), peer address |
-| `subscribe_inbound(InboundKind)` | Every inbound frame of one kind (`ack`, `progress`, `result`, `heartbeat`, each `event` kind) as `Arc<Inbound>` with the host id from the certificate |
+| `subscribe_inbound(InboundKind)` | Every inbound frame of one kind (`ack`, `progress`, `result`, `heartbeat`, each `event` kind) as `Arc<Inbound>` with the host id from the certificate; drop it once handled, or `withhold` it, as [Delivery](#delivery) describes |
 | `subscribe_presence()` | Sessions starting and ending, for work that runs on connect |
 | `disconnect`, `close_all` | End sessions with a `CloseReason` |
 | `last_error(host_id)`, `unattributed_errors()` | Diagnostics: the last failure per host (TLS, certificate, handshake or session stage) and recent failures that name no host |
@@ -141,6 +155,7 @@ stateDiagram-v2
 - `ack`, `progress`, `result` and heartbeat ids count only from the host the command belongs to; anything else is dropped and audited as `woven.command_rejected`. `server_state` events for a server not assigned to the host are audited as `woven.server_state_rejected`; consumers check `CommandService::server_on_host`.
 - A partial unique index allows one mutating command per server in `dispatched`, `acked` or `running`. The dispatcher takes each server's oldest queued mutating command; a claim that loses the race leaves the command queued. Bypass and read-only kinds skip the index.
 - The lease is 60 seconds from dispatch, `ack`, `progress` or a heartbeat listing the command, and never shrinks. The `commands.lease_expiry` job runs every 15 seconds: a lapsed command with attempts left goes back to `queued` with its id (a pending cancellation ends it as `cancelled`), otherwise it becomes `expired` and its actor gets a notification. The job pauses while Woven ingest is closed (`CommandService::set_ingest_open`); reopening renews every active lease.
+- While ingest is closed, `result` and `progress` frames are withheld unhandled and the host is answered `busy` `maintenance` with `retry_after_secs` 5, at most once a second per host. A handler error withholds the frame as well, so Woven sends it again.
 - `woven_update` is resumable: its lease is a fixed 15-minute deadline from dispatch that heartbeats cannot extend, `woven_restarted` does not end it, and the next `hello` decides it (`woven_version` equals `expect_version` or the helper outcome is `confirmed` -> `succeeded`; `rolled_back` -> `failed` `update_rolled_back`; `failed`, or the version in `failed_versions` -> `failed` `update_failed`). Otherwise it expires at the deadline.
 - `steam_guard_code` must be delivered within 5 minutes of being queued.
 
@@ -170,10 +185,14 @@ stateDiagram-v2
 - After a restart, answer every command it had taken but cannot resume with `failed` `woven_restarted`, except a `woven_update`, which the next `hello` settles.
 - On `cancel {command_id}`, stop that command and answer it with `cancelled`, or ignore the request when it already finished; then answer the `cancel` command itself.
 - `steam_guard_code {command_id, code}` names the install or update waiting for the code.
-- Woven's side is `crates/gw-woven/src/exec/` (see [woven](woven.md#executor)). No frame acknowledges a `result`, so Woven keeps it in its outbox until the session that carried it has stayed up for 15 seconds without `busy`, and sends it again otherwise; the server must keep treating repeated results, progress and events as harmless.
+- Woven's side is `crates/gw-woven/src/exec/` (see [woven](woven.md#executor)). Woven keeps each `result`, `progress` and `event` in its outbox until the server receipts it ([Delivery](#delivery)) and sends it again otherwise; the server must keep treating repeated results, progress and events as harmless.
 
 ### Secrets and hooks
 
 `Sensitive` fields (console input line, RCON command, config file content, Steam Guard code) are sealed in `secrets` when the command is queued, bound to `("commands", id, "payload.{n}")`; `payload_json` holds only their ids and `command_secrets` links them. The dispatcher opens them just before sending and the secrets are deleted in the transaction that ends the command. Before that, a `PreDispatchAuthorize` hook registered for the kind (`CommandService::hooks().register_pre_dispatch`) can refuse; the command then fails with the hook's code and nothing is opened. `register_steam_owner` lets the owner of a Steam account relay Steam Guard codes besides the command's actor.
 
 Command state is published as `activity` events on `jobs` and, for server commands, on `server:{id}`. Result data is not stored except for `file_list` and backup results; `subscribe_finished()` delivers it in process.
+
+### Desired state
+
+`desired_state_sync {servers, generation}` carries, per server, `running`, `config_revision` and `auto_start_on_boot` (default `true`). The server queues it from `crates/gw-server/src/servers/desired_state.rs` when a host connects and when a desired state changes while the host is online, in chunks of at most 1024 servers; changes made while a host is offline reach it with the sync on its next connection. `generation` is the server's Unix time in milliseconds, made strictly increasing per process, so Woven can ignore a sync older than one it applied (two syncs can run at once because the kind is read-only); `0` means unordered. Woven stores the state and reconciles on its own ([woven](woven.md#reconciliation)); `server_state` events carry the reason (`user`, `reconcile`, `crash`, `boot`, `host_reboot`, `reattached`) in `detail`.

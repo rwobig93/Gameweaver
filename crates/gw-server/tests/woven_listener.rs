@@ -22,7 +22,7 @@ use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
 use gw_protocol::browser::EventPayload;
 use gw_protocol::command::{Command, CommandKind};
 use gw_protocol::envelope::{Body, Envelope, Hello, RejectReason};
-use gw_protocol::event::Heartbeat;
+use gw_protocol::event::{CommandResult, Event, Heartbeat, LogLevel, Outcome};
 use gw_protocol::version::PROTOCOL_VERSION;
 use gw_server::auth::{now, timestamp};
 use gw_server::events::Topic;
@@ -667,6 +667,89 @@ async fn the_host_goes_offline_after_three_missed_heartbeats() {
         assert_eq!(code, Some(1008));
         assert_eq!(reason, "heartbeat timeout");
 
+        stop(&world, handle).await;
+    })
+    .await;
+}
+
+/// Frame ids named by `receipt` frames that arrive within `wait`.
+async fn receipts_within(ws: &mut Ws, wait: Duration) -> Vec<Uuid> {
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut ids = Vec::new();
+    while let Ok(received) = tokio::time::timeout_at(deadline, receive(ws)).await {
+        match received {
+            Received::Frame(frame) => {
+                if let Body::Receipt(receipt) = frame.body {
+                    ids.extend(receipt.ids);
+                }
+            }
+            Received::Closed(code, reason) => panic!("closed ({code:?}, {reason})"),
+        }
+    }
+    ids
+}
+
+fn log_event(message: &str) -> Body {
+    Body::Event(Event::Log {
+        level: LogLevel::Info,
+        message: message.into(),
+        server_id: None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn outbox_frames_are_receipted_once_every_handler_is_done() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let host = enroll(&world, 10).await;
+        let (port, handle) = serve(&world).await;
+        let hub = hub(&world);
+        let mut logs = hub.subscribe_inbound(InboundKind::Log);
+        let mut ws = welcomed(port, &host).await;
+
+        // A log event its handler still holds, a result the command queue ignores (no such
+        // command) and a heartbeat: only the result is receipted.
+        let held = envelope(2, log_event("first"));
+        send(&mut ws, &held).await;
+        let held_inbound = tokio::time::timeout(WAIT, logs.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let result = envelope(
+            3,
+            Body::Result(CommandResult {
+                command_id: Uuid::new_v4(),
+                outcome: Outcome::Succeeded,
+                data: None,
+            }),
+        );
+        send(&mut ws, &result).await;
+        let heartbeat = envelope(
+            4,
+            Body::Heartbeat(Heartbeat {
+                running: Vec::new(),
+            }),
+        );
+        send(&mut ws, &heartbeat).await;
+        let receipted = receipts_within(&mut ws, Duration::from_millis(800)).await;
+        assert_eq!(receipted, vec![result.id]);
+
+        // A handler that could not take its frame withholds the receipt; one done with it
+        // lets the receipt go.
+        held_inbound.withhold();
+        drop(held_inbound);
+        let handled = envelope(5, log_event("second"));
+        send(&mut ws, &handled).await;
+        drop(
+            tokio::time::timeout(WAIT, logs.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let receipted = receipts_within(&mut ws, Duration::from_millis(800)).await;
+        assert_eq!(receipted, vec![handled.id]);
+
+        ws.close(None).await.unwrap();
         stop(&world, handle).await;
     })
     .await;

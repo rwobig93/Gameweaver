@@ -5,7 +5,9 @@
 //!   host's session; the session stamps the protocol version, sequence number and send time.
 //! - [`WovenHub::subscribe_inbound`] hands every inbound frame of one [`InboundKind`] to a
 //!   handler. Delivery is lossless: a handler that does not take a frame within the stall
-//!   limit ends the session, and Woven resends from its outbox after reconnecting.
+//!   limit ends the session, and Woven resends from its outbox after reconnecting. Frames
+//!   from Woven's outbox are answered with a `receipt` once every handler is done with
+//!   them (see [`Inbound`]); until then Woven keeps them.
 //! - Presence is session-based: a host is online while its session is registered. Changes
 //!   are published on the `host:{id}` topic and on [`WovenHub::subscribe_presence`].
 //! - [`WovenHub::last_error`] keeps the last connection failure per host for diagnostics;
@@ -13,7 +15,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -30,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::hosts::authenticate_peer;
-use super::session::{CloseReason, SessionHandle};
+use super::session::{CloseReason, Receipts, SessionHandle};
 use crate::auth::{now, timestamp};
 use crate::events::{EventBus, Topic};
 
@@ -290,13 +292,28 @@ impl InboundKind {
             | Body::Welcome(_)
             | Body::Reject(_)
             | Body::Command(_)
-            | Body::Busy(_) => return None,
+            | Body::Busy(_)
+            | Body::Receipt(_) => return None,
         })
+    }
+}
+
+impl InboundKind {
+    /// Whether frames of this kind come from Woven's outbox and are answered with a
+    /// `receipt`; `ack` and `heartbeat` are not kept by Woven and need none.
+    pub const fn receipted(self) -> bool {
+        !matches!(self, Self::Ack | Self::Heartbeat)
     }
 }
 
 /// One inbound frame and the session it arrived on. The host id comes from the client
 /// certificate, never from the frame.
+///
+/// Frames Woven keeps in its outbox are receipted once every handler that received the
+/// frame has dropped it, so a handler drops it only after what it carried is stored, or
+/// after deciding to ignore it. A handler that could not take the frame (a database error,
+/// ingest closed) calls [`Inbound::withhold`]; Woven then sends it again. A handler must not
+/// keep the frame after handling it, or the receipt waits with it.
 #[derive(Debug)]
 pub struct Inbound {
     /// The sending host.
@@ -305,6 +322,45 @@ pub struct Inbound {
     pub session_id: u64,
     /// The decoded, validated frame.
     pub envelope: gw_protocol::envelope::Envelope,
+    receipts: Option<Arc<Receipts>>,
+    withheld: AtomicBool,
+}
+
+impl Inbound {
+    pub(super) fn new(
+        host_id: String,
+        session_id: u64,
+        envelope: gw_protocol::envelope::Envelope,
+        receipts: Option<Arc<Receipts>>,
+    ) -> Self {
+        Self {
+            host_id,
+            session_id,
+            envelope,
+            receipts,
+            withheld: AtomicBool::new(false),
+        }
+    }
+
+    /// Do not receipt this frame: it was not handled, and Woven sends it again.
+    pub fn withhold(&self) {
+        self.withheld.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a handler withheld the receipt.
+    pub fn is_withheld(&self) -> bool {
+        self.withheld.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Inbound {
+    fn drop(&mut self) {
+        if let Some(receipts) = &self.receipts
+            && !self.is_withheld()
+        {
+            receipts.push(self.envelope.id);
+        }
+    }
 }
 
 /// A live session as other modules see it.
@@ -491,7 +547,9 @@ impl WovenHub {
     }
 
     /// Receive every inbound frame of `kind`. Several handlers may subscribe to one kind;
-    /// each gets every frame. Drop the receiver to unsubscribe.
+    /// each gets every frame. Drop the receiver to unsubscribe. A frame is receipted to
+    /// Woven only after every subscriber dropped it, so a subscriber reads promptly and drops
+    /// each frame once handled (see [`Inbound`]).
     pub fn subscribe_inbound(&self, kind: InboundKind) -> mpsc::Receiver<Arc<Inbound>> {
         let (tx, rx) = mpsc::channel(INBOUND_QUEUE);
         let mut inbound = lock(&self.inbound);
@@ -635,10 +693,14 @@ impl WovenHub {
             }
         };
         for sender in senders {
-            match tokio::time::timeout(stall, sender.send(Arc::clone(&inbound))).await {
-                // A handler that went away between the snapshot and the send is skipped.
-                Ok(Ok(()) | Err(_)) => {}
-                Err(_) => return Err(()),
+            // A handler that went away between the snapshot and the send is skipped.
+            if tokio::time::timeout(stall, sender.send(Arc::clone(&inbound)))
+                .await
+                .is_err()
+            {
+                // A handler never got the frame, so it must not be receipted.
+                inbound.withhold();
+                return Err(());
             }
         }
         Ok(())

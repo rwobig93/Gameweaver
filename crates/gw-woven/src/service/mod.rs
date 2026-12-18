@@ -20,9 +20,12 @@ use crate::cli::{RunArgs, ServiceAction};
 use crate::config::{ConfigSource, WovenConfig};
 use crate::conn::client::{self, ConnectionConfig, ConnectionEnd};
 use crate::exec::{Exec, ExecConfig, HandlerRegistry};
+use crate::inventory::InventoryCollector;
 use crate::keystore::{Keystore, KeystoreStatus, Principal};
 use crate::logging::{self, LogTarget};
 use crate::paths::WovenPaths;
+use crate::reconcile::{self, ReconcileConfig, Reconciler};
+use crate::runtime::Runtime;
 use crate::state::StateStore;
 
 /// Windows service name; also the virtual account `NT SERVICE\GameweaverWoven`.
@@ -198,6 +201,8 @@ pub struct Woven {
     keystore: Arc<Keystore>,
     principal: Principal,
     state: Option<StateStore>,
+    runtime: Option<Arc<dyn Runtime>>,
+    reconciler: Option<Reconciler>,
 }
 
 impl Woven {
@@ -214,7 +219,39 @@ impl Woven {
             keystore,
             principal,
             state: None,
+            runtime: None,
+            reconciler: None,
         })
+    }
+
+    /// Run game servers through `runtime`, which turns on reconciliation.
+    #[must_use]
+    pub fn with_runtime(mut self, runtime: Arc<dyn Runtime>) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
+    /// Re-attach to running game servers and reconcile once, before any server connection,
+    /// so servers come back even while the server is unreachable.
+    async fn boot_reconciler(&mut self) {
+        let (Some(state), Some(runtime)) = (&self.state, &self.runtime) else {
+            tracing::info!("no game server runtime in this build; game servers are not reconciled");
+            return;
+        };
+        let reconciler = Reconciler::new(
+            state.clone(),
+            Arc::clone(runtime),
+            ReconcileConfig::default(),
+        );
+        let boot_id = reconcile::current_boot_id();
+        if boot_id.is_none() {
+            tracing::warn!("cannot read the host boot id; a host reboot will look like crashes");
+        }
+        match reconciler.boot(boot_id.as_deref()).await {
+            Ok(report) => tracing::info!(?report, "game servers reconciled at start"),
+            Err(error) => tracing::error!(%error, "cannot reconcile game servers at start"),
+        }
+        self.reconciler = Some(reconciler);
     }
 
     /// Wait until the host is enrolled, so `gw-woven enroll` works while the service runs;
@@ -261,6 +298,12 @@ impl HostedService for Woven {
 
     async fn serve(&mut self, stop: CancellationToken) -> anyhow::Result<()> {
         tracing::info!(state = %self.paths.state_dir.display(), "Woven running");
+        self.boot_reconciler().await;
+        let reconcile_stop = stop.child_token();
+        let reconciling = self
+            .reconciler
+            .clone()
+            .map(|r| tokio::spawn(r.run(reconcile_stop.clone())));
         let result = match self.state.clone() {
             Some(state) if self.wait_for_enrollment(&stop).await => {
                 self.connect(state, &stop).await
@@ -270,6 +313,10 @@ impl HostedService for Woven {
                 Ok(())
             }
         };
+        reconcile_stop.cancel();
+        if let Some(task) = reconciling {
+            let _ = task.await;
+        }
         if let Some(state) = self.state.take() {
             state.close().await;
         }
@@ -287,9 +334,14 @@ impl Woven {
             self.connection_config(),
             session_stop.clone(),
         );
+        let reporter_state = state.clone();
+        let mut registry = HandlerRegistry::builtin();
+        if let Some(reconciler) = &self.reconciler {
+            reconciler.install(&mut registry);
+        }
         let exec = Exec::start(
             state,
-            HandlerRegistry::builtin(),
+            registry,
             Arc::new(connection.sender.clone()),
             ExecConfig::from_config(&self.config),
             stop,
@@ -303,7 +355,21 @@ impl Woven {
                 return Err(error).context("cannot start the command executor");
             }
         };
+        if let Some(reconciler) = &self.reconciler {
+            reconciler.attach_outbox(exec.outbox().clone());
+        }
+        let reporter_stop = stop.child_token();
+        let reporter = tokio::spawn(crate::metrics::run(
+            exec.outbox().clone(),
+            reporter_state,
+            InventoryCollector::new(),
+            connection.state.clone(),
+            crate::metrics::Timing::default(),
+            reporter_stop.clone(),
+        ));
         exec.run(&mut connection.events, stop).await;
+        reporter_stop.cancel();
+        let _ = reporter.await;
         drop(connection.events);
         match connection.task.await {
             Ok(ConnectionEnd::Revoked) => {
@@ -539,6 +605,57 @@ mod tests {
             recorder.phases().last(),
             Some(&Phase::Stopped { failed: true })
         );
+    }
+
+    #[test]
+    fn woven_reattaches_and_reconciles_before_any_server_connection() {
+        use crate::runtime::fake::{Call, FakeRuntime};
+        use crate::state::ServerRecord;
+
+        let dir = tempfile::tempdir().unwrap();
+        let woven = test_woven(dir.path());
+        let running = uuid::Uuid::from_u128(1);
+        let exited = uuid::Uuid::from_u128(2);
+        std::fs::create_dir_all(&woven.paths.state_dir).unwrap();
+        let state_dir = woven.paths.state_dir.clone();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let state = StateStore::open(&state_dir, Principal::CurrentUser)
+                .await
+                .unwrap();
+            for id in [running, exited] {
+                state
+                    .servers
+                    .upsert(&ServerRecord {
+                        server_id: id.to_string(),
+                        game_id: "minecraft".to_owned(),
+                        install_dir: "/srv/one".to_owned(),
+                        desired_state: reconcile::DESIRED_RUNNING.to_owned(),
+                        actual_state: "running".to_owned(),
+                        build_version: None,
+                        definition_json: "{}".to_owned(),
+                        config_hash: String::new(),
+                        updated_at: 1,
+                    })
+                    .await
+                    .unwrap();
+            }
+            state.close().await;
+        });
+        let runtime = Arc::new(FakeRuntime::new());
+        runtime.already_running(running);
+        let woven = woven.with_runtime(Arc::clone(&runtime) as Arc<dyn Runtime>);
+
+        let stop = CancellationToken::new();
+        let stopper = stop_after(&stop, Duration::from_millis(300));
+        ServiceHost::new(stop, false)
+            .run(woven, &Recorder::default())
+            .unwrap();
+        stopper.join().unwrap();
+
+        // The host is not enrolled, so no connection was ever made.
+        assert_eq!(runtime.calls().first(), Some(&Call::AttachAll));
+        assert_eq!(runtime.starts(running), 0);
+        assert_eq!(runtime.starts(exited), 1);
     }
 
     #[test]

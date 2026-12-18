@@ -3,7 +3,8 @@
 //! - `woven.db` holds the managed servers, the outbound outbox, local secrets and settings.
 //!   An update rollback snapshots and restores this file.
 //! - `runtime.db` holds the records used to re-attach to running game servers, the sealed
-//!   per-launch IPC secrets, the command journal and the host boot record. It is never
+//!   per-launch IPC secrets, the command journal, the host boot record and the reconciler's
+//!   crash-loop counters. It is never
 //!   restored, snapshotted or replaced, because game servers keep running while Woven is
 //!   rolled back. Its schema only grows (see [`runtime_db`]).
 //!
@@ -14,6 +15,7 @@
 mod db;
 mod journal;
 mod outbox;
+mod reconcile;
 mod runtime;
 mod runtime_db;
 mod secrets;
@@ -29,6 +31,7 @@ use crate::keystore::{IdentityFile, Keystore, KeystoreError, Principal};
 
 pub use journal::{CommandJournal, JournalEntry, JournalStatus, Received};
 pub use outbox::{Outbox, OutboxClass, OutboxRow};
+pub use reconcile::{ReconcileRecord, ReconcileRepo};
 pub use runtime::{RuntimeKind, RuntimeRecord, RuntimeRepo};
 pub use runtime_db::{HostBoot, HostBootRecord};
 pub use secrets::{Sealer, SecretsRepo};
@@ -114,6 +117,8 @@ pub struct StateStore {
     pub journal: CommandJournal,
     /// Host boot record.
     pub host_boot: HostBoot,
+    /// Crash-loop counters and holds of the reconciler.
+    pub reconcile: ReconcileRepo,
     woven_pool: SqlitePool,
     runtime_pool: SqlitePool,
 }
@@ -155,6 +160,7 @@ impl StateStore {
             runtime: RuntimeRepo::new(runtime_pool.clone(), sealer),
             journal: CommandJournal::new(runtime_pool.clone()),
             host_boot: HostBoot::new(runtime_pool.clone()),
+            reconcile: ReconcileRepo::new(runtime_pool.clone()),
             woven_pool,
             runtime_pool,
         })

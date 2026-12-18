@@ -1,7 +1,8 @@
 //! Woven's executor and outbox against a real in-process server: commands queued with the
 //! server's `CommandService` run through the handler registry and end as the server records
-//! them, a result produced while the server is down arrives once after the reconnect, and a
-//! command interrupted by a Woven restart is retried and runs.
+//! them, a result produced while the server is down arrives once after the reconnect, a
+//! result leaves Woven's outbox only once the server receipted it, and a command
+//! interrupted by a Woven restart is retried and runs.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../gw-server/tests/support/auth.rs"]
@@ -25,7 +26,7 @@ use gw_protocol::command::CommandKind;
 use gw_protocol::envelope::Body;
 use gw_server::audit::AuditActor;
 use gw_server::woven::commands::{CommandActor, CommandService, NewCommand};
-use gw_server::woven::hub::{HubConfig, InboundKind};
+use gw_server::woven::hub::{HubConfig, Inbound, InboundKind, WovenHub};
 use gw_server::woven::session::CloseReason;
 use gw_woven::conn::client::{self, ConnState};
 use gw_woven::exec::{CommandError, Exec, ExecConfig, HandlerRegistry, Link};
@@ -73,11 +74,40 @@ async fn until(world: &World, id: &str, done: impl Fn(&CommandRow) -> bool) -> C
     }
 }
 
+/// Delivery as in production: rows leave the outbox on the server's receipt, and the resend
+/// timeout is longer than any test waits.
 fn exec_config() -> ExecConfig {
-    ExecConfig {
-        confirm_after: Duration::from_millis(300),
-        ..ExecConfig::default()
+    ExecConfig::default()
+}
+
+/// Count the `result` frames for command `id` the server receives. Each frame is dropped at
+/// once, so this subscriber never holds up a receipt.
+fn count_results(hub: &WovenHub, id: &str) -> (Arc<AtomicU32>, JoinHandle<()>) {
+    let mut results = hub.subscribe_inbound(InboundKind::Result);
+    let count = Arc::new(AtomicU32::new(0));
+    let (counter, id) = (Arc::clone(&count), id.to_owned());
+    let task = tokio::spawn(async move {
+        while let Some(inbound) = results.recv().await {
+            if result_of(&inbound) == Some(id.clone()) {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    (count, task)
+}
+
+fn result_of(inbound: &Inbound) -> Option<String> {
+    match &inbound.envelope.body {
+        Body::Result(result) => Some(result.command_id.to_string()),
+        _ => None,
     }
+}
+
+async fn next_frame(rx: &mut tokio::sync::mpsc::Receiver<Arc<Inbound>>) -> Arc<Inbound> {
+    tokio::time::timeout(WAIT, rx.recv())
+        .await
+        .expect("a frame in time")
+        .expect("the hub is up")
 }
 
 /// One Woven process: its state, connection and executor.
@@ -150,6 +180,26 @@ impl Woven {
 
     async fn outbox_len(&self) -> i64 {
         self.state.outbox.count().await.unwrap()
+    }
+
+    async fn wait_outbox(&self, len: i64) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while self.outbox_len().await != len {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the outbox never held {len} rows"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn acked(&self, id: &str) -> bool {
+        self.state
+            .journal
+            .get(id)
+            .await
+            .unwrap()
+            .is_some_and(|e| e.acked_at.is_some())
     }
 
     async fn stop(self) {
@@ -273,28 +323,15 @@ async fn a_result_produced_while_disconnected_arrives_once_after_the_reconnect()
         );
 
         // Admitted again: the result is delivered, exactly once, and leaves the outbox.
-        let mut results = hub.subscribe_inbound(InboundKind::Result);
+        let (delivered, counter) = count_results(&hub, &row.id);
         hub.set_config(HubConfig::default());
         woven.sender.reconnect();
         let done = until(&world, &row.id, finished).await;
         assert_eq!(done.state, states::SUCCEEDED, "{done:?}");
-        let deadline = tokio::time::Instant::now() + WAIT;
-        while woven.outbox_len().await > 0 {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the result stayed queued"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        woven.wait_outbox(0).await;
         tokio::time::sleep(QUIET).await;
-        let mut delivered = 0;
-        while let Ok(inbound) = results.try_recv() {
-            if matches!(&inbound.envelope.body, Body::Result(r) if r.command_id.to_string() == row.id)
-            {
-                delivered += 1;
-            }
-        }
-        assert_eq!(delivered, 1);
+        assert_eq!(delivered.load(Ordering::SeqCst), 1);
+        counter.abort();
 
         woven.stop().await;
         stop_server(&world, handle).await;
@@ -339,6 +376,93 @@ async fn a_command_interrupted_by_a_woven_restart_is_retried_and_runs() {
         assert_eq!(done.state, states::SUCCEEDED, "{done:?}");
         assert_eq!(done.attempt, 2);
         assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        woven.stop().await;
+        stop_server(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_leaves_the_outbox_only_after_the_server_receipts_it() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let (port, handle) = serve(&world).await;
+        let hub = hub(&world);
+        let dir = tempfile::tempdir().unwrap();
+        let server = enroll(&world, port, &keystore(dir.path())).await;
+        // A second handler of results that holds each frame until the test lets go: the
+        // server stores the result at once, but receipts it only once every handler is done.
+        let mut held = hub.subscribe_inbound(InboundKind::Result);
+
+        let mut registry = HandlerRegistry::new();
+        registry.register_fn("server_start", |_ctx, _kind| async { Ok(None) });
+        let mut woven = Woven::start(dir.path(), registry).await;
+        let game = Uuid::new_v4();
+        woven.add_server(game).await;
+        woven.wait_for(is_connected).await;
+
+        let row = enqueue(&world, &server.host_id, start(game)).await;
+        let frame = next_frame(&mut held).await;
+        assert_eq!(result_of(&frame), Some(row.id.clone()));
+        let done = until(&world, &row.id, finished).await;
+        assert_eq!(done.state, states::SUCCEEDED, "{done:?}");
+        tokio::time::sleep(QUIET).await;
+        assert_eq!(woven.outbox_len().await, 1, "deleted before the receipt");
+        assert!(!woven.acked(&row.id).await);
+
+        drop(frame);
+        woven.wait_outbox(0).await;
+        assert!(woven.acked(&row.id).await);
+
+        woven.stop().await;
+        stop_server(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_whose_session_drops_before_the_receipt_is_resent_and_recorded_once() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let (port, handle) = serve(&world).await;
+        let hub = hub(&world);
+        let dir = tempfile::tempdir().unwrap();
+        let server = enroll(&world, port, &keystore(dir.path())).await;
+        let mut held = hub.subscribe_inbound(InboundKind::Result);
+        let mut finished_rx = commands(&world).subscribe_finished();
+
+        let mut registry = HandlerRegistry::new();
+        registry.register_fn("server_start", |_ctx, _kind| async { Ok(None) });
+        let mut woven = Woven::start(dir.path(), registry).await;
+        let game = Uuid::new_v4();
+        woven.add_server(game).await;
+        woven.wait_for(is_connected).await;
+
+        let row = enqueue(&world, &server.host_id, start(game)).await;
+        let first = next_frame(&mut held).await;
+        until(&world, &row.id, finished).await;
+
+        // The session ends while the receipt is still held: Woven sends the result again on
+        // its next session, where the server ignores the repeat and receipts it.
+        hub.disconnect(&server.host_id, CloseReason::Disconnected);
+        let again = next_frame(&mut held).await;
+        assert_eq!(result_of(&again), Some(row.id.clone()));
+        assert_ne!(again.session_id, first.session_id);
+        drop(first);
+        drop(again);
+        woven.wait_outbox(0).await;
+        assert!(woven.acked(&row.id).await);
+
+        let done = commands(&world).get(&row.id).await.unwrap().unwrap();
+        assert_eq!(done.state, states::SUCCEEDED, "{done:?}");
+        let mut recorded = 0;
+        while let Ok(finished) = finished_rx.try_recv() {
+            if finished.command_id == row.id {
+                recorded += 1;
+            }
+        }
+        assert_eq!(recorded, 1, "the repeated result was recorded again");
 
         woven.stop().await;
         stop_server(&world, handle).await;

@@ -1,0 +1,199 @@
+//! An in-memory [`Runtime`] for tests: servers can be running before Woven starts, exit
+//! while Woven is down, crash on demand, and every call is recorded.
+
+#![allow(clippy::unwrap_used)]
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use uuid::Uuid;
+
+use super::{ActualState, AttachOutcome, Orphan, Runtime, RuntimeError};
+use crate::state::ServerRecord;
+
+/// A call the fake received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Call {
+    /// `attach_all`.
+    AttachAll,
+    /// `start`.
+    Start(Uuid),
+    /// `stop`.
+    Stop(Uuid),
+    /// `kill`.
+    Kill(Uuid),
+    /// `orphans`.
+    Orphans,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    states: HashMap<Uuid, ActualState>,
+    gone: Vec<AttachOutcome>,
+    failing: HashSet<Uuid>,
+    orphans: Vec<Orphan>,
+    calls: Vec<Call>,
+}
+
+/// The fake runtime.
+#[derive(Debug, Default)]
+pub struct FakeRuntime {
+    inner: Mutex<Inner>,
+}
+
+fn id_of(server: &ServerRecord) -> Uuid {
+    Uuid::parse_str(&server.server_id).unwrap()
+}
+
+impl FakeRuntime {
+    /// A runtime with no servers.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `server` runs already, as if launched by an earlier Woven.
+    pub fn already_running(&self, server: Uuid) {
+        self.inner
+            .lock()
+            .unwrap()
+            .states
+            .insert(server, ActualState::Running);
+    }
+
+    /// `server` ended while Woven was down; `attach_all` reports it once.
+    pub fn exited_while_down(&self, server: Uuid, exit_code: Option<i32>, requested: bool) {
+        self.inner.lock().unwrap().gone.push(AttachOutcome::Exited {
+            server_id: server,
+            exit_code,
+            requested,
+            exited_at: Some(0),
+        });
+    }
+
+    /// The record of `server` names a process that is something else now.
+    pub fn mismatched(&self, server: Uuid) {
+        self.inner
+            .lock()
+            .unwrap()
+            .gone
+            .push(AttachOutcome::Mismatch {
+                server_id: server,
+                detail: "process id reused".to_owned(),
+            });
+    }
+
+    /// The process of `server` ends without a stop request.
+    pub fn crash(&self, server: Uuid, exit_code: Option<i32>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .states
+            .insert(server, ActualState::Crashed { exit_code });
+    }
+
+    /// Starts of `server` fail while `failing` is set.
+    pub fn fail_starts(&self, server: Uuid, failing: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        if failing {
+            inner.failing.insert(server);
+        } else {
+            inner.failing.remove(&server);
+        }
+    }
+
+    /// Report `orphan` from `orphans`.
+    pub fn add_orphan(&self, orphan: Orphan) {
+        self.inner.lock().unwrap().orphans.push(orphan);
+    }
+
+    /// What the fake thinks `server` is doing.
+    pub fn state(&self, server: Uuid) -> ActualState {
+        self.inner
+            .lock()
+            .unwrap()
+            .states
+            .get(&server)
+            .copied()
+            .unwrap_or(ActualState::Stopped)
+    }
+
+    /// Every call so far, in order.
+    pub fn calls(&self) -> Vec<Call> {
+        self.inner.lock().unwrap().calls.clone()
+    }
+
+    /// How many times `start` was called for `server`.
+    pub fn starts(&self, server: Uuid) -> usize {
+        self.calls()
+            .iter()
+            .filter(|c| **c == Call::Start(server))
+            .count()
+    }
+}
+
+impl Runtime for FakeRuntime {
+    fn attach_all(&self) -> BoxFuture<'_, Result<Vec<AttachOutcome>, RuntimeError>> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(Call::AttachAll);
+        let mut outcomes: Vec<AttachOutcome> = inner
+            .states
+            .iter()
+            .filter(|(_, state)| state.is_alive())
+            .map(|(id, _)| AttachOutcome::Attached { server_id: *id })
+            .collect();
+        outcomes.sort_by_key(AttachOutcome::server_id);
+        outcomes.append(&mut inner.gone);
+        Box::pin(std::future::ready(Ok(outcomes)))
+    }
+
+    fn start<'a>(&'a self, server: &'a ServerRecord) -> BoxFuture<'a, Result<(), RuntimeError>> {
+        let id = id_of(server);
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(Call::Start(id));
+        let result = if inner.failing.contains(&id) {
+            Err(RuntimeError::Failed("the launch failed".to_owned()))
+        } else {
+            let state = inner.states.entry(id).or_insert(ActualState::Stopped);
+            if !state.is_alive() {
+                *state = ActualState::Running;
+            }
+            Ok(())
+        };
+        Box::pin(std::future::ready(result))
+    }
+
+    fn stop<'a>(
+        &'a self,
+        server: &'a ServerRecord,
+        _graceful_timeout: Duration,
+    ) -> BoxFuture<'a, Result<(), RuntimeError>> {
+        let id = id_of(server);
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(Call::Stop(id));
+        inner.states.insert(id, ActualState::Stopped);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn kill<'a>(&'a self, server: &'a ServerRecord) -> BoxFuture<'a, Result<(), RuntimeError>> {
+        let id = id_of(server);
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(Call::Kill(id));
+        inner.states.insert(id, ActualState::Stopped);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn status<'a>(
+        &'a self,
+        server: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<ActualState, RuntimeError>> {
+        Box::pin(std::future::ready(Ok(self.state(id_of(server)))))
+    }
+
+    fn orphans(&self) -> BoxFuture<'_, Result<Vec<Orphan>, RuntimeError>> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(Call::Orphans);
+        Box::pin(std::future::ready(Ok(inner.orphans.clone())))
+    }
+}

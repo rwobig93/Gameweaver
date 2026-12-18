@@ -16,6 +16,8 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
 - Follow and cancel activities on your hosts - [activity](activity.md)
+- See your hosts, their hardware, metrics and Woven versions - [hosts](hosts.md)
+- Keep game servers running: auto start and crash restart - [game-servers](game-servers.md)
 - Configure the server - [configuration](configuration.md)
 - Create the first admin and sign in - [getting-started](getting-started.md)
 - Find your way around the interface - [getting-around](getting-around.md)

@@ -32,4 +32,8 @@ net_tx_bytes_per_sec: number,
 /**
  * Seconds since the host booted.
  */
-uptime_secs: number, };
+uptime_secs: number, 
+/**
+ * Load average of the last 1, 5 and 15 minutes, on hosts that have one.
+ */
+load_average?: [number, number, number], };

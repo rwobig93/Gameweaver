@@ -110,7 +110,8 @@ pub async fn start(
         .clone()
         .ok_or_else(|| JobError::Registry("no database is attached".into()))?;
     let deps = JobDeps::new(db, Arc::clone(&state.config), Arc::clone(&state.auth))?
-        .with_woven(state.woven.clone());
+        .with_woven(state.woven.clone())
+        .with_settings(state.settings.clone());
     let scheduler = Arc::new(JobScheduler::production(&deps, state.shutdown.clone())?);
     scheduler.start().await;
     Ok((state.with_jobs(Arc::clone(&scheduler)), scheduler))

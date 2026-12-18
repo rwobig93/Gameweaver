@@ -464,6 +464,28 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/hosts": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The hosts the caller can see.
+		 * @description Filters: `filter[status]` (`online`, `offline` or `disabled`), `filter[version]` (the
+		 *     exact Woven version) and `filter[owner]` (an account id). `q` matches the name. Sort by
+		 *     `name` (default), `status`, `last_seen_at`, `created_at` or `woven_version`.
+		 */
+		get: operations["hosts_list"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/hosts/enrollments": {
 		parameters: {
 			query?: never;
@@ -491,7 +513,11 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		get?: never;
+		/**
+		 * One host with its inventory, live metrics, Woven version, protocol and last connection
+		 *     error. Needs `host.view` on the host.
+		 */
+		get: operations["hosts_get"];
 		put?: never;
 		post?: never;
 		/**
@@ -501,7 +527,11 @@ export interface paths {
 		delete: operations["hosts_delete"];
 		options?: never;
 		head?: never;
-		patch?: never;
+		/**
+		 * Rename a host, set its port ranges or transfer its ownership. Needs `host.manage` on the
+		 *     host; transferring ownership also needs to be its owner or an Admin.
+		 */
+		patch: operations["hosts_patch"];
 		trace?: never;
 	};
 	"/api/v1/hosts/{id}/disable": {
@@ -518,6 +548,26 @@ export interface paths {
 		 *     enrolled again to reconnect.
 		 */
 		post: operations["hosts_disable"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}/metrics": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Metric history of a host, one-minute averages grouped into steps (1 minute up to 1 hour,
+		 *     5 minutes for 24 hours, 30 minutes for 7 days). The minute in progress is included.
+		 */
+		get: operations["hosts_metrics"];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1464,6 +1514,15 @@ export interface components {
 			 */
 			purpose: string;
 		};
+		/** @description Why the host's last connection attempt or session failed. */
+		ConnectionErrorView: {
+			/** @description When, RFC 3339 UTC. */
+			at: string;
+			/** @description Why, in a sentence. */
+			reason: string;
+			/** @description Where it failed: `tls`, `certificate`, `handshake` or `session`. */
+			stage: string;
+		};
 		/** @description Body of `POST /api/v1/invitations`. */
 		CreateInvitationRequest: {
 			/** @description The address to invite. */
@@ -1489,6 +1548,15 @@ export interface components {
 			header: string;
 			/** @description Header value. */
 			value: string;
+		};
+		/** @description Capacity of one disk. */
+		DiskView: {
+			/** Format: int64 */
+			free_bytes: number;
+			fs: string | null;
+			mount: string;
+			/** Format: int64 */
+			total_bytes: number;
 		};
 		/** @description Body of `POST /api/v1/auth/forgot` and `POST /api/v1/auth/verify-email/resend`. */
 		EmailRequest: {
@@ -1558,6 +1626,66 @@ export interface components {
 			/** @description The part of the keys before the first dot. */
 			name: string;
 			settings: components["schemas"]["Entry"][];
+		};
+		/** @description One host in full. */
+		HostDetail: components["schemas"]["HostSummary"] & {
+			/** @description When the live session started; null while offline. */
+			connected_at: string | null;
+			/** @description Versions the host's updater rolled back or failed to apply. */
+			failed_versions: string[];
+			/**
+			 * @description The latest inventory in the shape of the protocol's `Inventory`; null before the host
+			 *     has reported one. It never holds serial numbers or MAC addresses.
+			 */
+			inventory: Record<string, never> | null;
+			/** @description When the inventory arrived. */
+			inventory_at: string | null;
+			last_connection_error: components["schemas"]["ConnectionErrorView"] | null;
+			metrics: components["schemas"]["LiveMetricsView"] | null;
+			/** @description Port ranges the server may allocate from, such as `27015-27050,7777-7800`. */
+			port_ranges: string;
+			/**
+			 * Format: int32
+			 * @description Protocol version of the live session; null while offline.
+			 */
+			protocol: number | null;
+		};
+		/** @description A host in the list. */
+		HostSummary: {
+			/** @description CPU architecture. */
+			arch: string;
+			/** @description Enrollment time. */
+			created_at: string;
+			/** @description Disabled hosts cannot connect. */
+			enabled: boolean;
+			/** @description Host id. */
+			id: string;
+			/**
+			 * @description How Woven is installed (`tarball`, `deb`, `rpm`, `zip`, `nsis` or `unmanaged`); empty
+			 *     until the host has reported an inventory.
+			 */
+			install_kind: string;
+			/** @description Last time the host was connected. */
+			last_seen_at: string | null;
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description Operating system family. */
+			os: string;
+			/** @description The account that enrolled it; null once that account is gone. */
+			owner_id: string | null;
+			/** @description `online`, `offline` or `disabled`. */
+			status: string;
+			/**
+			 * @description Rust target triple of the Woven binary; empty until the host has reported an
+			 *     inventory.
+			 */
+			target: string;
+			/** @description Where the host stands against its Woven update target. */
+			update: components["schemas"]["UpdateStatus"];
+			/** @description Whether a Woven update is available; the same as `update.state` being `available`. */
+			update_available: boolean;
+			/** @description Woven version last reported. */
+			woven_version: string;
 		};
 		/** @description A host. */
 		HostView: {
@@ -1773,9 +1901,103 @@ export interface components {
 			 */
 			total: number;
 		};
+		/** @description One page of a list endpoint. */
+		ListPage_HostSummary: {
+			/** @description The items of this page. */
+			items: {
+				/** @description CPU architecture. */
+				arch: string;
+				/** @description Enrollment time. */
+				created_at: string;
+				/** @description Disabled hosts cannot connect. */
+				enabled: boolean;
+				/** @description Host id. */
+				id: string;
+				/**
+				 * @description How Woven is installed (`tarball`, `deb`, `rpm`, `zip`, `nsis` or `unmanaged`); empty
+				 *     until the host has reported an inventory.
+				 */
+				install_kind: string;
+				/** @description Last time the host was connected. */
+				last_seen_at: string | null;
+				/** @description Name shown in the UI. */
+				name: string;
+				/** @description Operating system family. */
+				os: string;
+				/** @description The account that enrolled it; null once that account is gone. */
+				owner_id: string | null;
+				/** @description `online`, `offline` or `disabled`. */
+				status: string;
+				/**
+				 * @description Rust target triple of the Woven binary; empty until the host has reported an
+				 *     inventory.
+				 */
+				target: string;
+				/** @description Where the host stands against its Woven update target. */
+				update: components["schemas"]["UpdateStatus"];
+				/** @description Whether a Woven update is available; the same as `update.state` being `available`. */
+				update_available: boolean;
+				/** @description Woven version last reported. */
+				woven_version: string;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
 		/** @description Settings grouped by the part of the key before the first dot. */
 		Listing: {
 			groups: components["schemas"]["Group"][];
+		};
+		/** @description The latest live sample of an online host. */
+		LiveMetricsView: {
+			/** @description When the server received the sample, RFC 3339 UTC. */
+			at: string;
+			/**
+			 * Format: float
+			 * @description CPU use across all cores, 0 to 100.
+			 */
+			cpu_percent: number;
+			/** @description Capacity per disk. */
+			disks: components["schemas"]["DiskView"][];
+			/** @description Load average of the last 1, 5 and 15 minutes, on hosts that have one. */
+			load_average: number[] | null;
+			/**
+			 * Format: int64
+			 * @description Total memory, in bytes.
+			 */
+			memory_total_bytes: number;
+			/**
+			 * Format: int64
+			 * @description Memory in use, in bytes.
+			 */
+			memory_used_bytes: number;
+			/**
+			 * Format: int64
+			 * @description Network receive rate, in bytes per second.
+			 */
+			net_rx_bytes_per_sec: number;
+			/**
+			 * Format: int64
+			 * @description Network send rate, in bytes per second.
+			 */
+			net_tx_bytes_per_sec: number;
+			/**
+			 * Format: int64
+			 * @description Seconds since the host booted.
+			 */
+			uptime_secs: number;
 		};
 		/** @description Body of `POST /api/v1/auth/login`. */
 		LoginRequest: {
@@ -1787,6 +2009,43 @@ export interface components {
 			/** Format: password */
 			password: string;
 			username: string;
+		};
+		/** @description One point of metric history, averaged over its step. */
+		MetricPoint: {
+			/** @description Start of the step, RFC 3339 UTC. */
+			at: string;
+			/**
+			 * Format: double
+			 * @description Average CPU use, 0 to 100.
+			 */
+			cpu_percent: number;
+			/**
+			 * Format: int64
+			 * @description Average memory in use, in bytes.
+			 */
+			memory_used_bytes: number;
+			/**
+			 * Format: int64
+			 * @description Average receive rate, in bytes per second.
+			 */
+			net_rx_bytes_per_sec: number;
+			/**
+			 * Format: int64
+			 * @description Average send rate, in bytes per second.
+			 */
+			net_tx_bytes_per_sec: number;
+		};
+		/** @description Metric history of a host. */
+		MetricsHistory: {
+			/** @description Points, oldest first. */
+			points: components["schemas"]["MetricPoint"][];
+			/** @description The requested range. */
+			range: string;
+			/**
+			 * Format: int32
+			 * @description Seconds each point spans.
+			 */
+			step_secs: number;
 		};
 		/** @description Body of `POST /api/v1/hosts/enrollments`. */
 		NewEnrollment: {
@@ -1909,6 +2168,18 @@ export interface components {
 			items: components["schemas"]["EventView"][];
 			/** @description Pass as `cursor` to get the next, older page; null on the last page. */
 			next_cursor: string | null;
+		};
+		/** @description Fields to change; at least one. */
+		PatchHost: {
+			/** @description The new name, 1 to 128 characters without control characters. */
+			name?: string | null;
+			/** @description Transfer ownership to this account. Only the owner or an Admin may. */
+			owner_id?: string | null;
+			/**
+			 * @description Port ranges the server may allocate from, such as `27015-27050,7777-7800`; empty clears
+			 *     them.
+			 */
+			port_ranges?: string | null;
 		};
 		/** @description Body with an authenticator code or a recovery code. */
 		ProofRequest: {
@@ -2409,6 +2680,28 @@ export interface components {
 			enabled?: boolean | null;
 			/** @description Absent leaves the schedule alone, `null` restores the default, text replaces it. */
 			schedule?: string | null;
+		};
+		/**
+		 * @description Where a host stands against its update target.
+		 * @enum {string}
+		 */
+		UpdateState: "available" | "up_to_date" | "newer_than_target" | "unavailable";
+		/** @description The answer of an [`UpdateTargets`] provider for one host. */
+		UpdateStatus: {
+			/** @description The target comes from the opt-in release fallback instead of the primary source. */
+			fallback: boolean;
+			/** @description Why the fallback supplied the target. */
+			fallback_reason: string | null;
+			/** @description The host's updater already failed or rolled back to this target version. */
+			previously_failed: boolean;
+			/** @description Why no update is available, when the state is `unavailable`. */
+			reason: string | null;
+			/** @description Where the target comes from, such as `server` for the version bundled with this server. */
+			source: string | null;
+			/** @description Where the host stands. */
+			state: components["schemas"]["UpdateState"];
+			/** @description The target version, when there is one. */
+			version: string | null;
 		};
 		/** @description An account as shown to its owner and to admins. */
 		UserView: {
@@ -3707,6 +4000,55 @@ export interface operations {
 			};
 		};
 	};
+	hosts_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of hosts */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_HostSummary"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	hosts_create_enrollment: {
 		parameters: {
 			query?: never;
@@ -3767,6 +4109,47 @@ export interface operations {
 			};
 		};
 	};
+	hosts_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The host */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HostDetail"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	hosts_delete: {
 		parameters: {
 			query?: never;
@@ -3785,6 +4168,69 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PatchHost"];
+			};
+		};
+		responses: {
+			/** @description The host after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["HostDetail"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
 			};
 			/** @description Authentication is required (`unauthorized`) */
 			401: {
@@ -3847,6 +4293,58 @@ export interface operations {
 			};
 			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_metrics: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+				/** @description `5m`, `1h` (default), `24h` or `7d`. */
+				range: string | null;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The history */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["MetricsHistory"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};

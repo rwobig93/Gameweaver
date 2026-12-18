@@ -154,7 +154,7 @@ pub struct SessionInfo {
 pub enum SessionEvent {
     /// A session started; replay held results now.
     Connected(SessionInfo),
-    /// A `command` or `busy` frame arrived on `session`.
+    /// A `command`, `busy` or `receipt` frame arrived on `session`.
     Frame {
         /// The session it arrived on.
         session: u64,
@@ -752,7 +752,7 @@ impl Supervisor {
                     match message {
                         Some(Ok(Message::Text(text))) => match Envelope::decode(text.as_str()) {
                             Ok(envelope) => match envelope.body {
-                                Body::Command(_) | Body::Busy(_) => {
+                                Body::Command(_) | Body::Busy(_) | Body::Receipt(_) => {
                                     let _ = self.events.send(SessionEvent::Frame { session, envelope: Box::new(envelope) }).await;
                                 }
                                 Body::Reject(Reject { reason: RejectReason::Revoked }) => revoked = true,

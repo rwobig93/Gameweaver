@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::command::Command;
-use crate::event::{Ack, Busy, CommandResult, Event, Heartbeat, Progress};
+use crate::event::{Ack, Busy, CommandResult, Event, Heartbeat, Progress, Receipt};
 use crate::limits::{
     self, MAX_FRAME_BYTES, MAX_LIST_ITEMS, Validate, ValidationError, ValidationResult,
 };
@@ -55,6 +55,9 @@ pub enum Body {
     Busy(Busy),
     /// Woven lists the commands it is executing so the server extends their leases.
     Heartbeat(Heartbeat),
+    /// The server has handled these `progress`, `result` and `event` frames; Woven stops
+    /// sending them again.
+    Receipt(Receipt),
 }
 
 /// Woven's opening message.
@@ -220,6 +223,7 @@ impl Validate for Body {
             Self::Event(m) => m.validate(),
             Self::Busy(m) => m.validate(),
             Self::Heartbeat(m) => m.validate(),
+            Self::Receipt(m) => m.validate(),
         }
     }
 }

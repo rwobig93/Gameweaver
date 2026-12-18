@@ -8,7 +8,7 @@
 //!   result, a watchdog ends commands that stop reporting progress, and every outcome is
 //!   journaled and queued in the outbox.
 //! - [`outbox_pump`] sends the outbox in order while a session is up and deletes rows only
-//!   once delivery is confirmed.
+//!   once the server receipted them.
 //! - [`handlers`] is the registry of command handlers.
 //!
 //! [`Exec`] wires them to the connection's [`SessionEvent`]s.
@@ -169,9 +169,11 @@ pub struct ExecConfig {
     pub cancel_grace: Duration,
     /// How often the watchdog checks running commands.
     pub watchdog_tick: Duration,
-    /// How long a frame must stay written on a session that is still up, with no `busy`
-    /// from the server, before its outbox row is deleted.
-    pub confirm_after: Duration,
+    /// How long the oldest frame sent may wait for the server's `receipt` before the
+    /// outbox is sent again from that row on.
+    pub resend_after: Duration,
+    /// Outbox rows sent and not yet receipted at most; the pump waits for receipts beyond.
+    pub max_in_flight: usize,
     /// First wait after a `busy` answer.
     pub busy_backoff_base: Duration,
     /// Longest wait after repeated `busy` answers.
@@ -180,10 +182,13 @@ pub struct ExecConfig {
     pub batch: i64,
 }
 
-/// Default wait before a written outbox row counts as delivered. The server closes a session
-/// whose frame handler stalls for 10 seconds, so a frame written longer ago than this on a
-/// session that is still open reached its handler.
-pub const CONFIRM_AFTER: Duration = Duration::from_secs(15);
+/// Default wait for a `receipt` before the outbox is sent again. The server receipts a frame
+/// as soon as it stored it; with at most [`MAX_IN_FLIGHT`] frames outstanding, a receipt
+/// missing this long was lost or withheld (the server could not store the frame).
+pub const RESEND_AFTER: Duration = Duration::from_secs(30);
+/// Default limit of frames waiting for a receipt; well below the server's per-handler
+/// queue of 1024 frames, so a backlog replay never fills it.
+pub const MAX_IN_FLIGHT: usize = 256;
 
 impl Default for ExecConfig {
     fn default() -> Self {
@@ -191,7 +196,8 @@ impl Default for ExecConfig {
             max_parallel_commands: 4,
             cancel_grace: Duration::from_secs(10),
             watchdog_tick: Duration::from_secs(1),
-            confirm_after: CONFIRM_AFTER,
+            resend_after: RESEND_AFTER,
+            max_in_flight: MAX_IN_FLIGHT,
             busy_backoff_base: Duration::from_secs(1),
             busy_backoff_cap: Duration::from_mins(1),
             batch: 32,
@@ -260,9 +266,10 @@ impl Exec {
     /// Feed one connection event: commands go to the executor, the rest to the pump.
     pub async fn on_event(&self, event: SessionEvent) {
         match event {
-            SessionEvent::Frame { envelope, .. } => match envelope.body {
+            SessionEvent::Frame { session, envelope } => match envelope.body {
                 Body::Command(command) => self.executor.accept(envelope.id, command).await,
                 Body::Busy(busy) => self.pump.busy(&busy),
+                Body::Receipt(receipt) => self.pump.receipt(session, receipt.ids),
                 _ => {}
             },
             SessionEvent::Connected(info) => self.pump.connected(info),

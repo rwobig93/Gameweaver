@@ -95,7 +95,12 @@ impl HandlerRegistry {
     pub fn builtin() -> Self {
         // Registrations: one line per handler, for example
         // `registry.register("server_start", Arc::new(lifecycle::Start::new(...)));`
-        Self::new()
+        let mut registry = Self::new();
+        registry.register(
+            "inventory_refresh",
+            Arc::new(crate::inventory::RefreshHandler::default()),
+        );
+        registry
     }
 }
 
@@ -141,6 +146,11 @@ impl CommandContext {
     /// Woven's local state.
     pub fn state(&self) -> &StateStore {
         &self.shared.state
+    }
+
+    /// The outbox, for handlers that queue events and metrics of their own.
+    pub fn outbox(&self) -> &super::OutboxWriter {
+        &self.shared.outbox
     }
 
     /// Report progress to the server (held in the outbox like results) and reset the

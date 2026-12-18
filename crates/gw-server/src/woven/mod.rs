@@ -9,15 +9,17 @@
 //! Module list is append-only: a feature adds one `pub mod` line.
 
 pub mod ca;
+pub mod commands;
+pub mod dispatcher;
 pub mod enroll;
 pub mod hosts;
 pub mod hub;
 pub mod listener;
 pub mod session;
-pub mod commands;
-pub mod dispatcher;
+pub mod telemetry;
+pub mod update_target;
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -101,6 +103,9 @@ pub struct WovenState {
     revocations: broadcast::Sender<String>,
     hub: Arc<WovenHub>,
     commands: Arc<commands::CommandService>,
+    telemetry: Option<Arc<telemetry::Telemetry>>,
+    update_targets: RwLock<Arc<dyn update_target::UpdateTargets>>,
+    desired_states: Arc<crate::servers::desired_state::DesiredStates>,
 }
 
 impl WovenState {
@@ -113,7 +118,12 @@ impl WovenState {
         commands: Arc<commands::CommandService>,
     ) -> Self {
         let endpoint = WovenEndpoint::from_config(config);
+        let desired_states = Arc::new(crate::servers::desired_state::DesiredStates::new(
+            Arc::clone(&commands),
+            Arc::clone(&hub),
+        ));
         Self {
+            desired_states,
             ca,
             names: listener_names(endpoint.as_ref()),
             endpoint,
@@ -122,6 +132,8 @@ impl WovenState {
             revocations: broadcast::channel(REVOCATION_BUFFER).0,
             hub,
             commands,
+            telemetry: None,
+            update_targets: RwLock::new(Arc::new(update_target::ServerVersionTargets::current())),
         }
     }
 
@@ -135,6 +147,41 @@ impl WovenState {
     /// dispatcher's state.
     pub fn commands(&self) -> &Arc<commands::CommandService> {
         &self.commands
+    }
+
+    /// Delivery of game servers' desired state to their hosts.
+    pub fn desired_states(&self) -> &Arc<crate::servers::desired_state::DesiredStates> {
+        &self.desired_states
+    }
+
+    /// Attach the telemetry service that stores inventory and metrics.
+    #[must_use]
+    pub fn with_telemetry(mut self, telemetry: Arc<telemetry::Telemetry>) -> Self {
+        self.telemetry = Some(telemetry);
+        self
+    }
+
+    /// Inventory and metrics of hosts, when the server runs it.
+    pub fn telemetry(&self) -> Option<&Arc<telemetry::Telemetry>> {
+        self.telemetry.as_ref()
+    }
+
+    /// The provider that decides which Woven version each host should run.
+    pub fn update_targets(&self) -> Arc<dyn update_target::UpdateTargets> {
+        Arc::clone(
+            &self
+                .update_targets
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Replace the update-target provider.
+    pub fn set_update_targets(&self, targets: Arc<dyn update_target::UpdateTargets>) {
+        *self
+            .update_targets
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = targets;
     }
 
     /// The certificate authority and trust bundle.
@@ -204,7 +251,13 @@ pub async fn start(state: AppState) -> anyhow::Result<AppState> {
         Arc::clone(&state.rbac),
         state.shutdown.clone(),
     ));
-    let woven = WovenState::new(ca, &state.config, hub, commands);
+    let telemetry = Arc::new(telemetry::Telemetry::new(
+        db.clone(),
+        Arc::clone(&hub),
+        Arc::clone(&state.events),
+    ));
+    let woven =
+        WovenState::new(ca, &state.config, hub, commands).with_telemetry(Arc::clone(&telemetry));
     if woven.endpoint().is_none() {
         tracing::warn!(
             "woven.public_host is not set and http.public_url has no usable host; hosts cannot be enrolled until one is configured"
@@ -218,6 +271,9 @@ pub async fn start(state: AppState) -> anyhow::Result<AppState> {
         .rbac
         .entities
         .register(ScopeKind::Host, Arc::new(hosts::HostLookup::new(db)));
+    drop(telemetry.start(state.shutdown.clone()));
+    // Subscribed before the listener starts, so no connection is missed.
+    drop(Arc::clone(woven.desired_states()).start(state.shutdown.clone()));
     Ok(state.with_woven(Arc::new(woven)))
 }
 

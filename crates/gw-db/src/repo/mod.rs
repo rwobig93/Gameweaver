@@ -11,6 +11,7 @@ pub mod email_outbox;
 pub mod email_tokens;
 pub mod enroll_tokens;
 pub mod grants;
+pub mod host_metrics;
 pub mod hosts;
 pub mod identity_links;
 pub mod identity_providers;

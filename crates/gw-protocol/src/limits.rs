@@ -37,6 +37,8 @@ pub const MAX_HEARTBEAT_SECS: u32 = 3600;
 pub const MAX_GRACEFUL_TIMEOUT_SECS: u32 = 3600;
 /// Most lines one log fetch may ask for.
 pub const MAX_LOG_TAIL_LINES: u32 = 10_000;
+/// Most frame ids one `receipt` names.
+pub const MAX_RECEIPT_IDS: usize = 256;
 
 /// A message field that broke a limit or a shape rule.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

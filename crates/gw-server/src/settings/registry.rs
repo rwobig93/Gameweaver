@@ -12,4 +12,5 @@ pub fn register(registry: &mut SettingsRegistry) {
     super::builtin::register(registry);
     crate::email::settings::register(registry);
     crate::auth::oidc::register_settings(registry);
+    crate::woven::telemetry::register_settings(registry);
 }

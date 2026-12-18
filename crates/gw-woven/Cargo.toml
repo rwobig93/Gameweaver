@@ -24,6 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 sqlx.workspace = true
+sysinfo = { workspace = true, features = ["system", "disk", "network"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net"] }
 tokio-rustls.workspace = true

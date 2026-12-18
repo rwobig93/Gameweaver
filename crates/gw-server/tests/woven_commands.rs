@@ -26,7 +26,9 @@ use gw_db::repo::commands::{self as states, ClaimOutcome, CommandRepo, CommandRo
 use gw_protocol::browser::{EventPayload, ServerMessage};
 use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, Sensitive};
 use gw_protocol::envelope::{Body, UpdateOutcome, UpdatePhase};
-use gw_protocol::event::{Event, Outcome, ServerRunState};
+use gw_protocol::event::{
+    Ack, BusyReason, CommandResult, Event, Outcome, Progress, ServerRunState,
+};
 use gw_server::audit::AuditActor;
 use gw_server::auth::{now, timestamp};
 use gw_server::rbac::Level;
@@ -34,6 +36,7 @@ use gw_server::woven::commands::{
     CommandActor, CommandService, DispatchRefusal, HookFuture, NewCommand, PreDispatchAuthorize,
     SteamAccountOwner, WOVEN_RESTARTED,
 };
+use gw_server::woven::dispatcher::INGEST_RETRY_SECS;
 use gw_server::woven::listener::ListenerHandle;
 use harness::with_each_backend;
 use serde_json::json;
@@ -1076,6 +1079,64 @@ async fn activity_routes_follow_authorization() {
         assert!(details.body.get("payload_json").is_none());
         assert_eq!(details.body["cancellable"], true);
 
+        rig.stop().await;
+    })
+    .await;
+}
+
+fn result_body(id: Uuid) -> Body {
+    Body::Result(CommandResult {
+        command_id: id,
+        outcome: Outcome::Succeeded,
+        data: None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_are_receipted_once_handled_and_withheld_while_ingest_is_closed() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db).await;
+        let (identity, mut woven) = rig.woven(23).await;
+        let command = rig.enqueue(&identity.host_id, start(Uuid::new_v4())).await;
+        let id = uuid(&command.id);
+        woven.command().await;
+        woven.ack(id).await;
+        rig.state(&command.id, states::ACKED).await;
+
+        // Ingest closed: the result is neither stored nor receipted, and Woven is told busy.
+        let commands = rig.commands();
+        commands.set_ingest_open(false).await.unwrap();
+        let refused = woven.send_frame(result_body(id)).await;
+        let busy = woven.busy_within(WAIT).await.expect("busy");
+        assert_eq!(busy.reason, BusyReason::Maintenance);
+        assert_eq!(busy.retry_after_secs, INGEST_RETRY_SECS);
+        assert!(!woven.receipts_within(QUIET).await.contains(&refused));
+        assert_eq!(rig.row(&command.id).await.state, states::ACKED);
+
+        // Open again: the resent result is stored before its receipt arrives.
+        commands.set_ingest_open(true).await.unwrap();
+        let resent = woven.send_frame(result_body(id)).await;
+        woven.receipted(&[resent]).await;
+        assert_eq!(rig.row(&command.id).await.state, states::SUCCEEDED);
+
+        // Repeats for the finished command are ignored and still receipted; an ack is not
+        // kept by Woven and gets no receipt.
+        let repeat = woven.send_frame(result_body(id)).await;
+        let progress = woven
+            .send_frame(Body::Progress(Progress {
+                command_id: id,
+                phase: "late".into(),
+                percent: None,
+                message: String::new(),
+            }))
+            .await;
+        let unknown = woven.send_frame(result_body(Uuid::new_v4())).await;
+        woven.receipted(&[repeat, progress, unknown]).await;
+        let ack = woven.send_frame(Body::Ack(Ack { command_id: id })).await;
+        assert!(!woven.receipts_within(QUIET).await.contains(&ack));
+        assert_eq!(rig.row(&command.id).await.state, states::SUCCEEDED);
+
+        woven.close().await;
         rig.stop().await;
     })
     .await;

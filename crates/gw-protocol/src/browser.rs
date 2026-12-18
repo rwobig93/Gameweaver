@@ -190,6 +190,26 @@ pub enum EventPayload {
         #[ts(optional)]
         reason: Option<String>,
     },
+    /// The latest live sample of a host, published about every 15 seconds while the host is
+    /// connected.
+    HostMetrics {
+        /// When the sample was received, RFC 3339 UTC.
+        at: String,
+        /// CPU use across all cores in tenths of a percent, 0 to 1000.
+        cpu_tenths: u16,
+        /// Memory in use, in bytes.
+        #[ts(type = "number")]
+        memory_used_bytes: u64,
+        /// Total memory, in bytes.
+        #[ts(type = "number")]
+        memory_total_bytes: u64,
+        /// Network receive rate, in bytes per second.
+        #[ts(type = "number")]
+        net_rx_bytes_per_sec: u64,
+        /// Network send rate, in bytes per second.
+        #[ts(type = "number")]
+        net_tx_bytes_per_sec: u64,
+    },
     /// A queued or running activity (a command for a host) changed state or reported
     /// progress; refetch it over REST for the full record.
     Activity {

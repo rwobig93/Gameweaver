@@ -17,6 +17,7 @@ use crate::email::outbox::EmailRetention;
 use crate::notifications::retention::NotificationRetention;
 use crate::woven::commands::LeaseExpiry;
 use crate::woven::hosts::EnrollTokenCleanup;
+use crate::woven::telemetry::HostMetricsRetention;
 
 /// What jobs capture when they are built.
 #[derive(Clone)]
@@ -33,6 +34,8 @@ pub struct JobDeps {
     pub tz: TimeZone,
     /// Woven state, when the server runs it; jobs that need it do nothing without it.
     pub woven: Option<Arc<crate::woven::WovenState>>,
+    /// Runtime settings, when the server runs them; jobs fall back to defaults without them.
+    pub settings: Option<Arc<crate::settings::Settings>>,
 }
 
 impl JobDeps {
@@ -47,7 +50,15 @@ impl JobDeps {
             daily: Schedule::DailyAt(time, tz.clone()),
             tz,
             woven: None,
+            settings: None,
         })
+    }
+
+    /// The same dependencies with the runtime settings attached.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Option<Arc<crate::settings::Settings>>) -> Self {
+        self.settings = settings;
+        self
     }
 
     /// The same dependencies with the Woven state attached.
@@ -113,6 +124,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(EmailRetention::new(deps));
     registry.add(EnrollTokenCleanup::new(deps));
     registry.add(LeaseExpiry::new(deps));
+    registry.add(HostMetricsRetention::new(deps));
 }
 
 /// The registry of the server's jobs.

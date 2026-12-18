@@ -6,6 +6,7 @@
     clippy::assert_is_empty
 )]
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use gw_protocol::command::{Command, CommandKind, Sensitive};
 use gw_protocol::envelope::{Body, Envelope, Welcome};
-use gw_protocol::event::{Busy, BusyReason, CommandResult, Outcome};
+use gw_protocol::event::{Busy, BusyReason, CommandResult, Outcome, Receipt};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -30,6 +31,9 @@ const WAIT: Duration = Duration::from_secs(10);
 struct FakeLink {
     session: Mutex<Option<u64>>,
     sent: Mutex<Vec<Body>>,
+    /// Frames from the outbox: session, frame id and body.
+    outbox_frames: Mutex<Vec<(u64, Uuid, Body)>>,
+    receipted: Mutex<HashSet<Uuid>>,
     running: Mutex<Vec<Uuid>>,
 }
 
@@ -42,11 +46,15 @@ impl Link for FakeLink {
         let session = *self.session.lock().unwrap();
         let answer = match session {
             Some(session) => {
+                let frame_id = Uuid::new_v4();
+                if matches!(body, Body::Result(_) | Body::Progress(_) | Body::Event(_)) {
+                    self.outbox_frames
+                        .lock()
+                        .unwrap()
+                        .push((session, frame_id, body.clone()));
+                }
                 self.sent.lock().unwrap().push(body);
-                Ok(Delivery {
-                    session,
-                    frame_id: Uuid::new_v4(),
-                })
+                Ok(Delivery { session, frame_id })
             }
             None => Err(SendError::NotConnected),
         };
@@ -95,6 +103,35 @@ impl FakeLink {
     fn running(&self) -> Vec<Uuid> {
         self.running.lock().unwrap().clone()
     }
+
+    /// Frame ids that carried the result of `id`, oldest first.
+    fn result_frames(&self, id: Uuid) -> Vec<Uuid> {
+        self.outbox_frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, b)| matches!(b, Body::Result(r) if r.command_id == id))
+            .map(|(_, frame, _)| *frame)
+            .collect()
+    }
+
+    /// Outbox frames sent on `session` that no receipt named yet; they count as receipted
+    /// from now on.
+    fn take_unreceipted(&self, session: u64) -> Vec<Uuid> {
+        let mut receipted = self.receipted.lock().unwrap();
+        self.outbox_frames
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, frame, _)| *s == session && !receipted.contains(frame))
+            .map(|(_, frame, _)| *frame)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .inspect(|frame| {
+                receipted.insert(*frame);
+            })
+            .collect()
+    }
 }
 
 fn fast() -> ExecConfig {
@@ -102,7 +139,9 @@ fn fast() -> ExecConfig {
         max_parallel_commands: 4,
         cancel_grace: Duration::from_millis(200),
         watchdog_tick: Duration::from_millis(20),
-        confirm_after: Duration::from_millis(400),
+        // Longer than every test waits, so only receipts delete rows unless a test shortens it.
+        resend_after: Duration::from_secs(30),
+        max_in_flight: 256,
         busy_backoff_base: Duration::from_millis(100),
         busy_backoff_cap: Duration::from_millis(400),
         batch: 4,
@@ -119,11 +158,23 @@ struct Rig {
 
 impl Rig {
     async fn new(registry: HandlerRegistry) -> Self {
+        Self::with_config(registry, fast()).await
+    }
+
+    async fn with_config(registry: HandlerRegistry, config: ExecConfig) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        Self::open(dir, registry).await
+        Self::open_with(dir, registry, config).await
     }
 
     async fn open(dir: tempfile::TempDir, registry: HandlerRegistry) -> Self {
+        Self::open_with(dir, registry, fast()).await
+    }
+
+    async fn open_with(
+        dir: tempfile::TempDir,
+        registry: HandlerRegistry,
+        config: ExecConfig,
+    ) -> Self {
         let state = StateStore::open(dir.path(), Principal::CurrentUser)
             .await
             .unwrap();
@@ -132,7 +183,7 @@ impl Rig {
             state.clone(),
             registry,
             Arc::clone(&link) as Arc<dyn Link>,
-            fast(),
+            config,
             &CancellationToken::new(),
         )
         .await
@@ -189,9 +240,13 @@ impl Rig {
     }
 
     async fn frame(&self, body: Body) {
+        self.frame_on(self.session, body).await;
+    }
+
+    async fn frame_on(&self, session: u64, body: Body) {
         self.exec
             .on_event(SessionEvent::Frame {
-                session: self.session,
+                session,
                 envelope: Box::new(Envelope {
                     v: 1,
                     id: Uuid::new_v4(),
@@ -202,6 +257,29 @@ impl Rig {
                 }),
             })
             .await;
+    }
+
+    /// Receipt `ids` on the current session.
+    async fn receipt(&self, ids: Vec<Uuid>) {
+        self.frame(Body::Receipt(Receipt { ids })).await;
+    }
+
+    /// Receipt every outbox frame sent on the current session so far, as a server that
+    /// stored them would.
+    async fn receipt_all(&self) {
+        let ids = self.link.take_unreceipted(self.session);
+        if !ids.is_empty() {
+            self.receipt(ids).await;
+        }
+    }
+
+    /// Receipt what was sent until the outbox is empty.
+    async fn drain(&self) {
+        until_async(|| async {
+            self.receipt_all().await;
+            self.outbox_len().await == 0
+        })
+        .await;
     }
 
     async fn send(&self, command: &Command) {
@@ -485,9 +563,8 @@ async fn results_queued_while_offline_are_delivered_in_order_after_reconnect() {
     until(|| link.all_results().len() == 5).await;
     let order: Vec<Uuid> = commands.iter().map(|c| c.command_id).collect();
     assert_eq!(rig.link.all_results(), order);
-    // Rows are removed once the session stayed up past the confirmation window, and the
-    // journal records the delivery.
-    until_async(|| async { rig.outbox_len().await == 0 }).await;
+    // Rows are removed once the server receipted them, and the journal records the delivery.
+    rig.drain().await;
     for cmd in &commands {
         let entry = rig
             .state
@@ -516,7 +593,7 @@ async fn busy_holds_rows_retries_with_backoff_and_deletes_only_after_receipt() {
     let link = Arc::clone(&rig.link);
     until(|| link.results(cmd.command_id).len() == 1).await;
 
-    // The server answers busy before the row was confirmed: it stays and is held.
+    // The server answers busy before the row was receipted: it stays and is held.
     rig.busy(0).await;
     let held_at = Instant::now();
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -538,8 +615,10 @@ async fn busy_holds_rows_retries_with_backoff_and_deletes_only_after_receipt() {
     let second_gap = held_at.elapsed();
     assert!(second_gap >= Duration::from_millis(200), "{second_gap:?}");
 
-    // With no further busy, the row is deleted after the confirmation window.
-    until_async(|| async { rig.outbox_len().await == 0 }).await;
+    // With no further busy, the row stays until the server receipts it.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(rig.outbox_len().await, 1);
+    rig.drain().await;
     let entry = rig
         .state
         .journal
@@ -562,7 +641,7 @@ async fn after_a_server_database_restore_journal_results_are_replayed() {
     let cmd = command(start(server));
     rig.send(&cmd).await;
     rig.result(cmd.command_id).await;
-    until_async(|| async { rig.outbox_len().await == 0 }).await;
+    rig.drain().await;
 
     // A plain reconnect sends nothing again.
     rig.disconnect().await;
@@ -575,7 +654,7 @@ async fn after_a_server_database_restore_journal_results_are_replayed() {
     rig.connect(true).await;
     let link = Arc::clone(&rig.link);
     until(|| link.results(cmd.command_id).len() == 2).await;
-    until_async(|| async { rig.outbox_len().await == 0 }).await;
+    rig.drain().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(rig.link.results(cmd.command_id).len(), 2);
     rig.stop().await;
@@ -663,7 +742,7 @@ async fn a_stale_restart_result_is_not_sent_after_the_command_ran_again() {
     })
     .await;
     rig.connect(false).await;
-    until_async(|| async { rig.outbox_len().await == 0 }).await;
+    rig.drain().await;
     let results = rig.link.results(cmd.command_id);
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0].outcome, Outcome::Succeeded);
@@ -892,5 +971,108 @@ async fn an_oversized_result_is_replaced_by_a_failure() {
         failed_code(&rig.result(bad_data.command_id).await),
         codes::INVALID_RESULT
     );
+    rig.stop().await;
+}
+
+impl Rig {
+    async fn acked(&self, id: Uuid) -> bool {
+        self.state
+            .journal
+            .get(&id.to_string())
+            .await
+            .unwrap()
+            .is_some_and(|e| e.acked_at.is_some())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_are_deleted_in_order_once_receipted_and_in_flight_rows_are_capped() {
+    let mut registry = HandlerRegistry::new();
+    let runs = counting(&mut registry, "server_start");
+    let config = ExecConfig {
+        max_in_flight: 2,
+        ..fast()
+    };
+    let mut rig = Rig::with_config(registry, config).await;
+    let server = Uuid::new_v4();
+    rig.add_server(server).await;
+    rig.connect(false).await;
+    rig.disconnect().await;
+    let commands: Vec<Command> = (0..3).map(|_| command(start(server))).collect();
+    for cmd in &commands {
+        rig.send(cmd).await;
+    }
+    until(|| runs.load(Ordering::SeqCst) == 3).await;
+    until_async(|| async { rig.outbox_len().await == 3 }).await;
+
+    rig.connect(false).await;
+    let link = Arc::clone(&rig.link);
+    until(|| link.all_results().len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        rig.link.all_results().len(),
+        2,
+        "more rows in flight than allowed"
+    );
+    assert_eq!(rig.outbox_len().await, 3, "deleted without a receipt");
+    let frame = |i: usize| link.result_frames(commands[i].command_id)[0];
+
+    // A receipt for the second row alone deletes nothing while the first still waits.
+    rig.receipt(vec![frame(1)]).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(rig.outbox_len().await, 3);
+    assert_eq!(rig.link.all_results().len(), 2);
+    assert!(!rig.acked(commands[1].command_id).await);
+
+    // Receipting the first deletes both and makes room for the third.
+    rig.receipt(vec![frame(0)]).await;
+    until_async(|| async { rig.outbox_len().await == 1 }).await;
+    until(|| link.all_results().len() == 3).await;
+    assert!(rig.acked(commands[0].command_id).await);
+    assert!(rig.acked(commands[1].command_id).await);
+    assert!(!rig.acked(commands[2].command_id).await);
+
+    rig.receipt(vec![frame(2)]).await;
+    until_async(|| async { rig.outbox_len().await == 0 }).await;
+    assert!(rig.acked(commands[2].command_id).await);
+    assert_eq!(rig.link.all_results().len(), 3, "delivered more than once");
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_without_a_receipt_is_sent_again_and_stale_receipts_are_ignored() {
+    let mut registry = HandlerRegistry::new();
+    counting(&mut registry, "server_start");
+    let config = ExecConfig {
+        resend_after: Duration::from_millis(300),
+        ..fast()
+    };
+    let mut rig = Rig::with_config(registry, config).await;
+    let server = Uuid::new_v4();
+    rig.add_server(server).await;
+    rig.connect(false).await;
+    let cmd = command(start(server));
+    rig.send(&cmd).await;
+    let link = Arc::clone(&rig.link);
+
+    // No receipt arrives: the row is sent again on the same session and kept.
+    until(|| link.results(cmd.command_id).len() == 2).await;
+    assert_eq!(rig.outbox_len().await, 1);
+    assert!(!rig.acked(cmd.command_id).await);
+
+    // The session drops before a receipt. A receipt that arrives for the old session's
+    // frames changes nothing; the row is sent again on the new session.
+    let old = link.result_frames(cmd.command_id);
+    rig.disconnect().await;
+    rig.connect(false).await;
+    let sent = link.results(cmd.command_id).len();
+    until(|| link.results(cmd.command_id).len() > sent).await;
+    rig.frame_on(rig.session - 1, Body::Receipt(Receipt { ids: old }))
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.outbox_len().await, 1);
+
+    rig.drain().await;
+    assert!(rig.acked(cmd.command_id).await);
     rig.stop().await;
 }

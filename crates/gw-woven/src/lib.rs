@@ -7,10 +7,14 @@ pub mod cli;
 pub mod config;
 pub mod conn;
 pub mod exec;
+pub mod inventory;
 pub mod keystore;
 #[cfg(windows)]
 mod keystore_windows_ffi;
 pub mod logging;
+pub mod metrics;
 pub mod paths;
+pub mod reconcile;
+pub mod runtime;
 pub mod service;
 pub mod state;

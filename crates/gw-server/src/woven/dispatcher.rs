@@ -8,19 +8,26 @@
 //!
 //! [`start`] subscribes to the hub's `ack`, `progress`, `result`, `heartbeat` and
 //! `server_state` frames and to presence, and handles them in one task. The handlers only
-//! write to the database, so they keep up with the hub's stall limit.
+//! write to the database, so they keep up with the hub's stall limit. A frame is receipted
+//! to Woven when its handler is done with it; one whose handler failed is withheld so Woven
+//! sends it again. While ingest is closed, `result` and `progress` frames are withheld
+//! unhandled and the host is answered `busy`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::PoisonError;
+use std::time::Duration;
 
 use gw_db::DbError;
 use gw_db::repo::commands::{self as states, ClaimOutcome, CommandRepo, CommandRow, Finish};
 use gw_protocol::command::{Command, CommandKind, Sensitive};
 use gw_protocol::envelope::Body;
+use gw_protocol::event::{Busy, BusyReason};
 use gw_protocol::limits::MAX_LEASE_SECS;
 use secrecy::ExposeSecret;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::commands::{CommandService, after, at_text, lease, policy, stored_kind};
@@ -30,6 +37,10 @@ use crate::crypto::SecretBinding;
 
 /// Queued commands read per host and query.
 const DISPATCH_BATCH: u32 = 64;
+/// Seconds Woven waits before sending frames again that the closed ingest refused.
+pub const INGEST_RETRY_SECS: u32 = 5;
+/// A host is told `busy` at most this often while ingest is closed.
+const BUSY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What happened to one queued command.
 enum Dispatched {
@@ -292,6 +303,68 @@ async fn next(rx: &mut mpsc::Receiver<Arc<Inbound>>) -> Option<Arc<Inbound>> {
     rx.recv().await
 }
 
+/// Keeps `result` and `progress` frames out while ingest is closed: they are withheld, so
+/// Woven keeps them, and their host is told `busy`.
+#[derive(Debug, Default)]
+struct IngestGate {
+    told: HashMap<String, Instant>,
+}
+
+impl IngestGate {
+    /// Whether `frame` may be handled now.
+    fn admit(&mut self, service: &CommandService, kind: InboundKind, frame: &Inbound) -> bool {
+        if service.ingest_open() {
+            self.told.clear();
+            return true;
+        }
+        if !matches!(kind, InboundKind::Result | InboundKind::Progress) {
+            return true;
+        }
+        frame.withhold();
+        let at = Instant::now();
+        let due = self
+            .told
+            .get(&frame.host_id)
+            .is_none_or(|last| at.duration_since(*last) >= BUSY_INTERVAL);
+        if due {
+            self.told.insert(frame.host_id.clone(), at);
+            let busy = Outbound::new(Body::Busy(Busy {
+                reason: BusyReason::Maintenance,
+                retry_after_secs: INGEST_RETRY_SECS,
+            }));
+            if let Err(error) = service.hub.try_send(&frame.host_id, busy) {
+                tracing::debug!(%error, host = %frame.host_id, "cannot tell Woven the ingest is closed");
+            }
+        }
+        false
+    }
+}
+
+/// Hand one Woven frame to its handler. A frame whose handler failed is withheld from the
+/// receipt, so Woven sends it again.
+async fn answer(
+    service: &Arc<CommandService>,
+    gate: &mut IngestGate,
+    kind: InboundKind,
+    frame: Arc<Inbound>,
+) -> Result<(), DbError> {
+    if !gate.admit(service, kind, &frame) {
+        return Ok(());
+    }
+    let outcome = match kind {
+        InboundKind::Result => service.on_result(&frame).await,
+        InboundKind::Ack => service.on_ack(&frame).await,
+        InboundKind::Progress => service.on_progress(&frame).await,
+        InboundKind::Heartbeat => service.on_heartbeat(&frame).await,
+        InboundKind::ServerState => service.on_server_state(&frame).await,
+        _ => Ok(()),
+    };
+    if outcome.is_err() {
+        frame.withhold();
+    }
+    outcome
+}
+
 /// Subscribe the queue to Woven's answers and presence and handle them until shutdown.
 pub fn start(service: Arc<CommandService>) -> DispatcherHandle {
     let hub = Arc::clone(&service.hub);
@@ -308,15 +381,16 @@ pub fn start(service: Arc<CommandService>) -> DispatcherHandle {
         for host in service.hub.online_hosts() {
             service.wake(&host);
         }
+        let mut gate = IngestGate::default();
         loop {
             let outcome = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => break,
-                Some(frame) = next(&mut results) => service.on_result(&frame).await,
-                Some(frame) = next(&mut acks) => service.on_ack(&frame).await,
-                Some(frame) = next(&mut progress) => service.on_progress(&frame).await,
-                Some(frame) = next(&mut heartbeats) => service.on_heartbeat(&frame).await,
-                Some(frame) = next(&mut server_states) => service.on_server_state(&frame).await,
+                Some(frame) = next(&mut results) => answer(&service, &mut gate, InboundKind::Result, frame).await,
+                Some(frame) = next(&mut acks) => answer(&service, &mut gate, InboundKind::Ack, frame).await,
+                Some(frame) = next(&mut progress) => answer(&service, &mut gate, InboundKind::Progress, frame).await,
+                Some(frame) = next(&mut heartbeats) => answer(&service, &mut gate, InboundKind::Heartbeat, frame).await,
+                Some(frame) = next(&mut server_states) => answer(&service, &mut gate, InboundKind::ServerState, frame).await,
                 change = presence.recv() => match change {
                     Ok(change) if change.online => service.on_connect(&change.host_id).await,
                     Ok(_) => Ok(()),

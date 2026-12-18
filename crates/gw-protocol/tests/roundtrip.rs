@@ -8,10 +8,12 @@ use gw_protocol::envelope::{
 };
 use gw_protocol::event::{
     Ack, Busy, BusyReason, CommandResult, ConsoleLine, ConsoleStream, Event, FileEntry, Heartbeat,
-    LogLevel, Outcome, Progress, ResultData, ServerRunState,
+    LogLevel, Outcome, Progress, Receipt, ResultData, ServerRunState,
 };
 use gw_protocol::inventory::{InstalledServer, Inventory};
-use gw_protocol::limits::{MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FRAME_BYTES, Validate};
+use gw_protocol::limits::{
+    MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FRAME_BYTES, MAX_RECEIPT_IDS, Validate,
+};
 use gw_protocol::metrics::{DiskUsage, HostMetrics, ServerMetrics};
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -64,6 +66,7 @@ fn console_line() -> impl Strategy<Value = ConsoleLine> {
 fn disk() -> impl Strategy<Value = DiskUsage> {
     (path(), any::<u64>(), any::<u64>()).prop_map(|(mount, total_bytes, free_bytes)| DiskUsage {
         mount,
+        fs: None,
         total_bytes,
         free_bytes,
     })
@@ -275,17 +278,24 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
         Just(CommandKind::InventoryRefresh),
         (id.clone(), sensitive())
             .prop_map(|(command_id, code)| CommandKind::SteamGuardCode { command_id, code }),
-        proptest::collection::vec(
-            (id, any::<bool>(), any::<u64>()).prop_map(|(server_id, running, config_revision)| {
-                DesiredServer {
-                    server_id,
-                    running,
-                    config_revision,
-                }
-            }),
-            0..4
+        (
+            proptest::collection::vec(
+                (id, any::<bool>(), any::<u64>(), any::<bool>()).prop_map(
+                    |(server_id, running, config_revision, auto_start_on_boot)| DesiredServer {
+                        server_id,
+                        running,
+                        config_revision,
+                        auto_start_on_boot,
+                    }
+                ),
+                0..4
+            ),
+            any::<u64>()
         )
-        .prop_map(|servers| CommandKind::DesiredStateSync { servers }),
+            .prop_map(|(servers, generation)| CommandKind::DesiredStateSync {
+                servers,
+                generation
+            }),
         uuid().prop_map(|command_id| CommandKind::Cancel { command_id }),
     ];
     prop_oneof![simple, files].boxed()
@@ -413,6 +423,7 @@ fn event() -> impl Strategy<Value = Event> {
                         net_rx_bytes_per_sec,
                         net_tx_bytes_per_sec,
                         uptime_secs,
+                        load_average: None,
                     })
                 }
             ),
@@ -463,6 +474,7 @@ fn event() -> impl Strategy<Value = Event> {
                         memory_total_bytes,
                         disks,
                         servers,
+                        ..Inventory::default()
                     })
                 }
             ),
@@ -503,6 +515,8 @@ fn body() -> impl Strategy<Value = Body> {
             })),
         proptest::collection::vec(uuid(), 0..5)
             .prop_map(|running| Body::Heartbeat(Heartbeat { running })),
+        proptest::collection::vec(uuid(), 1..=MAX_RECEIPT_IDS)
+            .prop_map(|ids| Body::Receipt(Receipt { ids })),
     ]
 }
 
@@ -702,6 +716,28 @@ fn console_input_is_sensitive_and_keeps_its_wire_shape() {
 }
 
 #[test]
+fn desired_state_sync_defaults_to_auto_start_and_no_order() {
+    let text = frame(
+        r#"{"type":"command","data":{"command_id":"00000000-0000-0000-0000-000000000002","lease_secs":60,"attempt":1,"kind":{"kind":"desired_state_sync","servers":[{"server_id":"00000000-0000-0000-0000-000000000003","running":true,"config_revision":4}]}}}"#,
+    );
+    let Body::Command(command) = Envelope::decode(&text).expect("sync").body else {
+        panic!("not a command");
+    };
+    assert_eq!(
+        command.kind,
+        CommandKind::DesiredStateSync {
+            servers: vec![DesiredServer {
+                server_id: Uuid::from_u128(3),
+                running: true,
+                config_revision: 4,
+                auto_start_on_boot: true,
+            }],
+            generation: 0,
+        }
+    );
+}
+
+#[test]
 fn heartbeat_and_missing_optionals_decode() {
     let text = frame(r#"{"type":"heartbeat","data":{}}"#);
     let envelope = Envelope::decode(&text).expect("heartbeat without running list");
@@ -709,4 +745,42 @@ fn heartbeat_and_missing_optionals_decode() {
         envelope.body,
         Body::Heartbeat(Heartbeat { running: vec![] })
     );
+}
+
+#[test]
+fn receipts_name_between_one_and_the_maximum_of_frames() {
+    let ids = |n: usize| {
+        (0..n)
+            .map(|i| Uuid::from_u128(i as u128))
+            .collect::<Vec<_>>()
+    };
+    assert!(Receipt { ids: ids(1) }.validate().is_ok());
+    assert!(
+        Receipt {
+            ids: ids(MAX_RECEIPT_IDS)
+        }
+        .validate()
+        .is_ok()
+    );
+    assert!(Receipt { ids: Vec::new() }.validate().is_err());
+    assert!(
+        Receipt {
+            ids: ids(MAX_RECEIPT_IDS + 1)
+        }
+        .validate()
+        .is_err()
+    );
+    let text =
+        frame(r#"{"type":"receipt","data":{"ids":["00000000-0000-0000-0000-000000000009"]}}"#);
+    assert_eq!(
+        Envelope::decode(&text).expect("receipt").body,
+        Body::Receipt(Receipt {
+            ids: vec![Uuid::from_u128(9)]
+        })
+    );
+    let empty = frame(r#"{"type":"receipt","data":{"ids":[]}}"#);
+    assert!(matches!(
+        Envelope::decode(&empty),
+        Err(ProtocolError::Invalid(_))
+    ));
 }

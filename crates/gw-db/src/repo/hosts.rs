@@ -204,3 +204,206 @@ impl HostRepo for SqlHostRepo {
         })
     }
 }
+
+/// What a host reports about itself and the settings the server keeps per host: one row of
+/// `hosts`, columns added after enrollment.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct HostTelemetryRow {
+    /// Host id.
+    pub id: String,
+    /// The latest inventory as JSON text, once Woven has reported one.
+    pub inventory_json: Option<String>,
+    /// When the inventory arrived.
+    pub inventory_at: Option<String>,
+    /// How Woven is installed (`tarball`, `deb`, ...); empty before the first inventory.
+    pub install_kind: String,
+    /// Target triple of the Woven binary; empty before the first inventory.
+    pub target: String,
+    /// Versions the host's updater rolled back or failed to apply, as a JSON array.
+    pub failed_versions: String,
+    /// Port ranges the server may allocate from, such as `27015-27050,7777-7800`.
+    pub port_ranges: String,
+}
+
+/// What `hello` told the server about a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostHello<'a> {
+    /// Operating system family.
+    pub os: &'a str,
+    /// CPU architecture.
+    pub arch: &'a str,
+    /// Woven release.
+    pub woven_version: &'a str,
+    /// Failed update versions as a JSON array.
+    pub failed_versions: &'a str,
+}
+
+/// What an inventory told the server about a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostInventory<'a> {
+    /// The inventory as JSON text.
+    pub json: &'a str,
+    /// When it arrived.
+    pub at: &'a str,
+    /// Install kind from its build info; empty when not reported.
+    pub install_kind: &'a str,
+    /// Target triple from its build info; empty when not reported.
+    pub target: &'a str,
+}
+
+/// Telemetry and editable settings of hosts.
+pub trait HostTelemetryRepo: Send + Sync {
+    /// One host's telemetry columns; [`DbError::NotFound`] when the id is unknown.
+    fn telemetry(&self, id: &str)
+    -> impl Future<Output = Result<HostTelemetryRow, DbError>> + Send;
+    /// Every host's telemetry columns.
+    fn list_telemetry(&self)
+    -> impl Future<Output = Result<Vec<HostTelemetryRow>, DbError>> + Send;
+    /// Record what `hello` reported; [`DbError::NotFound`] when the id is unknown.
+    fn set_hello(
+        &self,
+        id: &str,
+        hello: &HostHello<'_>,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record the latest inventory; [`DbError::NotFound`] when the id is unknown.
+    fn set_inventory(
+        &self,
+        id: &str,
+        inventory: &HostInventory<'_>,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Rename a host; [`DbError::NotFound`] when the id is unknown.
+    fn set_name_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set the port ranges; [`DbError::NotFound`] when the id is unknown.
+    fn set_port_ranges_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        ranges: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set the owner column; [`DbError::NotFound`] when the id is unknown and
+    /// [`DbError::Conflict`] when the account does not exist.
+    fn set_owner_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        owner_id: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+}
+
+mod telemetry_sql {
+    pub const GET: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges FROM hosts WHERE id = $1";
+    pub const LIST: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges FROM hosts ORDER BY created_at, id";
+    pub const SET_HELLO: &str = "UPDATE hosts SET os = $2, arch = $3, woven_version = $4, failed_versions = $5 WHERE id = $1";
+    pub const SET_INVENTORY: &str = "UPDATE hosts SET inventory_json = $2, inventory_at = $3, install_kind = $4, target = $5 WHERE id = $1";
+    pub const SET_NAME: &str = "UPDATE hosts SET name = $2 WHERE id = $1";
+    pub const SET_PORT_RANGES: &str = "UPDATE hosts SET port_ranges = $2 WHERE id = $1";
+    pub const SET_OWNER: &str = "UPDATE hosts SET owner_id = $2 WHERE id = $1";
+}
+
+impl HostTelemetryRepo for SqlHostRepo {
+    async fn telemetry(&self, id: &str) -> Result<HostTelemetryRow, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(telemetry_sql::GET)
+                    .bind(id)
+                    .fetch_one(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_as(telemetry_sql::GET)
+                    .bind(id)
+                    .fetch_one(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn list_telemetry(&self) -> Result<Vec<HostTelemetryRow>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(telemetry_sql::LIST)
+                    .fetch_all(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_as(telemetry_sql::LIST)
+                    .fetch_all(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn set_hello(&self, id: &str, hello: &HostHello<'_>) -> Result<(), DbError> {
+        macro_rules! run {
+            ($e:expr) => {
+                sqlx::query(telemetry_sql::SET_HELLO)
+                    .bind(id)
+                    .bind(hello.os)
+                    .bind(hello.arch)
+                    .bind(hello.woven_version)
+                    .bind(hello.failed_versions)
+                    .execute($e)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match &self.db {
+            Db::Sqlite(p) => run!(&p.writer),
+            Db::Postgres(p) => run!(&p.pool),
+        })
+    }
+
+    async fn set_inventory(&self, id: &str, inventory: &HostInventory<'_>) -> Result<(), DbError> {
+        macro_rules! run {
+            ($e:expr) => {
+                sqlx::query(telemetry_sql::SET_INVENTORY)
+                    .bind(id)
+                    .bind(inventory.json)
+                    .bind(inventory.at)
+                    .bind(inventory.install_kind)
+                    .bind(inventory.target)
+                    .execute($e)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match &self.db {
+            Db::Sqlite(p) => run!(&p.writer),
+            Db::Postgres(p) => run!(&p.pool),
+        })
+    }
+
+    async fn set_name_in(&self, tx: &mut Tx, id: &str, name: &str) -> Result<(), DbError> {
+        set_text_in(tx, telemetry_sql::SET_NAME, id, name).await
+    }
+
+    async fn set_port_ranges_in(&self, tx: &mut Tx, id: &str, ranges: &str) -> Result<(), DbError> {
+        set_text_in(tx, telemetry_sql::SET_PORT_RANGES, id, ranges).await
+    }
+
+    async fn set_owner_in(&self, tx: &mut Tx, id: &str, owner_id: &str) -> Result<(), DbError> {
+        set_text_in(tx, telemetry_sql::SET_OWNER, id, owner_id).await
+    }
+}
+
+async fn set_text_in(tx: &mut Tx, sql: &'static str, id: &str, value: &str) -> Result<(), DbError> {
+    macro_rules! run {
+        ($c:expr) => {
+            sqlx::query(sql)
+                .bind(id)
+                .bind(value)
+                .execute($c)
+                .await?
+                .rows_affected()
+        };
+    }
+    one(match tx.conn() {
+        TxConn::Sqlite(c) => run!(c),
+        TxConn::Postgres(c) => run!(c),
+    })
+}
