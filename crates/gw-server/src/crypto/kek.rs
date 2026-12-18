@@ -2,17 +2,19 @@
 //! written.
 //!
 //! The KEK lives with the configuration, never in the data directory, so database backups
-//! and copies of `data_dir` do not carry it. Files hold 64 hex characters, except `.dpapi`
-//! files on Windows, which hold the 32 key bytes protected by DPAPI in machine scope.
+//! and copies of `data_dir` do not carry it. Every platform uses the same file format, 64 hex
+//! characters, so a backed-up KEK can be restored on other hardware; the file's permissions
+//! are what keep other local users out.
 
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
+use aws_lc_rs::aead::NONCE_LEN;
 use aws_lc_rs::digest;
 use zeroize::Zeroizing;
 
+use super::aead::{AeadKey, fill_random};
 use crate::config::ServerConfig;
 use crate::config::secrets::read_secret_file;
 
@@ -25,8 +27,8 @@ pub const SYSTEMD_CREDENTIAL: &str = "gw-kek";
 /// Docker secret mounted by the container image's compose example.
 pub const DOCKER_SECRET: &str = "/run/secrets/gw_kek";
 
-/// Extension marking a DPAPI-protected KEK file.
-pub const DPAPI_EXTENSION: &str = "dpapi";
+/// File name of the default KEK in the config directory.
+pub const DEFAULT_FILE_NAME: &str = "kek";
 
 const KEY_ID_DOMAIN: &[u8] = b"gameweaver/kek-id/v1";
 const WRAP_DOMAIN: &[u8] = b"gameweaver/dek/v1";
@@ -59,12 +61,6 @@ pub enum KekError {
         /// The underlying error, shown in the message rather than chained as a source.
         error: std::io::Error,
     },
-    /// DPAPI-protected files are only readable on Windows.
-    #[error("{} is DPAPI-protected and can only be used on Windows", path.display())]
-    DpapiUnsupported {
-        /// The KEK file.
-        path: PathBuf,
-    },
     /// The system random generator failed.
     #[error("the system random number generator failed")]
     Random,
@@ -80,7 +76,7 @@ impl KeyMaterial {
     /// Fresh random key from the system generator.
     pub fn generate() -> Result<Self, KekError> {
         let mut bytes = Zeroizing::new([0_u8; KEY_LEN]);
-        aws_lc_rs::rand::fill(bytes.as_mut_slice()).map_err(|_| KekError::Random)?;
+        fill_random(bytes.as_mut_slice()).map_err(|_| KekError::Random)?;
         Ok(Self(bytes))
     }
 
@@ -141,15 +137,14 @@ fn hex_value(c: u8) -> Option<u8> {
 /// The loaded key-encryption key. It wraps and unwraps data keys with AES-256-GCM and a
 /// random 96-bit nonce per wrap.
 pub struct Kek {
-    key: RandomizedNonceKey,
+    key: AeadKey,
     id: String,
 }
 
 impl Kek {
     /// Build the KEK from key material.
     pub fn new(material: &KeyMaterial) -> Result<Self, KekError> {
-        let key = RandomizedNonceKey::new(&AES_256_GCM, material.as_bytes())
-            .map_err(|_| KekError::Init)?;
+        let key = AeadKey::new(material).ok_or(KekError::Init)?;
         Ok(Self {
             key,
             id: key_id(material),
@@ -165,30 +160,23 @@ impl Kek {
     /// Encrypt a data key; the result is `nonce || ciphertext || tag`. `binding` is the
     /// digest of the secret's owner, so a wrapped key cannot be moved to another owner.
     pub(crate) fn wrap(&self, dek: &KeyMaterial, binding: &[u8]) -> Option<Vec<u8>> {
-        let mut buf = Zeroizing::new(Vec::with_capacity(KEY_LEN + AES_256_GCM.tag_len()));
+        let mut buf = Zeroizing::new(Vec::with_capacity(KEY_LEN + AeadKey::tag_len()));
         buf.extend_from_slice(dek.as_bytes());
-        let nonce = self
-            .key
-            .seal_in_place_append_tag(Aad::from(wrap_aad(binding)), &mut *buf)
-            .ok()?;
+        let nonce = self.key.seal(&wrap_aad(binding), &mut buf)?;
         let mut out = Vec::with_capacity(NONCE_LEN + buf.len());
-        out.extend_from_slice(nonce.as_ref());
+        out.extend_from_slice(&nonce);
         out.extend_from_slice(&buf);
         Some(out)
     }
 
     /// Decrypt a data key produced by [`Kek::wrap`] with the same `binding`.
     pub(crate) fn unwrap(&self, wrapped: &[u8], binding: &[u8]) -> Option<KeyMaterial> {
-        if wrapped.len() != NONCE_LEN + KEY_LEN + AES_256_GCM.tag_len() {
+        if wrapped.len() != NONCE_LEN + KEY_LEN + AeadKey::tag_len() {
             return None;
         }
         let (nonce, sealed) = wrapped.split_at(NONCE_LEN);
-        let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
         let mut buf = Zeroizing::new(sealed.to_vec());
-        let plain = self
-            .key
-            .open_in_place(nonce, Aad::from(wrap_aad(binding)), &mut buf)
-            .ok()?;
+        let plain = self.key.open(nonce, &wrap_aad(binding), &mut buf)?;
         KeyMaterial::from_bytes(plain)
     }
 }
@@ -276,13 +264,9 @@ impl KekLocator {
         }
     }
 
-    /// Default KEK file for a config directory: `kek.dpapi` on Windows, `kek` elsewhere.
+    /// Default KEK file for a config directory, the same name on every platform.
     pub fn default_path_in(config_dir: &Path) -> PathBuf {
-        if cfg!(windows) {
-            config_dir.join(format!("kek.{DPAPI_EXTENSION}"))
-        } else {
-            config_dir.join("kek")
-        }
+        config_dir.join(DEFAULT_FILE_NAME)
     }
 
     /// The file a new KEK is written to when none is found.
@@ -319,16 +303,8 @@ impl KekLocator {
     }
 }
 
-fn is_dpapi(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(DPAPI_EXTENSION))
-}
-
 /// Read the KEK material from `path`.
 pub fn read_material(path: &Path) -> Result<KeyMaterial, KekError> {
-    if is_dpapi(path) {
-        return read_dpapi(path);
-    }
     let secret = read_secret_file(path).map_err(|e| KekError::Read {
         path: path.to_path_buf(),
         reason: e.to_string(),
@@ -343,44 +319,27 @@ pub fn load(path: &Path) -> Result<Kek, KekError> {
     Kek::new(&read_material(path)?)
 }
 
-#[cfg(windows)]
-fn read_dpapi(path: &Path) -> Result<KeyMaterial, KekError> {
-    super::kek_windows::read(path)
-}
-
-#[cfg(not(windows))]
-fn read_dpapi(path: &Path) -> Result<KeyMaterial, KekError> {
-    Err(KekError::DpapiUnsupported {
-        path: path.to_path_buf(),
-    })
-}
-
 /// Generate a new KEK and write it to `path`, which must not exist yet.
 ///
 /// On Unix the file is created with mode 0400 for the current user. On Windows it gets a
-/// protected ACL for `SYSTEM`, `Administrators` and the creating account, and `.dpapi` files
-/// are protected with DPAPI in machine scope. The parent directory must already exist.
+/// protected DACL that admits only `SYSTEM`, `Administrators` and the file owner. The parent
+/// directory must already exist.
 pub fn generate(path: &Path) -> Result<Kek, KekError> {
     let material = KeyMaterial::generate()?;
     write_new(path, &material)?;
     Kek::new(&material)
 }
 
-/// Write `material` to a new file at `path`.
+/// Write `material` to a new file at `path` as 64 hex characters and a newline.
 pub fn write_new(path: &Path, material: &KeyMaterial) -> Result<(), KekError> {
     let create_err = |error| KekError::Create {
         path: path.to_path_buf(),
         error,
     };
-    let content: Zeroizing<Vec<u8>> = if is_dpapi(path) {
-        Zeroizing::new(protect_dpapi(path, material)?)
-    } else {
-        let hex = material.to_hex();
-        let mut line = Zeroizing::new(Vec::with_capacity(hex.len() + 1));
-        line.extend_from_slice(hex.as_bytes());
-        line.push(b'\n');
-        line
-    };
+    let hex = material.to_hex();
+    let mut content = Zeroizing::new(Vec::with_capacity(hex.len() + 1));
+    content.extend_from_slice(hex.as_bytes());
+    content.push(b'\n');
     let mut file = create_owner_only(path).map_err(create_err)?;
     let written = restrict_acl(path)
         .and_then(|()| file.write_all(&content))
@@ -393,18 +352,6 @@ pub fn write_new(path: &Path, material: &KeyMaterial) -> Result<(), KekError> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn protect_dpapi(_path: &Path, material: &KeyMaterial) -> Result<Vec<u8>, KekError> {
-    super::kek_windows::protect(material)
-}
-
-#[cfg(not(windows))]
-fn protect_dpapi(path: &Path, _material: &KeyMaterial) -> Result<Vec<u8>, KekError> {
-    Err(KekError::DpapiUnsupported {
-        path: path.to_path_buf(),
-    })
-}
-
 #[cfg(unix)]
 fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -415,7 +362,20 @@ fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-#[cfg(not(unix))]
+/// The file starts with the inherited ACL until [`restrict_acl`] replaces it. Share mode 0
+/// keeps every other open out until this handle closes, so nobody can open the file during
+/// that window and keep a handle that outlives the restricted ACL.
+#[cfg(windows)]
+fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(path)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .write(true)
@@ -425,7 +385,7 @@ fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(windows)]
 fn restrict_acl(path: &Path) -> std::io::Result<()> {
-    super::kek_windows::restrict(path)
+    gw_common::acl::restrict_to_owner_and_admins(path)
 }
 
 #[cfg(not(windows))]

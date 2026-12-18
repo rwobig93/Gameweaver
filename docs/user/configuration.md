@@ -105,7 +105,7 @@ TLS is required. The `sslmode` parameter decides how:
 
 Every Gameweaver table, including the migrations table, lives in a dedicated `gameweaver` schema. The server creates the schema if it does not exist and never touches other schemas, so you can share a database with other applications and back up or restore Gameweaver on its own.
 
-The database role needs the `CREATE` privilege on the database, because the server checks for the schema with `CREATE SCHEMA IF NOT EXISTS` at every start. The simplest setup is a database owned by the role:
+The database role needs the `CREATE` privilege on the database only on the first start, when the server creates the schema. Afterwards owning the schema is enough, and you can revoke `CREATE` on the database. The simplest setup is a database owned by the role:
 
 ```sql
 CREATE DATABASE gameweaver OWNER gameweaver;

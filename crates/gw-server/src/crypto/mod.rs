@@ -4,10 +4,9 @@
 //! Owning rows store the id of a row in `secrets`; [`SecretStore`] seals and opens those
 //! rows, binding each to the owner's table, row id and column.
 
+mod aead;
 pub mod envelope;
 pub mod kek;
-#[cfg(windows)]
-mod kek_windows;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

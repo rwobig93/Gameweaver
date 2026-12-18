@@ -29,7 +29,7 @@ The server uses the first KEK it finds:
 1. the file named by `security.kek_file`
 2. `$CREDENTIALS_DIRECTORY/gw-kek`, the systemd credential `gw-kek` (`LoadCredential=` or `LoadCredentialEncrypted=`)
 3. `/run/secrets/gw_kek`, the Docker secret `gw_kek` (Linux)
-4. a file next to the config file: `kek` on Linux and in Docker, `kek.dpapi` on Windows
+4. a file named `kek` next to the config file
 
 With the default config locations, the last step means:
 
@@ -37,9 +37,9 @@ With the default config locations, the last step means:
 | --- | --- | --- |
 | Linux | `/etc/gameweaver/kek` | mode 0400, readable by the service user only |
 | Docker | `/config/kek` | mode 0400 |
-| Windows | `%ProgramData%\Gameweaver\kek.dpapi` | encrypted with Windows DPAPI for this machine; access limited to `SYSTEM`, `Administrators` and the account that created it |
+| Windows | `%ProgramData%\Gameweaver\kek` | access limited to `SYSTEM`, `Administrators` and the file owner, the account that created it |
 
-A key file holds 64 hex characters. A `.dpapi` file holds the key encrypted by Windows and works only on Windows.
+A key file holds 64 hex characters on every platform, so a backed-up key can be restored on any host, including new hardware. The file permissions are what keep other local users out.
 
 Keep the KEK in the config directory, never in the data directory. The server logs a warning at start-up when the KEK is inside `paths.data_dir`, because backups of the data directory would then carry the key that decrypts them.
 
@@ -75,10 +75,10 @@ On Windows, run in an elevated PowerShell:
 gw-server secrets init-kek
 ```
 
-This writes `%ProgramData%\Gameweaver\kek.dpapi` when the config file is in its default location. If the service runs under its own account rather than `LocalSystem`, give that account read access:
+This writes `%ProgramData%\Gameweaver\kek` when the config file is in its default location. If the service runs under its own account rather than `LocalSystem`, give that account read access:
 
 ```powershell
-icacls "$env:ProgramData\Gameweaver\kek.dpapi" /grant "<service-account>:R"
+icacls "$env:ProgramData\Gameweaver\kek" /grant "<service-account>:R"
 ```
 
 For Docker, run `gw-server secrets init-kek --out <path>` once with `<path>` in the host directory your `gw_kek` secret reads from.
@@ -89,7 +89,26 @@ For Docker, run `gw-server secrets init-kek --out <path>` once with `<path>` in 
 
 Back up the KEK when it is created, and store it apart from database backups. Without the KEK, the encrypted secrets cannot be recovered. With the KEK and a database backup, anyone can read them.
 
-A `.dpapi` file can only be decrypted on the Windows machine that created it, so a copy of it does not help after a reinstall on new hardware. If you need a portable backup on Windows, create a plain key file with `gw-server secrets init-kek --out <path>` in a folder only administrators can read, set `security.kek_file` to it, and store a copy offline.
+The key file is not encrypted. Anyone who reads a copy of it can decrypt the secrets in any matching database backup, so keep the copy offline or in a password manager or vault.
+
+## Restore the key
+
+The key file is not tied to the machine or account that created it. To restore it, on the same host or new hardware, copy it back to the config directory before the server starts, then restrict it again, because a copied file takes the permissions of its new folder.
+
+On Linux:
+
+```bash
+sudo install -m 0400 -o <service-user> <backup-file> /etc/gameweaver/kek
+```
+
+On Windows, in an elevated PowerShell:
+
+```powershell
+Copy-Item <backup-file> "$env:ProgramData\Gameweaver\kek"
+icacls "$env:ProgramData\Gameweaver\kek" /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" "*S-1-3-4:F"
+```
+
+The SIDs are `SYSTEM`, `Administrators` and the file owner. If the service runs under its own account rather than `LocalSystem`, give that account read access as shown in [create the key yourself](#create-the-key-yourself).
 
 ## Rotate the key
 
@@ -118,7 +137,7 @@ Rotation re-encrypts each secret's key under a new KEK in one transaction. The s
 
 Database backups taken before the rotation still need the old key. Keep the old key for as long as you keep those backups.
 
-On Windows, give the new file a `.dpapi` name, for example `--out "$env:ProgramData\Gameweaver\kek-new.dpapi"`, and move it over `kek.dpapi` in step 4.
+On Windows, use `"$env:ProgramData\Gameweaver\kek.new"` in steps 2 and 3, and in step 4 run `Move-Item -Force "$env:ProgramData\Gameweaver\kek.new" "$env:ProgramData\Gameweaver\kek"`. Moving the file keeps the restricted permissions `init-kek` gave it.
 
 ## Limits
 

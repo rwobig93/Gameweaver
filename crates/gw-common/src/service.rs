@@ -1,4 +1,4 @@
-//! Windows service hosting. One of the `gw-common` modules that may use FFI, alongside `dpapi`.
+//! Windows service hosting. One of the `gw-common` modules that may use FFI, alongside `acl`.
 #![allow(unsafe_code)]
 
 use std::ffi::OsString;

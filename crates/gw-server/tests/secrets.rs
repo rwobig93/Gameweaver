@@ -30,6 +30,40 @@ fn value() -> String {
     format!("value-{}", uuid::Uuid::new_v4())
 }
 
+/// Assert that `path` has a protected DACL granting full control to `SYSTEM`,
+/// `Administrators` and the owner only. `icacls /save` writes SDDL rather than account
+/// names, so the check does not depend on the display language.
+#[cfg(windows)]
+fn assert_owner_only_dacl(path: &Path) {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("acl.txt");
+    let status = std::process::Command::new("icacls")
+        .arg(path)
+        .arg("/save")
+        .arg(&out)
+        .arg("/q")
+        .status()
+        .unwrap();
+    assert!(status.success(), "icacls failed: {status}");
+    let raw = std::fs::read(&out).unwrap();
+    let units: Vec<u16> = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    let text = String::from_utf16(&units).unwrap();
+    let sddl = text.lines().nth(1).unwrap().trim();
+    let (flags, aces) = sddl
+        .strip_prefix("D:")
+        .and_then(|rest| rest.split_once('('))
+        .unwrap();
+    assert!(flags.contains('P'), "DACL is not protected: {sddl}");
+    let mut aces: Vec<&str> = aces.trim_end_matches(')').split(")(").collect();
+    aces.sort_unstable();
+    assert_eq!(aces, ["A;;FA;;;BA", "A;;FA;;;OW", "A;;FA;;;SY"], "{sddl}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn store_round_trips_and_rejects_another_owner() {
     with_each_backend(|db, _| async move {
@@ -119,6 +153,14 @@ async fn fresh_start_creates_the_kek_in_the_config_dir_and_restart_reuses_it() {
             let mode = std::fs::metadata(&first.path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o400);
         }
+        #[cfg(windows)]
+        assert_owner_only_dacl(&first.path);
+        let text = std::fs::read_to_string(&first.path).unwrap();
+        assert_eq!(
+            text.trim_end().len(),
+            64,
+            "a plain hex key file on every OS"
+        );
         assert_eq!(
             repo.active_key_id().await.unwrap().as_deref(),
             Some(first.kek.id())
@@ -129,6 +171,44 @@ async fn fresh_start_creates_the_kek_in_the_config_dir_and_restart_reuses_it() {
             .unwrap();
         assert_eq!(second.origin, Some(KekOrigin::DefaultFile));
         assert_eq!(second.kek.id(), first.kek.id());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kek_restored_to_another_host_opens_the_same_secrets() {
+    with_each_backend(|db, _| async move {
+        let repo = SqlSecretRepo::new(db.clone());
+        let old_host = tempfile::tempdir().unwrap();
+        let original =
+            crypto::load_or_create_with(&locator(old_host.path()), old_host.path(), &repo)
+                .await
+                .unwrap();
+        let store = SecretStore::new(repo.clone(), Arc::clone(&original.kek));
+        let binding = SecretBinding::new("servers", "row-1", "rcon_password");
+        let plain = value();
+        let id = store.seal(&binding, &plain).await.unwrap();
+
+        // A restore writes the backed-up bytes into the new host's config directory; nothing
+        // in the file ties it to the machine or account that created it.
+        let backup = std::fs::read(&original.path).unwrap();
+        drop(old_host);
+        let new_host = tempfile::tempdir().unwrap();
+        let restored_path = KekLocator::default_path_in(new_host.path());
+        std::fs::write(&restored_path, &backup).unwrap();
+
+        let restored =
+            crypto::load_or_create_with(&locator(new_host.path()), new_host.path(), &repo)
+                .await
+                .unwrap();
+        assert_eq!(restored.origin, Some(KekOrigin::DefaultFile));
+        assert_eq!(restored.path, restored_path);
+        assert_eq!(restored.kek.id(), original.kek.id());
+        let reopened = SecretStore::new(repo, restored.kek);
+        assert_eq!(
+            reopened.open(&id, &binding).await.unwrap().expose_secret(),
+            plain
+        );
     })
     .await;
 }

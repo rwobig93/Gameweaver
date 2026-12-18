@@ -8,11 +8,12 @@
 
 use std::fmt;
 
-use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
+use aws_lc_rs::aead::NONCE_LEN;
 use aws_lc_rs::digest;
 use secrecy::SecretString;
 use zeroize::Zeroizing;
 
+use super::aead::AeadKey;
 use super::kek::{Kek, KeyMaterial};
 
 const AAD_DOMAIN: &[u8] = b"gameweaver/secret/v1";
@@ -120,18 +121,15 @@ pub fn seal(
     let aad = binding.aad();
     let aad_hash = digest::digest(&digest::SHA256, &aad).as_ref().to_vec();
     let dek = KeyMaterial::generate().map_err(|_| CryptoError::Seal)?;
-    let data_key =
-        RandomizedNonceKey::new(&AES_256_GCM, dek.as_bytes()).map_err(|_| CryptoError::Seal)?;
-    let mut buf = Zeroizing::new(Vec::with_capacity(plaintext.len() + AES_256_GCM.tag_len()));
+    let data_key = AeadKey::new(&dek).ok_or(CryptoError::Seal)?;
+    let mut buf = Zeroizing::new(Vec::with_capacity(plaintext.len() + AeadKey::tag_len()));
     buf.extend_from_slice(plaintext.as_bytes());
-    let nonce = data_key
-        .seal_in_place_append_tag(Aad::from(&aad), &mut *buf)
-        .map_err(|_| CryptoError::Seal)?;
+    let nonce = data_key.seal(&aad, &mut buf).ok_or(CryptoError::Seal)?;
     let wrapped_dek = kek.wrap(&dek, &aad_hash).ok_or(CryptoError::Seal)?;
     Ok(SealedSecret {
         key_id: kek.id().to_owned(),
         wrapped_dek,
-        nonce: nonce.as_ref().to_vec(),
+        nonce: nonce.to_vec(),
         ciphertext: buf.to_vec(),
         aad_hash,
     })
@@ -159,14 +157,11 @@ pub fn open(
     if sealed.nonce.len() != NONCE_LEN {
         return Err(CryptoError::Malformed("nonce length"));
     }
-    let nonce = Nonce::try_assume_unique_for_key(&sealed.nonce)
-        .map_err(|_| CryptoError::Malformed("nonce length"))?;
-    let data_key =
-        RandomizedNonceKey::new(&AES_256_GCM, dek.as_bytes()).map_err(|_| CryptoError::Open)?;
+    let data_key = AeadKey::new(&dek).ok_or(CryptoError::Open)?;
     let mut buf = Zeroizing::new(sealed.ciphertext.clone());
     let plain = data_key
-        .open_in_place(nonce, Aad::from(&aad), &mut buf)
-        .map_err(|_| CryptoError::Open)?;
+        .open(&sealed.nonce, &aad, &mut buf)
+        .ok_or(CryptoError::Open)?;
     let text = std::str::from_utf8(plain).map_err(|_| CryptoError::Malformed("not UTF-8"))?;
     Ok(SecretString::from(text))
 }
