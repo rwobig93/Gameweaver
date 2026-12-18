@@ -18,7 +18,9 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update - signed manifest, minisign verification, verified download, swap primitives, update records and trust state
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
+- crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
+- crates/gw-server/src/http/ - SPA serving (embedded web/dist), security headers and CSP, direct TLS
 - crates/gw-server/config/ - server.example.toml, the annotated config reference example
 - dev/ - development-only config such as server.dev.toml (loopback, plain HTTP)
 - crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update
@@ -27,7 +29,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - fuzz/ - cargo-fuzz targets (separate workspace)
 - web/ - React SPA (pnpm, Vite, TanStack Router/Query): src/{app,routes,features,components,lib,styles,test}, e2e/
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
-- packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs)
+- packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
 - scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, setup-gitlab-project, verify-release)
 - scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release)
 - scripts/lib/ - shared shell and PowerShell helpers

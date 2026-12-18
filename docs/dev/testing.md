@@ -27,8 +27,10 @@ Defined in `.config/nextest.toml`.
 Tests that need PostgreSQL run only when `GW_TEST_PG_URL` is set. CI sets it in `test:rust-postgres` against a throwaway service container on merge requests targeting `develop` and on `develop`. Locally, start any PostgreSQL and export the URL:
 
 ```sh
-export GW_TEST_PG_URL=postgres://user:pass@localhost:5432/gw_test
+export GW_TEST_PG_URL=postgres://gw_test@localhost:5432/gw_test
 ```
+
+The example URL assumes a container started with `POSTGRES_HOST_AUTH_METHOD=trust`, which accepts connections without a password.
 
 ## Pipeline jobs
 

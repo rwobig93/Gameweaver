@@ -52,5 +52,8 @@ flowchart LR
 | `client_ip` | `ClientIp` resolver for throttling, audit and IP rules; honours `http.trusted_proxies` only |
 | `app` | `AppState`, router layers (body limit, timeout, tracing), serve loop and graceful shutdown |
 | `api` | Router composition root; each feature adds one `.merge(...)` line. `api/health.rs` serves `/healthz` and `/readyz` |
+| `http` | Serves the web UI (embedded `web/dist` in release, read from disk in debug or from `http.web_dir` / `GW_WEB_DIR`); adds CSP and security headers to every response; sends HSTS only over https; terminates TLS directly when `[http.tls]` is set (aws-lc-rs provider) |
 
 Readiness checks implement `app::ReadinessProbe` and are registered with `AppState::with_probe`.
+
+The server connects through `gw-db` at startup, runs migrations, and refuses to start on a database stamped by a newer version. See [database](database.md).
