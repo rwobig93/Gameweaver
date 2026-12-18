@@ -15,6 +15,7 @@ use crate::auth::AuthState;
 use crate::config::ServerConfig;
 use crate::email::outbox::EmailRetention;
 use crate::notifications::retention::NotificationRetention;
+use crate::woven::hosts::EnrolTokenCleanup;
 
 /// What jobs capture when they are built.
 #[derive(Clone)]
@@ -99,6 +100,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(AuditRetention::new(deps));
     registry.add(NotificationRetention::new(deps));
     registry.add(EmailRetention::new(deps));
+    registry.add(EnrolTokenCleanup::new(deps));
 }
 
 /// The registry of the server's jobs.

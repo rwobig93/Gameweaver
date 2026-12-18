@@ -21,7 +21,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
-- crates/gw-db/src/repo/ - repository traits and SQL per table (users, pending_registrations, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations); repo/mod.rs is the append-only module list
+- crates/gw-db/src/repo/ - repository traits and SQL per table (users, pending_registrations, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations, hosts, enrol_tokens, woven_certs incl. woven_ca); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
 - crates/gw-server/src/auth/mfa.rs, auth/stepup.rs - TOTP second factor (gate, enrolment, verification, recovery codes, reset) and step-up checks per auth.stepup.* group
@@ -30,6 +30,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/auth/oidc/ - identity-provider sign-in: browser flow and callback (flow.rs), ID token and JWKS (idtoken.rs), provider kinds and Admin operations (providers.rs), Discord and Spotify profiles
 - crates/gw-server/src/api/tokens.rs, api/service_accounts.rs, api/oidc.rs - /api/v1/me/tokens, /api/v1/service-accounts, provider sign-in and identity-provider admin routes
 - crates/gw-server/src/api/account_email.rs - /auth/forgot, /auth/verify-email[/resend], /me/email, /invitations routes
+- crates/gw-server/src/woven/ - Woven PKI: internal CA and certificate issuance (ca.rs), enrolment tokens, peer check, disable and delete with revocation, token cleanup job (hosts.rs), /woven/v1/enroll and /woven/v1/renew routes for the Woven listener (enrol.rs)
+- crates/gw-server/src/api/hosts_enrol.rs - /api/v1/hosts/enrolments and host disable and delete routes
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
 - crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list
 - crates/gw-server/src/events/ - in-process event bus (bus.rs), topic registry and per-topic access rules (topics.rs, append-only)
@@ -44,7 +46,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/src/lib/api/gen/, web/src/lib/protocol/gen/ - generated and committed: openapi.json, schema.d.ts and ts-rs protocol types; regenerate with just gen
 - crates/gw-server/src/audit/ - AuditSink, DbAuditSink (queue plus batch writer), diff and redaction, retention job
 - crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)
-- crates/gw-server/tests/support/ - shared integration test helpers: authz.rs (allow/deny/404 table runner), ws.rs (live WebSocket client), fake_idp.rs (in-process OIDC and OAuth provider), smtp.rs (fake SMTP server)
+- crates/gw-server/tests/support/ - shared integration test helpers: authz.rs (allow/deny/404 table runner), ws.rs (live WebSocket client), fake_idp.rs (in-process OIDC and OAuth provider), smtp.rs (fake SMTP server), woven.rs (Woven state rig, enrol and renew calls, CSRs)
 - crates/gw-server/src/http/ - SPA serving (embedded web/dist), security headers and CSP, direct TLS
 - crates/gw-server/src/crypto/ - envelope encryption of secrets at rest, KEK location and creation, rotation, SecretStore
 - crates/gw-server/src/database.rs - database open and migrate at startup, database readiness probe

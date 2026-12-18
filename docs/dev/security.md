@@ -301,3 +301,44 @@ Every server-side fetch made for a user goes through `gw_common::net::NetClient`
 - Accounts are never linked by email. Auto-provisioning needs a verified, unused email and grants no default roles; group-to-role mapping touches only the mapped roles, never removes the sole enabled Admin, and applies live through the grant cache.
 - Provider sign-ins create sessions only through `Sessions::create_with(.., SignIn::IdentityProvider { .. })`, so the MFA gate applies. A provider satisfies MFA only when it is trusted, names `required_amr` or `required_acr` (a provider with neither is refused and never counts) and the token's `amr` or `acr` matches; Re-authentication (`prompt=login`, `max_age=0`, `auth_time` within 5 minutes) is offered for every enabled OIDC or Google provider and proves presence, which unlocks second-factor enrolment; only a provider trusted for MFA whose token matches the required `amr` or `acr` also makes the second factor fresh. Discord and Spotify cannot force a re-login, so a fresh sign-in through them is the re-authentication.
 - Client secrets are sealed through `SecretStore`, never returned and redacted from the audit log; credential changes (including `enabled`, `allow_auto_provision` and the MFA trust fields) need step-up (`secrets` group), mapping changes need the `users_roles` group, and every change notifies the Admins. `auth.sso_only` is a convenience, not a security boundary: the local form stays reachable with `local: true`.
+
+## Woven PKI
+
+User-facing steps are in [docs/user/install-woven.md](../user/install-woven.md). The server runs a private certificate authority that only Woven hosts and the Woven listener trust.
+
+### Where the code lives
+
+- `crates/gw-server/src/woven/ca.rs` - CA creation and loading, CSR validation, client and listener certificate issuance, `renewal_due`
+- `crates/gw-server/src/woven/hosts.rs` - enrolment tokens, `authenticate_peer`, disable and delete with revocation, the token cleanup job
+- `crates/gw-server/src/woven/enrol.rs` - the unauthenticated `/woven/v1/enroll` and peer-authenticated `/woven/v1/renew` routes, mounted on the Woven listener, not on `/api`
+- `crates/gw-server/src/api/hosts_enrol.rs` - token creation, disable and delete under `/api/v1/hosts`
+- `crates/gw-db/src/repo/{hosts,enrol_tokens,woven_certs}.rs` - `hosts`, `enrol_tokens`, `woven_ca` and `woven_certs`
+
+### Decisions
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| CA | ECDSA P-256, 10 years, path length 0, created on first start. The PKCS#8 key is sealed through `SecretStore` (binding `woven_ca`/`<id>`/`key`); it is opened only to sign and zeroized after use | The key never rests in plaintext and a database copy alone cannot sign |
+| Fingerprint | Lowercase hex SHA-256 of the CA's SubjectPublicKeyInfo DER, 64 characters (`--ca-sha256`) | Survives re-issuing the CA certificate with the same key; checked against the stored value on every load |
+| Tokens | 256-bit OS-random, shown once, stored only as SHA-256; 1 to 1440 minutes (default 30); at most 20 unused per account; consumed by a single conditional `UPDATE`, so two racing requests cannot both succeed | No plaintext at rest and no double use |
+| Refusals | Wrong, used, expired and malformed tokens, and a disabled token creator, all get the same 401 `enrolment refused`; the attempt is audited as anonymous and denied | No oracle on token state |
+| CSR | At most 8 KiB PEM; the key itself must be P-256 (uncompressed point, ECDSA-SHA256 signature) or Ed25519, whatever the signature algorithm claims; the signature must verify; the only requested extensions allowed are non-CA basic constraints, key usage and an EKU of client authentication alone. Requested names, other extensions and any CA request are refused | Only the public key is taken from the CSR; everything else in the certificate comes from the server |
+| Client certificate | CN = host id, no SAN, 90 days starting 5 minutes back for clock skew, `clientAuth` only, key usage `digitalSignature`, random positive 128-bit serial recorded in `woven_certs` | One identity per host; serials let revocation work without a CRL |
+| Listener certificate | Signed by the CA with a fresh key, SANs from `woven.public_host` (else the host of `http.public_url`) plus loopback, `serverAuth` only, one year, held in memory and reissued per process and at two thirds of its lifetime | A changed public host takes effect at the next start without a stored key |
+| Peer check | After the TLS handshake the listener calls `authenticate_peer`: the serial must exist, belong to the host in the CN, be unrevoked and unexpired, and the host must exist and be enabled | A disabled or deleted host is refused at its next connection even though its certificate still chains |
+| Renewal | `/woven/v1/renew` needs an authenticated peer and is allowed once two thirds of the current certificate's lifetime has passed (409 `renewal_not_due` before). The host's enabled state is re-checked in the issuing transaction. The previous certificate stays valid until it expires | A host cannot mint certificates at will; an in-flight renewal cannot outlive a disable |
+| Revocation | Disable and delete set `revoked_at` on every certificate of the host in the same transaction, then announce the host id on `WovenState::subscribe_revocations`, which the session hub uses to close the live session | Immediate cut-off without CRLs or OCSP |
+| Abuse limits | Enrol bodies are capped at 16 KiB; each client address gets 20 enrol attempts a minute, counted before the body is parsed. The address is the TCP peer; forwarded headers are ignored on the Woven listener | Bounded work for an unauthenticated endpoint |
+| Step-up | Token creation and host deletion call `require_fresh_mfa(.., OperationGroup::Hosts)`; disabling is protective and does not | A stolen session cannot add or silently remove hosts |
+| Logging | Tokens and CSR bodies never reach logs, audit summaries or error bodies; the request types redact them in `Debug` | `tests/hosts_enrol_logs.rs` checks this |
+
+### Rotate the CA
+
+The schema supports several trusted CAs at once: `woven_ca` rows that are not retired form the bundle returned as `ca_bundle_pem`, and exactly one is `active` (signs new certificates). There is no rotation command yet; the procedure is:
+
+1. Insert a new CA row, not active, with its sealed key. Restart the server: the bundle now carries both CAs, and every enrolment and renewal hands hosts the two-CA bundle
+2. Wait until every host has renewed at least once (at most 60 days with the 90-day lifetime), so every host trusts the new CA
+3. In one transaction, clear `active` on the old CA and then set it on the new one (a unique index allows one active row), then restart. New client certificates and the listener certificate are signed by the new CA; old client certificates still chain to the old CA, which is still trusted
+4. Wait until every certificate signed by the old CA has expired or been renewed (at most 90 days), then set `retired_at` on the old row and restart. Hosts drop it from their bundle at their next renewal
+
+Woven pins the fingerprint only at enrolment; after that it trusts the bundle it was given, so the overlap is what keeps hosts connected. A compromised CA key cannot use this slow path: disable every host, retire the CA, start with a new CA and re-enrol the hosts with new tokens.

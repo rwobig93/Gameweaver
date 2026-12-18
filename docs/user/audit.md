@@ -24,6 +24,7 @@ These actions are recorded:
 | Second factor | `mfa.enrol_begin`, `mfa.enable`, `mfa.verify`, `mfa.recovery_code_used`, `mfa.recovery_codes`, `mfa.disable`, `mfa.reset`, `mfa.stepup` (refused for want of a fresh code) |
 | Roles | `role.create`, `role.update`, `role.require_mfa`, `role.delete`, `role.assign`, `role.unassign` |
 | Grants | `grant.create`, `grant.delete`, `grant.owner_transfer` |
+| Hosts | `host.enrol_token_create`, `host.enrol` (recorded with the new host as the actor; refused attempts are anonymous), `host.cert_renew`, `host.disable`, `host.delete` |
 | Refusals | `authz.denied` for a request the caller's permissions do not allow, and the refused variant of the actions above |
 | Housekeeping | `audit.purge` when retention deletes old entries |
 

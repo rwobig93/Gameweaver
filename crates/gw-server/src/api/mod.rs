@@ -11,6 +11,7 @@ pub mod audit;
 pub mod auth;
 pub mod grants;
 pub mod health;
+pub mod hosts_enrol;
 pub mod jobs;
 pub mod mfa;
 pub mod notifications;
@@ -40,6 +41,7 @@ pub fn router() -> Routes {
         .merge(oidc::routes())
         .merge(account_email::routes())
         .merge(crate::ws::routes())
+        .merge(hosts_enrol::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

@@ -103,6 +103,16 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         db.close().await;
         return Err(fatal("cannot prepare authentication", &e));
     }
+    let state = match gw_server::woven::start(state).await {
+        Ok(state) => state,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal(
+                "cannot start the Woven certificate authority",
+                &format!("{e:#}"),
+            ));
+        }
+    };
     let (state, settings_refresher) = match gw_server::settings::start(state).await {
         Ok(started) => started,
         Err(e) => {

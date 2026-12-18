@@ -57,6 +57,8 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 secrecy = { version = "0.10.3", default-features = false }
+# CSR and certificate parsing for the Woven CA; verify-aws checks CSR signatures with aws-lc-rs.
+x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 getrandom = { version = "0.4.4", default-features = false }

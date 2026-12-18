@@ -81,6 +81,9 @@ pub struct AppState {
     pub sockets: Arc<SocketHub>,
     /// Identity-provider sign-in: outbound client and metadata caches.
     pub oidc: Arc<crate::auth::oidc::OidcState>,
+    /// Woven certificate authority, enrolment throttle and revocations; attached at startup,
+    /// absent in router-only tests.
+    pub woven: Option<Arc<crate::woven::WovenState>>,
 }
 
 impl AppState {
@@ -105,6 +108,7 @@ impl AppState {
             events: Arc::new(EventBus::default()),
             sockets: Arc::new(SocketHub::default()),
             oidc: Arc::default(),
+            woven: None,
         }
     }
 
@@ -151,6 +155,13 @@ impl AppState {
         self
     }
 
+    /// Attach the Woven state.
+    #[must_use]
+    pub fn with_woven(mut self, woven: Arc<crate::woven::WovenState>) -> Self {
+        self.woven = Some(woven);
+        self
+    }
+
     /// Use `bus` and `sockets` instead of the defaults.
     #[must_use]
     pub fn with_realtime(mut self, bus: EventBus, sockets: SocketHub) -> Self {
@@ -178,6 +189,13 @@ impl AppState {
         self.email
             .as_deref()
             .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no email service is attached")))
+    }
+
+    /// The Woven state, or an internal error when the state was built without it.
+    pub fn woven(&self) -> Result<&crate::woven::WovenState, ApiError> {
+        self.woven
+            .as_deref()
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no Woven state is attached")))
     }
 
     /// The database, or an internal error when the state was built without one.

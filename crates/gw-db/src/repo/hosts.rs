@@ -1,0 +1,206 @@
+//! Woven hosts: one row per enrolled host.
+//!
+//! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. SQL uses `$n`
+//! placeholders, which both dialects accept.
+
+use std::future::Future;
+
+use crate::{Db, DbError, Tx, TxConn};
+
+/// One row of `hosts`.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct HostRow {
+    /// Row id (`UUIDv7`); also the common name of the host's client certificates.
+    pub id: String,
+    /// Name shown in the UI.
+    pub name: String,
+    /// The account that enrolled the host; `None` once that account is deleted.
+    pub owner_id: Option<String>,
+    /// Disabled hosts are refused on connect; their certificates are revoked.
+    pub enabled: bool,
+    /// Operating system reported by Woven.
+    pub os: String,
+    /// CPU architecture reported by Woven.
+    pub arch: String,
+    /// Woven version reported by Woven.
+    pub woven_version: String,
+    /// Last time the host was seen connected.
+    pub last_seen_at: Option<String>,
+    /// Enrolment time.
+    pub created_at: String,
+}
+
+/// Storage for hosts.
+pub trait HostRepo: Send + Sync {
+    /// Insert a host; [`DbError::Conflict`] when the id exists or the owner is unknown.
+    fn create_in(
+        &self,
+        tx: &mut Tx,
+        host: &HostRow,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// One host; [`DbError::NotFound`] when the id is unknown.
+    fn get(&self, id: &str) -> impl Future<Output = Result<HostRow, DbError>> + Send;
+    /// One host inside `tx`; [`DbError::NotFound`] when the id is unknown.
+    fn get_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<HostRow, DbError>> + Send;
+    /// Every host, oldest first.
+    fn list(&self) -> impl Future<Output = Result<Vec<HostRow>, DbError>> + Send;
+    /// Enable or disable a host; [`DbError::NotFound`] when the id is unknown.
+    fn set_enabled_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        enabled: bool,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record when the host was last seen; [`DbError::NotFound`] when the id is unknown.
+    fn set_last_seen(&self, id: &str, at: &str)
+    -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Delete a host; [`DbError::NotFound`] when the id is unknown.
+    fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
+}
+
+/// [`HostRepo`] on the configured SQLite or PostgreSQL database.
+#[derive(Debug, Clone)]
+pub struct SqlHostRepo {
+    db: Db,
+}
+
+impl SqlHostRepo {
+    /// Repository over `db`.
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+}
+
+macro_rules! columns {
+    () => {
+        "id, name, owner_id, enabled, os, arch, woven_version, last_seen_at, created_at"
+    };
+}
+
+mod sql {
+    pub const INSERT: &str = concat!(
+        "INSERT INTO hosts (",
+        columns!(),
+        ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+    );
+    pub const GET: &str = concat!("SELECT ", columns!(), " FROM hosts WHERE id = $1");
+    pub const LIST: &str = concat!("SELECT ", columns!(), " FROM hosts ORDER BY created_at, id");
+    pub const SET_ENABLED: &str = "UPDATE hosts SET enabled = $2 WHERE id = $1";
+    pub const SET_SEEN: &str = "UPDATE hosts SET last_seen_at = $2 WHERE id = $1";
+    pub const DELETE: &str = "DELETE FROM hosts WHERE id = $1";
+}
+
+fn one(affected: u64) -> Result<(), DbError> {
+    if affected == 0 {
+        Err(DbError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+impl HostRepo for SqlHostRepo {
+    async fn create_in(&self, tx: &mut Tx, host: &HostRow) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::INSERT)
+                    .bind(&host.id)
+                    .bind(&host.name)
+                    .bind(&host.owner_id)
+                    .bind(host.enabled)
+                    .bind(&host.os)
+                    .bind(&host.arch)
+                    .bind(&host.woven_version)
+                    .bind(&host.last_seen_at)
+                    .bind(&host.created_at)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        };
+        Ok(())
+    }
+
+    async fn get(&self, id: &str) -> Result<HostRow, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(sql::GET)
+                    .bind(id)
+                    .fetch_one(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => sqlx::query_as(sql::GET).bind(id).fetch_one(&p.pool).await?,
+        })
+    }
+
+    async fn get_in(&self, tx: &mut Tx, id: &str) -> Result<HostRow, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query_as(sql::GET).bind(id).fetch_one(c).await?,
+            TxConn::Postgres(c) => sqlx::query_as(sql::GET).bind(id).fetch_one(c).await?,
+        })
+    }
+
+    async fn list(&self) -> Result<Vec<HostRow>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => sqlx::query_as(sql::LIST).fetch_all(&p.reader).await?,
+            Db::Postgres(p) => sqlx::query_as(sql::LIST).fetch_all(&p.pool).await?,
+        })
+    }
+
+    async fn set_enabled_in(&self, tx: &mut Tx, id: &str, enabled: bool) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::SET_ENABLED)
+                    .bind(id)
+                    .bind(enabled)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
+    }
+
+    async fn set_last_seen(&self, id: &str, at: &str) -> Result<(), DbError> {
+        macro_rules! run {
+            ($e:expr) => {
+                sqlx::query(sql::SET_SEEN)
+                    .bind(id)
+                    .bind(at)
+                    .execute($e)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match &self.db {
+            Db::Sqlite(p) => run!(&p.writer),
+            Db::Postgres(p) => run!(&p.pool),
+        })
+    }
+
+    async fn delete_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::DELETE)
+                    .bind(id)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
+    }
+}

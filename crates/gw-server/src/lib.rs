@@ -19,4 +19,5 @@ pub mod notifications;
 pub mod rbac;
 pub mod settings;
 pub mod telemetry;
+pub mod woven;
 pub mod ws;

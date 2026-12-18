@@ -46,6 +46,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::service_accounts::Doc::openapi());
     doc.merge(super::health::Doc::openapi());
     doc.merge(crate::ws::browser::Doc::openapi());
+    doc.merge(super::hosts_enrol::Doc::openapi());
     doc.merge(Doc::openapi());
     doc.components.get_or_insert_default().add_security_scheme(
         SESSION_COOKIE,
@@ -161,6 +162,7 @@ pub fn pretty_json() -> serde_json::Result<String> {
         (name = "invitations", description = "Invitations to create an account"),
         (name = "realtime", description = "Live updates"),
         (name = "system", description = "Health and API documentation"),
+        (name = "hosts", description = "Woven hosts: enrolment, disabling and removal"),
     ),
 )]
 struct Base;
