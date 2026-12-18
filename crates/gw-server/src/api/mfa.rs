@@ -122,28 +122,50 @@ struct EnrolmentView {
     qr_svg: String,
 }
 
-/// Start enrolling an authenticator app; replaces an enrolment that was not confirmed.
+/// Body of the enrolment start.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct BeginRequest {
+    /// The account's current password. Required when the account has a password; leave it out
+    /// for an account that signs in only through an identity provider.
+    #[serde(default)]
+    #[schema(value_type = Option<String>, format = Password)]
+    password: Option<SecretString>,
+}
+
+/// Start enrolling an authenticator app; replaces an enrolment that was not confirmed. Needs
+/// the current password; an account without one needs a recent re-authentication at its
+/// identity provider (`reauth_required`).
 #[utoipa::path(
     post,
     path = "/api/v1/me/mfa/totp/begin",
     operation_id = "mfa_begin",
     tag = "mfa",
     security(("session_cookie" = [])),
+    request_body = BeginRequest,
     responses(
         (status = 200, description = "The secret, its URI and QR code", body = EnrolmentView),
         BadRequest,
         Unauthorized,
         Forbidden,
+        (status = 403, description = "An account without a password has not re-authenticated at its identity provider recently (`reauth_required`)", body = ApiErrorBody),
         (status = 409, description = "Two-factor authentication is already on (`mfa_already_enabled`)", body = ApiErrorBody),
+        RateLimited,
     ),
 )]
 async fn begin(
     State(state): State<AppState>,
     ip: ClientIp,
     current: CurrentSession,
+    JsonBody(request): JsonBody<BeginRequest>,
 ) -> Result<Response, ApiError> {
     let enrolment = Mfa::new(state.db()?, &state.auth)
-        .begin(&current, state.secrets()?, ip.addr)
+        .begin(
+            &current,
+            state.secrets()?,
+            request.password.as_ref(),
+            ip.addr,
+        )
         .await?;
     Ok(no_store(EnrolmentView {
         secret: enrolment.secret.as_str().to_owned(),

@@ -31,6 +31,8 @@ pub struct SessionRow {
     pub mfa_enrolment_required: bool,
     /// Last TOTP, recovery code or identity-provider MFA time.
     pub mfa_verified_at: Option<String>,
+    /// Last time the session confirmed the account at an identity provider.
+    pub reauthenticated_at: Option<String>,
 }
 
 impl fmt::Debug for SessionRow {
@@ -94,6 +96,14 @@ pub trait SessionRepo: Send + Sync {
         id_hash: &[u8],
         state: &SessionMfa,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record that the session confirmed its account at an identity provider at `at`;
+    /// [`DbError::NotFound`] when `id_hash` is unknown.
+    fn set_reauthenticated_in(
+        &self,
+        tx: &mut Tx,
+        id_hash: &[u8],
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Delete one session; returns whether it existed.
     fn delete(&self, id_hash: &[u8]) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Delete one session inside `tx`; returns whether it existed.
@@ -142,7 +152,7 @@ impl SqlSessionRepo {
 
 macro_rules! session_columns {
     () => {
-        "id_hash, user_id, created_at, last_seen_at, absolute_expiry, ip, user_agent, mfa_satisfied, mfa_enrolment_required, mfa_verified_at"
+        "id_hash, user_id, created_at, last_seen_at, absolute_expiry, ip, user_agent, mfa_satisfied, mfa_enrolment_required, mfa_verified_at, reauthenticated_at"
     };
 }
 
@@ -150,12 +160,12 @@ mod sql {
     pub const INSERT_SQLITE: &str = concat!(
         "INSERT INTO sessions (",
         session_columns!(),
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
     pub const INSERT_PG: &str = concat!(
         "INSERT INTO sessions (",
         session_columns!(),
-        ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+        ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
     );
     pub const GET_SQLITE: &str = concat!(
         "SELECT ",
@@ -176,6 +186,7 @@ mod sql {
     pub const ROTATE_PG: &str =
         "UPDATE sessions SET id_hash = $1, last_seen_at = $2 WHERE id_hash = $3";
     pub const SET_MFA: &str = "UPDATE sessions SET mfa_satisfied = $1, mfa_enrolment_required = $2, mfa_verified_at = $3 WHERE id_hash = $4";
+    pub const SET_REAUTH: &str = "UPDATE sessions SET reauthenticated_at = $1 WHERE id_hash = $2";
     pub const DELETE_SQLITE: &str = "DELETE FROM sessions WHERE id_hash = ?";
     pub const DELETE_PG: &str = "DELETE FROM sessions WHERE id_hash = $1";
     pub const DELETE_USER_SQLITE: &str = "DELETE FROM sessions WHERE user_id = ?";
@@ -213,6 +224,7 @@ macro_rules! bind_session {
             .bind($s.mfa_satisfied)
             .bind($s.mfa_enrolment_required)
             .bind(&$s.mfa_verified_at)
+            .bind(&$s.reauthenticated_at)
     };
 }
 
@@ -348,6 +360,33 @@ impl SessionRepo for SqlSessionRepo {
         }
     }
 
+    async fn set_reauthenticated_in(
+        &self,
+        tx: &mut Tx,
+        id_hash: &[u8],
+        at: &str,
+    ) -> Result<(), DbError> {
+        let affected = match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query(sql::SET_REAUTH)
+                .bind(at)
+                .bind(id_hash)
+                .execute(c)
+                .await?
+                .rows_affected(),
+            TxConn::Postgres(c) => sqlx::query(sql::SET_REAUTH)
+                .bind(at)
+                .bind(id_hash)
+                .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        if affected == 0 {
+            Err(DbError::NotFound)
+        } else {
+            Ok(())
+        }
+    }
+
     async fn delete(&self, id_hash: &[u8]) -> Result<bool, DbError> {
         let affected = match &self.db {
             Db::Sqlite(p) => sqlx::query(sql::DELETE_SQLITE)
@@ -467,6 +506,7 @@ mod tests {
             mfa_satisfied: true,
             mfa_enrolment_required: false,
             mfa_verified_at: None,
+            reauthenticated_at: None,
         };
         assert!(!format!("{row:?}").contains("171"));
     }

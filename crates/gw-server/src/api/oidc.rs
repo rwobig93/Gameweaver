@@ -61,11 +61,7 @@ pub fn routes() -> Routes {
             callback,
             Policy::Public,
         )
-        .post(
-            "/v1/auth/oidc/{provider}/reauth",
-            reauth,
-            Policy::Authenticated,
-        )
+        .post("/v1/auth/oidc/{provider}/reauth", reauth, Policy::Enrolment)
         .get("/v1/me/identities", identities, Policy::Authenticated)
         .post(
             "/v1/me/identities/{provider}/link",
@@ -279,9 +275,10 @@ fn redirect_response(started: flow::Started) -> Response {
     response
 }
 
-/// Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). When
-/// the provider is trusted for MFA and vouches for a second factor, the session's second
-/// factor counts as fresh for step-up.
+/// Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). This
+/// lets an account without a password start second-factor setup. When the provider is
+/// trusted for MFA and vouches for a second factor, the session's second factor also counts
+/// as fresh for step-up. Discord and Spotify cannot do this.
 #[utoipa::path(
     post,
     path = "/api/v1/auth/oidc/{provider}/reauth",
@@ -291,7 +288,7 @@ fn redirect_response(started: flow::Started) -> Response {
     params(("provider" = String, Path, description = "Provider name"), StartQuery),
     responses(
         (status = 200, description = "Navigate to `redirect_url`", body = Redirect),
-        (status = 400, description = "The provider cannot confirm a second factor (`mfa_not_asserted`)", body = super::openapi::ApiErrorBody),
+        (status = 400, description = "The provider cannot confirm a sign-in again (`reauth_unsupported`)", body = super::openapi::ApiErrorBody),
         Unauthorized,
         Forbidden,
         NotFound,
@@ -329,7 +326,7 @@ struct IdentityView {
     created_at: String,
     #[schema(required = true)]
     last_used_at: Option<String>,
-    /// The provider can confirm a second factor for step-up (`POST .../reauth`).
+    /// The provider can confirm the account again (`POST .../reauth`).
     reauth_supported: bool,
 }
 
@@ -369,9 +366,7 @@ async fn identities(
                     email_at_link: link.email_at_link,
                     created_at: link.created_at,
                     last_used_at: link.last_used_at,
-                    reauth_supported: provider.enabled
-                        && provider.satisfies_mfa
-                        && kind.has_id_token(),
+                    reauth_supported: provider.enabled && kind.has_id_token(),
                 })
             })
             .collect(),

@@ -13,6 +13,7 @@ use gw_db::repo::identity_links::{
 };
 use gw_db::repo::identity_providers::{ProviderRepo, SqlProviderRepo};
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
+use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
@@ -195,8 +196,10 @@ pub async fn start(
 ) -> Result<Started, OidcError> {
     let public = public_url(state)?;
     let provider = Provider::load(state, slug).await?;
-    if purpose == PreauthPurpose::Reauth && !provider.mfa_policy().satisfies_mfa {
-        return Err(OidcError::MfaNotAsserted);
+    // Discord and Spotify cannot be forced to sign the user in again and send no sign-in
+    // time, so their answer would not prove presence.
+    if purpose == PreauthPurpose::Reauth && !provider.kind.has_id_token() {
+        return Err(OidcError::ReauthUnsupported);
     }
     let http = client(state)?;
     let endpoints = endpoints(state, &provider, &http).await?;
@@ -361,7 +364,7 @@ pub async fn finish(
             None
         }
         (PreauthPurpose::Reauth, Some(current)) => {
-            Some(reauthenticate(state, &provider, &identity, &current, client_info).await?)
+            reauthenticate(state, &provider, &identity, &current, client_info).await?
         }
         _ => return Err(OidcError::SessionMismatch),
     };
@@ -871,15 +874,16 @@ async fn link(
     Ok(())
 }
 
-/// Confirm the signed-in account at its provider again and record the provider's second
-/// factor as a fresh verification on the session.
+/// Confirm the signed-in account at its provider again and record the session as freshly
+/// re-authenticated. A provider trusted for MFA whose token carries the required method or
+/// class also makes the second factor fresh, which rotates the session.
 async fn reauthenticate(
     state: &AppState,
     provider: &Provider,
     identity: &Identity,
     current: &CurrentSession,
     client_info: &ClientInfo,
-) -> Result<IssuedSession, OidcError> {
+) -> Result<Option<IssuedSession>, OidcError> {
     let links = links(state)?;
     let linked = links
         .find(&provider.row.id, &identity.issuer, &identity.subject)
@@ -899,14 +903,31 @@ async fn reauthenticate(
             "the provider did not sign the user in again".into(),
         ));
     }
-    if !provider
+    let db = state.db().map_err(|e| anyhow::anyhow!(e))?;
+    let vouched = provider
         .mfa_policy()
-        .accepts(&identity.amr, identity.acr.as_deref())
-    {
-        return Err(OidcError::MfaNotAsserted);
+        .accepts(&identity.amr, identity.acr.as_deref());
+    if !vouched {
+        // The confirmation proves the account owner is present, which is all enrolment
+        // needs; it never counts as a second factor.
+        let (repo, key, stamp) = (
+            SqlSessionRepo::new(db.clone()),
+            current.key.0,
+            timestamp(at),
+        );
+        db.tx(move |tx| {
+            Box::pin(async move { repo.set_reauthenticated_in(tx, &key, &stamp).await })
+        })
+        .await
+        .map_err(|e| match e {
+            DbError::NotFound => OidcError::SessionMismatch,
+            other => other.into(),
+        })?;
+        note_admin_use(state, provider, &current.user).await?;
+        return Ok(None);
     }
-    let issued = Sessions::new(state.db().map_err(|e| anyhow::anyhow!(e))?, &state.auth)
-        .mark_mfa_verified(current, &timestamp(at))
+    let issued = Sessions::new(db, &state.auth)
+        .mark_provider_reauth(current, &timestamp(at))
         .await
         .map_err(|e| match e {
             AuthError::Unauthenticated => OidcError::SessionMismatch,
@@ -919,7 +940,7 @@ async fn reauthenticate(
             .ip(client_info.ip)
             .summary(format!("second factor confirmed by {}", provider.row.slug)),
     );
-    Ok(issued)
+    Ok(Some(issued))
 }
 
 /// Throttle sign-in starts per client address like password attempts.

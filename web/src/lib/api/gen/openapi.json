@@ -737,7 +737,7 @@
 		"/api/v1/auth/oidc/{provider}/reauth": {
 			"post": {
 				"tags": ["auth"],
-				"summary": "Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). When\nthe provider is trusted for MFA and vouches for a second factor, the session's second\nfactor counts as fresh for step-up.",
+				"summary": "Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). This\nlets an account without a password start second-factor setup. When the provider is\ntrusted for MFA and vouches for a second factor, the session's second factor also counts\nas fresh for step-up. Discord and Spotify cannot do this.",
 				"operationId": "oidc_reauth",
 				"parameters": [
 					{
@@ -771,7 +771,7 @@
 						}
 					},
 					"400": {
-						"description": "The provider cannot confirm a second factor (`mfa_not_asserted`)",
+						"description": "The provider cannot confirm a sign-in again (`reauth_unsupported`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2737,8 +2737,18 @@
 		"/api/v1/me/mfa/totp/begin": {
 			"post": {
 				"tags": ["mfa"],
-				"summary": "Start enrolling an authenticator app; replaces an enrolment that was not confirmed.",
+				"summary": "Start enrolling an authenticator app; replaces an enrolment that was not confirmed. Needs\nthe current password; an account without one needs a recent re-authentication at its\nidentity provider (`reauth_required`).",
 				"operationId": "mfa_begin",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/BeginRequest"
+							}
+						}
+					},
+					"required": true
+				},
 				"responses": {
 					"200": {
 						"description": "The secret, its URI and QR code",
@@ -2771,7 +2781,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "An account without a password has not re-authenticated at its identity provider recently (`reauth_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2782,6 +2792,16 @@
 					},
 					"409": {
 						"description": "Two-factor authentication is already on (`mfa_already_enabled`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4865,6 +4885,18 @@
 					}
 				}
 			},
+			"BeginRequest": {
+				"type": "object",
+				"description": "Body of the enrolment start.",
+				"properties": {
+					"password": {
+						"type": ["string", "null"],
+						"format": "password",
+						"description": "The account's current password. Required when the account has a password; leave it out\nfor an account that signs in only through an identity provider."
+					}
+				},
+				"additionalProperties": false
+			},
 			"Catalog": {
 				"type": "object",
 				"description": "The permission catalogue.",
@@ -5015,7 +5047,7 @@
 			"CreatedToken": {
 				"type": "object",
 				"description": "A token just created: its details and, once, its text.",
-				"required": ["token", "value"],
+				"required": ["token", "value", "warnings"],
 				"properties": {
 					"token": {
 						"$ref": "#/components/schemas/TokenView",
@@ -5025,6 +5057,13 @@
 						"type": "string",
 						"format": "password",
 						"description": "The token text; shown only in this response."
+					},
+					"warnings": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/TokenWarning"
+						},
+						"description": "Cautions about this token; empty when there are none."
 					}
 				}
 			},
@@ -5248,7 +5287,7 @@
 					},
 					"reauth_supported": {
 						"type": "boolean",
-						"description": "The provider can confirm a second factor for step-up (`POST .../reauth`)."
+						"description": "The provider can confirm the account again (`POST .../reauth`)."
 					}
 				}
 			},
@@ -6594,8 +6633,12 @@
 			"StatusResponse": {
 				"type": "object",
 				"description": "How far the SMTP settings are proven, and what the queue holds.",
-				"required": ["status", "outbox"],
+				"required": ["status", "outbox", "certificate_verification_off"],
 				"properties": {
+					"certificate_verification_off": {
+						"type": "boolean",
+						"description": "The saved settings accept any certificate from the server without verifying it."
+					},
 					"outbox": {
 						"$ref": "#/components/schemas/OutboxTotals"
 					},
@@ -6689,8 +6732,24 @@
 			"TokenView": {
 				"type": "object",
 				"description": "A token as listed; never contains the token text.",
-				"required": ["id", "name", "scopes", "created_by", "created_at", "expires_at", "last_used_at", "last_used_ip", "revoked_at", "status"],
+				"required": [
+					"id",
+					"name",
+					"scopes",
+					"created_by",
+					"created_at",
+					"expires_at",
+					"last_used_at",
+					"last_used_ip",
+					"revoked_at",
+					"status",
+					"admin_level"
+				],
 				"properties": {
+					"admin_level": {
+						"type": "boolean",
+						"description": "The token has full administrator access: its scopes cover every permission and its\nowner currently holds the Admin role."
+					},
 					"created_at": {
 						"type": "string",
 						"description": "Creation time."
@@ -6733,6 +6792,21 @@
 					"status": {
 						"$ref": "#/components/schemas/TokenStatus",
 						"description": "Where the token stands now."
+					}
+				}
+			},
+			"TokenWarning": {
+				"type": "object",
+				"description": "A caution about a token, shown to whoever creates it.",
+				"required": ["code", "message"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Stable machine-readable code."
+					},
+					"message": {
+						"type": "string",
+						"description": "Text to show to the person creating the token."
 					}
 				}
 			},
@@ -6781,6 +6855,10 @@
 				"type": "object",
 				"description": "Body of `POST /api/v1/admin/smtp/validate`: unsaved form values that replace the saved\nones for this check. Leaving the password out reuses the stored one, which is only done\nfor the saved server and account.",
 				"properties": {
+					"ca_certificate": {
+						"type": ["string", "null"],
+						"description": "PEM certificates to trust for this check."
+					},
 					"from_address": {
 						"type": ["string", "null"]
 					},
@@ -6813,6 +6891,10 @@
 							}
 						]
 					},
+					"trust_all_certificates": {
+						"type": ["boolean", "null"],
+						"description": "Accept any certificate for this check."
+					},
 					"username": {
 						"type": ["string", "null"]
 					}
@@ -6822,8 +6904,12 @@
 			"ValidateResponse": {
 				"type": "object",
 				"description": "The outcome of the connection check.",
-				"required": ["ok", "stages", "status"],
+				"required": ["ok", "stages", "certificate_verification_off", "status"],
 				"properties": {
+					"certificate_verification_off": {
+						"type": "boolean",
+						"description": "The checked values accept any certificate from the server without verifying it."
+					},
 					"ok": {
 						"type": "boolean",
 						"description": "No step failed."

@@ -130,9 +130,9 @@ pub enum OidcError {
     /// The browser session changed since the flow started.
     #[error("the session changed; start again")]
     SessionMismatch,
-    /// The provider re-authentication did not vouch for a second factor.
-    #[error("the provider did not confirm a second factor")]
-    MfaNotAsserted,
+    /// The provider cannot be made to sign the user in again.
+    #[error("this provider cannot confirm a sign-in again")]
+    ReauthUnsupported,
     /// Anything else.
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -152,7 +152,7 @@ impl OidcError {
             Self::IdentityInUse => "identity_in_use",
             Self::AccountDisabled => "account_disabled",
             Self::SessionMismatch => "session_mismatch",
-            Self::MfaNotAsserted => "mfa_not_asserted",
+            Self::ReauthUnsupported => "reauth_unsupported",
             Self::Internal(_) => "internal",
         }
     }

@@ -300,6 +300,10 @@ impl<'a> Sessions<'a> {
             mfa_satisfied: columns.satisfied,
             mfa_enrolment_required: columns.enrolment_required,
             mfa_verified_at: columns.verified_at,
+            // A fresh provider sign-in is itself a re-authentication at the provider, which
+            // matters for providers that cannot be asked to re-authenticate later.
+            reauthenticated_at: matches!(sign_in, SignIn::IdentityProvider { .. })
+                .then(|| timestamp(started)),
         };
         self.repo().insert(&row).await?;
         Ok(IssuedSession {
@@ -395,6 +399,25 @@ impl<'a> Sessions<'a> {
         current: &CurrentSession,
         at: &str,
     ) -> Result<IssuedSession, AuthError> {
+        self.mark_verified(current, at, false).await
+    }
+
+    /// Like [`Self::mark_mfa_verified`] for a confirmation at the identity provider, which
+    /// also records the session as recently re-authenticated.
+    pub async fn mark_provider_reauth(
+        &self,
+        current: &CurrentSession,
+        at: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        self.mark_verified(current, at, true).await
+    }
+
+    async fn mark_verified(
+        &self,
+        current: &CurrentSession,
+        at: &str,
+        provider: bool,
+    ) -> Result<IssuedSession, AuthError> {
         let token = OpaqueToken::generate()?;
         let key = SessionKey(token.hash());
         let (repo, from, to, at) = (self.repo(), current.key.0, key.0, at.to_owned());
@@ -402,6 +425,9 @@ impl<'a> Sessions<'a> {
             .tx(move |tx| {
                 Box::pin(async move {
                     repo.set_mfa_in(tx, &from, &mfa::verified(&at)).await?;
+                    if provider {
+                        repo.set_reauthenticated_in(tx, &from, &at).await?;
+                    }
                     repo.rotate_in(tx, &from, &to, &at).await
                 })
             })

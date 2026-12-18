@@ -724,6 +724,19 @@ async fn discord_and_spotify_link_on_the_provider_user_id() {
         let identities = rig.get(IDENTITIES, &session).await;
         assert_eq!(identities.body.as_array().unwrap().len(), 2);
         assert_eq!(identities.body[0]["reauth_supported"], false);
+        // They cannot be made to sign the user in again, so re-authentication is refused.
+        for slug in ["discord", "spotify"] {
+            let refused = rig
+                .send(
+                    Method::POST,
+                    &format!("/api/v1/auth/oidc/{slug}/reauth"),
+                    &[(SESSION_COOKIE, &session)],
+                    None,
+                )
+                .await;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{slug}");
+            assert_eq!(code_of(&refused), "reauth_unsupported", "{slug}");
+        }
     })
     .await;
 }
@@ -879,34 +892,44 @@ async fn provider_users_step_up_by_signing_in_at_the_provider_again() {
         assert_eq!(stale.status, StatusCode::FORBIDDEN, "{stale:?}");
         assert_eq!(code_of(&stale), "mfa_stepup_required");
 
-        // An untrusted provider cannot confirm a second factor.
-        let refused = rig
-            .send(
-                Method::POST,
-                "/api/v1/auth/oidc/plain/reauth",
-                &[(SESSION_COOKIE, &session)],
-                None,
-            )
+        // A provider that is not trusted can re-authenticate, but that is no second factor.
+        let (url, binding) = rig
+            .begin_signed_in("/api/v1/auth/oidc/plain/reauth", &session)
             .await;
-        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
-        assert_eq!(code_of(&refused), "mfa_not_asserted");
+        let auth = rig
+            .idp
+            .authorize(&url, token(&["mfa"], now().unix_timestamp()));
+        let reply = rig
+            .callback("plain", &auth, Some(&binding), Some(&session))
+            .await;
+        assert!(
+            location(&reply).contains("flow=reauth&result=ok"),
+            "{reply:?}"
+        );
+        assert_eq!(update(2).await.status, StatusCode::FORBIDDEN);
 
-        // A re-authentication without the method, or an old one, does not count.
+        // Without the required method the re-authentication stands but is no second factor;
+        // an old sign-in is refused.
         let reauth = "/api/v1/auth/oidc/strict/reauth?return_to=%2Fsettings";
-        for (claims, reason) in [
-            (token(&["pwd"], now().unix_timestamp()), "mfa_not_asserted"),
-            (
-                token(&["mfa"], now().unix_timestamp() - 900),
-                "token_rejected",
-            ),
-        ] {
-            let (url, binding) = rig.begin_signed_in(reauth, &session).await;
-            let auth = rig.idp.authorize(&url, claims);
-            let reply = rig
-                .callback("strict", &auth, Some(&binding), Some(&session))
-                .await;
-            assert_eq!(location(&reply), error_location("reauth", reason));
-        }
+        let (url, binding) = rig.begin_signed_in(reauth, &session).await;
+        let auth = rig
+            .idp
+            .authorize(&url, token(&["pwd"], now().unix_timestamp()));
+        let reply = rig
+            .callback("strict", &auth, Some(&binding), Some(&session))
+            .await;
+        assert_eq!(
+            location(&reply),
+            "/login/sso?flow=reauth&result=ok&return_to=%2Fsettings"
+        );
+        let (url, binding) = rig.begin_signed_in(reauth, &session).await;
+        let auth = rig
+            .idp
+            .authorize(&url, token(&["mfa"], now().unix_timestamp() - 900));
+        let reply = rig
+            .callback("strict", &auth, Some(&binding), Some(&session))
+            .await;
+        assert_eq!(location(&reply), error_location("reauth", "token_rejected"));
         assert_eq!(update(2).await.status, StatusCode::FORBIDDEN);
 
         // Started in one session, it cannot finish in another.
@@ -953,6 +976,287 @@ async fn provider_users_step_up_by_signing_in_at_the_provider_again() {
     .await;
 }
 
+/// Set `reauthenticated_at` of every session to `minutes` ago.
+async fn age_reauthentication(db: &Db, minutes: i64) {
+    let at = timestamp(now() - time::Duration::minutes(minutes));
+    let sql = "UPDATE sessions SET reauthenticated_at = $1";
+    match db {
+        Db::Sqlite(p) => {
+            sqlx::query(sql).bind(&at).execute(&p.writer).await.unwrap();
+        }
+        Db::Postgres(p) => {
+            sqlx::query(sql).bind(&at).execute(&p.pool).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_without_a_password_starts_enrolment_only_after_a_provider_reauth() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db.clone()).await;
+        rig.provider(
+            "strict",
+            "oidc",
+            rig.oidc_settings(&json!({ "satisfies_mfa": true, "required_amr": ["mfa"] })),
+        )
+        .await;
+        let sso = rig
+            .world
+            .app
+            .user_with_roles("sso-only", &[USER_ROLE_ID])
+            .await;
+        let password_session = rig.password_login(&sso).await;
+        let linked = rig
+            .link("strict", &password_session, claims("sso-sub"))
+            .await;
+        assert!(location(&linked).contains("result=ok"), "{linked:?}");
+        let clear = "UPDATE users SET password_hash = NULL WHERE id = $1";
+        match &db {
+            Db::Sqlite(p) => {
+                sqlx::query(clear)
+                    .bind(&sso.0.id)
+                    .execute(&p.writer)
+                    .await
+                    .unwrap();
+            }
+            Db::Postgres(p) => {
+                sqlx::query(clear)
+                    .bind(&sso.0.id)
+                    .execute(&p.pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        let token = |auth_time: i64| {
+            with(
+                claims("sso-sub"),
+                &json!({ "amr": ["mfa"], "auth_time": auth_time }),
+            )
+        };
+        let begin = |session: String| {
+            let rig = &rig;
+            async move {
+                rig.send(
+                    Method::POST,
+                    "/api/v1/me/mfa/totp/begin",
+                    &[(SESSION_COOKIE, &session)],
+                    Some(json!({})),
+                )
+                .await
+            }
+        };
+
+        // A provider sign-in counts as a re-authentication only while it is fresh.
+        let session = signed_in(&rig.login("strict", token(now().unix_timestamp())).await);
+        age_reauthentication(&db, 6).await;
+        let refused = begin(session.clone()).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{refused:?}");
+        assert_eq!(code_of(&refused), "reauth_required");
+        assert!(rig.world.app.audit.actions().contains(&"mfa.enrol_begin"));
+
+        let reauth = "/api/v1/auth/oidc/strict/reauth";
+        let (url, binding) = rig.begin_signed_in(reauth, &session).await;
+        let auth = rig.idp.authorize(&url, token(now().unix_timestamp()));
+        let reply = rig
+            .callback("strict", &auth, Some(&binding), Some(&session))
+            .await;
+        let session = reply.session_cookie().unwrap_or(session);
+        let enrolment = begin(session.clone()).await;
+        assert_eq!(enrolment.status, StatusCode::OK, "{enrolment:?}");
+
+        // The confirmation expires with the five minutes the provider's check allows.
+        age_reauthentication(&db, 6).await;
+        let expired = begin(session).await;
+        assert_eq!(expired.status, StatusCode::FORBIDDEN, "{expired:?}");
+        assert_eq!(code_of(&expired), "reauth_required");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fresh_discord_or_spotify_sign_in_lets_an_account_without_a_password_enrol() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db.clone()).await;
+        let role = mfa_role(&rig).await;
+        let profiles = [
+            (
+                "discord",
+                json!({ "id": "80351110224678912", "username": "dee", "email": "dee@discord.example", "verified": true }),
+                "/users/@me",
+            ),
+            (
+                "spotify",
+                json!({ "id": "dee-spotify", "display_name": "Dee", "email": "dee@spotify.example" }),
+                "/v1/me",
+            ),
+        ];
+        let user = rig
+            .world
+            .app
+            .user_with_roles("dee", &[USER_ROLE_ID, &role])
+            .await;
+        let password_session = rig.password_login(&user).await;
+        for (slug, profile, path) in &profiles {
+            rig.provider(slug, slug, rig.oauth_settings(path)).await;
+            let link = format!("{IDENTITIES}/{slug}/link");
+            let (url, binding) = rig.begin_signed_in(&link, &password_session).await;
+            let auth = rig.idp.authorize(&url, profile.clone());
+            let linked = rig
+                .callback(slug, &auth, Some(&binding), Some(&password_session))
+                .await;
+            assert!(location(&linked).contains("result=ok"), "{slug}: {linked:?}");
+        }
+        let clear = "UPDATE users SET password_hash = NULL WHERE id = $1";
+        match &db {
+            Db::Sqlite(p) => {
+                sqlx::query(clear).bind(&user.0.id).execute(&p.writer).await.unwrap();
+            }
+            Db::Postgres(p) => {
+                sqlx::query(clear).bind(&user.0.id).execute(&p.pool).await.unwrap();
+            }
+        }
+        let required = rig
+            .as_admin(
+                Method::PATCH,
+                &format!("{ROLES}/{role}"),
+                Some(json!({ "require_mfa": true })),
+            )
+            .await;
+        assert_eq!(required.status, StatusCode::OK, "{required:?}");
+
+        for (slug, profile, _) in profiles {
+            let session = signed_in(&rig.login(slug, profile).await);
+            assert_eq!(
+                code_of(&rig.get(CATALOG, &session).await),
+                "mfa_enrolment_required",
+                "{slug}"
+            );
+            let begin = |session: String| {
+                let rig = &rig;
+                async move {
+                    rig.send(
+                        Method::POST,
+                        "/api/v1/me/mfa/totp/begin",
+                        &[(SESSION_COOKIE, &session)],
+                        Some(json!({})),
+                    )
+                    .await
+                }
+            };
+            let enrolment = begin(session.clone()).await;
+            assert_eq!(enrolment.status, StatusCode::OK, "{slug}: {enrolment:?}");
+
+            age_reauthentication(&db, 6).await;
+            let expired = begin(session.clone()).await;
+            assert_eq!(expired.status, StatusCode::FORBIDDEN, "{slug}: {expired:?}");
+            assert_eq!(code_of(&expired), "reauth_required", "{slug}");
+
+            let info = rig.get(SESSION, &session).await;
+            assert!(info.body["session"]["mfa_verified_at"].is_null(), "{slug}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_untrusted_provider_reauth_unlocks_enrolment_without_counting_as_a_second_factor() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db.clone()).await;
+        rig.provider("plain", "oidc", rig.oidc_settings(&json!({})))
+            .await;
+        let role = mfa_role(&rig).await;
+        let sso = rig
+            .world
+            .app
+            .user_with_roles("sso-plain", &[USER_ROLE_ID, &role])
+            .await;
+        let password_session = rig.password_login(&sso).await;
+        let linked = rig
+            .link("plain", &password_session, claims("plain-sub"))
+            .await;
+        assert!(location(&linked).contains("result=ok"), "{linked:?}");
+        let clear = "UPDATE users SET password_hash = NULL WHERE id = $1";
+        match &db {
+            Db::Sqlite(p) => {
+                sqlx::query(clear)
+                    .bind(&sso.0.id)
+                    .execute(&p.writer)
+                    .await
+                    .unwrap();
+            }
+            Db::Postgres(p) => {
+                sqlx::query(clear)
+                    .bind(&sso.0.id)
+                    .execute(&p.pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        let reply = rig
+            .as_admin(
+                Method::PATCH,
+                &format!("{ROLES}/{role}"),
+                Some(json!({ "require_mfa": true })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{reply:?}");
+
+        let fresh = with(
+            claims("plain-sub"),
+            &json!({ "amr": ["mfa"], "auth_time": now().unix_timestamp() }),
+        );
+        let session = signed_in(&rig.login("plain", fresh.clone()).await);
+        assert_eq!(
+            code_of(&rig.get(CATALOG, &session).await),
+            "mfa_enrolment_required"
+        );
+        let begin = |session: String| {
+            let rig = &rig;
+            async move {
+                rig.send(
+                    Method::POST,
+                    "/api/v1/me/mfa/totp/begin",
+                    &[(SESSION_COOKIE, &session)],
+                    Some(json!({})),
+                )
+                .await
+            }
+        };
+        age_reauthentication(&db, 6).await;
+        let refused = begin(session.clone()).await;
+        assert_eq!(code_of(&refused), "reauth_required", "{refused:?}");
+
+        let (url, binding) = rig
+            .begin_signed_in("/api/v1/auth/oidc/plain/reauth", &session)
+            .await;
+        assert_eq!(
+            rig.idp.authorize(&url, fresh.clone()).params["prompt"],
+            "login"
+        );
+        let auth = rig.idp.authorize(&url, fresh);
+        let reply = rig
+            .callback("plain", &auth, Some(&binding), Some(&session))
+            .await;
+        assert!(
+            location(&reply).contains("flow=reauth&result=ok"),
+            "{reply:?}"
+        );
+        let session = reply.session_cookie().unwrap_or(session);
+        let enrolment = begin(session.clone()).await;
+        assert_eq!(enrolment.status, StatusCode::OK, "{enrolment:?}");
+
+        // The provider is not trusted: the session still needs its own second factor.
+        let info = rig.get(SESSION, &session).await;
+        assert_eq!(info.body["session"]["mfa_satisfied"], false);
+        assert!(info.body["session"]["mfa_verified_at"].is_null());
+        assert_eq!(
+            code_of(&rig.get(CATALOG, &session).await),
+            "mfa_enrolment_required"
+        );
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn credential_changes_need_a_fresh_second_factor() {
     with_each_backend(|db, _| async move {
@@ -970,7 +1274,7 @@ async fn credential_changes_need_a_fresh_second_factor() {
                 Method::POST,
                 "/api/v1/me/mfa/totp/begin",
                 &[(SESSION_COOKIE, &session)],
-                Some(json!({})),
+                Some(json!({ "password": root.1 })),
             )
             .await;
         let secret = begun.body["secret"].as_str().unwrap().to_owned();

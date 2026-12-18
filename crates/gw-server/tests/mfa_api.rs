@@ -134,9 +134,13 @@ impl<'a> Client<'a> {
         (reply, cookie.unwrap())
     }
 
+    async fn begin(&self, cookie: &str, body: Value) -> Reply {
+        self.post(BEGIN, cookie, body).await
+    }
+
     /// Enrol an authenticator on the session `cookie`; returns the secret and recovery codes.
-    async fn enrol(&self, cookie: &str) -> (String, Vec<String>) {
-        let begun = self.post(BEGIN, cookie, json!({})).await;
+    async fn enrol(&self, cookie: &str, password: &str) -> (String, Vec<String>) {
+        let begun = self.begin(cookie, json!({ "password": password })).await;
         assert_eq!(begun.status, StatusCode::OK, "{begun:?}");
         assert_eq!(begun.headers["cache-control"], "no-store");
         let secret = begun.body["secret"].as_str().unwrap().to_owned();
@@ -341,6 +345,59 @@ async fn assign(client: &Client<'_>, admin_cookie: &str, user: &str, role: &str)
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn starting_enrolment_needs_the_current_password_and_counts_wrong_ones() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let client = Client::new(&world.app);
+        let alice = world.app.user_with_roles("alice", &[USER_ROLE_ID]).await;
+        let (_, cookie) = client.login(&alice).await;
+
+        for body in [
+            json!({}),
+            json!({ "password": "not-the-password" }),
+            json!({ "password": "" }),
+        ] {
+            let reply = client.begin(&cookie, body).await;
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{reply:?}");
+            assert_eq!(code_of(&reply), "validation");
+        }
+        let status = client.get(MFA_STATUS, &cookie).await;
+        assert_eq!(status.body["pending"], false, "nothing was started");
+        let denied = world
+            .app
+            .audit
+            .events()
+            .into_iter()
+            .filter(|e| e.action == "mfa.enrol_begin" && e.outcome == AuditOutcome::Denied)
+            .count();
+        assert_eq!(denied, 3);
+
+        let begun = client.begin(&cookie, json!({ "password": alice.1 })).await;
+        assert_eq!(begun.status, StatusCode::OK, "{begun:?}");
+        assert!(begun.body["secret"].as_str().is_some());
+
+        // Wrong passwords use up the account's attempts like any password check, from any
+        // address, until even the right password waits.
+        let mut limited = None;
+        for _ in 0..=Limit::PER_ACCOUNT.burst {
+            let reply = client
+                .begin(&cookie, json!({ "password": "not-the-password" }))
+                .await;
+            if reply.status == StatusCode::TOO_MANY_REQUESTS {
+                limited = Some(reply);
+                break;
+            }
+        }
+        assert!(limited.is_some(), "wrong passwords are throttled");
+        let reply = client.begin(&cookie, json!({ "password": alice.1 })).await;
+        assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS, "{reply:?}");
+        let serialised = format!("{:?}", world.app.audit.events());
+        assert!(!serialised.contains(&alice.1) && !serialised.contains("not-the-password"));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_password_alone_does_not_unlock_an_account_with_mfa() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db.clone()).await;
@@ -348,7 +405,7 @@ async fn a_password_alone_does_not_unlock_an_account_with_mfa() {
         let alice = world.app.user_with_roles("alice", &[USER_ROLE_ID]).await;
         let (_, first) = client.login(&alice).await;
         let (_, second) = client.login(&alice).await;
-        let (secret, recovery) = client.enrol(&first).await;
+        let (secret, recovery) = client.enrol(&first, &alice.1).await;
         assert_eq!(recovery.len(), 10);
         // Enrolling ends the account's other sessions and keeps this one.
         assert_eq!(
@@ -476,7 +533,7 @@ async fn mfa_attempts_are_throttled_per_account() {
         let client = Client::new(&world.app);
         let bob = world.app.user_with_roles("bob", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&bob).await;
-        let (secret, _) = client.enrol(&cookie).await;
+        let (secret, _) = client.enrol(&cookie, &bob.1).await;
         let (_, pending) = client.login(&bob).await;
         let mut limited = false;
         for _ in 0..12 {
@@ -505,7 +562,7 @@ async fn concurrent_wrong_codes_from_many_addresses_stop_at_the_account_limit() 
         let client = Client::new(&world.app);
         let bob = world.app.user_with_roles("bob", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&bob).await;
-        let (secret, _) = client.enrol(&cookie).await;
+        let (secret, _) = client.enrol(&cookie, &bob.1).await;
         let (_, pending) = client.login(&bob).await;
         let burst = Limit::PER_ACCOUNT.burst as usize;
         // Every guess comes from its own address, so only the account and session limits
@@ -593,7 +650,7 @@ async fn a_role_that_requires_mfa_forces_enrolment_without_signing_anyone_out() 
         assert_eq!(signed.body["mfa_enrolment_required"], true);
 
         // Enrolling on the same session unlocks it.
-        let (secret, _) = client.enrol(&cookie).await;
+        let (secret, _) = client.enrol(&cookie, &carol.1).await;
         assert_eq!(client.get(CATALOG, &cookie).await.status, StatusCode::OK);
         // While the role requires MFA it cannot be turned off.
         let refused = client
@@ -661,7 +718,7 @@ async fn step_up_asks_only_accounts_with_mfa_for_a_recent_code() {
         let client = Client::new(&world.app);
         let plain_admin = world.session_for(Who::Admin).await.unwrap();
         let (_, cookie) = client.login(&strong).await;
-        let (secret, _) = client.enrol(&cookie).await;
+        let (secret, _) = client.enrol(&cookie, &strong.1).await;
         let new_role = |name: &str| json!({ "name": name, "verbs": [] });
 
         // Enrolment counts as a fresh verification.
@@ -811,7 +868,7 @@ async fn identity_provider_sign_ins_satisfy_mfa_only_when_trusted_and_matching()
         let enrolled = world.app.user_with_roles("enrolled", &[USER_ROLE_ID]).await;
         let fresh = world.app.user_with_roles("fresh", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&enrolled).await;
-        let (secret, _) = client.enrol(&cookie).await;
+        let (secret, _) = client.enrol(&cookie, &enrolled.1).await;
         for user in [&enrolled, &fresh] {
             assign(&client, &admin, &user.0.id, &role).await;
         }
@@ -872,7 +929,7 @@ async fn admin_and_cli_resets_remove_the_second_factors() {
         let admin = world.session_for(Who::Admin).await.unwrap();
         let dave = world.app.user_with_roles("dave", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&dave).await;
-        client.enrol(&cookie).await;
+        client.enrol(&cookie, &dave.1).await;
         let secrets_before = secret_rows(&db).await;
 
         let path = RESET.replace("{user}", &dave.0.id);
@@ -896,7 +953,7 @@ async fn admin_and_cli_resets_remove_the_second_factors() {
         assert!(reset.is_security());
 
         // The recovery CLI clears them too, without the KEK.
-        client.enrol(&cookie).await;
+        client.enrol(&cookie, &dave.1).await;
         let cli = AdminCli::new(
             &auth_support::test_config(world.app.dir.path()),
             db.clone(),
@@ -981,7 +1038,8 @@ async fn mfa_routes_allow_deny_and_hide() {
                     Who::Owner,
                     Relation::Own,
                     StatusCode::OK,
-                ),
+                )
+                .with_body(|ctx| json!({ "password": ctx.caller.as_ref().unwrap().1 })),
                 case(
                     Method::POST,
                     BEGIN,

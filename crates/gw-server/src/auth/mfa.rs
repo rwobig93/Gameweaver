@@ -19,14 +19,16 @@ use gw_db::repo::roles::{RoleRepo, SqlRoleRepo};
 use gw_db::repo::sessions::{SessionMfa, SessionRepo, SessionRow, SqlSessionRepo};
 use gw_db::repo::users::{UserKind, UserRow};
 use gw_db::{Db, DbError};
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use totp_rs::{Algorithm, Builder, Secret, Totp};
 use zeroize::Zeroizing;
 
 use super::accounts::actor;
+use super::oidc::REAUTH_MAX_AGE;
+use super::password::MAX_PASSWORD_CHARS;
 use super::session::{CurrentSession, IssuedSession, Sessions};
 use super::throttle::{Attempt, Scope};
-use super::{AuthState, fill_random, now, sha256, timestamp};
+use super::{AuthState, fill_random, now, parse_timestamp, sha256, timestamp};
 use crate::app::AppState;
 use crate::audit::diff::secret_changed;
 use crate::audit::{AuditActor, AuditEvent, AuditOutcome};
@@ -44,6 +46,8 @@ pub const MFA_REQUIRED: &str = "mfa_required";
 pub const MFA_ENROLMENT_REQUIRED: &str = "mfa_enrolment_required";
 /// Error code of a wrong, malformed or already used code.
 pub const MFA_INVALID_CODE: &str = "mfa_invalid_code";
+/// Error code of an enrolment that needs a recent confirmation at the identity provider.
+pub const REAUTH_REQUIRED: &str = "reauth_required";
 
 const SECRET_BYTES: usize = 20;
 const DIGITS: u8 = 6;
@@ -96,6 +100,17 @@ fn invalid_code() -> ApiError {
 
 fn db_error(error: DbError) -> ApiError {
     ApiError::internal(error)
+}
+
+/// Whether the session confirmed its account at an identity provider within
+/// [`REAUTH_MAX_AGE`].
+fn reauthenticated_recently(session: &SessionRow) -> bool {
+    let at = now();
+    session
+        .reauthenticated_at
+        .as_deref()
+        .and_then(parse_timestamp)
+        .is_some_and(|t| t <= at && at - t <= REAUTH_MAX_AGE)
 }
 
 // --- gate ---
@@ -424,12 +439,15 @@ impl<'a> Mfa<'a> {
         })
     }
 
-    /// Start enrolling a new authenticator, replacing one that is still pending. Refused
-    /// with 409 `mfa_already_enabled` while one is confirmed.
+    /// Start enrolling a new authenticator, replacing one that is still pending. An account
+    /// with a password must present it; one without must have confirmed itself at its
+    /// identity provider within [`REAUTH_MAX_AGE`]. Refused with 409 `mfa_already_enabled`
+    /// while one is confirmed.
     pub async fn begin(
         &self,
         current: &CurrentSession,
         store: &SecretStore,
+        password: Option<&SecretString>,
         ip: IpAddr,
     ) -> Result<Enrolment, ApiError> {
         let user = &current.user;
@@ -438,6 +456,7 @@ impl<'a> Mfa<'a> {
                 "service accounts have no second factor".into(),
             ));
         }
+        self.require_ownership(current, password, ip).await?;
         let mut bytes = Zeroizing::new([0_u8; SECRET_BYTES]);
         fill_random(bytes.as_mut_slice())?;
         let totp = totp(Secret::new_stack(*bytes), &user.username)?;
@@ -489,6 +508,66 @@ impl<'a> Mfa<'a> {
             otpauth_uri,
             qr_svg,
         })
+    }
+
+    /// Check that the person at the keyboard owns the account before an enrolment starts:
+    /// the current password, or a recent provider re-authentication when there is no password.
+    async fn require_ownership(
+        &self,
+        current: &CurrentSession,
+        password: Option<&SecretString>,
+        ip: IpAddr,
+    ) -> Result<(), ApiError> {
+        let user = &current.user;
+        let Some(stored) = user.password_hash.as_deref() else {
+            if reauthenticated_recently(&current.session) {
+                return Ok(());
+            }
+            self.auth.audit(
+                Self::event("mfa.enrol_begin", current, ip)
+                    .outcome(AuditOutcome::Denied)
+                    .summary("no recent re-authentication at the identity provider"),
+            );
+            return Err(coded(
+                StatusCode::FORBIDDEN,
+                REAUTH_REQUIRED,
+                "sign in again, or re-authenticate at your identity provider, to set up two-factor authentication",
+            ));
+        };
+        let limited = |retry_after: std::time::Duration| ApiError::RateLimited {
+            retry_after_secs: Some(retry_after.as_secs().max(1)),
+        };
+        let throttle = &self.auth.throttle;
+        throttle
+            .hit_ip(Scope::PasswordChange, ip)
+            .map_err(limited)?;
+        let attempt = throttle
+            .reserve_account(Scope::PasswordChange, &user.id)
+            .map_err(limited)?;
+        let verified =
+            match password.filter(|p| p.expose_secret().chars().count() <= MAX_PASSWORD_CHARS) {
+                Some(password) => match self.auth.passwords.verify(password, Some(stored)).await {
+                    Ok(verified) => verified.ok,
+                    Err(error) => {
+                        attempt.release();
+                        return Err(error.into());
+                    }
+                },
+                None => false,
+            };
+        if !verified {
+            attempt.fail();
+            self.auth.audit(
+                Self::event("mfa.enrol_begin", current, ip)
+                    .outcome(AuditOutcome::Denied)
+                    .summary("current password incorrect"),
+            );
+            return Err(ApiError::Validation(
+                "the current password is incorrect".into(),
+            ));
+        }
+        attempt.succeed();
+        Ok(())
     }
 
     /// Count an attempt from the address and reserve one against the account and the session;
@@ -911,6 +990,7 @@ mod tests {
             mfa_satisfied: satisfied,
             mfa_enrolment_required: false,
             mfa_verified_at: verified_at.map(str::to_owned),
+            reauthenticated_at: None,
         }
     }
 

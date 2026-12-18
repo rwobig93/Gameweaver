@@ -139,9 +139,13 @@ Set at least one of them: turning on `satisfies_mfa` without either is refused, 
 
 Only `oidc` and `google` providers can vouch for a second factor; Discord and Spotify cannot. A sign-in from a provider that is not trusted, or whose token lacks the required method or class, counts as a password only: roles that [require MFA](security.md#require-it-for-a-role) still ask for Gameweaver's own second factor.
 
-### Confirm sensitive changes with the provider
+### Confirm yourself with the provider again
 
-An account whose second factor comes only from a trusted provider confirms [sensitive changes](security.md#confirm-sensitive-changes) by signing in at the provider again. Call `POST /api/v1/auth/oidc/<slug>/reauth` and open the `redirect_url`. The provider is asked for a fresh sign-in (`prompt=login`, `max_age=0`). When it reports a sign-in from the last 5 minutes with the required method, the session counts as freshly confirmed for 10 minutes. `GET /api/v1/me/identities` shows `reauth_supported` for providers that can do this.
+An account without a password confirms who it is by signing in at its provider again, for example to set up its own second factor, and an account whose second factor comes only from a trusted provider confirms [sensitive changes](security.md#confirm-sensitive-changes) the same way. Call `POST /api/v1/auth/oidc/<slug>/reauth` and open the `redirect_url`. The provider is asked for a fresh sign-in (`prompt=login`, `max_age=0`). When it reports a sign-in from the last 5 minutes, the session counts as freshly re-authenticated for 5 minutes. This works for every enabled `oidc` and `google` provider, trusted for MFA or not. A fresh sign-in through any provider, Discord and Spotify included, counts as a re-authentication for its first 5 minutes, so an account without a password can set up its second factor right after signing in and is otherwise told to sign in again.
+
+Only a provider trusted for MFA whose token has the required method or class also makes the session's second factor fresh for 10 minutes. Re-authenticating at any other provider never counts as a second factor, so roles that require MFA still ask for Gameweaver's own code.
+
+Discord and Spotify cannot force a new sign-in and report no sign-in time, so their re-authentication is refused with `reauth_unsupported`. `GET /api/v1/me/identities` shows `reauth_supported` for the providers that can do this.
 
 ## Use SSO-only mode
 
@@ -174,4 +178,4 @@ The sign-in page receives the reason as `reason=<code>`; the server log has the 
 | `token_rejected` | The provider's answer failed a check, often a wrong issuer or client id | Compare the issuer and client id with the provider, character for character |
 | `provider_unavailable` | The provider could not be reached, or its address is private | Check the issuer, and add an internal provider to `net.allowed_private_hosts` |
 | `public_url_missing` (409) | `http.public_url` is not set | Set it in the config file |
-| `mfa_not_asserted` | The provider is not trusted for MFA, or did not report the required method | Check `satisfies_mfa` and `required_amr` or `required_acr` |
+| `reauth_unsupported` (400) | Re-authentication was started for a Discord or Spotify provider | Use another sign-in method, or link an `oidc` or `google` identity |

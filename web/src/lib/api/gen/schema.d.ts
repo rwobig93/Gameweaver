@@ -220,9 +220,10 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). When
-		 *     the provider is trusted for MFA and vouches for a second factor, the session's second
-		 *     factor counts as fresh for step-up.
+		 * Confirm the signed-in account at its provider again (`prompt=login`, `max_age=0`). This
+		 *     lets an account without a password start second-factor setup. When the provider is
+		 *     trusted for MFA and vouches for a second factor, the session's second factor also counts
+		 *     as fresh for step-up. Discord and Spotify cannot do this.
 		 */
 		post: operations["oidc_reauth"];
 		delete?: never;
@@ -702,7 +703,11 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Start enrolling an authenticator app; replaces an enrolment that was not confirmed. */
+		/**
+		 * Start enrolling an authenticator app; replaces an enrolment that was not confirmed. Needs
+		 *     the current password; an account without one needs a recent re-authentication at its
+		 *     identity provider (`reauth_required`).
+		 */
 		post: operations["mfa_begin"];
 		delete?: never;
 		options?: never;
@@ -1204,6 +1209,15 @@ export interface components {
 			/** @description Id of the request, to quote when reporting a problem. */
 			request_id: string;
 		};
+		/** @description Body of the enrolment start. */
+		BeginRequest: {
+			/**
+			 * Format: password
+			 * @description The account's current password. Required when the account has a password; leave it out
+			 *     for an account that signs in only through an identity provider.
+			 */
+			password?: string | null;
+		};
 		/** @description The permission catalogue. */
 		Catalog: {
 			levels: components["schemas"]["CatalogLevel"][];
@@ -1274,6 +1288,8 @@ export interface components {
 			 * @description The token text; shown only in this response.
 			 */
 			value: string;
+			/** @description Cautions about this token; empty when there are none. */
+			warnings: components["schemas"]["TokenWarning"][];
 		};
 		/** @description The header requests that change state must send. */
 		CsrfHeader: {
@@ -1363,7 +1379,7 @@ export interface components {
 			provider: string;
 			/** @description Provider display name. */
 			provider_name: string;
-			/** @description The provider can confirm a second factor for step-up (`POST .../reauth`). */
+			/** @description The provider can confirm the account again (`POST .../reauth`). */
 			reauth_supported: boolean;
 		};
 		/** @description A pending invitation. The token is never part of it. */
@@ -1991,6 +2007,8 @@ export interface components {
 		};
 		/** @description How far the SMTP settings are proven, and what the queue holds. */
 		StatusResponse: {
+			/** @description The saved settings accept any certificate from the server without verifying it. */
+			certificate_verification_off: boolean;
 			outbox: components["schemas"]["OutboxTotals"];
 			status: components["schemas"]["SmtpStatus"];
 		};
@@ -2041,6 +2059,11 @@ export interface components {
 		TokenStatus: "active" | "expired" | "revoked";
 		/** @description A token as listed; never contains the token text. */
 		TokenView: {
+			/**
+			 * @description The token has full administrator access: its scopes cover every permission and its
+			 *     owner currently holds the Admin role.
+			 */
+			admin_level: boolean;
 			/** @description Creation time. */
 			created_at: string;
 			/** @description Account that created it. */
@@ -2061,6 +2084,13 @@ export interface components {
 			scopes: string[];
 			/** @description Where the token stands now. */
 			status: components["schemas"]["TokenStatus"];
+		};
+		/** @description A caution about a token, shown to whoever creates it. */
+		TokenWarning: {
+			/** @description Stable machine-readable code. */
+			code: string;
+			/** @description Text to show to the person creating the token. */
+			message: string;
 		};
 		/** @description Body of `PATCH /api/v1/jobs/{name}`. */
 		UpdateRequest: {
@@ -2085,6 +2115,8 @@ export interface components {
 		 *     for the saved server and account.
 		 */
 		ValidateRequest: {
+			/** @description PEM certificates to trust for this check. */
+			ca_certificate?: string | null;
 			from_address?: string | null;
 			from_name?: string | null;
 			host?: string | null;
@@ -2095,10 +2127,14 @@ export interface components {
 			/** Format: int64 */
 			timeout_secs?: number | null;
 			tls_mode?: components["schemas"]["TlsMode"] | null;
+			/** @description Accept any certificate for this check. */
+			trust_all_certificates?: boolean | null;
 			username?: string | null;
 		};
 		/** @description The outcome of the connection check. */
 		ValidateResponse: {
+			/** @description The checked values accept any certificate from the server without verifying it. */
+			certificate_verification_off: boolean;
 			/** @description No step failed. */
 			ok: boolean;
 			/** @description The steps that ran, ending with the first that failed. */
@@ -2664,7 +2700,7 @@ export interface operations {
 					"application/json": components["schemas"]["Redirect"];
 				};
 			};
-			/** @description The provider cannot confirm a second factor (`mfa_not_asserted`) */
+			/** @description The provider cannot confirm a sign-in again (`reauth_unsupported`) */
 			400: {
 				headers: {
 					[name: string]: unknown;
@@ -4221,7 +4257,11 @@ export interface operations {
 			path?: never;
 			cookie?: never;
 		};
-		requestBody?: never;
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["BeginRequest"];
+			};
+		};
 		responses: {
 			/** @description The secret, its URI and QR code */
 			200: {
@@ -4250,7 +4290,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description An account without a password has not re-authenticated at its identity provider recently (`reauth_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4261,6 +4301,15 @@ export interface operations {
 			};
 			/** @description Two-factor authentication is already on (`mfa_already_enabled`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};

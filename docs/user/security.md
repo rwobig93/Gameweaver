@@ -22,7 +22,7 @@ Any account can add an authenticator app as a second factor (TOTP, RFC 6238). On
 
 ### Turn it on
 
-1. Start enrolment with `POST /api/v1/me/mfa/totp/begin`. The reply holds a QR code (SVG), the `otpauth://` link and the secret as text
+1. Start enrolment with `POST /api/v1/me/mfa/totp/begin` and a body of `{ "password": "<your current password>" }`. A wrong or missing password is refused like a wrong current password when changing it (`400`), is audited as a denied `mfa.enrol_begin` and counts toward the same attempt limit. An account that has no password and signs in only through an identity provider sends `{}` instead, and needs to have signed in, or re-authenticated at the provider (`POST /api/v1/auth/oidc/{provider}/reauth`), within the last 5 minutes; otherwise the server answers `403 reauth_required`. The reply holds a QR code (SVG), the `otpauth://` link and the secret as text
 2. Scan the code with an authenticator app, or type the secret into it
 3. Send the 6-digit code the app shows to `POST /api/v1/me/mfa/totp/confirm`. The server turns the second factor on and returns 10 recovery codes once
 4. Store the recovery codes somewhere safe. Each one signs you in once when you do not have the app

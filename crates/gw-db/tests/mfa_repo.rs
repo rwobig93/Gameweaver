@@ -255,6 +255,7 @@ repo_suite!(session_mfa_state_suite, |db: Db| async move {
         mfa_satisfied: false,
         mfa_enrolment_required: false,
         mfa_verified_at: None,
+        reauthenticated_at: None,
     };
     repo.insert(&row).await.expect("insert");
     let tx_repo = repo.clone();

@@ -46,6 +46,7 @@ fn session(user_id: &str, marker: u8, last_seen: &str) -> SessionRow {
         mfa_satisfied: true,
         mfa_enrolment_required: false,
         mfa_verified_at: None,
+        reauthenticated_at: None,
     }
 }
 
