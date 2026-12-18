@@ -28,7 +28,11 @@ async fn main() -> anyhow::Result<()> {
 
 async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let path = gw_server::cli::resolve_config_path(config_path);
-    let config = ServerConfig::load(path.as_deref())?;
+    let mut config = ServerConfig::load(path.as_deref())?;
+    if let Some(dir) = std::env::var_os("GW_WEB_DIR") {
+        config.http.web_dir = Some(dir.into());
+    }
+    gw_server::http::tls::install_provider();
     if let Some(dir) = &config.log.dir {
         gw_server::telemetry::ensure_log_dir(dir).context("cannot create log directory")?;
     }

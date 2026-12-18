@@ -1,0 +1,32 @@
+# Traefik dynamic configuration for Gameweaver. Traefik adds X-Forwarded-* headers and
+# upgrades WebSockets by default.
+
+http:
+  routers:
+    gameweaver:
+      rule: Host(`gw.example.com`)
+      entryPoints: [websecure]
+      service: gameweaver
+      tls:
+        certResolver: letsencrypt
+  services:
+    gameweaver:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8080
+
+# Woven hosts authenticate with mutual TLS, which must terminate in gw-server: pass the
+# TCP stream through without terminating TLS.
+tcp:
+  routers:
+    woven:
+      rule: HostSNI(`*`)
+      entryPoints: [woven]
+      service: woven
+      tls:
+        passthrough: true
+  services:
+    woven:
+      loadBalancer:
+        servers:
+          - address: 127.0.0.1:17443

@@ -1,0 +1,20 @@
+# Gameweaver behind Caddy with automatic HTTPS (ACME).
+# Set http.public_url = "https://gw.example.com" and http.trusted_proxies = ["127.0.0.1"]
+# (or the proxy address) in server.toml.
+#
+# Woven port: the default Caddy build has no TCP proxy (layer4 is a plugin), so leave
+# woven.bind published directly (default 0.0.0.0:7443) instead of routing it through Caddy.
+
+gw.example.com {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:8080 {
+		# Caddy sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host and upgrades
+		# WebSockets without extra configuration.
+		header_up X-Forwarded-Proto {scheme}
+		flush_interval -1
+	}
+
+	# The server sets its own security headers; only hide the proxy banner.
+	header -Server
+}

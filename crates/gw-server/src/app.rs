@@ -7,9 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::handler::Handler;
 use axum::http::{StatusCode, header};
 use axum::middleware;
+use axum::serve::ListenerExt;
 use tokio_util::sync::CancellationToken;
+use tower_http::compression::CompressionLayer;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -17,7 +20,9 @@ use tower_http::timeout::TimeoutLayer;
 use crate::api;
 use crate::client_ip::ClientIpResolver;
 use crate::config::ServerConfig;
-use crate::error::ApiError;
+use crate::http::headers::{self, SecurityHeaders};
+use crate::http::spa::{self, SpaAssets};
+use crate::http::tls::{self, TlsListener};
 use crate::telemetry;
 
 /// Boxed future returned by a [`ReadinessProbe`].
@@ -40,6 +45,8 @@ pub struct AppState {
     pub shutdown: CancellationToken,
     /// Resolver for the client address of a request.
     pub client_ip: Arc<ClientIpResolver>,
+    /// The web UI files.
+    pub spa: Arc<SpaAssets>,
     /// Probes that must pass for `/readyz` to succeed.
     pub probes: Arc<Vec<Arc<dyn ReadinessProbe>>>,
 }
@@ -48,10 +55,12 @@ impl AppState {
     /// Build the state for `config` with no readiness probes.
     pub fn new(config: ServerConfig) -> Self {
         let client_ip = ClientIpResolver::new(config.http.trusted_proxies.clone());
+        let spa = SpaAssets::new(config.http.web_dir.as_deref());
         Self {
             config: Arc::new(config),
             shutdown: CancellationToken::new(),
             client_ip: Arc::new(client_ip),
+            spa: Arc::new(spa),
             probes: Arc::new(Vec::new()),
         }
     }
@@ -70,16 +79,23 @@ impl std::fmt::Debug for AppState {
     }
 }
 
-/// Assemble the router with the request-context, tracing, timeout and body-limit layers.
+/// Assemble the router with the request-context, tracing, timeout, body-limit and security
+/// header layers; unmatched paths fall through to the web UI.
 ///
-/// Layers are listed inner to outer: the request-context layer runs first so every inner layer
-/// and handler sees the request id.
+/// Layers are listed inner to outer: the request-context layer runs after the security headers
+/// so every inner layer and handler sees the request id, and every response, including
+/// timeouts and body-limit rejections, carries the security headers.
 pub fn build_router(state: AppState) -> Router {
     let http = &state.config.http;
     let timeout = Duration::from_secs(http.request_timeout_secs);
     let body_limit = http.body_limit_bytes;
+    let security = Arc::new(SecurityHeaders::new(
+        http,
+        spa::build_id_header(&state.spa),
+        Arc::clone(&state.client_ip),
+    ));
     api::router()
-        .fallback(|| async { ApiError::not_found("not found") })
+        .fallback(spa::handler.layer(CompressionLayer::new()))
         .method_not_allowed_fallback(|| async {
             let mut response =
                 axum::response::IntoResponse::into_response(StatusCode::METHOD_NOT_ALLOWED);
@@ -98,19 +114,47 @@ pub fn build_router(state: AppState) -> Router {
             header::SET_COOKIE,
         ]))
         .layer(middleware::from_fn(telemetry::request_context))
+        .layer(middleware::from_fn_with_state(security, headers::apply))
         .with_state(state)
 }
 
-/// Serve `state` until the shutdown token fires, then drain in-flight requests.
+/// Serve `state` on the configured bind address until the shutdown token fires, then drain
+/// in-flight requests.
 pub async fn serve(state: AppState) -> anyhow::Result<()> {
     let bind = state.config.http.bind;
+    let tcp = tokio::net::TcpListener::bind(bind).await?;
+    serve_listener(state, tcp).await
+}
+
+/// Like [`serve`] on an already bound listener; terminates TLS when `http.tls` is configured.
+pub async fn serve_listener(state: AppState, tcp: tokio::net::TcpListener) -> anyhow::Result<()> {
+    let bind = tcp.local_addr()?;
     let shutdown = state.shutdown.clone();
-    let listener = tokio::net::TcpListener::bind(bind).await?;
-    tracing::info!(%bind, "http listener started");
+    let tls_config = match &state.config.http.tls {
+        Some(tls_settings) => {
+            tls::install_provider();
+            let names = tls::names_from_public_url(state.config.http.public_url.as_deref());
+            Some(tls::server_config(
+                tls_settings,
+                &state.config.paths.data_dir,
+                &names,
+            )?)
+        }
+        None => None,
+    };
     let app = build_router(state).into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown.cancelled_owned())
-        .await?;
+    if let Some(config) = tls_config {
+        tracing::info!(%bind, "https listener started");
+        let listener = TlsListener::new(tcp, config)?.tap_io(|_| {});
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown.cancelled_owned())
+            .await?;
+    } else {
+        tracing::info!(%bind, "http listener started");
+        axum::serve(tcp, app)
+            .with_graceful_shutdown(shutdown.cancelled_owned())
+            .await?;
+    }
     tracing::info!("http listener stopped");
     Ok(())
 }

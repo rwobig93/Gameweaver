@@ -32,6 +32,10 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `http.trusted_proxies` | `[]` | Proxy addresses or CIDR ranges whose `X-Forwarded-For` and `Forwarded` headers are trusted |
 | `http.body_limit_bytes` | `2097152` | Largest accepted request body |
 | `http.request_timeout_secs` | `30` | Per-request timeout |
+| `http.csp_report_only` | `false` | Send the Content-Security-Policy as report-only while testing a change |
+| `http.web_dir` | unset | Serve the web UI from this directory instead of the embedded build; `GW_WEB_DIR` sets it from the environment |
+| `http.tls.cert_file` | unset | PEM certificate chain for built-in HTTPS; set together with `key_file` |
+| `http.tls.key_file` | unset | PEM private key for built-in HTTPS |
 | `woven.bind` | `0.0.0.0:7443` | Listener Woven hosts connect to |
 | `woven.public_host` | unset | Name Woven hosts use to reach the server |
 | `database.url` | SQLite file in the data directory | Connection URL |
@@ -73,6 +77,8 @@ On Linux, make secret files readable only by the service user (mode 0600 or 0640
 The server uses the connection's address as the client address. Behind a reverse proxy, list the proxy in `http.trusted_proxies` so the forwarded client address is used. If a peer that is not listed sends forwarding headers, the server ignores them and logs a warning.
 
 The server logs a warning at start-up when it listens on a non-loopback address over plain HTTP.
+
+See [reverse-proxy](reverse-proxy.md) for `public_url`, built-in TLS (an empty `[http.tls]` section generates a self-signed certificate in the data directory) and example proxy configurations.
 
 ## Health endpoints
 

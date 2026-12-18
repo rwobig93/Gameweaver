@@ -75,6 +75,12 @@ pub struct HttpConfig {
     pub body_limit_bytes: usize,
     /// Per-request timeout.
     pub request_timeout_secs: u64,
+    /// Send the Content-Security-Policy as report-only while rolling out a change.
+    pub csp_report_only: bool,
+    /// Serve the web UI from this directory instead of the embedded build.
+    pub web_dir: Option<PathBuf>,
+    /// Terminate TLS for browsers in the server; plain HTTP when unset.
+    pub tls: Option<TlsConfig>,
 }
 
 impl Default for HttpConfig {
@@ -85,8 +91,22 @@ impl Default for HttpConfig {
             trusted_proxies: Vec::new(),
             body_limit_bytes: 2 * 1024 * 1024,
             request_timeout_secs: 30,
+            csp_report_only: false,
+            web_dir: None,
+            tls: None,
         }
     }
+}
+
+/// `[http.tls]` section. Both files are set, or neither to use a generated self-signed
+/// certificate stored in the data directory.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TlsConfig {
+    /// PEM certificate chain.
+    pub cert_file: Option<PathBuf>,
+    /// PEM private key.
+    pub key_file: Option<PathBuf>,
 }
 
 /// `[woven]` section.
@@ -278,6 +298,11 @@ impl ServerConfig {
         {
             return bad("http.public_url: must start with http:// or https://");
         }
+        if let Some(tls) = &self.http.tls
+            && tls.cert_file.is_some() != tls.key_file.is_some()
+        {
+            return bad("http.tls: set both cert_file and key_file, or neither");
+        }
         if self.woven.public_host.as_deref().is_some_and(str::is_empty) {
             return bad("woven.public_host: must not be empty");
         }
@@ -296,11 +321,12 @@ impl ServerConfig {
     /// Warnings about risky but valid settings, logged once at startup.
     pub fn startup_warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
-        let plain = self
-            .http
-            .public_url
-            .as_deref()
-            .is_none_or(|u| u.starts_with("http://"));
+        let plain = self.http.tls.is_none()
+            && self
+                .http
+                .public_url
+                .as_deref()
+                .is_none_or(|u| u.starts_with("http://"));
         if !self.http.bind.ip().is_loopback() && plain {
             out.push(format!(
                 "HTTP listener {} is not loopback and serves plain HTTP; put a TLS terminating proxy in front",
@@ -476,5 +502,6 @@ mod tests {
         assert!(load("[http]\nrequest_timeout_secs = 0\n", &[]).is_err());
         assert!(load("[http]\npublic_url = 'ftp://x'\n", &[]).is_err());
         assert!(load("[log]\nlevel = '[[['\n", &[]).is_err());
+        assert!(load("[http.tls]\ncert_file = 'a.pem'\n", &[]).is_err());
     }
 }

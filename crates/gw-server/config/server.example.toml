@@ -10,6 +10,14 @@ bind = "127.0.0.1:8080"
 trusted_proxies = []
 body_limit_bytes = 2097152
 request_timeout_secs = 30
+# Send the Content-Security-Policy as report-only while testing a change.
+csp_report_only = false
+
+# Built-in HTTPS. Set both files, or leave the section empty for a generated self-signed
+# certificate in the data directory.
+# [http.tls]
+# cert_file = "/etc/gameweaver/tls/fullchain.pem"
+# key_file = "/etc/gameweaver/tls/privkey.pem"
 
 [woven]
 # Listener Woven hosts connect to.
