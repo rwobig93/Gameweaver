@@ -1,0 +1,18 @@
+# Development configuration: loopback only, plain HTTP, data under temp/.
+
+[http]
+bind = "127.0.0.1:8080"
+public_url = "http://127.0.0.1:8080"
+
+[woven]
+bind = "127.0.0.1:7443"
+
+[security]
+cookie_secure = false
+
+[log]
+level = "debug"
+format = "text"
+
+[paths]
+data_dir = "temp/dev-data"

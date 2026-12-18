@@ -38,3 +38,19 @@ flowchart LR
 - Woven to game processes: game servers and their mods are treated as untrusted code.
 - CI to release artifacts: release signing and build integrity.
 - Third-party downloads (SteamCMD, game files, jars from manifests): verified before use.
+
+## Server module map
+
+`crates/gw-server` is a library plus a thin binary (`src/main.rs`). Modules in `src/`:
+
+| Module | Responsibility |
+| --- | --- |
+| `cli` | `run`, `config check`, `healthcheck` and `version` commands |
+| `config` | Layered TOML and `GW__SECTION__KEY` configuration; `config/secrets.rs` loads `_file` secrets |
+| `telemetry` | Log set-up, `x-request-id` middleware and request spans that never record headers or query strings |
+| `error` | `ApiError` with stable codes; the request-context middleware adds `request_id` to every error body |
+| `client_ip` | `ClientIp` resolver for throttling, audit and IP rules; honours `http.trusted_proxies` only |
+| `app` | `AppState`, router layers (body limit, timeout, tracing), serve loop and graceful shutdown |
+| `api` | Router composition root; each feature adds one `.merge(...)` line. `api/health.rs` serves `/healthz` and `/readyz` |
+
+Readiness checks implement `app::ReadinessProbe` and are registered with `AppState::with_probe`.

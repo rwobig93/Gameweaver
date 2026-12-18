@@ -15,6 +15,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Run manual (non-Steam) games - manual-games (coming soon)
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
+- Configure the server - [configuration](configuration.md)
 
 ## Operate
 

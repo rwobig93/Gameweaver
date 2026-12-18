@@ -1,0 +1,81 @@
+# Configure the server
+
+Audience: people who install and run Gameweaver. This page lists every server setting.
+
+The server reads a TOML file, then applies environment variables on top. Check your settings without starting the server:
+
+```bash
+gw-server config check --config /etc/gameweaver/server.toml
+```
+
+An unknown key fails the check with the key path, for example `http.bogus: unknown field`.
+
+## Config file location
+
+`gw-server run` uses the first of these:
+
+1. `--config <path>`
+2. the `GW_CONFIG` environment variable
+3. `/config/server.toml` in the Docker image layout
+4. `/etc/gameweaver/server.toml` on Linux, `%ProgramData%\Gameweaver\server.toml` on Windows
+
+A missing file at an explicit path is an error. A missing file at the default location means built-in defaults. The data directory defaults to `/data` in Docker, `/var/lib/gameweaver` on Linux and `%ProgramData%\Gameweaver\data` on Windows.
+
+A commented example is in [server.example.toml](../../crates/gw-server/config/server.example.toml).
+
+## Settings
+
+| Section and key | Default | Meaning |
+| --- | --- | --- |
+| `http.bind` | `127.0.0.1:8080` | Listener for the web UI and API |
+| `http.public_url` | unset | External URL, `http://` or `https://` |
+| `http.trusted_proxies` | `[]` | Proxy addresses or CIDR ranges whose `X-Forwarded-For` and `Forwarded` headers are trusted |
+| `http.body_limit_bytes` | `2097152` | Largest accepted request body |
+| `http.request_timeout_secs` | `30` | Per-request timeout |
+| `woven.bind` | `0.0.0.0:7443` | Listener Woven hosts connect to |
+| `woven.public_host` | unset | Name Woven hosts use to reach the server |
+| `database.url` | SQLite file in the data directory | Connection URL |
+| `database.url_file` | unset | File holding the connection URL |
+| `database.max_connections` | `10` | Maximum pooled connections |
+| `security.kek_file` | unset | File holding the key-encryption key |
+| `security.session_idle_minutes` | `60` | Idle session lifetime |
+| `security.session_absolute_hours` | `24` | Maximum session lifetime |
+| `security.cookie_secure` | `true` | Send session cookies over HTTPS only |
+| `log.level` | `info` | Filter such as `info` or `gw_server=debug` |
+| `log.format` | `text` | `text` or `json` |
+| `log.dir` | unset | Directory for daily-rotated log files; stderr when unset |
+| `paths.data_dir` | platform default | Database, backups and other state |
+
+## Environment variables
+
+Set `GW__SECTION__KEY` to override a key. Names are case-insensitive and use two underscores between parts.
+
+```bash
+GW__HTTP__BIND=0.0.0.0:8080
+```
+
+Lists use TOML syntax:
+
+```bash
+GW__HTTP__TRUSTED_PROXIES='["10.0.0.0/8"]'
+```
+
+An unknown variable under the `GW__` prefix fails start-up.
+
+## Secrets in files
+
+Keep secrets out of the config file and the environment. `database.url_file` and `security.kek_file` name files holding the value. Set `url` or `url_file`, not both.
+
+On Linux, make secret files readable only by the service user (mode 0600 or 0640). The server logs a warning when a file is readable by all users.
+
+## Reverse proxies
+
+The server uses the connection's address as the client address. Behind a reverse proxy, list the proxy in `http.trusted_proxies` so the forwarded client address is used. If a peer that is not listed sends forwarding headers, the server ignores them and logs a warning.
+
+The server logs a warning at start-up when it listens on a non-loopback address over plain HTTP.
+
+## Health endpoints
+
+`GET /healthz` reports that the process is running. `GET /readyz` reports that dependencies such as the database are reachable. Neither returns version details. The Docker image uses `gw-server healthcheck --url http://127.0.0.1:8080/healthz`.
+
+Back to the [user guide](README.md).

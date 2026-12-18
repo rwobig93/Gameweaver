@@ -1,0 +1,40 @@
+# Gameweaver server configuration example. Every key is optional; values shown are the defaults
+# unless noted. Any key can be overridden with GW__SECTION__KEY, for example GW__HTTP__BIND.
+
+[http]
+# Listener for the web UI and API. Keep it on loopback and put a TLS proxy in front.
+bind = "127.0.0.1:8080"
+# External URL users reach the server at.
+# public_url = "https://gameweaver.example.com"
+# Proxies whose X-Forwarded-For / Forwarded headers are trusted (addresses or CIDR ranges).
+trusted_proxies = []
+body_limit_bytes = 2097152
+request_timeout_secs = 30
+
+[woven]
+# Listener Woven hosts connect to.
+bind = "0.0.0.0:7443"
+# public_host = "gameweaver.example.com"
+
+[database]
+# Defaults to a SQLite file in paths.data_dir. Use url_file for URLs that embed a password.
+# url = "sqlite:///var/lib/gameweaver/gameweaver.db"
+# url_file = "/etc/gameweaver/database-url"
+max_connections = 10
+
+[security]
+# File holding the key-encryption key for secrets at rest (mode 0600 or 0640).
+# kek_file = "/etc/gameweaver/kek"
+session_idle_minutes = 60
+session_absolute_hours = 24
+cookie_secure = true
+
+[log]
+level = "info"
+# "text" or "json"
+format = "text"
+# Daily-rotated files go here; logs go to stderr when unset.
+# dir = "/var/log/gameweaver"
+
+[paths]
+# data_dir = "/var/lib/gameweaver"

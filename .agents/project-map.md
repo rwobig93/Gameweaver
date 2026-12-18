@@ -19,6 +19,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
+- crates/gw-server/config/ - server.example.toml, the annotated config reference example
+- dev/ - development-only config such as server.dev.toml (loopback, plain HTTP)
 - crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update
 - crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven
 - crates/gw-testkit - fake Woven, helper binaries, test fixtures (dev only)

@@ -1,0 +1,480 @@
+//! Layered server configuration: defaults, then a TOML file, then `GW__SECTION__KEY` environment
+//! variables. Keys ending in `_file` name a file the secret is read from.
+
+pub mod secrets;
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::client_ip::IpNet;
+use secrets::{Secret, SecretError, read_secret_file};
+
+const ENV_PREFIX: &str = "GW__";
+
+/// Failure to load or validate the configuration.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The config file could not be read.
+    #[error("cannot read config file {}: {source}", path.display())]
+    Read {
+        /// The config file.
+        path: PathBuf,
+        /// The underlying I/O error.
+        source: std::io::Error,
+    },
+    /// The config file is not valid TOML.
+    #[error("invalid TOML in {}: {message}", path.display())]
+    Syntax {
+        /// The config file.
+        path: PathBuf,
+        /// The parser message, including the line.
+        message: String,
+    },
+    /// A key is unknown, mistyped or out of range; the message is qualified with the key path.
+    #[error("invalid configuration: {0}")]
+    Invalid(String),
+    /// An environment variable does not map to a config key.
+    #[error("invalid environment variable {0}: expected GW__SECTION__KEY")]
+    BadEnvName(String),
+    /// A `_file` secret could not be loaded.
+    #[error(transparent)]
+    Secret(#[from] SecretError),
+}
+
+/// Root of the server configuration.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ServerConfig {
+    /// Browser and API listener.
+    pub http: HttpConfig,
+    /// Listener Woven hosts connect to.
+    pub woven: WovenConfig,
+    /// Database connection.
+    pub database: DatabaseConfig,
+    /// Key material and session settings.
+    pub security: SecurityConfig,
+    /// Logging output.
+    pub log: LogConfig,
+    /// Filesystem locations.
+    pub paths: PathsConfig,
+}
+
+/// `[http]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HttpConfig {
+    /// Address the HTTP listener binds to.
+    pub bind: SocketAddr,
+    /// External URL users reach the server at, for links and cookies.
+    pub public_url: Option<String>,
+    /// Peers (addresses or CIDR ranges) whose forwarded headers are trusted.
+    pub trusted_proxies: Vec<IpNet>,
+    /// Maximum accepted request body size.
+    pub body_limit_bytes: usize,
+    /// Per-request timeout.
+    pub request_timeout_secs: u64,
+}
+
+impl Default for HttpConfig {
+    fn default() -> Self {
+        Self {
+            bind: SocketAddr::from(([127, 0, 0, 1], 8080)),
+            public_url: None,
+            trusted_proxies: Vec::new(),
+            body_limit_bytes: 2 * 1024 * 1024,
+            request_timeout_secs: 30,
+        }
+    }
+}
+
+/// `[woven]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WovenConfig {
+    /// Address the Woven listener binds to.
+    pub bind: SocketAddr,
+    /// Hostname or address Woven hosts use to reach this server.
+    pub public_host: Option<String>,
+}
+
+impl Default for WovenConfig {
+    fn default() -> Self {
+        Self {
+            bind: SocketAddr::from(([0, 0, 0, 0], 7443)),
+            public_host: None,
+        }
+    }
+}
+
+/// `[database]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DatabaseConfig {
+    /// Connection URL; defaults to a SQLite file in the data directory.
+    pub url: Option<String>,
+    /// File holding the connection URL, for URLs that embed a password.
+    pub url_file: Option<PathBuf>,
+    /// Maximum pooled connections.
+    pub max_connections: u32,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            url_file: None,
+            max_connections: 10,
+        }
+    }
+}
+
+/// `[security]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SecurityConfig {
+    /// File holding the key-encryption key for secrets at rest.
+    pub kek_file: Option<PathBuf>,
+    /// Idle session lifetime in minutes.
+    pub session_idle_minutes: u32,
+    /// Maximum session lifetime in hours.
+    pub session_absolute_hours: u32,
+    /// Mark session cookies `Secure`; disable only for plain-HTTP development.
+    pub cookie_secure: bool,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            kek_file: None,
+            session_idle_minutes: 60,
+            session_absolute_hours: 24,
+            cookie_secure: true,
+        }
+    }
+}
+
+/// Log output format.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// Human-readable lines.
+    #[default]
+    Text,
+    /// One JSON object per line.
+    Json,
+}
+
+/// `[log]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LogConfig {
+    /// `tracing` filter directive, for example `info` or `gw_server=debug`.
+    pub level: String,
+    /// Output format.
+    pub format: LogFormat,
+    /// Directory for daily-rotated log files; logs go to stderr when unset.
+    pub dir: Option<PathBuf>,
+}
+
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            level: "info".into(),
+            format: LogFormat::Text,
+            dir: None,
+        }
+    }
+}
+
+/// `[paths]` section.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PathsConfig {
+    /// Directory for the database, backups and other server state.
+    pub data_dir: PathBuf,
+}
+
+impl Default for PathsConfig {
+    fn default() -> Self {
+        Self {
+            data_dir: default_data_dir(),
+        }
+    }
+}
+
+impl ServerConfig {
+    /// Load the config from `path` (when given), overlay the process environment, then validate.
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        Self::load_with_env(path, std::env::vars())
+    }
+
+    /// Like [`ServerConfig::load`] with an explicit environment, for tests.
+    pub fn load_with_env(
+        path: Option<&Path>,
+        env: impl IntoIterator<Item = (String, String)>,
+    ) -> Result<Self, ConfigError> {
+        let mut table = match path {
+            Some(path) => {
+                let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+                toml::from_str::<toml::Table>(&text).map_err(|e| ConfigError::Syntax {
+                    path: path.to_path_buf(),
+                    message: e.to_string(),
+                })?
+            }
+            None => toml::Table::new(),
+        };
+        overlay_env(&mut table, env)?;
+        let mut config: Self = serde_path_to_error::deserialize(toml::Value::Table(table))
+            .map_err(|e| ConfigError::Invalid(format!("{}: {}", e.path(), e.inner())))?;
+        config.resolve_secret_files()?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Database URL, defaulting to a SQLite file in the data directory.
+    pub fn database_url(&self) -> String {
+        self.database.url.clone().unwrap_or_else(|| {
+            let file = self.paths.data_dir.join("gameweaver.db");
+            format!("sqlite://{}", file.to_string_lossy().replace('\\', "/"))
+        })
+    }
+
+    /// Read the key-encryption key from `security.kek_file`, if configured.
+    pub fn load_kek(&self) -> Result<Option<Secret>, SecretError> {
+        self.security
+            .kek_file
+            .as_deref()
+            .map(read_secret_file)
+            .transpose()
+    }
+
+    fn resolve_secret_files(&mut self) -> Result<(), ConfigError> {
+        if let Some(file) = &self.database.url_file {
+            if self.database.url.is_some() {
+                return Err(ConfigError::Invalid(
+                    "database: set either url or url_file, not both".into(),
+                ));
+            }
+            self.database.url = Some(read_secret_file(file)?.expose().to_owned());
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let bad = |msg: &str| Err(ConfigError::Invalid(msg.to_owned()));
+        if self.http.body_limit_bytes == 0 {
+            return bad("http.body_limit_bytes: must be greater than 0");
+        }
+        if self.http.request_timeout_secs == 0 {
+            return bad("http.request_timeout_secs: must be greater than 0");
+        }
+        if let Some(url) = &self.http.public_url
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return bad("http.public_url: must start with http:// or https://");
+        }
+        if self.woven.public_host.as_deref().is_some_and(str::is_empty) {
+            return bad("woven.public_host: must not be empty");
+        }
+        if self.database.max_connections == 0 {
+            return bad("database.max_connections: must be greater than 0");
+        }
+        if self.security.session_idle_minutes == 0 || self.security.session_absolute_hours == 0 {
+            return bad("security: session lifetimes must be greater than 0");
+        }
+        if tracing_subscriber::EnvFilter::try_new(&self.log.level).is_err() {
+            return bad("log.level: not a valid filter directive");
+        }
+        Ok(())
+    }
+
+    /// Warnings about risky but valid settings, logged once at startup.
+    pub fn startup_warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let plain = self
+            .http
+            .public_url
+            .as_deref()
+            .is_none_or(|u| u.starts_with("http://"));
+        if !self.http.bind.ip().is_loopback() && plain {
+            out.push(format!(
+                "HTTP listener {} is not loopback and serves plain HTTP; put a TLS terminating proxy in front",
+                self.http.bind
+            ));
+        }
+        if self.security.kek_file.is_none() {
+            out.push("security.kek_file is not set".into());
+        }
+        out
+    }
+}
+
+fn overlay_env(
+    table: &mut toml::Table,
+    env: impl IntoIterator<Item = (String, String)>,
+) -> Result<(), ConfigError> {
+    for (name, value) in env {
+        let Some(rest) = name.strip_prefix(ENV_PREFIX) else {
+            continue;
+        };
+        let parts: Vec<String> = rest.split("__").map(str::to_ascii_lowercase).collect();
+        let [section, key] = parts.as_slice() else {
+            return Err(ConfigError::BadEnvName(name));
+        };
+        if section.is_empty() || key.is_empty() {
+            return Err(ConfigError::BadEnvName(name));
+        }
+        let entry = table
+            .entry(section.clone())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let toml::Value::Table(section_table) = entry else {
+            return Err(ConfigError::Invalid(format!("{section}: expected a table")));
+        };
+        section_table.insert(key.clone(), coerce_env_value(&value));
+    }
+    Ok(())
+}
+
+/// Interpret a value as a TOML scalar or array when it parses as one, otherwise as a string.
+fn coerce_env_value(raw: &str) -> toml::Value {
+    toml::from_str::<toml::Table>(&format!("v = {raw}"))
+        .ok()
+        .and_then(|mut t| t.remove("v"))
+        .unwrap_or_else(|| toml::Value::String(raw.to_owned()))
+}
+
+/// Config file location when `--config` is not given: `GW_CONFIG`, then Docker's `/config`, then
+/// the platform default.
+pub fn default_config_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("GW_CONFIG") {
+        return PathBuf::from(path);
+    }
+    if running_in_docker_layout() {
+        return PathBuf::from("/config/server.toml");
+    }
+    platform_config_path()
+}
+
+#[cfg(windows)]
+fn platform_config_path() -> PathBuf {
+    let base = std::env::var_os("ProgramData")
+        .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+    base.join("Gameweaver").join("server.toml")
+}
+
+#[cfg(not(windows))]
+fn platform_config_path() -> PathBuf {
+    PathBuf::from("/etc/gameweaver/server.toml")
+}
+
+/// Data directory used when `paths.data_dir` is not set.
+pub fn default_data_dir() -> PathBuf {
+    if running_in_docker_layout() {
+        return PathBuf::from("/data");
+    }
+    platform_data_dir()
+}
+
+#[cfg(windows)]
+fn platform_data_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData")
+        .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+    base.join("Gameweaver").join("data")
+}
+
+#[cfg(not(windows))]
+fn platform_data_dir() -> PathBuf {
+    PathBuf::from("/var/lib/gameweaver")
+}
+
+/// The container images mount configuration at `/config` and state at `/data`.
+fn running_in_docker_layout() -> bool {
+    cfg!(unix) && Path::new("/config/server.toml").exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(toml_text: &str, env: &[(&str, &str)]) -> Result<ServerConfig, ConfigError> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("server.toml");
+        std::fs::write(&file, toml_text).unwrap();
+        ServerConfig::load_with_env(
+            Some(&file),
+            env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        )
+    }
+
+    #[test]
+    fn defaults_bind_loopback() {
+        let c = load("", &[]).unwrap();
+        assert!(c.http.bind.ip().is_loopback());
+        assert_eq!(c.http.bind.port(), 8080);
+        assert_eq!(c.woven.bind.port(), 7443);
+    }
+
+    #[test]
+    fn unknown_key_is_path_qualified() {
+        let err = load("[http]\nbogus = 1\n", &[]).unwrap_err().to_string();
+        assert!(err.contains("http"), "{err}");
+        assert!(err.contains("bogus"), "{err}");
+    }
+
+    #[test]
+    fn env_overlays_file() {
+        let c = load(
+            "[http]\nbody_limit_bytes = 10\n",
+            &[
+                ("GW__HTTP__BODY_LIMIT_BYTES", "99"),
+                ("GW__LOG__FORMAT", "json"),
+                ("GW__HTTP__TRUSTED_PROXIES", "[\"10.0.0.0/8\"]"),
+                ("UNRELATED", "x"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(c.http.body_limit_bytes, 99);
+        assert_eq!(c.log.format, LogFormat::Json);
+        assert_eq!(c.http.trusted_proxies.len(), 1);
+    }
+
+    #[test]
+    fn bad_env_name_and_unknown_env_key_fail() {
+        assert!(matches!(
+            load("", &[("GW__HTTP", "x")]),
+            Err(ConfigError::BadEnvName(_))
+        ));
+        assert!(load("", &[("GW__HTTP__NOPE", "x")]).is_err());
+    }
+
+    #[test]
+    fn url_file_is_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("db");
+        std::fs::write(&secret, "sqlite://example.db\n").unwrap();
+        let text = format!("[database]\nurl_file = '{}'\n", secret.display());
+        let c = load(&text, &[]).unwrap();
+        assert_eq!(c.database_url(), "sqlite://example.db");
+    }
+
+    #[test]
+    fn url_and_url_file_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("db");
+        std::fs::write(&secret, "x").unwrap();
+        let text = format!("[database]\nurl = 'a'\nurl_file = '{}'\n", secret.display());
+        assert!(load(&text, &[]).is_err());
+    }
+
+    #[test]
+    fn rejects_out_of_range_values() {
+        assert!(load("[http]\nrequest_timeout_secs = 0\n", &[]).is_err());
+        assert!(load("[http]\npublic_url = 'ftp://x'\n", &[]).is_err());
+        assert!(load("[log]\nlevel = '[[['\n", &[]).is_err());
+    }
+}
