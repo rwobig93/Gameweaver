@@ -54,3 +54,53 @@ Defined in `limits.rs`: frame 1 MiB, console batch 256 lines, console line 4 KiB
 
 - Commands never carry executable command lines; launch details come from validated game definitions.
 - Secrets in payloads (RCON commands, config file content, Steam Guard codes) use `Sensitive<T>`, whose `Debug` prints `Sensitive(<redacted>)`.
+
+## Sessions
+
+The server side lives in `crates/gw-server/src/woven/`: `listener.rs` (TLS, routes, certificate check), `session.rs` (one connection) and `hub.rs` (live sessions and routing). Tests are in `crates/gw-server/tests/woven_listener.rs`.
+
+1. Woven opens `wss://<woven.public_host>:7443/woven/v1/ws` with its client certificate. Without an admitted certificate the upgrade answers 401; while the host check cannot run it answers 503.
+2. The first frame must be `hello` within 10 seconds. The server answers `welcome`, or `reject` and closes. A disabled or revoked host gets `reject` `revoked`; a Woven whose newest protocol or release is below the server's floor gets `update_required`; a protocol range the server does not speak, or a first frame that is not a valid `hello`, gets `unsupported`.
+3. `welcome` is the session's first server frame (`seq` 1, `correlation_id` the `hello` id). From then on the server numbers its frames per connection and stamps `v` with the negotiated version.
+4. Woven sends `heartbeat` every `heartbeat_secs` (15). After three missed heartbeats (45 seconds) the session closes and the host is offline. Only `heartbeat` frames reset the deadline. WebSocket pings are answered with pongs.
+5. A newer connection of the same host replaces the older one, which is closed with code 1000.
+
+### Limits
+
+| Limit | Value | Effect |
+| --- | --- | --- |
+| Frame size | 1 MiB | The connection fails |
+| Inbound rate | 200 frames a second, bursts of 400 | Reading pauses; throttling without pause for 10 seconds closes the session (1008) |
+| Malformed or misdirected frames | 16 per session | Dropped and not logged; the 17th closes the session (1008) |
+| Binary frames | none | The session closes (1008) |
+| Outbound queue | 256 frames | A queue full, or a write blocked, for 10 seconds closes the session (1013) |
+| Inbound handler | 1024 frames queued per handler | A handler that does not take a frame within 10 seconds closes the session (1013); Woven resends from its outbox |
+
+Woven should pace outbox replay below the inbound rate, or a large backlog ends the session every time it reconnects.
+
+### Close codes
+
+| Code | Reasons |
+| --- | --- |
+| 1000 | `replaced by a newer connection`, `disconnected by the server`, `rejected` (after `reject`) |
+| 1001 | `server shutting down` |
+| 1008 | `host revoked` (after a `reject` `revoked` frame), `certificate no longer valid`, `heartbeat timeout`, `inbound rate limit exceeded`, `protocol violation`, `hello timeout` |
+| 1013 | `outbound queue stalled`, `server busy` |
+
+Woven stops reconnecting after `reject` `revoked`, retries `update_required` slowly, and reconnects with backoff after anything else.
+
+### Hub API
+
+`WovenState::hub()` returns the `WovenHub` other modules use:
+
+| Call | Purpose |
+| --- | --- |
+| `send(host_id, Outbound)` | Queue a `command` or `busy` frame, waiting up to 10 seconds for room; `NotConnected`, `Backpressure` (the session was closed), `NotServerMessage` or `Invalid` otherwise |
+| `try_send(host_id, Outbound)` | The same without waiting; a full queue is `Backpressure` and leaves the session open |
+| `is_online`, `presence`, `online_hosts` | Live sessions: session id, connect time, protocol, the `hello` (version, capabilities, update outcome), peer address |
+| `subscribe_inbound(InboundKind)` | Every inbound frame of one kind (`ack`, `progress`, `result`, `heartbeat`, each `event` kind) as `Arc<Inbound>` with the host id from the certificate |
+| `subscribe_presence()` | Sessions starting and ending, for work that runs on connect |
+| `disconnect`, `close_all` | End sessions with a `CloseReason` |
+| `last_error(host_id)`, `unattributed_errors()` | Diagnostics: the last failure per host (TLS, certificate, handshake or session stage) and recent failures that name no host |
+
+Presence changes are also published on the `host:{id}` topic as `host_presence` events. `hosts.last_seen_at` is written at most once a minute per host.

@@ -135,10 +135,23 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         }
     };
     let shutdown = state.shutdown.clone();
+    let woven_listener = match gw_server::woven::listener::bind(state.clone()).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            shutdown.cancel();
+            scheduler.join().await;
+            email_worker.join().await;
+            let _ = settings_refresher.await;
+            audit.shutdown().await;
+            db.close().await;
+            return Err(fatal("cannot start the Woven listener", &format!("{e:#}")));
+        }
+    };
     gw_server::app::cancel_on_signal(shutdown.clone());
     let result = gw_server::app::serve(state).await;
     // A serve failure leaves the token untouched; background work must still stop.
     shutdown.cancel();
+    woven_listener.join().await;
     scheduler.join().await;
     tracing::info!("job scheduler stopped");
     email_worker.join().await;

@@ -179,6 +179,17 @@ pub enum EventPayload {
         /// The keys that changed.
         keys: Vec<String>,
     },
+    /// A host's Woven session started or ended.
+    HostPresence {
+        /// Whether a Woven session is live.
+        online: bool,
+        /// When the change happened, RFC 3339 UTC.
+        at: String,
+        /// Why the session ended, such as `heartbeat timeout` or `host revoked`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reason: Option<String>,
+    },
 }
 
 /// Severity of a notification.

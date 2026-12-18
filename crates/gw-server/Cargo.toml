@@ -17,6 +17,7 @@ aws-lc-rs.workspace = true
 axum = { workspace = true, features = ["http1", "tokio", "json", "query", "matched-path", "ws"] }
 clap = { workspace = true, features = ["derive", "help", "usage", "error-context", "suggestions"] }
 croner.workspace = true
+futures-util.workspace = true
 getrandom.workspace = true
 gw-common = { workspace = true, features = ["net"] }
 gw-db.workspace = true
@@ -53,7 +54,6 @@ zeroize.workspace = true
 gw-common.workspace = true
 
 [dev-dependencies]
-futures-util.workspace = true
 tokio-tungstenite = { workspace = true, features = ["connect"] }
 tower = { workspace = true, features = ["util"] }
 sqlx.workspace = true

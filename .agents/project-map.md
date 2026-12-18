@@ -31,6 +31,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/api/tokens.rs, api/service_accounts.rs, api/oidc.rs - /api/v1/me/tokens, /api/v1/service-accounts, provider sign-in and identity-provider admin routes
 - crates/gw-server/src/api/account_email.rs - /auth/forgot, /auth/verify-email[/resend], /me/email, /invitations routes
 - crates/gw-server/src/woven/ - Woven PKI: internal CA and certificate issuance (ca.rs), enrolment tokens, peer check, disable and delete with revocation, token cleanup job (hosts.rs), /woven/v1/enroll and /woven/v1/renew routes for the Woven listener (enrol.rs)
+- crates/gw-server/src/woven/{listener,session,hub}.rs - Woven listener on woven.bind (TLS 1.3, optional client certs enforced per route, /woven/v1/ws), one session (hello, heartbeats, limits, close reasons), WovenHub (send, inbound handlers, presence, connection diagnostics); tests/woven_listener.rs
 - crates/gw-server/src/api/hosts_enrol.rs - /api/v1/hosts/enrolments and host disable and delete routes
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
 - crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list

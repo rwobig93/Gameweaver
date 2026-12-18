@@ -205,4 +205,25 @@ Anyone with root or Administrator rights on the server host can read the KEK and
 | `the key-encryption key <path> (id <id>) does not match <n> encrypted secrets` | A different KEK, or a rotation whose new key file was not put in place | Restore the matching KEK, or finish step 4 of the rotation |
 | warning `the key-encryption key <path> is inside the data directory` | `security.kek_file` points into `paths.data_dir` | Move the file to the config directory and update `security.kek_file` |
 
+## Open the Woven port
+
+Woven hosts connect to the server on TCP port 7443 (`woven.bind`). Allow inbound TCP 7443 from your hosts on the server; the hosts themselves need no inbound ports.
+
+On Linux with ufw:
+
+```bash
+sudo ufw allow 7443/tcp
+```
+
+On Windows, in an elevated PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "Gameweaver Woven" -Direction Inbound -Protocol TCP -LocalPort 7443 -Action Allow
+```
+
+- The port speaks TLS 1.3 only and checks the client certificate each host received at enrolment. It has no plain HTTP and no TLS 1.2
+- Only enrolment works without a certificate, and each address gets 20 enrolment attempts a minute
+- A disabled or removed host is disconnected at once and refused when it reconnects
+- Behind a reverse proxy, pass the port through as raw TCP: see [Woven port passthrough](reverse-proxy.md#woven-port-passthrough). The server then sees the proxy's address, so the enrolment limit is shared by every host
+
 Back to the [user guide](README.md).

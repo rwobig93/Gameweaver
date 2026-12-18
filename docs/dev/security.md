@@ -342,3 +342,19 @@ The schema supports several trusted CAs at once: `woven_ca` rows that are not re
 4. Wait until every certificate signed by the old CA has expired or been renewed (at most 90 days), then set `retired_at` on the old row and restart. Hosts drop it from their bundle at their next renewal
 
 Woven pins the fingerprint only at enrolment; after that it trusts the bundle it was given, so the overlap is what keeps hosts connected. A compromised CA key cannot use this slow path: disable every host, retire the CA, start with a new CA and re-enrol the hosts with new tokens.
+
+## Woven listener
+
+The listener on `woven.bind` (`crates/gw-server/src/woven/listener.rs`) carries enrolment, renewal and the session WebSocket. The session protocol is in [protocol.md](protocol.md#sessions).
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| TLS | TLS 1.3 only, ALPN `http/1.1`, aws-lc-rs; no plain HTTP or TLS 1.2 on the port | No downgrade path on the host channel |
+| Client certificates | `WebPkiClientVerifier` over the CA bundle with `allow_unauthenticated()`: offered and verified, not required at TLS level | Enrolment must work before a host has a certificate |
+| Route enforcement | A middleware runs `authenticate_peer` on every request that presented a certificate and attaches `WovenPeer`; `/woven/v1/ws` answers 401 without it, 503 when the check cannot run, and upgrades only to send `reject` `revoked` to a disabled or revoked host of this CA | Admission is checked per request against `hosts.enabled` and `woven_certs.revoked_at`, not just per handshake or resumed session |
+| Revocation | The hub closes the live session when a host id is announced on `subscribe_revocations`, re-checks every session after a lagged announcement, every 5 minutes, and once right after a session registers | A disable takes effect immediately, and a revocation that races a connect is not missed |
+| Listener certificate | Resolved per handshake from `WovenState::cached_server_identity`; an hourly task calls `server_identity()` to reissue it at two thirds of its life | Rotation without a restart |
+| Connection limits | 256 pending handshakes, 10-second handshake timeout, 4096 established connections, 120 seconds without inbound bytes closes a connection, 30-second request timeout, 16 KiB bodies | Bounded work for unauthenticated peers |
+| Diagnostics | An expired or not yet valid certificate is attributed to its host only after its chain verifies at a time inside its validity; other handshake failures are kept by peer address (last 64) | A forged certificate cannot write diagnostics for a host it names |
+| Logging | Frame contents, certificates and keys are never logged; malformed frames are counted, not echoed | Frames can carry console output, file data and config secrets |
+| Forwarded addresses | Ignored; the TCP peer is the client address | A forwarded header on this port could only be spoofed. With proxy passthrough every host shares the proxy's enrolment rate bucket |

@@ -1,14 +1,19 @@
-//! Woven hosts: the internal certificate authority, enrolment, renewal and revocation.
+//! Woven hosts: the internal certificate authority, enrolment, renewal and revocation, the
+//! Woven listener and the session hub.
 //!
 //! [`WovenState`] holds the trust bundle, the Woven listener's certificate, the enrolment
-//! throttle and the revocation signal. It is attached to `AppState` at startup by [`start`].
-//! The Woven listener serves [`enrol::routes`]; the user API is in `api::hosts_enrol`.
+//! throttle, the revocation signal and the [`hub::WovenHub`]. It is attached to `AppState`
+//! at startup by [`start`]. The Woven listener ([`listener`]) serves [`enrol::routes`] and
+//! the session WebSocket; the user API is in `api::hosts_enrol`.
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
 pub mod ca;
 pub mod enrol;
 pub mod hosts;
+pub mod hub;
+pub mod listener;
+pub mod session;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -21,6 +26,7 @@ use crate::config::ServerConfig;
 use crate::email::limiter::RateWindow;
 use crate::rbac::ScopeKind;
 use ca::{CaError, ServerIdentity, WovenCa};
+use hub::WovenHub;
 
 /// Enrolment attempts accepted per client address and [`ENROL_WINDOW`].
 pub const ENROL_LIMIT: usize = 20;
@@ -91,11 +97,12 @@ pub struct WovenState {
     /// Enrolment attempts per client address.
     pub enrol_limit: RateWindow,
     revocations: broadcast::Sender<String>,
+    hub: Arc<WovenHub>,
 }
 
 impl WovenState {
-    /// State over `ca` for `config`.
-    pub fn new(ca: WovenCa, config: &ServerConfig) -> Self {
+    /// State over `ca` for `config`, with `hub` tracking the live sessions.
+    pub fn new(ca: WovenCa, config: &ServerConfig, hub: Arc<WovenHub>) -> Self {
         let endpoint = WovenEndpoint::from_config(config);
         Self {
             ca,
@@ -104,7 +111,14 @@ impl WovenState {
             server: Mutex::new(None),
             enrol_limit: RateWindow::new(ENROL_LIMIT, ENROL_WINDOW),
             revocations: broadcast::channel(REVOCATION_BUFFER).0,
+            hub,
         }
+    }
+
+    /// The live Woven sessions: sending to hosts, inbound handlers, presence and connection
+    /// diagnostics.
+    pub fn hub(&self) -> &Arc<WovenHub> {
+        &self.hub
     }
 
     /// The certificate authority and trust bundle.
@@ -164,7 +178,8 @@ pub async fn start(state: AppState) -> anyhow::Result<AppState> {
     let ca = WovenCa::load_or_create(&db, store)
         .await
         .context("cannot load the Woven certificate authority")?;
-    let woven = WovenState::new(ca, &state.config);
+    let hub = Arc::new(WovenHub::new(db.clone(), Arc::clone(&state.events)));
+    let woven = WovenState::new(ca, &state.config, hub);
     if woven.endpoint().is_none() {
         tracing::warn!(
             "woven.public_host is not set and http.public_url has no usable host; hosts cannot be enrolled until one is configured"
