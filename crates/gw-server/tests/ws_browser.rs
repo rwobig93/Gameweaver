@@ -443,14 +443,33 @@ async fn a_slow_consumer_gets_resync_required_instead_of_a_backlog() {
         );
 
         // The subscription continues after the resync.
-        bus.publish(&Topic::system(), note("after")).unwrap();
-        loop {
-            match client.expect_message().await {
-                ServerMessage::Event { payload, .. } if payload == note("after") => break,
-                ServerMessage::Event { .. } | ServerMessage::ResyncRequired { .. } => {}
-                other => panic!("{other:?}"),
+        // The forwarder can still be behind the ring when a marker is published (it may have
+        // been re-seated while the burst was running), in which case it skips the marker and
+        // reports another resync. A fresh marker published once it caught up must arrive.
+        let mut seen = false;
+        for _ in 0..20 {
+            bus.publish(&Topic::system(), note("after")).unwrap();
+            let quiet = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < quiet {
+                match client.next_within(Duration::from_secs(2)).await {
+                    Incoming::Message(ServerMessage::Event { payload, .. })
+                        if payload == note("after") =>
+                    {
+                        seen = true;
+                        break;
+                    }
+                    Incoming::Message(
+                        ServerMessage::Event { .. } | ServerMessage::ResyncRequired { .. },
+                    )
+                    | Incoming::Silence => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+            if seen {
+                break;
             }
         }
+        assert!(seen, "the subscription continues after a resync");
         live.stop().await;
     })
     .await;
