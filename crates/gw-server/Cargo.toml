@@ -56,6 +56,6 @@ gw-common.workspace = true
 [dev-dependencies]
 tokio-tungstenite = { workspace = true, features = ["connect"] }
 tower = { workspace = true, features = ["util"] }
-sqlx.workspace = true
+sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }

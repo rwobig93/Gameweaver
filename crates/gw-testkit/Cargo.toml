@@ -15,7 +15,7 @@ path = "src/bin/tls_smoke.rs"
 anyhow.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
-sqlx.workspace = true
+sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
 tokio = { workspace = true, features = ["rt", "macros", "io-util", "time"] }
 tokio-rustls.workspace = true
 
