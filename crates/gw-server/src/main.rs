@@ -1,5 +1,7 @@
 //! The Gameweaver server: HTTP API, web UI hosting, authentication and orchestration of Woven hosts.
 
+use std::time::Duration;
+
 use anyhow::Context;
 use clap::Parser;
 
@@ -8,9 +10,25 @@ use gw_server::cli::{Cli, Command, ConfigAction, SecretsAction};
 use gw_server::config::ServerConfig;
 use gw_server::crypto::{self, SecretStore};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    match Cli::parse().command {
+/// How long `main` waits for runtime threads to stop after the command finished.
+const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(10);
+
+fn main() -> anyhow::Result<()> {
+    let command = Cli::parse().command;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("cannot start the async runtime")?;
+    let result = runtime.block_on(execute(command));
+    // Stop and join every worker and blocking thread before the process exits. aws-lc tears
+    // down its per-thread random generator state at exit, and on Windows a thread still in a
+    // TLS handshake at that point aborts the process (aws/aws-lc#3818).
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
+    result
+}
+
+async fn execute(command: Command) -> anyhow::Result<()> {
+    match command {
         Command::Version => {
             println!("gw-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())

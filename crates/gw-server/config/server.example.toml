@@ -31,9 +31,9 @@ bind = "0.0.0.0:7443"
 max_connections = 10
 
 [security]
-# Key-encryption key for secrets at rest: 64 hex characters, or a DPAPI-protected .dpapi file
-# on Windows. When unset the server uses the systemd credential gw-kek, the Docker secret
-# /run/secrets/gw_kek, then a "kek" file (Windows "kek.dpapi") next to this config file.
+# Key-encryption key for secrets at rest: 64 hex characters. When unset the server uses the
+# systemd credential gw-kek, the Docker secret /run/secrets/gw_kek, then a "kek" file next to
+# this config file.
 # A missing file is generated on first start. Never place it inside paths.data_dir.
 # kek_file = "/etc/gameweaver/kek"
 # Sessions end after this much inactivity, and at the latest this long after sign-in.

@@ -78,7 +78,7 @@ pub enum SecretsAction {
     /// Generate a new key-encryption key; fails if the file exists.
     InitKek {
         /// Target file; defaults to `security.kek_file`, else the default file in the config
-        /// directory. A `.dpapi` file is DPAPI-protected (Windows only).
+        /// directory.
         #[arg(long)]
         out: Option<PathBuf>,
         /// Config file; defaults to `GW_CONFIG` or the platform location.

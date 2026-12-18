@@ -38,6 +38,21 @@ async fn get_over_tls(port: u16, cert_pem: &std::path::Path, path: &str) -> Stri
     response
 }
 
+/// Lives here rather than in the library tests: generating the key is the process's first draw
+/// from aws-lc's random generator, and on Windows its CPU jitter entropy start-up can abort the
+/// process while the library's CPU-heavy tests run alongside.
+#[test]
+fn self_signed_certificate_is_created_once_and_reused() {
+    tls::install_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let config = TlsConfig::default();
+    tls::server_config(&config, dir.path(), &[]).unwrap();
+    let cert = dir.path().join("tls").join("self-signed.crt");
+    let first = std::fs::read(&cert).unwrap();
+    tls::server_config(&config, dir.path(), &[]).unwrap();
+    assert_eq!(first, std::fs::read(&cert).unwrap());
+}
+
 #[tokio::test]
 async fn serves_https_with_a_generated_certificate() {
     tls::install_provider();

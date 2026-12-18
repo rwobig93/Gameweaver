@@ -6,7 +6,8 @@
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -89,7 +90,7 @@ fn self_signed(
             names.push(name.clone());
         }
     }
-    let certified = rcgen::generate_simple_self_signed(names)
+    let certified = KeygenThread::run(move || rcgen::generate_simple_self_signed(names))?
         .context("generating a self-signed certificate")?;
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     write_private(&key_path, certified.signing_key.serialize_pem().as_bytes())?;
@@ -100,6 +101,48 @@ fn self_signed(
         "generated a self-signed TLS certificate; browsers will warn until it is replaced via http.tls.cert_file and key_file"
     );
     load_pem(&cert_path, &key_path)
+}
+
+type KeygenJob = Box<dyn FnOnce() + Send>;
+
+/// One thread, alive until the process exits, that runs work drawing from aws-lc's random
+/// generator outside TLS handshakes.
+///
+/// aws-lc keeps generator state per thread. On Windows a thread that used it can abort the
+/// process (`0xC0000409`) when it exits while other threads exit or the process shuts down
+/// (see aws/aws-lc#3818), and callers such as test threads or tokio's blocking pool exit at
+/// arbitrary times. This thread never exits, so its state is only torn down with the process.
+struct KeygenThread;
+
+impl KeygenThread {
+    /// Run `work` on the keygen thread and wait for its result.
+    fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+        static JOBS: OnceLock<Option<std_mpsc::Sender<KeygenJob>>> = OnceLock::new();
+        let jobs = JOBS
+            .get_or_init(|| {
+                let (sender, receiver) = std_mpsc::channel::<KeygenJob>();
+                std::thread::Builder::new()
+                    .name("gw-keygen".into())
+                    .spawn(move || {
+                        // A panicking job drops its reply sender; the thread keeps serving.
+                        for job in receiver {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                        }
+                    })
+                    .ok()
+                    .map(|_| sender)
+            })
+            .as_ref()
+            .context("cannot start the key generation thread")?;
+        let (reply, result) = std_mpsc::sync_channel(1);
+        jobs.send(Box::new(move || {
+            let _ = reply.send(work());
+        }))
+        .map_err(|_| anyhow::anyhow!("the key generation thread stopped"))?;
+        result
+            .recv()
+            .map_err(|_| anyhow::anyhow!("key generation failed"))
+    }
 }
 
 /// Write a secret file readable only by its owner where the platform supports modes.
@@ -235,18 +278,6 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(names_from_public_url(None), Vec::<String>::new());
-    }
-
-    #[test]
-    fn self_signed_certificate_is_created_once_and_reused() {
-        install_provider();
-        let dir = tempfile::tempdir().unwrap();
-        let config = TlsConfig::default();
-        server_config(&config, dir.path(), &[]).unwrap();
-        let cert = dir.path().join("tls").join(SELF_SIGNED_CERT);
-        let first = std::fs::read(&cert).unwrap();
-        server_config(&config, dir.path(), &[]).unwrap();
-        assert_eq!(first, std::fs::read(&cert).unwrap());
     }
 
     #[test]

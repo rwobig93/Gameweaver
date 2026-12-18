@@ -106,7 +106,7 @@ async fn startup_refuses_a_database_from_a_newer_server() {
         "the URL is never printed: {stderr}"
     );
     assert!(
-        !root.path().join("kek").exists() && !root.path().join("kek.dpapi").exists(),
+        !root.path().join("kek").exists(),
         "no KEK is generated when the database cannot be opened"
     );
 }
