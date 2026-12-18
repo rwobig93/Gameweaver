@@ -202,6 +202,7 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 - `POST /api/v1/auth/forgot` and `/auth/verify-email/resend` answer `202` before any lookup, whether or not the account exists, and are throttled per client address (`Scope::Mail`) and per target address (3 per 30 minutes, surplus dropped silently). Anonymous callers get the same answer when SMTP is not ready; Admins get `409 smtp_not_ready`.
 - Invitations obey the grant ceiling when created and again when accepted, against the inviter's current verbs, and need a fresh second factor in the `users_roles` step-up group.
 - An email change needs the password, applies only after the new address confirms, revokes the account's other sessions and notifies the old address.
+- `POST /api/v1/auth/register` answers `404` while closed (setting off or `auth.sso_only` on) and otherwise `202` before any lookup, whether or not the name or address is taken. It is throttled per client (`Scope::Mail`) and per address (3 per 30 minutes, surplus dropped). The account is created in the background only when SMTP is verified and both are free, and nothing is mailed to an existing address. It has no roles and is blocked from signing in by a `pending_registrations` row; a blocked sign-in is verified like any other and answers and throttles as a wrong password. Confirming through `verify-email` clears the row, and `sessions.cleanup` removes accounts still pending after 24 hours. Enabling `auth.registration_enabled` is Admin-only and needs verified SMTP (`409 smtp_not_ready`).
 
 ## Authorization
 

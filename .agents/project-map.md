@@ -21,12 +21,12 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
-- crates/gw-db/src/repo/ - repository traits and SQL per table (users, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations); repo/mod.rs is the append-only module list
+- crates/gw-db/src/repo/ - repository traits and SQL per table (users, pending_registrations, sessions, secrets, roles, grants, audit, job_runs, notifications, settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup
 - crates/gw-server/src/auth/mfa.rs, auth/stepup.rs - TOTP second factor (gate, enrolment, verification, recovery codes, reset) and step-up checks per auth.stepup.* group
 - crates/gw-server/src/auth/tokens.rs - API tokens: gw_<id>_<secret> format, bearer authentication (scopes intersected with live grants), minting with ceiling and step-up, revocation, bearer and cookie rules
-- crates/gw-server/src/auth/{password_reset,email_verification,invitations,email_tokens}.rs - emailed password reset requests, email confirmation and change, invitations, shared TTLs, limits and token compare
+- crates/gw-server/src/auth/{password_reset,email_verification,invitations,email_tokens,registration}.rs - emailed password reset requests, email confirmation and change, invitations, shared TTLs, limits and token compare, self-registration (auth.registration_enabled) with a pending_registrations sign-in gate and 24 h cleanup
 - crates/gw-server/src/auth/oidc/ - identity-provider sign-in: browser flow and callback (flow.rs), ID token and JWKS (idtoken.rs), provider kinds and Admin operations (providers.rs), Discord and Spotify profiles
 - crates/gw-server/src/api/tokens.rs, api/service_accounts.rs, api/oidc.rs - /api/v1/me/tokens, /api/v1/service-accounts, provider sign-in and identity-provider admin routes
 - crates/gw-server/src/api/account_email.rs - /auth/forgot, /auth/verify-email[/resend], /me/email, /invitations routes
