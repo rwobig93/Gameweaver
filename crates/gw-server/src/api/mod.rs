@@ -1,17 +1,22 @@
 //! Router composition root. Each feature adds one `.merge(...)` line to `router`.
+//!
+//! Features register routes through [`Routes`], which records each route's authorization
+//! policy; `app::build_router` puts the guard that enforces the table in front of them.
 
-use axum::Router;
-
-use crate::app::AppState;
 use crate::error::ApiError;
+use crate::rbac::Routes;
 
 pub mod auth;
+pub mod grants;
 pub mod health;
+pub mod roles;
 
-/// The full application router; handlers get [`AppState`].
-pub fn router() -> Router<AppState> {
-    let api = Router::new()
-        .merge(auth::router())
+/// Every route with its policy; handlers get `AppState`.
+pub fn router() -> Routes {
+    let api = Routes::new()
+        .merge(auth::routes())
+        .merge(roles::routes())
+        .merge(grants::routes())
         .fallback(|| async { ApiError::not_found("not found") });
-    Router::new().merge(health::router()).nest("/api", api)
+    Routes::new().merge(health::routes()).nest("/api", api)
 }

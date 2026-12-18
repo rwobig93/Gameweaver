@@ -29,6 +29,7 @@ use crate::error::ApiError;
 use crate::http::headers::{self, SecurityHeaders};
 use crate::http::spa::{self, SpaAssets};
 use crate::http::tls::{self, TlsListener};
+use crate::rbac::{RbacState, routes};
 use crate::telemetry;
 
 /// Boxed future returned by a [`ReadinessProbe`].
@@ -61,6 +62,8 @@ pub struct AppState {
     pub secrets: Option<Arc<SecretStore>>,
     /// Password hashing, sessions, CSRF, throttling and setup.
     pub auth: Arc<AuthState>,
+    /// Grant cache and entity lookups for authorization.
+    pub rbac: Arc<RbacState>,
 }
 
 impl AppState {
@@ -78,6 +81,7 @@ impl AppState {
             probes: Arc::new(Vec::new()),
             db: None,
             secrets: None,
+            rbac: Arc::new(RbacState::default()),
         }
     }
 
@@ -136,8 +140,8 @@ impl std::fmt::Debug for AppState {
 ///
 /// Layers are listed inner to outer: the request-context layer runs after the security headers
 /// so every inner layer and handler sees the request id, and every response, including
-/// timeouts and body-limit rejections, carries the security headers. CSRF checks run innermost,
-/// before any handler.
+/// timeouts and body-limit rejections, carries the security headers. CSRF checks run before
+/// routing; the authorization guard runs after routing and before any handler.
 pub fn build_router(state: AppState) -> Router {
     let http = &state.config.http;
     let timeout = Duration::from_secs(http.request_timeout_secs);
@@ -147,7 +151,8 @@ pub fn build_router(state: AppState) -> Router {
         spa::build_id_header(&state.spa),
         Arc::clone(&state.client_ip),
     ));
-    api::router()
+    let (router, table) = api::router().into_parts();
+    routes::guarded(router, state.clone(), table)
         .fallback(spa::handler.layer(CompressionLayer::new()))
         .method_not_allowed_fallback(|| async {
             let mut response =

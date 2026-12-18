@@ -1,18 +1,18 @@
 //! Liveness and readiness endpoints. They expose no version or internals.
 
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::get;
-use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use crate::app::AppState;
+use crate::rbac::{Policy, Routes};
 
-/// Routes for `/healthz` and `/readyz`.
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
+/// Routes for `/healthz` and `/readyz`; both are public and reveal nothing.
+pub fn routes() -> Routes {
+    Routes::new()
+        .get("/healthz", healthz, Policy::Public)
+        .get("/readyz", readyz, Policy::Public)
 }
 
 async fn healthz() -> Json<Value> {

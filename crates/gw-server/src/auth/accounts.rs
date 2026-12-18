@@ -7,6 +7,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use gw_db::Db;
+use gw_db::repo::roles::SqlRoleRepo;
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_db::repo::users::{ResetTokenRow, SqlUserRepo, UserKind, UserRepo, UserRow};
 use secrecy::{ExposeSecret, SecretString};
@@ -298,7 +299,11 @@ impl<'a> Accounts<'a> {
         Ok(())
     }
 
-    /// Enable or disable `user_id`. Disabling ends every session at once.
+    /// Enable or disable `user_id`. Disabling ends every session at once and is refused with
+    /// [`AuthError::LastAdmin`] when the account is the only enabled Admin.
+    ///
+    /// Callers acting for a signed-in user check the grant ceiling first; the recovery CLI
+    /// acts with host access and needs no check.
     pub async fn set_disabled(
         &self,
         user_id: &str,
@@ -306,12 +311,18 @@ impl<'a> Accounts<'a> {
         by: AuditActor,
     ) -> Result<(), AuthError> {
         let (users, sessions) = (self.users(), SqlSessionRepo::new(self.db.clone()));
+        let roles = SqlRoleRepo::new(self.db.clone());
         let (id, at) = (user_id.to_owned(), timestamp(now()));
-        self.db
+        let changed = self
+            .db
             .tx(move |tx| {
                 Box::pin(async move {
+                    if disabled && crate::rbac::sole_enabled_admin_in(tx, &roles, &id).await? {
+                        return Ok(false);
+                    }
                     users.set_disabled_in(tx, &id, disabled, &at).await?;
-                    sessions.delete_for_user_in(tx, &id, None).await
+                    sessions.delete_for_user_in(tx, &id, None).await?;
+                    Ok(true)
                 })
             })
             .await
@@ -319,6 +330,15 @@ impl<'a> Accounts<'a> {
                 gw_db::DbError::NotFound => AuthError::NotFound,
                 other => other.into(),
             })?;
+        if !changed {
+            self.auth.audit(
+                AuditEvent::new("user.disable", by)
+                    .target("user", user_id)
+                    .outcome(AuditOutcome::Denied)
+                    .summary("last enabled Admin"),
+            );
+            return Err(AuthError::LastAdmin);
+        }
         self.sessions().published_user_revocation(user_id, None);
         self.auth.audit(
             AuditEvent::new(
@@ -393,28 +413,6 @@ impl<'a> Accounts<'a> {
             url,
             expires_at,
         })
-    }
-
-    /// Admin action: issue a reset link for account `target_id`.
-    ///
-    /// Only Admins may do this, which also satisfies the rule that resetting an Admin's
-    /// password needs Admin.
-    pub async fn admin_issue_reset(
-        &self,
-        current: &CurrentSession,
-        target_id: &str,
-        ip: IpAddr,
-    ) -> Result<ResetLink, AuthError> {
-        if !current.user.is_admin {
-            return Err(AuthError::Forbidden("this action requires Admin"));
-        }
-        let target = match self.users().get(target_id).await {
-            Ok(user) => user,
-            Err(gw_db::DbError::NotFound) => return Err(AuthError::NotFound),
-            Err(e) => return Err(e.into()),
-        };
-        self.issue_reset(&target, actor(&current.user), Some(ip))
-            .await
     }
 
     /// Redeem a reset token: set the new password and end every session of the account.

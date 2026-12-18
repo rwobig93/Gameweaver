@@ -11,7 +11,7 @@ const T0: &str = "2026-01-01T00:00:00.000Z";
 const T1: &str = "2026-01-01T01:00:00.000Z";
 const T2: &str = "2026-01-01T02:00:00.000Z";
 
-fn user(username: &str, admin: bool) -> UserRow {
+fn user(username: &str) -> UserRow {
     UserRow {
         id: new_id(),
         username: username.to_owned(),
@@ -19,7 +19,6 @@ fn user(username: &str, admin: bool) -> UserRow {
         email_verified_at: None,
         display_name: username.to_uppercase(),
         kind: UserKind::User,
-        is_admin: admin,
         disabled: false,
         password_hash: Some(format!("$argon2id$v=19$placeholder-{username}")),
         created_at: T0.to_owned(),
@@ -36,19 +35,19 @@ async fn create(db: &Db, repo: &SqlUserRepo, row: UserRow) -> Result<(), DbError
 repo_suite!(user_repo_suite, |db: Db| async move {
     let repo = SqlUserRepo::new(db.clone());
 
-    let alice = user("alice", true);
+    let alice = user("alice");
     create(&db, &repo, alice.clone()).await.expect("create");
     assert_eq!(repo.get(&alice.id).await.expect("get"), alice);
     assert!(matches!(repo.get("missing").await, Err(DbError::NotFound)));
 
     // Username and email are unique.
-    let mut dup = user("alice", false);
+    let mut dup = user("alice");
     dup.email = Some("other@example.com".into());
     assert!(matches!(
         create(&db, &repo, dup).await,
         Err(DbError::Conflict)
     ));
-    let mut dup_mail = user("alice2", false);
+    let mut dup_mail = user("alice2");
     dup_mail.email.clone_from(&alice.email);
     assert!(matches!(
         create(&db, &repo, dup_mail).await,
@@ -56,13 +55,13 @@ repo_suite!(user_repo_suite, |db: Db| async move {
     ));
 
     // A user needs an email; a service account must not have one.
-    let mut no_mail = user("bob", false);
+    let mut no_mail = user("bob");
     no_mail.email = None;
     assert!(matches!(
         create(&db, &repo, no_mail).await,
         Err(DbError::Conflict)
     ));
-    let mut service = user("robot", false);
+    let mut service = user("robot");
     service.kind = UserKind::Service;
     service.email = None;
     service.password_hash = None;
@@ -89,8 +88,6 @@ repo_suite!(user_repo_suite, |db: Db| async move {
             .is_none()
     );
 
-    assert_eq!(repo.count_enabled_admins().await.expect("count"), 1);
-
     let (r, id) = (repo.clone(), alice.id.clone());
     db.tx(move |tx| {
         Box::pin(async move {
@@ -104,7 +101,6 @@ repo_suite!(user_repo_suite, |db: Db| async move {
     assert_eq!(updated.password_hash.as_deref(), Some("$argon2id$new"));
     assert!(updated.disabled);
     assert_eq!(updated.updated_at, T1);
-    assert_eq!(repo.count_enabled_admins().await.expect("count"), 0);
 
     let r = repo.clone();
     let missing = db

@@ -13,8 +13,10 @@ use std::time::Duration;
 
 use auth_support::{Call, RecordingSink, TestApp, password};
 use axum::http::StatusCode;
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
 use gw_server::audit::AuditActor;
+use gw_server::auth::AuthError;
 use gw_server::auth::accounts::Accounts;
 use gw_server::cli_admin::AdminCli;
 use gw_server::config::ServerConfig;
@@ -106,6 +108,8 @@ async fn reset_link_from_the_cli_is_redeemable_once() {
 async fn enable_and_reset_mfa_end_sessions_and_are_audited() {
     with_each_backend(|db, _| async move {
         let app = TestApp::new(db);
+        // A second Admin, so disabling alice does not remove the last one.
+        app.user("root", true).await;
         let (alice, pw) = app.user("alice", true).await;
         let (cli, sink) = cli(&app);
 
@@ -146,8 +150,21 @@ async fn setup_token_is_refused_while_an_enabled_admin_exists() {
         assert!(cli.setup_token().await.is_err());
         assert!(!token_file.exists());
 
-        Accounts::new(&app.db, &app.state.auth)
+        // Gameweaver refuses to disable the last enabled Admin...
+        let refused = Accounts::new(&app.db, &app.state.auth)
             .set_disabled(&admin.id, true, AuditActor::LocalCli)
+            .await;
+        assert!(matches!(refused, Err(AuthError::LastAdmin)), "{refused:?}");
+        // ...but a restore or a direct database edit can still leave none.
+        let (users, id) = (SqlUserRepo::new(app.db.clone()), admin.id.clone());
+        app.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    users
+                        .set_disabled_in(tx, &id, true, "2026-01-01T00:00:00.000Z")
+                        .await
+                })
+            })
             .await
             .unwrap();
         let message = cli.setup_token().await.unwrap();
@@ -169,8 +186,8 @@ async fn setup_token_is_refused_while_an_enabled_admin_exists() {
             )
             .await;
         assert_eq!(reply.status, StatusCode::CREATED);
-        let users = SqlUserRepo::new(app.db.clone());
-        assert_eq!(users.count_enabled_admins().await.unwrap(), 1);
+        let roles = SqlRoleRepo::new(app.db.clone());
+        assert_eq!(roles.count_enabled_holders(ADMIN_ROLE_ID).await.unwrap(), 1);
     })
     .await;
 }

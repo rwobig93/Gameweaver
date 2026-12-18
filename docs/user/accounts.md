@@ -22,7 +22,7 @@ The token is also stored in `setup-token` in the data directory, readable only b
 | Docker | `docker logs <container>` output of the first start, or `/data/setup-token` inside the container |
 | Windows service | `%ProgramData%\Gameweaver\data\setup-token` |
 
-Open the web UI, enter the token, and choose the admin's username, email address and password. The admin account works at once; email is configured afterwards. The token stops working when setup completes, and the file is deleted.
+Open the web UI, enter the token, and choose the admin's username, email address and password. The account holds the built-in Admin role (see [permissions](permissions.md)) and works at once; email is configured afterwards. The token stops working when setup completes, and the file is deleted.
 
 Later starts do not print a new token. While setup is still pending they print where the existing token is.
 
@@ -64,13 +64,13 @@ gw-server admin enable --user <username>
 
 ### Issue a new setup token
 
-When no enabled admin account exists, for example after the only admin was disabled, issue a new setup token and create a new admin in the web UI:
+When no enabled account holds the Admin role, for example after restoring an old database, issue a new setup token and create a new admin in the web UI. Gameweaver itself refuses to disable or demote the last enabled Admin:
 
 ```bash
 gw-server admin setup-token
 ```
 
-The command refuses while any enabled admin exists; reset that admin's password or re-enable them instead.
+The command refuses while any enabled account holds the Admin role; reset that account's password or re-enable it instead.
 
 ### Run the commands in Docker
 

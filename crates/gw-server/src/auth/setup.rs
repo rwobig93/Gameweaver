@@ -7,6 +7,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_db::{Db, DbError};
 use secrecy::{ExposeSecret, SecretString};
@@ -192,17 +193,17 @@ impl<'a> Setup<'a> {
             email: Some(email),
             email_verified_at: None,
             kind: UserKind::User,
-            is_admin: true,
             disabled: false,
             password_hash: Some(hash),
             created_at: at.clone(),
             updated_at: at.clone(),
         };
-        let (repo, row) = (self.repo(), user.clone());
+        let (repo, roles, row) = (self.repo(), SqlRoleRepo::new(self.db.clone()), user.clone());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
                     repo.create_in(tx, &row).await?;
+                    roles.assign_in(tx, &row.id, ADMIN_ROLE_ID, &at).await?;
                     repo.claim_setup_in(tx, &row.id, &at).await
                 })
             })
@@ -232,13 +233,14 @@ impl<'a> Setup<'a> {
         Ok((user, session))
     }
 
-    /// Issue a new setup token, allowed only while no enabled admin exists. Returns the token.
+    /// Issue a new setup token, allowed only while no enabled user account holds the Admin
+    /// role. Returns the token.
     pub async fn regenerate(&self) -> Result<Zeroizing<String>, AuthError> {
-        let repo = self.repo();
+        let (repo, roles) = (self.repo(), SqlRoleRepo::new(self.db.clone()));
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    if repo.count_enabled_admins_in(tx).await? > 0 {
+                    if roles.count_enabled_holders_in(tx, ADMIN_ROLE_ID).await? > 0 {
                         return Ok(false);
                     }
                     repo.release_setup_in(tx).await?;

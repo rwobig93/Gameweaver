@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use auth_support::{Call, TestApp, all_sessions, password, set_all_sessions};
 use axum::http::{StatusCode, header};
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
-use gw_db::repo::users::{SqlUserRepo, UserRepo};
 use gw_server::app::{AppState, build_router};
 use gw_server::audit::{AuditActor, AuditOutcome};
 use gw_server::auth::accounts::Accounts;
@@ -469,11 +469,14 @@ async fn first_run_setup_creates_one_admin_with_the_token() {
         } else {
             second
         };
-        assert_eq!(winner.body["user"]["is_admin"], true);
         let cookie = winner.session_cookie().unwrap();
-        assert_eq!(app.session_status(&cookie).await, StatusCode::OK);
-        let users = SqlUserRepo::new(app.db.clone());
-        assert_eq!(users.count_enabled_admins().await.unwrap(), 1);
+        let session = app
+            .send(Call::get("/api/v1/session").cookie(&cookie).build())
+            .await;
+        assert_eq!(session.body["permissions"]["admin"], true);
+        assert_eq!(session.status, StatusCode::OK);
+        let roles = SqlRoleRepo::new(app.db.clone());
+        assert_eq!(roles.count_enabled_holders(ADMIN_ROLE_ID).await.unwrap(), 1);
         assert!(!token_file.exists(), "token deleted after setup");
 
         let again = app

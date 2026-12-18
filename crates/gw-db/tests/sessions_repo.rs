@@ -21,7 +21,6 @@ async fn create_user(db: &Db, username: &str) -> String {
         email_verified_at: None,
         display_name: username.to_owned(),
         kind: UserKind::User,
-        is_admin: false,
         disabled: false,
         password_hash: None,
         created_at: T0.to_owned(),

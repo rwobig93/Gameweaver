@@ -55,8 +55,6 @@ pub struct UserRow {
     /// Account kind.
     #[sqlx(try_from = "String")]
     pub kind: UserKind,
-    /// Holds the built-in Admin role.
-    pub is_admin: bool,
     /// Disabled accounts cannot sign in and have no sessions.
     pub disabled: bool,
     /// Argon2id PHC string, absent for accounts without a local password.
@@ -73,7 +71,6 @@ impl fmt::Debug for UserRow {
             .field("id", &self.id)
             .field("username", &self.username)
             .field("kind", &self.kind)
-            .field("is_admin", &self.is_admin)
             .field("disabled", &self.disabled)
             .finish_non_exhaustive()
     }
@@ -140,13 +137,6 @@ pub trait UserRepo: Send + Sync {
         disabled: bool,
         now: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// Number of enabled accounts holding Admin.
-    fn count_enabled_admins(&self) -> impl Future<Output = Result<u64, DbError>> + Send;
-    /// Number of enabled accounts holding Admin, inside `tx`.
-    fn count_enabled_admins_in(
-        &self,
-        tx: &mut Tx,
-    ) -> impl Future<Output = Result<u64, DbError>> + Send;
     /// Whether first-run setup has been claimed.
     fn setup_claimed(&self) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Claim first-run setup for `user_id`; [`DbError::Conflict`] when it is already claimed.
@@ -201,7 +191,7 @@ impl SqlUserRepo {
 
 macro_rules! user_columns {
     () => {
-        "id, username, email, email_verified_at, display_name, kind, is_admin, disabled, password_hash, created_at, updated_at"
+        "id, username, email, email_verified_at, display_name, kind, disabled, password_hash, created_at, updated_at"
     };
 }
 
@@ -209,12 +199,12 @@ mod sql {
     pub const INSERT_SQLITE: &str = concat!(
         "INSERT INTO users (",
         user_columns!(),
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
     pub const INSERT_PG: &str = concat!(
         "INSERT INTO users (",
         user_columns!(),
-        ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
+        ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
     );
     pub const GET_SQLITE: &str = concat!("SELECT ", user_columns!(), " FROM users WHERE id = ?");
     pub const GET_PG: &str = concat!("SELECT ", user_columns!(), " FROM users WHERE id = $1");
@@ -243,10 +233,6 @@ mod sql {
         "UPDATE users SET disabled = ?, updated_at = ? WHERE id = ?";
     pub const SET_DISABLED_PG: &str =
         "UPDATE users SET disabled = $1, updated_at = $2 WHERE id = $3";
-    pub const COUNT_ADMINS_SQLITE: &str =
-        "SELECT COUNT(*) FROM users WHERE is_admin = ? AND disabled = ?";
-    pub const COUNT_ADMINS_PG: &str =
-        "SELECT COUNT(*) FROM users WHERE is_admin = $1 AND disabled = $2";
     pub const SETUP_CLAIMED: &str = "SELECT COUNT(*) FROM setup_claim";
     pub const CLAIM_SQLITE: &str =
         "INSERT INTO setup_claim (singleton, user_id, claimed_at) VALUES (1, ?, ?)";
@@ -274,10 +260,6 @@ fn expect_one(rows_affected: u64) -> Result<(), DbError> {
     }
 }
 
-fn count_to_u64(count: i64) -> u64 {
-    u64::try_from(count).unwrap_or(0)
-}
-
 macro_rules! bind_user {
     ($query:expr, $u:expr) => {
         $query
@@ -287,7 +269,6 @@ macro_rules! bind_user {
             .bind(&$u.email_verified_at)
             .bind(&$u.display_name)
             .bind($u.kind.as_str())
-            .bind($u.is_admin)
             .bind($u.disabled)
             .bind(&$u.password_hash)
             .bind(&$u.created_at)
@@ -417,46 +398,6 @@ impl UserRepo for SqlUserRepo {
                 .rows_affected(),
         };
         expect_one(affected)
-    }
-
-    async fn count_enabled_admins(&self) -> Result<u64, DbError> {
-        let count: i64 = match &self.db {
-            Db::Sqlite(p) => {
-                sqlx::query_scalar(sql::COUNT_ADMINS_SQLITE)
-                    .bind(true)
-                    .bind(false)
-                    .fetch_one(&p.reader)
-                    .await?
-            }
-            Db::Postgres(p) => {
-                sqlx::query_scalar(sql::COUNT_ADMINS_PG)
-                    .bind(true)
-                    .bind(false)
-                    .fetch_one(&p.pool)
-                    .await?
-            }
-        };
-        Ok(count_to_u64(count))
-    }
-
-    async fn count_enabled_admins_in(&self, tx: &mut Tx) -> Result<u64, DbError> {
-        let count: i64 = match tx.conn() {
-            TxConn::Sqlite(c) => {
-                sqlx::query_scalar(sql::COUNT_ADMINS_SQLITE)
-                    .bind(true)
-                    .bind(false)
-                    .fetch_one(c)
-                    .await?
-            }
-            TxConn::Postgres(c) => {
-                sqlx::query_scalar(sql::COUNT_ADMINS_PG)
-                    .bind(true)
-                    .bind(false)
-                    .fetch_one(c)
-                    .await?
-            }
-        };
-        Ok(count_to_u64(count))
     }
 
     async fn setup_claimed(&self) -> Result<bool, DbError> {
@@ -614,7 +555,6 @@ mod tests {
             email_verified_at: None,
             display_name: "Alice".into(),
             kind: UserKind::User,
-            is_admin: false,
             disabled: false,
             password_hash: Some("$argon2id$hidden".into()),
             created_at: String::new(),

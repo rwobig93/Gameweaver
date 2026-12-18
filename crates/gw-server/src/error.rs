@@ -26,6 +26,17 @@ pub enum ApiError {
     /// The request conflicts with the current state.
     #[error("{0}")]
     Conflict(String),
+    /// A refusal with its own status and stable code, such as 403 `grant_exceeds_actor` or
+    /// 409 `last_admin`, so clients can tell refusals apart.
+    #[error("{message}")]
+    Coded {
+        /// HTTP status.
+        status: StatusCode,
+        /// Stable machine-readable code.
+        code: &'static str,
+        /// Human-readable message.
+        message: String,
+    },
     /// The caller exceeded a rate limit.
     #[error("too many requests")]
     RateLimited {
@@ -56,6 +67,7 @@ impl ApiError {
             Self::Forbidden(_) => "forbidden",
             Self::Validation(_) => "validation",
             Self::Conflict(_) => "conflict",
+            Self::Coded { code, .. } => code,
             Self::RateLimited { .. } => "rate_limited",
             Self::Internal(_) => "internal",
         }
@@ -69,6 +81,7 @@ impl ApiError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Coded { status, .. } => *status,
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }

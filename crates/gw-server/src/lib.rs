@@ -12,4 +12,5 @@ pub mod crypto;
 pub mod database;
 pub mod error;
 pub mod http;
+pub mod rbac;
 pub mod telemetry;

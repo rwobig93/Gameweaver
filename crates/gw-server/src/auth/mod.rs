@@ -61,6 +61,9 @@ pub enum AuthError {
     /// The request conflicts with the current state.
     #[error("{0}")]
     Conflict(&'static str),
+    /// The change would leave no enabled Admin.
+    #[error("this would leave no enabled Admin")]
+    LastAdmin,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
@@ -82,6 +85,7 @@ impl From<AuthError> for ApiError {
             AuthError::Invalid(msg) => Self::Validation(msg),
             AuthError::NotFound => Self::not_found("not found"),
             AuthError::Conflict(msg) => Self::Conflict(msg.to_owned()),
+            AuthError::LastAdmin => crate::rbac::last_admin_error(),
             AuthError::Db(e) => Self::internal(e),
             AuthError::Internal(e) => Self::Internal(e),
         }

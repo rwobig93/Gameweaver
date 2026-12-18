@@ -1,12 +1,11 @@
 //! Sign-in, sessions, first-run setup and password routes under `/api/v1`.
 
+use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
-use axum::{Json, Router};
 use gw_db::repo::sessions::SessionRow;
 use gw_db::repo::users::UserRow;
 use secrecy::{ExposeSecret, SecretString};
@@ -21,19 +20,29 @@ use crate::auth::session::{ClientInfo, CurrentSession, IssuedSession, MaybeSessi
 use crate::auth::setup::{Setup, SetupRequest};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
+use crate::rbac::manage::{Rbac, audit_actor};
+use crate::rbac::{Authorized, Authz, Policy, Routes, Verb, verb};
 
 /// Routes for authentication and sessions.
-pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/v1/setup", get(setup_status).post(setup))
-        .route("/v1/auth/login", post(login))
-        .route("/v1/auth/logout", post(logout))
-        .route("/v1/auth/register", post(register))
-        .route("/v1/auth/reset", post(redeem_reset))
-        .route("/v1/session", get(session))
-        .route("/v1/sessions", delete(logout_everywhere))
-        .route("/v1/me/password", post(change_password))
-        .route("/v1/users/{id}/password-reset", post(issue_reset))
+///
+/// The public routes either need no account (setup, sign-in, reset redemption) or act only
+/// on the session the request carries (`MaybeSession` on sign-in and sign-out).
+pub fn routes() -> Routes {
+    Routes::new()
+        .get("/v1/setup", setup_status, Policy::Public)
+        .post("/v1/setup", setup, Policy::Public)
+        .post("/v1/auth/login", login, Policy::Public)
+        .post("/v1/auth/logout", logout, Policy::Public)
+        .post("/v1/auth/register", register, Policy::Public)
+        .post("/v1/auth/reset", redeem_reset, Policy::Public)
+        .get("/v1/session", session, Policy::Authenticated)
+        .delete("/v1/sessions", logout_everywhere, Policy::Authenticated)
+        .post("/v1/me/password", change_password, Policy::Authenticated)
+        .post(
+            "/v1/users/{id}/password-reset",
+            issue_reset,
+            Policy::Global(Verb::UserManage),
+        )
 }
 
 /// JSON body whose parse errors become a 400 API error.
@@ -72,7 +81,6 @@ pub struct UserView {
     email: Option<String>,
     email_verified: bool,
     kind: &'static str,
-    is_admin: bool,
 }
 
 impl From<&UserRow> for UserView {
@@ -84,7 +92,6 @@ impl From<&UserRow> for UserView {
             email: user.email.clone(),
             email_verified: user.email_verified_at.is_some(),
             kind: user.kind.as_str(),
-            is_admin: user.is_admin,
         }
     }
 }
@@ -216,13 +223,19 @@ impl From<&SessionRow> for SessionInfo {
     }
 }
 
+/// The signed-in account, its global permissions and roles, and the session.
 async fn session(
     State(state): State<AppState>,
     current: CurrentSession,
+    authz: Authz,
 ) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "user": UserView::from(&current.user),
-        "permissions": { "admin": current.user.is_admin },
+        "permissions": {
+            "admin": authz.is_admin(),
+            "verbs": authz.grants.global(),
+            "roles": authz.grants.roles,
+        },
         "session": SessionInfo::from(&current.session),
         "csrf": { "header": CSRF_HEADER, "value": CSRF_VALUE },
         "insecure_cookie": !state.auth.sessions.cookie.secure(),
@@ -277,14 +290,19 @@ async fn redeem_reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Issue a reset link for another account. Needs `user.manage`, and the grant ceiling: an
+/// Admin's password needs Admin, any other account's needs a superset of its permissions.
 async fn issue_reset(
     State(state): State<AppState>,
     ip: ClientIp,
-    current: CurrentSession,
+    Authorized(authz, _): Authorized<verb::UserManage>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let target = Rbac::new(&state)?
+        .target_account(&authz, &id, "user.password_reset_issued", Some(ip.addr))
+        .await?;
     let link = Accounts::new(state.db()?, &state.auth)
-        .admin_issue_reset(&current, &id, ip.addr)
+        .issue_reset(&target, audit_actor(&authz), Some(ip.addr))
         .await?;
     Ok(Json(serde_json::json!({
         "token": link.token.as_str(),

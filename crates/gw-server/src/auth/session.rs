@@ -433,6 +433,10 @@ impl FromRequestParts<AppState> for CurrentSession {
 }
 
 /// The session of the request when there is a valid one.
+///
+/// Only for `Policy::Public` routes that act on the presented session alone (sign-in
+/// replaces it, sign-out ends it). It grants nothing: every other route declares a policy
+/// that requires a principal, and the router's guard refuses anonymous callers with 401.
 #[derive(Debug, Clone)]
 pub struct MaybeSession(pub Option<CurrentSession>);
 

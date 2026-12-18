@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use gw_db::Db;
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_server::app::{AppState, build_router};
 use gw_server::audit::{AuditEvent, AuditSink};
@@ -88,8 +89,16 @@ impl TestApp {
         build_router(self.state.clone())
     }
 
-    /// Create an account directly in the database; returns it and its password.
+    /// Create an account directly in the database, holding the Admin role when `admin`;
+    /// returns it and its password.
     pub async fn user(&self, username: &str, admin: bool) -> (UserRow, String) {
+        let roles: &[&str] = if admin { &[ADMIN_ROLE_ID] } else { &[] };
+        self.user_with_roles(username, roles).await
+    }
+
+    /// Create an account directly in the database holding `roles`; returns it and its
+    /// password.
+    pub async fn user_with_roles(&self, username: &str, roles: &[&str]) -> (UserRow, String) {
         let password = password();
         let hash = self
             .state
@@ -106,15 +115,27 @@ impl TestApp {
             email_verified_at: None,
             display_name: username.to_owned(),
             kind: UserKind::User,
-            is_admin: admin,
             disabled: false,
             password_hash: Some(hash),
             created_at: at.clone(),
-            updated_at: at,
+            updated_at: at.clone(),
         };
-        let (repo, insert) = (SqlUserRepo::new(self.db.clone()), row.clone());
+        let (repo, role_repo, insert) = (
+            SqlUserRepo::new(self.db.clone()),
+            SqlRoleRepo::new(self.db.clone()),
+            row.clone(),
+        );
+        let roles: Vec<String> = roles.iter().map(|r| (*r).to_owned()).collect();
         self.db
-            .tx(move |tx| Box::pin(async move { repo.create_in(tx, &insert).await }))
+            .tx(move |tx| {
+                Box::pin(async move {
+                    repo.create_in(tx, &insert).await?;
+                    for role in &roles {
+                        role_repo.assign_in(tx, &insert.id, role, &at).await?;
+                    }
+                    Ok(())
+                })
+            })
             .await
             .unwrap();
         (row, password)

@@ -1,6 +1,6 @@
 # Security scanning
 
-Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up, how secrets are encrypted at rest, and how authentication and sessions work
+Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up, how secrets are encrypted at rest, how authentication and sessions work, and how authorization is enforced
 
 ## Coverage
 
@@ -134,7 +134,7 @@ async fn handler(State(state): State<AppState>, current: CurrentSession) -> Resu
 }
 ```
 
-Admin-only actions check `current.user.is_admin` until central authorization replaces the flag with the Admin role.
+`CurrentSession` only proves who the caller is. Permission checks go through `Authz`; see [Authorization](#authorization). `MaybeSession` tolerates anonymous callers and is only for `Policy::Public` routes such as sign-out.
 
 ### Revoke sessions
 
@@ -155,3 +155,56 @@ Call `state.auth.audit(AuditEvent::new(action, actor)...)`. Events never carry p
 ### Recovery CLI trust boundary
 
 `gw-server admin` works on the database directly, so host access is the trust boundary: anyone with the config file, the data directory and database write access can take over any account, and with the KEK can also open every sealed secret, including second-factor secrets once they are stored. Password reset itself needs no KEK.
+
+## Authorization
+
+User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). Every API route is deny by default: a route without a declared policy is refused, and a principal without a matching grant is refused.
+
+### Where the code lives
+
+- `crates/gw-server/src/rbac/catalog.rs` - the verb catalogue and entity levels; append new verbs here
+- `crates/gw-server/src/rbac/routes.rs` - `Routes` builder, the route table and the guard middleware
+- `crates/gw-server/src/rbac/policy.rs` - `Policy` per route and `decide`, the single allow, deny or hide decision
+- `crates/gw-server/src/rbac/principal.rs` - `Principal`, `EffectiveGrants`, the `Authz` and `Authorized<V>` extractors
+- `crates/gw-server/src/rbac/scope.rs` - `Scope`, `ScopeKind` and the `EntityLookups` registry
+- `crates/gw-server/src/rbac/ceiling.rs` - the grant ceiling: nobody confers or acts beyond their own grants
+- `crates/gw-server/src/rbac/cache.rs` - per-user grant cache with a TTL of at most 30 s and `invalidate`
+- `crates/gw-server/src/rbac/manage.rs` - `Rbac`: role, assignment, grant and ownership changes, `grant_owner_in`, `Rbac::target_account`
+- `crates/gw-server/src/api/roles.rs`, `crates/gw-server/src/api/grants.rs` - the `/api/v1` routes
+- `crates/gw-db/src/repo/roles.rs`, `crates/gw-db/src/repo/grants.rs` - `roles`, `role_permissions`, `user_roles` and `grants`
+
+### Decisions
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| Route coverage | Modules return `Routes`, which records a `Policy` per method and path; the guard looks up `MatchedPath` and refuses (403, logged as an error) any route missing from the table. `tests/authz_routes.rs` compares the router's paths with the table | A forgotten check fails closed and fails a test |
+| Check order | Disabled account, then Woven principal (never passes user verbs), then global verbs, then grants on the entity and its host, then deny | One function, `rbac::policy::decide`, behind every check |
+| Not found or forbidden | The caller gets 404 when it cannot view the entity, 403 when it can view it but lacks the verb | Entity ids do not leak |
+| Admin | The built-in Admin role; holders get every verb, including verbs added later, without stored rows. Replaces the `users.is_admin` column, which the RBAC migration copies into `user_roles` and drops | One mechanism for every permission check |
+| Last Admin | Removing the Admin role or disabling an account locks the Admin role row, then refuses with 409 `last_admin` if no other enabled user account would hold it; service accounts do not count | Concurrent removals cannot both pass |
+| Ceiling | `rbac::ceiling`: conferred verbs must be held by the actor at that scope; the Admin role and the Admin level need Admin (or ownership for the level); acting on another account needs a superset of its grants | Delegated managers cannot escalate or take over stronger accounts |
+| Session change | Changing a user's role assignments or global grants deletes their sessions in the same transaction; the actor's own session is kept and rotated. Entity grants and role verb edits only invalidate the cache | Privilege changes never ride on an old session id; entity sharing stays cheap |
+| Caching | `EffectiveGrants` load once per request; the cross-request cache keeps them at most 30 s and drops them on every change made by this process | Bounded staleness across processes; immediate within one |
+
+### Protect a new route
+
+Declare the route with its policy instead of calling `Router::route`:
+
+```rust
+pub fn routes() -> Routes {
+    Routes::new()
+        .get("/v1/servers", list, Policy::Authenticated)
+        .post("/v1/servers/{id}/start", start, Policy::Scoped(&[Verb::ServerStart]))
+}
+```
+
+- `Policy::Global(verb)` routes take `Authorized<verb::Name>`; the extractor checks the verb before the handler runs
+- `Policy::Scoped(verbs)` routes take `Authz`, resolve the entity (404 if missing) and call `authz.authorize(verb, Some(&scope))`; servers pass `Scope::server(id).on_host(host_id)` so host grants apply
+- List endpoints filter rows with `authz.can_view` or `authz.grants.verbs_at`
+- New verbs go at the end of the `verbs!` list in `rbac/catalog.rs`, with the scopes and levels that include them
+- A feature that creates an entity calls `rbac::manage::grant_owner_in` in the same transaction and registers an `EntityLookup` for its kind on `state.rbac.entities`
+- A change that affects grants outside `Rbac` calls `rbac::cache::invalidate`
+
+### Act on another account
+
+Endpoints that change another account (password reset, second-factor reset, session reset, disable, email change) call `Rbac::target_account(&authz, id, action, ip)` first. It returns 404 for an unknown account and 403 `grant_exceeds_actor`, audited as denied, when the actor's grants are not a superset of the target's.

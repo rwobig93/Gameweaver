@@ -34,6 +34,50 @@ The example URL assumes a container started with `POSTGRES_HOST_AUTH_METHOD=trus
 
 The gw-server integration tests reuse the gw-db harness (`#[path = "../../gw-db/tests/harness.rs"]`) and honour `GW_TEST_PG_URL` too.
 
+## Authorization tests
+
+Every route needs allow, deny and not-found rows. `crates/gw-server/tests/support/authz.rs` seeds a `World` and runs rows with `authz_cases`:
+
+- Accounts: Admin, Operator, the owner of the `own` host, server and profile, one account per level on the `own` server and profile, an unrelated account, a disabled account, a service account and a Woven host; `World::add_user` adds a named account with roles and global verbs
+- Entities: an `own` and an `other` host, server and profile, registered as entity lookups
+
+Include the helper, then list rows. Each row is a route template, a principal (`Who`), the relation of the placeholders to the caller (`Relation::Own`, `Other` or `Unknown`) and the expected status:
+
+```rust
+#[path = "support/auth.rs"]
+mod auth_support;
+#[path = "support/authz.rs"]
+mod authz;
+#[path = "../../gw-db/tests/harness.rs"]
+mod harness;
+
+use authz::{Relation::*, Who::*, World, authz_cases, case};
+
+const START: &str = "/api/v1/servers/{server}/start";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_allow_deny_and_hide() {
+    harness::with_each_backend(|db, _| async move {
+        let world = World::new(db).await;
+        authz_cases(&world, &[
+            case(Method::POST, START, Granted(Level::Start), Own, StatusCode::NO_CONTENT),
+            case(Method::POST, START, Granted(Level::View), Own, StatusCode::FORBIDDEN),
+            case(Method::POST, START, Unrelated, Own, StatusCode::NOT_FOUND),
+            case(Method::POST, START, Owner, Other, StatusCode::NOT_FOUND),
+            case(Method::POST, START, Anonymous, Own, StatusCode::UNAUTHORIZED),
+        ])
+        .await;
+    })
+    .await;
+}
+```
+
+- Placeholders `{user}`, `{role}`, `{grant}`, `{server}`, `{host}` and `{profile}` resolve per row; the table on `authz::Ctx` lists the values for each relation
+- Add `.with_body(fn(&Ctx) -> Value)` for routes that take a JSON body
+- The runner reports every failing row at once
+- Rows use a fresh session per row and distinct client addresses, so sign-in throttling and session revocation in one row do not affect the next
+- `tests/authz_routes.rs` fails when a route has no policy or a public route is added without updating its list; update `PUBLIC` there only for routes that must work without signing in
+
 ## Pipeline jobs
 
 | Job | Runs | Report |
