@@ -47,6 +47,339 @@
 				]
 			}
 		},
+		"/api/v1/activity": {
+			"get": {
+				"tags": ["activity"],
+				"summary": "Activities the caller may see.",
+				"description": "Filters: `filter[server_id]`, `filter[host_id]`, `filter[state]` and `filter[kind]`.\n`q` matches the kind or the latest message. Sort by `created_at` (default, newest first),\n`updated_at`, `state` or `kind`.",
+				"operationId": "activity_list",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of activities",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_ActivityView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/activity/{id}": {
+			"get": {
+				"tags": ["activity"],
+				"summary": "One activity.",
+				"operationId": "activity_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Activity id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActivityView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/activity/{id}/cancel": {
+			"post": {
+				"tags": ["activity"],
+				"summary": "Cancel an activity. A queued one is cancelled at once; a running one is asked to stop and\nends as `cancelled` when the host confirms. Asking again changes nothing.",
+				"operationId": "activity_cancel",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Activity id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The activity, cancelled or asked to stop",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActivityView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the verb that cancels this kind",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The kind cannot be cancelled (`not_cancellable`) or the activity has finished (`already_finished`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/activity/{id}/steam-guard": {
+			"post": {
+				"tags": ["activity"],
+				"summary": "Send a Steam Guard code to an install or update that waits for one. Only the person who\nstarted the activity or the owner of the Steam account it uses may send it.",
+				"operationId": "activity_steam_guard",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Id of the install or update activity",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SteamGuardBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The activity that carries the code to the host",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActivityView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller is neither the activity's actor nor the Steam account's owner (`steam_guard_forbidden`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The activity is not an install or update waiting for a code (`not_waiting_for_code`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/admin/smtp/outbox": {
 			"get": {
 				"tags": ["email"],
@@ -109,7 +442,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -156,7 +489,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -223,7 +556,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -300,7 +633,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -439,7 +772,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -637,7 +970,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -791,7 +1124,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1179,7 +1512,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1254,7 +1587,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1325,7 +1658,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1365,16 +1698,16 @@
 				]
 			}
 		},
-		"/api/v1/hosts/enrolments": {
+		"/api/v1/hosts/enrollments": {
 			"post": {
 				"tags": ["hosts"],
-				"summary": "Create a one-time enrolment token. The token and the enrolment commands are in this\nresponse only. Asks for a fresh second factor (`auth.stepup.hosts`).",
-				"operationId": "hosts_create_enrolment",
+				"summary": "Create a one-time enrollment token. The token and the enrollment commands are in this\nresponse only. Asks for a fresh second factor (`auth.stepup.hosts`).",
+				"operationId": "hosts_create_enrollment",
 				"requestBody": {
 					"content": {
 						"application/json": {
 							"schema": {
-								"$ref": "#/components/schemas/NewEnrolment"
+								"$ref": "#/components/schemas/NewEnrollment"
 							}
 						}
 					},
@@ -1386,7 +1719,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/EnrolmentView"
+									"$ref": "#/components/schemas/EnrollmentView"
 								}
 							}
 						}
@@ -1412,7 +1745,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1422,7 +1755,7 @@
 						}
 					},
 					"409": {
-						"description": "No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enrol_token_limit`)",
+						"description": "No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enroll_token_limit`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1473,7 +1806,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1541,7 +1874,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1601,7 +1934,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1666,7 +1999,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1734,7 +2067,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1820,7 +2153,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1889,7 +2222,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1949,7 +2282,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2015,7 +2348,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2083,7 +2416,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2146,7 +2479,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2215,7 +2548,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2285,7 +2618,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2363,7 +2696,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2431,7 +2764,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2576,7 +2909,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2624,7 +2957,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2708,7 +3041,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2762,7 +3095,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2819,7 +3152,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2903,7 +3236,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2943,7 +3276,7 @@
 		"/api/v1/me/mfa/totp/begin": {
 			"post": {
 				"tags": ["mfa"],
-				"summary": "Start enrolling an authenticator app; replaces an enrolment that was not confirmed. Needs\nthe current password; an account without one needs a recent re-authentication at its\nidentity provider (`reauth_required`).",
+				"summary": "Start enrolling an authenticator app; replaces an enrollment that was not confirmed. Needs\nthe current password; an account without one needs a recent re-authentication at its\nidentity provider (`reauth_required`).",
 				"operationId": "mfa_begin",
 				"requestBody": {
 					"content": {
@@ -2961,7 +3294,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/EnrolmentView"
+									"$ref": "#/components/schemas/EnrollmentView"
 								}
 							}
 						}
@@ -3027,7 +3360,7 @@
 		"/api/v1/me/mfa/totp/confirm": {
 			"post": {
 				"tags": ["mfa"],
-				"summary": "Confirm the enrolment with the app's first code. Turns two-factor authentication on,\nsigns out every other session and returns the recovery codes once.",
+				"summary": "Confirm the enrollment with the app's first code. Turns two-factor authentication on,\nsigns out every other session and returns the recovery codes once.",
 				"operationId": "mfa_confirm",
 				"requestBody": {
 					"content": {
@@ -3071,7 +3404,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3081,7 +3414,7 @@
 						}
 					},
 					"409": {
-						"description": "No enrolment was begun (`mfa_not_pending`)",
+						"description": "No enrollment was begun (`mfa_not_pending`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3155,7 +3488,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3212,7 +3545,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3277,7 +3610,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3335,7 +3668,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3555,7 +3888,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3605,7 +3938,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3670,7 +4003,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3738,7 +4071,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3797,7 +4130,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3893,7 +4226,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3973,7 +4306,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4038,7 +4371,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4109,7 +4442,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4195,7 +4528,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4272,7 +4605,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4329,7 +4662,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4400,7 +4733,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4550,7 +4883,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4613,7 +4946,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4681,7 +5014,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4752,7 +5085,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4822,7 +5155,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4890,7 +5223,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4950,7 +5283,7 @@
 						}
 					},
 					"403": {
-						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -5072,6 +5405,112 @@
 					}
 				}
 			},
+			"ActivityView": {
+				"type": "object",
+				"description": "One activity: a command for a Woven host.",
+				"required": [
+					"id",
+					"kind",
+					"host_id",
+					"server_id",
+					"state",
+					"attempt",
+					"max_attempts",
+					"phase",
+					"percent",
+					"message",
+					"error_code",
+					"actor_id",
+					"target_id",
+					"cancellable",
+					"completed_after_expiry",
+					"created_at",
+					"started_at",
+					"finished_at",
+					"updated_at"
+				],
+				"properties": {
+					"actor_id": {
+						"type": ["string", "null"],
+						"description": "The account that started it; null for activities the server started."
+					},
+					"attempt": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Deliveries to the host so far."
+					},
+					"cancellable": {
+						"type": "boolean",
+						"description": "Whether the kind can be cancelled at all; the caller still needs the kind's verb."
+					},
+					"completed_after_expiry": {
+						"type": "boolean",
+						"description": "A result arrived after the activity had expired; it is recorded anyway."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "When it was queued."
+					},
+					"error_code": {
+						"type": ["string", "null"],
+						"description": "Stable code of a failure or expiry."
+					},
+					"finished_at": {
+						"type": ["string", "null"],
+						"description": "When it finished."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host it runs on."
+					},
+					"id": {
+						"type": "string",
+						"description": "Activity id."
+					},
+					"kind": {
+						"type": "string",
+						"description": "Command kind, such as `server_install` or `woven_update`."
+					},
+					"max_attempts": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Deliveries allowed."
+					},
+					"message": {
+						"type": ["string", "null"],
+						"description": "Latest progress detail, or the failure detail."
+					},
+					"percent": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Completion of the phase, 0 to 100."
+					},
+					"phase": {
+						"type": ["string", "null"],
+						"description": "Phase while running, such as `downloading`."
+					},
+					"server_id": {
+						"type": ["string", "null"],
+						"description": "The game server, for server activities."
+					},
+					"started_at": {
+						"type": ["string", "null"],
+						"description": "First delivery to the host."
+					},
+					"state": {
+						"type": "string",
+						"description": "`queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or\n`expired`."
+					},
+					"target_id": {
+						"type": ["string", "null"],
+						"description": "The activity this one acts on (cancellations and Steam Guard codes)."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					}
+				}
+			},
 			"ApiErrorBody": {
 				"type": "object",
 				"description": "The JSON body of every error response.",
@@ -5093,7 +5532,7 @@
 			},
 			"BeginRequest": {
 				"type": "object",
-				"description": "Body of the enrolment start.",
+				"description": "Body of the enrollment start.",
 				"properties": {
 					"password": {
 						"type": ["string", "null"],
@@ -5300,7 +5739,7 @@
 				},
 				"additionalProperties": false
 			},
-			"EnrolmentView": {
+			"EnrollmentView": {
 				"type": "object",
 				"description": "A new authenticator to add to an app. Shown once.",
 				"required": ["secret", "otpauth_uri", "qr_svg"],
@@ -5469,11 +5908,11 @@
 				"properties": {
 					"arch": {
 						"type": "string",
-						"description": "CPU architecture reported at enrolment."
+						"description": "CPU architecture reported at enrollment."
 					},
 					"created_at": {
 						"type": "string",
-						"description": "Enrolment time."
+						"description": "Enrollment time."
 					},
 					"enabled": {
 						"type": "boolean",
@@ -5493,7 +5932,7 @@
 					},
 					"os": {
 						"type": "string",
-						"description": "Operating system reported at enrolment."
+						"description": "Operating system reported at enrollment."
 					},
 					"owner_id": {
 						"type": ["string", "null"],
@@ -5542,7 +5981,7 @@
 			},
 			"InstallCommands": {
 				"type": "object",
-				"description": "Commands that enrol a host with the token, ready to copy.",
+				"description": "Commands that enroll a host with the token, ready to copy.",
 				"required": ["linux", "windows"],
 				"properties": {
 					"linux": {
@@ -5774,6 +6213,141 @@
 				"description": "A share level on one entity, standing for a set of verbs on it.",
 				"enum": ["admin", "edit", "configure", "start", "stop", "view", "permission"]
 			},
+			"ListPage_ActivityView": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "One activity: a command for a Woven host.",
+							"required": [
+								"id",
+								"kind",
+								"host_id",
+								"server_id",
+								"state",
+								"attempt",
+								"max_attempts",
+								"phase",
+								"percent",
+								"message",
+								"error_code",
+								"actor_id",
+								"target_id",
+								"cancellable",
+								"completed_after_expiry",
+								"created_at",
+								"started_at",
+								"finished_at",
+								"updated_at"
+							],
+							"properties": {
+								"actor_id": {
+									"type": ["string", "null"],
+									"description": "The account that started it; null for activities the server started."
+								},
+								"attempt": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Deliveries to the host so far."
+								},
+								"cancellable": {
+									"type": "boolean",
+									"description": "Whether the kind can be cancelled at all; the caller still needs the kind's verb."
+								},
+								"completed_after_expiry": {
+									"type": "boolean",
+									"description": "A result arrived after the activity had expired; it is recorded anyway."
+								},
+								"created_at": {
+									"type": "string",
+									"description": "When it was queued."
+								},
+								"error_code": {
+									"type": ["string", "null"],
+									"description": "Stable code of a failure or expiry."
+								},
+								"finished_at": {
+									"type": ["string", "null"],
+									"description": "When it finished."
+								},
+								"host_id": {
+									"type": "string",
+									"description": "The host it runs on."
+								},
+								"id": {
+									"type": "string",
+									"description": "Activity id."
+								},
+								"kind": {
+									"type": "string",
+									"description": "Command kind, such as `server_install` or `woven_update`."
+								},
+								"max_attempts": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Deliveries allowed."
+								},
+								"message": {
+									"type": ["string", "null"],
+									"description": "Latest progress detail, or the failure detail."
+								},
+								"percent": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Completion of the phase, 0 to 100."
+								},
+								"phase": {
+									"type": ["string", "null"],
+									"description": "Phase while running, such as `downloading`."
+								},
+								"server_id": {
+									"type": ["string", "null"],
+									"description": "The game server, for server activities."
+								},
+								"started_at": {
+									"type": ["string", "null"],
+									"description": "First delivery to the host."
+								},
+								"state": {
+									"type": "string",
+									"description": "`queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or\n`expired`."
+								},
+								"target_id": {
+									"type": ["string", "null"],
+									"description": "The activity this one acts on (cancellations and Steam Guard codes)."
+								},
+								"updated_at": {
+									"type": "string",
+									"description": "Last change."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
 			"Listing": {
 				"type": "object",
 				"description": "Settings grouped by the part of the key before the first dot.",
@@ -5806,9 +6380,9 @@
 				},
 				"additionalProperties": false
 			},
-			"NewEnrolment": {
+			"NewEnrollment": {
 				"type": "object",
-				"description": "Body of `POST /api/v1/hosts/enrolments`.",
+				"description": "Body of `POST /api/v1/hosts/enrollments`.",
 				"properties": {
 					"label": {
 						"type": ["string", "null"],
@@ -5889,7 +6463,7 @@
 					},
 					"require_mfa": {
 						"type": "boolean",
-						"description": "Holders must enrol a second factor; only Admins may set it."
+						"description": "Holders must enroll a second factor; only Admins may set it."
 					},
 					"verbs": {
 						"type": "array",
@@ -6574,7 +7148,7 @@
 					},
 					"require_mfa": {
 						"type": "boolean",
-						"description": "Holders must enrol a second factor."
+						"description": "Holders must enroll a second factor."
 					},
 					"verbs": {
 						"type": "array",
@@ -6656,7 +7230,7 @@
 			"SessionInfo": {
 				"type": "object",
 				"description": "The current session.",
-				"required": ["created_at", "absolute_expiry", "mfa_satisfied", "mfa_enrolment_required", "mfa_verified_at"],
+				"required": ["created_at", "absolute_expiry", "mfa_satisfied", "mfa_enrollment_required", "mfa_verified_at"],
 				"properties": {
 					"absolute_expiry": {
 						"type": "string"
@@ -6664,7 +7238,7 @@
 					"created_at": {
 						"type": "string"
 					},
-					"mfa_enrolment_required": {
+					"mfa_enrollment_required": {
 						"type": "boolean",
 						"description": "The account must set up a second factor before using anything else."
 					},
@@ -6835,11 +7409,11 @@
 			"SignedIn": {
 				"type": "object",
 				"description": "The account a sign-in or password change applies to; the session cookie is set on the response.",
-				"required": ["user", "mfa_required", "mfa_enrolment_required"],
+				"required": ["user", "mfa_required", "mfa_enrollment_required"],
 				"properties": {
-					"mfa_enrolment_required": {
+					"mfa_enrollment_required": {
 						"type": "boolean",
-						"description": "The account must set up a second factor before anything but enrolment, session info\nand sign-out works."
+						"description": "The account must set up a second factor before anything but enrollment, session info\nand sign-out works."
 					},
 					"mfa_required": {
 						"type": "boolean",
@@ -6943,7 +7517,7 @@
 					},
 					"pending": {
 						"type": "boolean",
-						"description": "An enrolment was begun and waits for its first code."
+						"description": "An enrollment was begun and waits for its first code."
 					},
 					"recovery_codes_left": {
 						"type": "integer",
@@ -6951,6 +7525,19 @@
 						"minimum": 0
 					}
 				}
+			},
+			"SteamGuardBody": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/activity/{id}/steam-guard`.",
+				"required": ["code"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"format": "password",
+						"description": "The one-time code from the Steam Guard email or app."
+					}
+				},
+				"additionalProperties": false
 			},
 			"TestRequest": {
 				"type": "object",
@@ -7279,7 +7866,7 @@
 		},
 		{
 			"name": "hosts",
-			"description": "Woven hosts: enrolment, disabling and removal"
+			"description": "Woven hosts: enrollment, disabling and removal"
 		}
 	]
 }

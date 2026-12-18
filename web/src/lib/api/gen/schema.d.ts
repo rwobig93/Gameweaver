@@ -21,6 +21,85 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/activity": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Activities the caller may see.
+		 * @description Filters: `filter[server_id]`, `filter[host_id]`, `filter[state]` and `filter[kind]`.
+		 *     `q` matches the kind or the latest message. Sort by `created_at` (default, newest first),
+		 *     `updated_at`, `state` or `kind`.
+		 */
+		get: operations["activity_list"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/activity/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One activity. */
+		get: operations["activity_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/activity/{id}/cancel": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Cancel an activity. A queued one is cancelled at once; a running one is asked to stop and
+		 *     ends as `cancelled` when the host confirms. Asking again changes nothing.
+		 */
+		post: operations["activity_cancel"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/activity/{id}/steam-guard": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Send a Steam Guard code to an install or update that waits for one. Only the person who
+		 *     started the activity or the owner of the Steam account it uses may send it.
+		 */
+		post: operations["activity_steam_guard"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/admin/smtp/outbox": {
 		parameters: {
 			query?: never;
@@ -385,7 +464,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/hosts/enrolments": {
+	"/api/v1/hosts/enrollments": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -395,10 +474,10 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Create a one-time enrolment token. The token and the enrolment commands are in this
+		 * Create a one-time enrollment token. The token and the enrollment commands are in this
 		 *     response only. Asks for a fresh second factor (`auth.stepup.hosts`).
 		 */
-		post: operations["hosts_create_enrolment"];
+		post: operations["hosts_create_enrollment"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -764,7 +843,7 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Start enrolling an authenticator app; replaces an enrolment that was not confirmed. Needs
+		 * Start enrolling an authenticator app; replaces an enrollment that was not confirmed. Needs
 		 *     the current password; an account without one needs a recent re-authentication at its
 		 *     identity provider (`reauth_required`).
 		 */
@@ -785,7 +864,7 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Confirm the enrolment with the app's first code. Turns two-factor authentication on,
+		 * Confirm the enrollment with the app's first code. Turns two-factor authentication on,
 		 *     signs out every other session and returns the recovery codes once.
 		 */
 		post: operations["mfa_confirm"];
@@ -1256,6 +1335,59 @@ export interface components {
 			/** @description The new account; it signs in with the password it just chose. */
 			user: components["schemas"]["UserView"];
 		};
+		/** @description One activity: a command for a Woven host. */
+		ActivityView: {
+			/** @description The account that started it; null for activities the server started. */
+			actor_id: string | null;
+			/**
+			 * Format: int64
+			 * @description Deliveries to the host so far.
+			 */
+			attempt: number;
+			/** @description Whether the kind can be cancelled at all; the caller still needs the kind's verb. */
+			cancellable: boolean;
+			/** @description A result arrived after the activity had expired; it is recorded anyway. */
+			completed_after_expiry: boolean;
+			/** @description When it was queued. */
+			created_at: string;
+			/** @description Stable code of a failure or expiry. */
+			error_code: string | null;
+			/** @description When it finished. */
+			finished_at: string | null;
+			/** @description The host it runs on. */
+			host_id: string;
+			/** @description Activity id. */
+			id: string;
+			/** @description Command kind, such as `server_install` or `woven_update`. */
+			kind: string;
+			/**
+			 * Format: int64
+			 * @description Deliveries allowed.
+			 */
+			max_attempts: number;
+			/** @description Latest progress detail, or the failure detail. */
+			message: string | null;
+			/**
+			 * Format: int64
+			 * @description Completion of the phase, 0 to 100.
+			 */
+			percent: number | null;
+			/** @description Phase while running, such as `downloading`. */
+			phase: string | null;
+			/** @description The game server, for server activities. */
+			server_id: string | null;
+			/** @description First delivery to the host. */
+			started_at: string | null;
+			/**
+			 * @description `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+			 *     `expired`.
+			 */
+			state: string;
+			/** @description The activity this one acts on (cancellations and Steam Guard codes). */
+			target_id: string | null;
+			/** @description Last change. */
+			updated_at: string;
+		};
 		/** @description The JSON body of every error response. */
 		ApiErrorBody: {
 			/**
@@ -1269,7 +1401,7 @@ export interface components {
 			/** @description Id of the request, to quote when reporting a problem. */
 			request_id: string;
 		};
-		/** @description Body of the enrolment start. */
+		/** @description Body of the enrollment start. */
 		BeginRequest: {
 			/**
 			 * Format: password
@@ -1364,7 +1496,7 @@ export interface components {
 			email: string;
 		};
 		/** @description A new authenticator to add to an app. Shown once. */
-		EnrolmentView: {
+		EnrollmentView: {
 			/**
 			 * Format: password
 			 * @description The `otpauth://` URI the QR code carries.
@@ -1429,9 +1561,9 @@ export interface components {
 		};
 		/** @description A host. */
 		HostView: {
-			/** @description CPU architecture reported at enrolment. */
+			/** @description CPU architecture reported at enrollment. */
 			arch: string;
-			/** @description Enrolment time. */
+			/** @description Enrollment time. */
 			created_at: string;
 			/** @description Disabled hosts cannot connect. */
 			enabled: boolean;
@@ -1441,7 +1573,7 @@ export interface components {
 			last_seen_at: string | null;
 			/** @description Name shown in the UI. */
 			name: string;
-			/** @description Operating system reported at enrolment. */
+			/** @description Operating system reported at enrollment. */
 			os: string;
 			/** @description The account that enrolled it; null once that account is gone. */
 			owner_id: string | null;
@@ -1463,7 +1595,7 @@ export interface components {
 			/** @description The provider can confirm the account again (`POST .../reauth`). */
 			reauth_supported: boolean;
 		};
-		/** @description Commands that enrol a host with the token, ready to copy. */
+		/** @description Commands that enroll a host with the token, ready to copy. */
 		InstallCommands: {
 			/** @description For a Linux shell. */
 			linux: string;
@@ -1570,6 +1702,77 @@ export interface components {
 		 * @enum {string}
 		 */
 		Level: "admin" | "edit" | "configure" | "start" | "stop" | "view" | "permission";
+		/** @description One page of a list endpoint. */
+		ListPage_ActivityView: {
+			/** @description The items of this page. */
+			items: {
+				/** @description The account that started it; null for activities the server started. */
+				actor_id: string | null;
+				/**
+				 * Format: int64
+				 * @description Deliveries to the host so far.
+				 */
+				attempt: number;
+				/** @description Whether the kind can be cancelled at all; the caller still needs the kind's verb. */
+				cancellable: boolean;
+				/** @description A result arrived after the activity had expired; it is recorded anyway. */
+				completed_after_expiry: boolean;
+				/** @description When it was queued. */
+				created_at: string;
+				/** @description Stable code of a failure or expiry. */
+				error_code: string | null;
+				/** @description When it finished. */
+				finished_at: string | null;
+				/** @description The host it runs on. */
+				host_id: string;
+				/** @description Activity id. */
+				id: string;
+				/** @description Command kind, such as `server_install` or `woven_update`. */
+				kind: string;
+				/**
+				 * Format: int64
+				 * @description Deliveries allowed.
+				 */
+				max_attempts: number;
+				/** @description Latest progress detail, or the failure detail. */
+				message: string | null;
+				/**
+				 * Format: int64
+				 * @description Completion of the phase, 0 to 100.
+				 */
+				percent: number | null;
+				/** @description Phase while running, such as `downloading`. */
+				phase: string | null;
+				/** @description The game server, for server activities. */
+				server_id: string | null;
+				/** @description First delivery to the host. */
+				started_at: string | null;
+				/**
+				 * @description `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+				 *     `expired`.
+				 */
+				state: string;
+				/** @description The activity this one acts on (cancellations and Steam Guard codes). */
+				target_id: string | null;
+				/** @description Last change. */
+				updated_at: string;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
 		/** @description Settings grouped by the part of the key before the first dot. */
 		Listing: {
 			groups: components["schemas"]["Group"][];
@@ -1585,8 +1788,8 @@ export interface components {
 			password: string;
 			username: string;
 		};
-		/** @description Body of `POST /api/v1/hosts/enrolments`. */
-		NewEnrolment: {
+		/** @description Body of `POST /api/v1/hosts/enrollments`. */
+		NewEnrollment: {
 			/** @description Up to 64 characters; becomes the host's name. The host's own name is used when empty. */
 			label?: string | null;
 			/**
@@ -1621,7 +1824,7 @@ export interface components {
 			description?: string;
 			/** @description Unique name. */
 			name: string;
-			/** @description Holders must enrol a second factor; only Admins may set it. */
+			/** @description Holders must enroll a second factor; only Admins may set it. */
 			require_mfa?: boolean;
 			/** @description Global verbs. */
 			verbs?: string[];
@@ -1923,7 +2126,7 @@ export interface components {
 			id: string;
 			/** @description Name. */
 			name: string;
-			/** @description Holders must enrol a second factor. */
+			/** @description Holders must enroll a second factor. */
 			require_mfa: boolean;
 			/** @description Verbs the role grants globally. */
 			verbs: string[];
@@ -1971,7 +2174,7 @@ export interface components {
 			absolute_expiry: string;
 			created_at: string;
 			/** @description The account must set up a second factor before using anything else. */
-			mfa_enrolment_required: boolean;
+			mfa_enrollment_required: boolean;
 			/** @description Nothing is outstanding for the second factor. */
 			mfa_satisfied: boolean;
 			/** @description Last second-factor verification, for step-up. */
@@ -2056,10 +2259,10 @@ export interface components {
 		/** @description The account a sign-in or password change applies to; the session cookie is set on the response. */
 		SignedIn: {
 			/**
-			 * @description The account must set up a second factor before anything but enrolment, session info
+			 * @description The account must set up a second factor before anything but enrollment, session info
 			 *     and sign-out works.
 			 */
-			mfa_enrolment_required: boolean;
+			mfa_enrollment_required: boolean;
 			/** @description The session waits for a code: only `POST /api/v1/auth/mfa` and sign-out work until then. */
 			mfa_required: boolean;
 			user: components["schemas"]["UserView"];
@@ -2116,10 +2319,18 @@ export interface components {
 			enabled: boolean;
 			/** @description When the authenticator was confirmed. */
 			enabled_at: string | null;
-			/** @description An enrolment was begun and waits for its first code. */
+			/** @description An enrollment was begun and waits for its first code. */
 			pending: boolean;
 			/** @description Recovery codes not used yet. */
 			recovery_codes_left: number;
+		};
+		/** @description Body of `POST /api/v1/activity/{id}/steam-guard`. */
+		SteamGuardBody: {
+			/**
+			 * Format: password
+			 * @description The one-time code from the Steam Guard email or app.
+			 */
+			code: string;
 		};
 		/** @description Body of `POST /api/v1/admin/smtp/test`. */
 		TestRequest: {
@@ -2278,6 +2489,227 @@ export interface operations {
 			};
 		};
 	};
+	activity_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of activities */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_ActivityView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	activity_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Activity id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The activity */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActivityView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	activity_cancel: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Activity id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The activity, cancelled or asked to stop */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActivityView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the verb that cancels this kind */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The kind cannot be cancelled (`not_cancellable`) or the activity has finished (`already_finished`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	activity_steam_guard: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Id of the install or update activity */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SteamGuardBody"];
+			};
+		};
+		responses: {
+			/** @description The activity that carries the code to the host */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActivityView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller is neither the activity's actor nor the Steam account's owner (`steam_guard_forbidden`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The activity is not an install or update waiting for a code (`not_waiting_for_code`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	smtp_outbox: {
 		parameters: {
 			query?: never;
@@ -2319,7 +2751,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2357,7 +2789,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2408,7 +2840,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2468,7 +2900,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2537,7 +2969,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2708,7 +3140,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -2816,7 +3248,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3127,7 +3559,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3187,7 +3619,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3244,7 +3676,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3273,7 +3705,7 @@ export interface operations {
 			};
 		};
 	};
-	hosts_create_enrolment: {
+	hosts_create_enrollment: {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -3282,7 +3714,7 @@ export interface operations {
 		};
 		requestBody: {
 			content: {
-				"application/json": components["schemas"]["NewEnrolment"];
+				"application/json": components["schemas"]["NewEnrollment"];
 			};
 		};
 		responses: {
@@ -3292,7 +3724,7 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content: {
-					"application/json": components["schemas"]["EnrolmentView"];
+					"application/json": components["schemas"]["EnrollmentView"];
 				};
 			};
 			/** @description The request is malformed or fails validation (`validation`) */
@@ -3313,7 +3745,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3322,7 +3754,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enrol_token_limit`) */
+			/** @description No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enroll_token_limit`) */
 			409: {
 				headers: {
 					[name: string]: unknown;
@@ -3361,7 +3793,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3411,7 +3843,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3458,7 +3890,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3509,7 +3941,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3559,7 +3991,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3622,7 +4054,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3679,7 +4111,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3726,7 +4158,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3777,7 +4209,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3828,7 +4260,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3885,7 +4317,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3935,7 +4367,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -3991,7 +4423,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4045,7 +4477,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4095,7 +4527,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4211,7 +4643,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4250,7 +4682,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4312,7 +4744,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4359,7 +4791,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4408,7 +4840,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4477,7 +4909,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4525,7 +4957,7 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content: {
-					"application/json": components["schemas"]["EnrolmentView"];
+					"application/json": components["schemas"]["EnrollmentView"];
 				};
 			};
 			/** @description The request is malformed or fails validation (`validation`) */
@@ -4615,7 +5047,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4624,7 +5056,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description No enrolment was begun (`mfa_not_pending`) */
+			/** @description No enrollment was begun (`mfa_not_pending`) */
 			409: {
 				headers: {
 					[name: string]: unknown;
@@ -4684,7 +5116,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4731,7 +5163,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4782,7 +5214,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4830,7 +5262,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -4990,7 +5422,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5028,7 +5460,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5079,7 +5511,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5129,7 +5561,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5177,7 +5609,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5249,7 +5681,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5314,7 +5746,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5365,7 +5797,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5415,7 +5847,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5478,7 +5910,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5537,7 +5969,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5584,7 +6016,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5649,7 +6081,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5772,7 +6204,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5829,7 +6261,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5879,7 +6311,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5929,7 +6361,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -5979,7 +6411,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -6029,7 +6461,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
@@ -6083,7 +6515,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
 				headers: {
 					[name: string]: unknown;
