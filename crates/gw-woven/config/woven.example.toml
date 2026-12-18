@@ -1,0 +1,35 @@
+# Gameweaver Woven configuration reference.
+#
+# Location: /etc/gameweaver-woven/woven.toml on Linux,
+# %ProgramData%\Gameweaver\Woven\woven.toml on Windows.
+# Woven reads this file once at start-up and never writes it. Enrolment stores the host
+# identity in the state directory, not here. Every key is optional; the values below are the
+# defaults unless marked as an example.
+
+# Server URL Woven connects to (example). https:// or wss://, without credentials or query.
+# server_url = "https://gameweaver.example.test:7443"
+
+# SHA-256 fingerprint of the server CA, 64 hex characters, ":" separators allowed (example).
+# ca_sha256 = "<64 hex characters>"
+
+# Seconds between heartbeats, 5 to 60. The server marks a host offline after 3 missed beats.
+heartbeat_secs = 15
+
+[paths]
+# Parent of every game server directory. The game account can write here.
+# Linux default: /srv/gameweaver-woven/servers
+# Windows default: %ProgramData%\Gameweaver\Woven\servers
+# servers_root = "/srv/gameweaver-woven/servers"
+
+# Backup archives; readable by Woven only. Must not be inside servers_root.
+# Linux default: /var/lib/gameweaver-woven/backups
+# Windows default: %ProgramData%\Gameweaver\Woven\backups
+# backups_root = "/var/lib/gameweaver-woven/backups"
+
+[limits]
+# Server commands that may run at the same time, 1 to 64.
+max_parallel_commands = 4
+
+[log]
+# tracing filter directive, for example "info" or "info,gw_woven=debug".
+level = "info"

@@ -53,21 +53,25 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/config/ - server.example.toml, the annotated config reference example
 - dev/ - development-only config such as server.dev.toml (loopback, plain HTTP)
 - crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update
+- crates/gw-woven/src/{cli,paths,config,logging,keystore}.rs - Woven commands and diagnose, platform paths, woven.toml, logging and Sensitive redaction, identity files and Windows ACL policy; module map in docs/dev/woven.md
+- crates/gw-woven/src/service/ - service life cycle (ServiceHost), systemd notify, Windows SCM and service install; FFI only in service/windows_ffi.rs and src/keystore_windows_ffi.rs
+- crates/gw-woven/config/ - woven.example.toml, the annotated Woven config reference
+- packaging/systemd/gameweaver-woven.service - hardened Type=notify Woven unit
 - crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven
 - crates/gw-testkit - fake Woven, helper binaries, test fixtures (dev only)
 - fuzz/ - cargo-fuzz targets (separate workspace)
 - web/ - React SPA (pnpm, Vite, TanStack Router/Query): src/{app,routes,features,components,lib,styles,test}, e2e/
 - web/src/styles/ - global CSS in layer order (layers, fonts, tokens, themes, base, background, animations, effects, reduced-motion); index.css is the entry
 - web/src/features/theme/ - ThemeProvider, themes catalogue and custom theme validation, motion preference, ThemeBackground, dev-only StylePreview (/__style)
+- web/src/app/ - router.tsx (router factory), providers.tsx, App.tsx, nav.ts (append-only navigation entries filtered by permissions), buildId.ts
+- web/src/routes/ - TanStack file routes (routeTree.gen.ts is generated and committed): __root, _authed layout with session guard, login placeholder, dev-only [_]_style (/__style)
+- web/src/features/shell/ - AppShell, AppBar, NavDrawer, BottomBar, SettingsDrawer, Breadcrumbs, RouteErrorBoundary and chunk reload guard, session client, return_to validation, uiStore
 - web/src/components/ui/ - shared accessible kit on Radix and CSS Modules (Button, Dialog, AlertDialog, ConfirmDestructive, forms, Toaster, states); barrel index.ts
 - web/src/components/status/ - StatusBadge and the server and host status vocabulary (status.ts)
 - web/src/components/safe/ - SafeRichText, the only component allowed to render sanitised HTML
 - web/e2e/ - Playwright specs; csp-smoke.spec.ts with its test page and Vite config in e2e/csp/
 - web/public/, web/src/assets/fonts/ - static images, favicon and self-hosted Roboto
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
-- web/src/app/ - router.tsx (router factory), providers.tsx, App.tsx, nav.ts (append-only navigation entries filtered by permissions), buildId.ts
-- web/src/routes/ - TanStack file routes (routeTree.gen.ts is generated and committed): __root, _authed layout with session guard, login placeholder, dev-only [_]_style (/__style)
-- web/src/features/shell/ - AppShell, AppBar, NavDrawer, BottomBar, SettingsDrawer, Breadcrumbs, RouteErrorBoundary and chunk reload guard, session client, return_to validation, uiStore
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
 - scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, setup-gitlab-project, verify-release)
 - scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release, codegen (gen.sh, check-codegen.sh))

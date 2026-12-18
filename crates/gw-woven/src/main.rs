@@ -1,3 +1,16 @@
 //! Woven, the Gameweaver host service that runs on each game host and executes commands from the server.
 
-fn main() {}
+mod cli;
+mod config;
+mod keystore;
+#[cfg(windows)]
+mod keystore_windows_ffi;
+mod logging;
+mod paths;
+mod service;
+
+use clap::Parser;
+
+fn main() -> anyhow::Result<()> {
+    cli::execute(cli::Cli::parse().command)
+}

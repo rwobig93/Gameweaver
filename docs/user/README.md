@@ -7,7 +7,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Install the server with Docker - install-server-docker (coming soon)
 - Install the server on Linux - install-server-linux (coming soon)
 - Install the server on Windows - install-server-windows (coming soon)
-- Install Woven on a game host - install-woven (coming soon)
+- Install Woven on a game host - [install-woven](install-woven.md)
 
 ## Use
 

@@ -27,6 +27,8 @@ tower = { version = "0.5.3", default-features = false }
 tower-http = { version = "0.7.1", default-features = false }
 rust-embed = { version = "8.14.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
+# Windows service SIDs are derived from a SHA-1 of the service name (Woven ACLs).
+sha1 = { version = "0.11.0", default-features = false }
 
 # Errors and logging
 thiserror = { version = "2.0.21", default-features = false }
@@ -55,10 +57,10 @@ croner = { version = "5.1.0", default-features = false, features = ["std", "jiff
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "custom-provider"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
-aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
-secrecy = { version = "0.10.3", default-features = false }
 # CSR and certificate parsing for the Woven CA; verify-aws checks CSR signatures with aws-lc-rs.
 x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+secrecy = { version = "0.10.3", default-features = false }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 getrandom = { version = "0.4.4", default-features = false }
@@ -86,6 +88,7 @@ windows-sys = { version = "0.101.0", default-features = false }
 windows-service = { version = "0.8.1", default-features = false }
 rustix = { version = "1.1.6", default-features = false }
 cap-std = { version = "4.0.3", default-features = false }
+sd-notify = { version = "0.5.0", default-features = false }
 
 # Test support
 tempfile = { version = "3.27.0", default-features = false }

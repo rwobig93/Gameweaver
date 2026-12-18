@@ -14,6 +14,7 @@ Audience: contributors and maintainers.
 | Woven <-> server wire protocol | [protocol.md](protocol.md) |
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
+| Woven host service | [woven.md](woven.md) |
 | Setup | [setup.md](setup.md) |
 | CI | [ci.md](ci.md) |
 | Release | release (coming soon) |

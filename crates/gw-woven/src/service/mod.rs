@@ -1,0 +1,506 @@
+//! Service hosting: the start/stop life cycle shared by the Windows service, the systemd unit
+//! and `--console` mode, and the Woven service itself.
+
+#[cfg(unix)]
+mod systemd;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+mod windows_ffi;
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Context;
+use tokio_util::sync::CancellationToken;
+
+use crate::cli::{RunArgs, ServiceAction};
+use crate::config::{ConfigSource, WovenConfig};
+use crate::keystore::{Keystore, KeystoreStatus, Principal};
+use crate::logging::{self, LogTarget};
+use crate::paths::WovenPaths;
+
+/// Windows service name; also the virtual account `NT SERVICE\GameweaverWoven`.
+#[cfg(windows)]
+pub const SERVICE_NAME: &str = "GameweaverWoven";
+/// systemd unit name.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const SYSTEMD_UNIT: &str = "gameweaver-woven.service";
+
+/// Wait hint reported while starting.
+#[cfg(windows)]
+pub const START_WAIT_HINT: Duration = Duration::from_secs(10);
+/// Wait hint reported while stopping; the service manager's stop timeout must exceed it.
+#[cfg(windows)]
+pub const STOP_WAIT_HINT: Duration = Duration::from_secs(10);
+/// How long a stop request may take before Woven gives up waiting for its tasks.
+pub const STOP_DEADLINE: Duration = Duration::from_secs(8);
+/// How long the runtime waits for blocking threads after the service stopped.
+const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(1);
+
+/// Service life-cycle phase, as reported to the service manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Loading config and checking state.
+    StartPending,
+    /// Serving.
+    Running,
+    /// A stop was requested; tasks are winding down.
+    StopPending,
+    /// Stopped; `true` when the service failed, so the service manager's recovery applies.
+    Stopped {
+        /// The service ended with an error.
+        failed: bool,
+    },
+}
+
+/// Receives phase changes: the SCM, systemd or a log.
+pub trait StatusSink: Sync {
+    /// Report `phase`.
+    fn report(&self, phase: Phase);
+}
+
+/// A service run by [`ServiceHost`].
+pub trait HostedService {
+    /// Prepare to serve; runs while [`Phase::StartPending`] is reported.
+    fn start(&mut self) -> impl Future<Output = anyhow::Result<()>>;
+    /// Serve until `stop` is cancelled, then wind down.
+    fn serve(&mut self, stop: CancellationToken) -> impl Future<Output = anyhow::Result<()>>;
+}
+
+/// Runs a [`HostedService`] on its own async runtime and reports each phase.
+#[derive(Debug, Clone)]
+pub struct ServiceHost {
+    stop: CancellationToken,
+    stop_deadline: Duration,
+    watch_signals: bool,
+}
+
+impl ServiceHost {
+    /// Host stopped by cancelling `stop`; with `watch_signals`, Ctrl+C and SIGTERM cancel it
+    /// too.
+    pub fn new(stop: CancellationToken, watch_signals: bool) -> Self {
+        Self {
+            stop,
+            stop_deadline: STOP_DEADLINE,
+            watch_signals,
+        }
+    }
+
+    /// Run `service` to completion. Always reports [`Phase::Stopped`] last.
+    pub fn run<S: HostedService>(
+        &self,
+        mut service: S,
+        sink: &dyn StatusSink,
+    ) -> anyhow::Result<()> {
+        sink.report(Phase::StartPending);
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                sink.report(Phase::Stopped { failed: true });
+                return Err(error).context("cannot start the async runtime");
+            }
+        };
+        let result = runtime.block_on(self.drive(&mut service, sink));
+        runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
+        sink.report(Phase::Stopped {
+            failed: result.is_err(),
+        });
+        result
+    }
+
+    async fn drive<S: HostedService>(
+        &self,
+        service: &mut S,
+        sink: &dyn StatusSink,
+    ) -> anyhow::Result<()> {
+        if self.watch_signals {
+            tokio::spawn(cancel_on_signal(self.stop.clone()));
+        }
+        tokio::select! {
+            result = service.start() => result?,
+            () = self.stop.cancelled() => {
+                sink.report(Phase::StopPending);
+                return Ok(());
+            }
+        }
+        sink.report(Phase::Running);
+        let serve = service.serve(self.stop.clone());
+        tokio::pin!(serve);
+        // A service that ends because of the stop request is ready in the same poll as the
+        // request; checking the request first keeps StopPending in the reported sequence.
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => {}
+            result = &mut serve => return result,
+        }
+        sink.report(Phase::StopPending);
+        tokio::time::timeout(self.stop_deadline, serve)
+            .await
+            .unwrap_or_else(|_| {
+                Err(anyhow::anyhow!(
+                    "Woven did not stop within {} s",
+                    self.stop_deadline.as_secs()
+                ))
+            })
+    }
+}
+
+/// Cancel `stop` on Ctrl+C, and on SIGTERM on Unix (systemd's stop signal).
+async fn cancel_on_signal(stop: CancellationToken) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot watch SIGTERM; only Ctrl+C stops Woven");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    tracing::info!("stop requested");
+    stop.cancel();
+}
+
+/// Logs phases; used in `--console` mode.
+#[derive(Debug, Default)]
+pub struct ConsoleSink;
+
+impl StatusSink for ConsoleSink {
+    fn report(&self, phase: Phase) {
+        tracing::debug!(?phase, "service phase");
+    }
+}
+
+/// Woven itself: checks its state on start and serves until stopped.
+#[derive(Debug)]
+pub struct Woven {
+    paths: WovenPaths,
+    config: WovenConfig,
+    keystore: Keystore,
+}
+
+impl Woven {
+    /// Woven for the given paths and config; identity files are written for `principal`.
+    pub fn new(
+        paths: WovenPaths,
+        config: WovenConfig,
+        principal: Principal,
+    ) -> anyhow::Result<Self> {
+        let keystore = Keystore::new(paths.identity_dir(), principal)?;
+        Ok(Self {
+            paths,
+            config,
+            keystore,
+        })
+    }
+}
+
+impl HostedService for Woven {
+    fn start(&mut self) -> impl Future<Output = anyhow::Result<()>> {
+        std::future::ready(self.check_state())
+    }
+
+    async fn serve(&mut self, stop: CancellationToken) -> anyhow::Result<()> {
+        tracing::info!(state = %self.paths.state_dir.display(), "Woven running");
+        stop.cancelled().await;
+        tracing::info!("Woven stopping");
+        Ok(())
+    }
+}
+
+impl Woven {
+    /// Log the configuration source, create the state dir and refuse an unprotected identity.
+    fn check_state(&self) -> anyhow::Result<()> {
+        tracing::info!(version = env!("CARGO_PKG_VERSION"), "Woven starting");
+        match &self.config.source {
+            ConfigSource::File(path) => {
+                tracing::info!(config = %path.display(), "configuration loaded");
+            }
+            ConfigSource::Defaults(path) => {
+                tracing::warn!(config = %path.display(), "no configuration file; using defaults");
+            }
+        }
+        ensure_state_dir(&self.paths.state_dir)?;
+        match self.keystore.status()? {
+            KeystoreStatus::Enrolled => tracing::info!("client identity present and protected"),
+            KeystoreStatus::NotEnrolled => {
+                tracing::warn!(
+                    "this host is not enrolled; run `gw-woven enroll` to connect it to a server"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Create the state dir when missing; the package or installer normally creates it. On Unix it
+/// is created 0700.
+fn ensure_state_dir(dir: &std::path::Path) -> anyhow::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(dir)
+        .with_context(|| format!("cannot create the state directory {}", dir.display()))
+}
+
+/// Everything `run` resolves before handing over to the service manager or the console.
+#[derive(Debug)]
+pub struct RunContext {
+    /// Resolved paths.
+    pub paths: WovenPaths,
+    /// Loaded configuration.
+    pub config: WovenConfig,
+    /// Whose account identity files are written for.
+    pub principal: Principal,
+}
+
+/// The `run` command.
+pub fn run(args: &RunArgs) -> anyhow::Result<()> {
+    let paths = WovenPaths::resolve(
+        args.location.config.clone(),
+        args.location.state_dir.clone(),
+    )?;
+    let config = WovenConfig::load(&paths, args.location.config.is_some());
+    let level = config
+        .as_ref()
+        .map_or("info", |c| c.log.level.as_str())
+        .to_owned();
+    let target = log_target(args.console, &paths)?;
+    let _guard = logging::init(&level, &target)?;
+    let config =
+        config.inspect_err(|error| tracing::error!(%error, "cannot load the configuration"))?;
+    // A private state dir is a development run; its files belong to the user running it.
+    let principal = if args.location.state_dir.is_some() {
+        Principal::CurrentUser
+    } else {
+        Principal::WovenService
+    };
+    let context = RunContext {
+        paths,
+        config,
+        principal,
+    };
+    if args.console {
+        let woven = Woven::new(context.paths, context.config, context.principal)?;
+        return ServiceHost::new(CancellationToken::new(), true).run(woven, &ConsoleSink);
+    }
+    platform_run(context)
+}
+
+#[cfg(unix)]
+fn platform_run(context: RunContext) -> anyhow::Result<()> {
+    systemd::run(context)
+}
+
+#[cfg(windows)]
+fn platform_run(context: RunContext) -> anyhow::Result<()> {
+    windows::run(context)
+}
+
+#[cfg_attr(not(windows), allow(clippy::unnecessary_wraps))]
+fn log_target(console: bool, paths: &WovenPaths) -> anyhow::Result<LogTarget> {
+    if console {
+        return Ok(LogTarget::Console);
+    }
+    #[cfg(windows)]
+    if let Some(dir) = &paths.log_dir {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("cannot create the log directory {}", dir.display()))?;
+        return Ok(LogTarget::RollingFile(dir.clone()));
+    }
+    let _ = paths;
+    Ok(LogTarget::Journal)
+}
+
+/// The `service` subcommands.
+#[cfg(unix)]
+pub fn manage(action: ServiceAction) -> anyhow::Result<()> {
+    systemd::manage(action)
+}
+
+/// The `service` subcommands.
+#[cfg(windows)]
+pub fn manage(action: ServiceAction) -> anyhow::Result<()> {
+    windows::manage(action)
+}
+
+/// Path of the running executable, for registering the service.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn current_exe() -> anyhow::Result<PathBuf> {
+    std::env::current_exe().context("cannot locate the gw-woven executable")
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct Recorder(Mutex<Vec<Phase>>);
+
+    impl StatusSink for Recorder {
+        fn report(&self, phase: Phase) {
+            self.0.lock().unwrap().push(phase);
+        }
+    }
+
+    impl Recorder {
+        fn phases(&self) -> Vec<Phase> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    fn test_woven(state: &std::path::Path) -> Woven {
+        let paths = WovenPaths {
+            config_file: state.join("woven.toml"),
+            state_dir: state.join("state"),
+            log_dir: None,
+            default_servers_root: state.join("servers"),
+            default_backups_root: state.join("backups"),
+        };
+        let config = WovenConfig::load(&paths, false).unwrap();
+        Woven::new(paths, config, Principal::CurrentUser).unwrap()
+    }
+
+    fn stop_after(stop: &CancellationToken, delay: Duration) -> std::thread::JoinHandle<()> {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            stop.cancel();
+        })
+    }
+
+    #[test]
+    fn console_host_starts_and_stops_woven_without_a_service_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = CancellationToken::new();
+        let stopper = stop_after(&stop, Duration::from_millis(300));
+        let recorder = Recorder::default();
+        let started = Instant::now();
+        ServiceHost::new(stop, false)
+            .run(test_woven(dir.path()), &recorder)
+            .unwrap();
+        stopper.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(
+            recorder.phases(),
+            [
+                Phase::StartPending,
+                Phase::Running,
+                Phase::StopPending,
+                Phase::Stopped { failed: false }
+            ]
+        );
+        assert!(dir.path().join("state").is_dir());
+    }
+
+    struct Stubborn;
+
+    impl HostedService for Stubborn {
+        fn start(&mut self) -> impl Future<Output = anyhow::Result<()>> {
+            std::future::ready(Ok(()))
+        }
+
+        async fn serve(&mut self, _stop: CancellationToken) -> anyhow::Result<()> {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_service_that_ignores_stop_is_abandoned_after_the_deadline() {
+        let stop = CancellationToken::new();
+        let stopper = stop_after(&stop, Duration::from_millis(50));
+        let recorder = Recorder::default();
+        let mut host = ServiceHost::new(stop, false);
+        host.stop_deadline = Duration::from_millis(200);
+        let err = host.run(Stubborn, &recorder).unwrap_err();
+        stopper.join().unwrap();
+        assert!(err.to_string().contains("did not stop"), "{err}");
+        assert_eq!(
+            recorder.phases().last(),
+            Some(&Phase::Stopped { failed: true })
+        );
+    }
+
+    #[test]
+    fn a_failed_start_reports_a_failed_stop() {
+        struct Broken;
+
+        impl HostedService for Broken {
+            fn start(&mut self) -> impl Future<Output = anyhow::Result<()>> {
+                std::future::ready(Err(anyhow::anyhow!("broken")))
+            }
+
+            fn serve(
+                &mut self,
+                _stop: CancellationToken,
+            ) -> impl Future<Output = anyhow::Result<()>> {
+                std::future::ready(Ok(()))
+            }
+        }
+
+        let recorder = Recorder::default();
+        assert!(
+            ServiceHost::new(CancellationToken::new(), false)
+                .run(Broken, &recorder)
+                .is_err()
+        );
+        assert_eq!(
+            recorder.phases(),
+            [Phase::StartPending, Phase::Stopped { failed: true }]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn woven_refuses_to_start_with_a_world_readable_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::keystore::IdentityFile;
+
+        let dir = tempfile::tempdir().unwrap();
+        let woven = test_woven(dir.path());
+        std::fs::create_dir_all(&woven.paths.state_dir).unwrap();
+        woven
+            .keystore
+            .write(IdentityFile::ClientKey, b"placeholder identity bytes")
+            .unwrap();
+        let key = woven.keystore.path(IdentityFile::ClientKey);
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let recorder = Recorder::default();
+        let err = ServiceHost::new(CancellationToken::new(), false)
+            .run(woven, &recorder)
+            .unwrap_err();
+        assert!(err.to_string().contains("refuses"), "{err:#}");
+        assert_eq!(
+            recorder.phases(),
+            [Phase::StartPending, Phase::Stopped { failed: true }]
+        );
+    }
+}

@@ -1,0 +1,62 @@
+# Gameweaver Woven host service.
+#
+# Game servers run in their own gw-game@<server>.service units, outside this unit's cgroup, so
+# they keep running when Woven stops, restarts or updates. Nothing here may depend on them.
+
+[Unit]
+Description=Gameweaver Woven host service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/opt/gameweaver/bin/gw-woven run
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+
+User=gameweaver-woven
+Group=gameweaver-woven
+StateDirectory=gameweaver-woven
+StateDirectoryMode=0700
+# No ConfigurationDirectory=: systemd 255 chowns it to User= and mounts it writable, which would
+# let Woven rewrite its own config. The package owns /etc/gameweaver-woven (root, 0755) and
+# woven.toml (root:gameweaver-woven, 0640); ProtectSystem=strict keeps it read-only here.
+# The default servers_root lives outside the 0700 state directory so the game account can reach
+# it; the leading "-" keeps the unit startable before the directory exists.
+ReadWritePaths=-/srv/gameweaver-woven
+UMask=0077
+LimitCORE=0
+
+# Hardening. Not used: ProtectProc=invisible and ProcSubset=pid, which hide the game processes
+# and the host /proc files Woven reports on, and PrivateUsers=, which breaks the system D-Bus
+# credentials Woven uses to manage gw-game@ units.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
