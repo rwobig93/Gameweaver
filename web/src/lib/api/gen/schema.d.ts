@@ -113,6 +113,28 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/auth/forgot": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Ask for a password reset link by email.
+		 * @description Always answers 202 with the same body, whether or not the address belongs to an account.
+		 *     An email is sent only to an enabled account with a confirmed address while SMTP is
+		 *     verified. The link works for 30 minutes and is redeemed with `POST /api/v1/auth/reset`.
+		 */
+		post: operations["account_email_forgot"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/auth/login": {
 		parameters: {
 			query?: never;
@@ -277,6 +299,48 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/auth/verify-email": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Confirm an email address or an email change with the token from the link.
+		 * @description A confirmed change ends the account's other sessions; the session that sends this
+		 *     request survives when it belongs to the account.
+		 */
+		post: operations["account_email_verify"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/auth/verify-email/resend": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Ask for the confirmation link of an unconfirmed address again.
+		 * @description Always answers 202 with the same body, whether or not the address belongs to an account
+		 *     that still needs to confirm it.
+		 */
+		post: operations["account_email_resend"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/grants": {
 		parameters: {
 			query?: never;
@@ -358,6 +422,88 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/invitations": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The pending invitations. Needs `user.manage`. */
+		get: operations["invitations_list"];
+		put?: never;
+		/**
+		 * Invite an address to create an account. Needs `user.manage`.
+		 * @description Every verb of every role must be one the inviter holds, and only an Admin can invite
+		 *     with the Admin role (403 `grant_exceeds_actor`). Answers 409 `smtp_not_ready` until SMTP
+		 *     is verified, and asks for a fresh second factor like other changes to roles.
+		 */
+		post: operations["invitations_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/invitations/accept": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Accept an invitation: create the account with a confirmed address and the invited roles.
+		 * @description The inviter's current permissions are checked again. Answers 409 `smtp_not_ready` until
+		 *     SMTP is verified.
+		 */
+		post: operations["invitations_accept"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/invitations/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Revoke an invitation; its link stops working. Needs `user.manage`. */
+		delete: operations["invitations_revoke"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/invitations/{id}/resend": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Send an invitation again with a new link. Needs `user.manage`.
+		 * @description The roles are checked against the actor's permissions again, and the old link stops
+		 *     working. An expired invitation is renewed.
+		 */
+		post: operations["invitations_resend"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/jobs": {
 		parameters: {
 			query?: never;
@@ -403,6 +549,28 @@ export interface paths {
 		put?: never;
 		/** Start a job now. */
 		post: operations["jobs_run"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/email": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Ask to change the signed-in account's email address.
+		 * @description The link goes to the new address and the account keeps its current address until the
+		 *     link is used. Answers 409 `smtp_not_ready` until SMTP is verified, and 202 whether or not
+		 *     another account already has the address.
+		 */
+		post: operations["account_email_change"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -990,6 +1158,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/** @description Body of `POST /api/v1/invitations/accept`. */
+		AcceptInvitationRequest: {
+			/**
+			 * Format: password
+			 * @description Password of the new account.
+			 */
+			password: string;
+			/**
+			 * Format: password
+			 * @description The token from the invitation link.
+			 */
+			token: string;
+			/** @description Login name of the new account. */
+			username: string;
+		};
+		/** @description The answer to a request that may or may not send an email. */
+		Accepted: {
+			/** @description Says nothing about whether an email was sent. */
+			message: string;
+		};
+		/** @description The account an accepted invitation created. */
+		AcceptedInvitation: {
+			/** @description The new account; it signs in with the password it just chose. */
+			user: components["schemas"]["UserView"];
+		};
 		/** @description The JSON body of every error response. */
 		ApiErrorBody: {
 			/**
@@ -1024,6 +1217,16 @@ export interface components {
 			/** @description The stored form, such as `server.start`. */
 			verb: string;
 		};
+		/** @description Body of `POST /api/v1/me/email`. */
+		ChangeEmailRequest: {
+			/**
+			 * Format: password
+			 * @description The account's current password.
+			 */
+			current_password: string;
+			/** @description The new address. */
+			email: string;
+		};
 		/** @description Body of `POST /api/v1/me/password`. */
 		ChangePasswordRequest: {
 			/** Format: password */
@@ -1038,6 +1241,21 @@ export interface components {
 			 * @description Six digits from the authenticator app.
 			 */
 			code: string;
+		};
+		/** @description What a confirmation link did. */
+		Confirmation: {
+			/**
+			 * @description `verify` when the account's address is now confirmed, `change_email` when the
+			 *     account's address was replaced by the confirmed one.
+			 */
+			purpose: string;
+		};
+		/** @description Body of `POST /api/v1/invitations`. */
+		CreateInvitationRequest: {
+			/** @description The address to invite. */
+			email: string;
+			/** @description Ids of the global roles the new account receives. */
+			roles?: string[];
 		};
 		/** @description A token just created: its details and, once, its text. */
 		CreatedToken: {
@@ -1055,6 +1273,11 @@ export interface components {
 			header: string;
 			/** @description Header value. */
 			value: string;
+		};
+		/** @description Body of `POST /api/v1/auth/forgot` and `POST /api/v1/auth/verify-email/resend`. */
+		EmailRequest: {
+			/** @description The email address of the account. */
+			email: string;
 		};
 		/** @description A new authenticator to add to an app. Shown once. */
 		EnrolmentView: {
@@ -1134,6 +1357,23 @@ export interface components {
 			provider_name: string;
 			/** @description The provider can confirm a second factor for step-up (`POST .../reauth`). */
 			reauth_supported: boolean;
+		};
+		/** @description A pending invitation. The token is never part of it. */
+		InvitationView: {
+			/** @description When the current link was sent. */
+			created_at: string;
+			/** @description The invited address. */
+			email: string;
+			/** @description The link has expired; resend the invitation to renew it. */
+			expired: boolean;
+			/** @description The link stops working at this time. */
+			expires_at: string;
+			/** @description Invitation id. */
+			id: string;
+			/** @description Id of the account that invited. */
+			invited_by: string;
+			/** @description Ids of the global roles the new account receives. */
+			roles: string[];
 		};
 		/** @description A job's state for the admin API. */
 		JobView: {
@@ -1766,6 +2006,14 @@ export interface components {
 		 * @enum {string}
 		 */
 		TlsMode: "implicit" | "starttls" | "insecure_plain";
+		/** @description Body of `POST /api/v1/auth/verify-email`. */
+		TokenRequest: {
+			/**
+			 * Format: password
+			 * @description The token from the link.
+			 */
+			token: string;
+		};
 		/**
 		 * @description Where a token stands.
 		 * @enum {string}
@@ -2146,6 +2394,48 @@ export interface operations {
 			};
 		};
 	};
+	account_email_forgot: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["EmailRequest"];
+			};
+		};
+		responses: {
+			/** @description The request was accepted */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Accepted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	auth_login: {
 		parameters: {
 			query?: never;
@@ -2502,6 +2792,90 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content?: never;
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	account_email_verify: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["TokenRequest"];
+			};
+		};
+		responses: {
+			/** @description The address is confirmed */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Confirmation"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	account_email_resend: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["EmailRequest"];
+			};
+		};
+		responses: {
+			/** @description The request was accepted */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Accepted"];
+				};
 			};
 			/** @description The request is malformed or fails validation (`validation`) */
 			400: {
@@ -2982,6 +3356,271 @@ export interface operations {
 			};
 		};
 	};
+	invitations_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The pending invitations, newest first */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InvitationView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	invitations_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CreateInvitationRequest"];
+			};
+		};
+		responses: {
+			/** @description The invitation was created and the email queued */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InvitationView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	invitations_accept: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AcceptInvitationRequest"];
+			};
+		};
+		responses: {
+			/** @description The account was created */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AcceptedInvitation"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	invitations_revoke: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Invitation id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The invitation was revoked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	invitations_resend: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Invitation id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The invitation was sent again */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InvitationView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	jobs_list: {
 		parameters: {
 			query?: never;
@@ -3133,6 +3772,66 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	account_email_change: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ChangeEmailRequest"];
+			};
+		};
+		responses: {
+			/** @description The request was accepted */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Accepted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
 				headers: {
 					[name: string]: unknown;
 				};

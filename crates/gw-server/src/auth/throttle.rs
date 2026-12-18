@@ -21,8 +21,10 @@ pub enum Scope {
     Login,
     /// `POST /setup`.
     Setup,
-    /// Password reset issue and redemption.
+    /// Password reset issue and redemption, email confirmation and invitation acceptance.
     Reset,
+    /// Requests that make the server send an account email to an address.
+    Mail,
     /// Current-password checks on authenticated routes.
     PasswordChange,
     /// API token creation and use.

@@ -433,6 +433,33 @@ impl<'a> Rbac<'a> {
         Ok(target)
     }
 
+    /// Check that `actor` may confer every role of `role_ids` (the Admin role needs Admin,
+    /// any other needs its verbs within the actor's) and return the roles. 400 for an unknown
+    /// role; 403 `grant_exceeds_actor` when the ceiling refuses. Used for invitations, at
+    /// creation with the inviting actor's grants and again at acceptance with the inviter's
+    /// current ones.
+    pub async fn check_conferrable_roles(
+        &self,
+        actor: &EffectiveGrants,
+        role_ids: &[String],
+    ) -> Result<Vec<RoleRow>, ApiError> {
+        let mut roles = Vec::with_capacity(role_ids.len());
+        for id in role_ids {
+            let role = match self.role(id).await {
+                Ok(role) => role,
+                Err(ApiError::NotFound(_)) => {
+                    return Err(ApiError::Validation(format!("unknown role `{id}`")));
+                }
+                Err(other) => return Err(other),
+            };
+            let (global, scoped) = self.role_confers(&role).await?;
+            ceiling::assign_role(actor, role.id == ADMIN_ROLE_ID, &global, &scoped)
+                .map_err(Ceiling::into_api)?;
+            roles.push(role);
+        }
+        Ok(roles)
+    }
+
     /// Every role with its verbs.
     pub async fn list_roles(&self) -> Result<Vec<RoleView>, ApiError> {
         let rows = self.roles().list().await.map_err(db_error)?;

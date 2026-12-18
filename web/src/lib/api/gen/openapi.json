@@ -459,6 +459,56 @@
 				]
 			}
 		},
+		"/api/v1/auth/forgot": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Ask for a password reset link by email.",
+				"description": "Always answers 202 with the same body, whether or not the address belongs to an account.\nAn email is sent only to an enabled account with a confirmed address while SMTP is\nverified. The link works for 30 minutes and is redeemed with `POST /api/v1/auth/reset`.",
+				"operationId": "account_email_forgot",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/EmailRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The request was accepted",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Accepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/v1/auth/login": {
 			"post": {
 				"tags": ["auth"],
@@ -886,6 +936,106 @@
 				"responses": {
 					"204": {
 						"description": "The password was changed"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/auth/verify-email": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Confirm an email address or an email change with the token from the link.",
+				"description": "A confirmed change ends the account's other sessions; the session that sends this\nrequest survives when it belongs to the account.",
+				"operationId": "account_email_verify",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/TokenRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The address is confirmed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Confirmation"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/auth/verify-email/resend": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Ask for the confirmation link of an unconfirmed address again.",
+				"description": "Always answers 202 with the same body, whether or not the address belongs to an account\nthat still needs to confirm it.",
+				"operationId": "account_email_resend",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/EmailRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The request was accepted",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Accepted"
+								}
+							}
+						}
 					},
 					"400": {
 						"description": "The request is malformed or fails validation (`validation`)",
@@ -1522,6 +1672,342 @@
 				]
 			}
 		},
+		"/api/v1/invitations": {
+			"get": {
+				"tags": ["invitations"],
+				"summary": "The pending invitations. Needs `user.manage`.",
+				"operationId": "invitations_list",
+				"responses": {
+					"200": {
+						"description": "The pending invitations, newest first",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/InvitationView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["invitations"],
+				"summary": "Invite an address to create an account. Needs `user.manage`.",
+				"description": "Every verb of every role must be one the inviter holds, and only an Admin can invite\nwith the Admin role (403 `grant_exceeds_actor`). Answers 409 `smtp_not_ready` until SMTP\nis verified, and asks for a fresh second factor like other changes to roles.",
+				"operationId": "invitations_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateInvitationRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The invitation was created and the email queued",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/InvitationView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/invitations/accept": {
+			"post": {
+				"tags": ["invitations"],
+				"summary": "Accept an invitation: create the account with a confirmed address and the invited roles.",
+				"description": "The inviter's current permissions are checked again. Answers 409 `smtp_not_ready` until\nSMTP is verified.",
+				"operationId": "invitations_accept",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/AcceptInvitationRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The account was created",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AcceptedInvitation"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/v1/invitations/{id}": {
+			"delete": {
+				"tags": ["invitations"],
+				"summary": "Revoke an invitation; its link stops working. Needs `user.manage`.",
+				"operationId": "invitations_revoke",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Invitation id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The invitation was revoked"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/invitations/{id}/resend": {
+			"post": {
+				"tags": ["invitations"],
+				"summary": "Send an invitation again with a new link. Needs `user.manage`.",
+				"description": "The roles are checked against the actor's permissions again, and the old link stops\nworking. An expired invitation is renewed.",
+				"operationId": "invitations_resend",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Invitation id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The invitation was sent again",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/InvitationView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrolment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/jobs": {
 			"get": {
 				"tags": ["jobs"],
@@ -1734,6 +2220,81 @@
 					},
 					{
 						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/email": {
+			"post": {
+				"tags": ["auth"],
+				"summary": "Ask to change the signed-in account's email address.",
+				"description": "The link goes to the new address and the account keeps its current address until the\nlink is used. Answers 409 `smtp_not_ready` until SMTP is verified, and 202 whether or not\nanother account already has the address.",
+				"operationId": "account_email_change",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ChangeEmailRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The request was accepted",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Accepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
 					}
 				]
 			}
@@ -4200,6 +4761,50 @@
 	},
 	"components": {
 		"schemas": {
+			"AcceptInvitationRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/invitations/accept`.",
+				"required": ["token", "username", "password"],
+				"properties": {
+					"password": {
+						"type": "string",
+						"format": "password",
+						"description": "Password of the new account."
+					},
+					"token": {
+						"type": "string",
+						"format": "password",
+						"description": "The token from the invitation link."
+					},
+					"username": {
+						"type": "string",
+						"description": "Login name of the new account."
+					}
+				},
+				"additionalProperties": false
+			},
+			"Accepted": {
+				"type": "object",
+				"description": "The answer to a request that may or may not send an email.",
+				"required": ["message"],
+				"properties": {
+					"message": {
+						"type": "string",
+						"description": "Says nothing about whether an email was sent."
+					}
+				}
+			},
+			"AcceptedInvitation": {
+				"type": "object",
+				"description": "The account an accepted invitation created.",
+				"required": ["user"],
+				"properties": {
+					"user": {
+						"$ref": "#/components/schemas/UserView",
+						"description": "The new account; it signs in with the password it just chose."
+					}
+				}
+			},
 			"ApiErrorBody": {
 				"type": "object",
 				"description": "The JSON body of every error response.",
@@ -4290,6 +4895,23 @@
 					}
 				}
 			},
+			"ChangeEmailRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/me/email`.",
+				"required": ["email", "current_password"],
+				"properties": {
+					"current_password": {
+						"type": "string",
+						"format": "password",
+						"description": "The account's current password."
+					},
+					"email": {
+						"type": "string",
+						"description": "The new address."
+					}
+				},
+				"additionalProperties": false
+			},
 			"ChangePasswordRequest": {
 				"type": "object",
 				"description": "Body of `POST /api/v1/me/password`.",
@@ -4315,6 +4937,36 @@
 						"type": "string",
 						"format": "password",
 						"description": "Six digits from the authenticator app."
+					}
+				},
+				"additionalProperties": false
+			},
+			"Confirmation": {
+				"type": "object",
+				"description": "What a confirmation link did.",
+				"required": ["purpose"],
+				"properties": {
+					"purpose": {
+						"type": "string",
+						"description": "`verify` when the account's address is now confirmed, `change_email` when the\naccount's address was replaced by the confirmed one."
+					}
+				}
+			},
+			"CreateInvitationRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/invitations`.",
+				"required": ["email"],
+				"properties": {
+					"email": {
+						"type": "string",
+						"description": "The address to invite."
+					},
+					"roles": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Ids of the global roles the new account receives."
 					}
 				},
 				"additionalProperties": false
@@ -4349,6 +5001,18 @@
 						"description": "Header value."
 					}
 				}
+			},
+			"EmailRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/auth/forgot` and `POST /api/v1/auth/verify-email/resend`.",
+				"required": ["email"],
+				"properties": {
+					"email": {
+						"type": "string",
+						"description": "The email address of the account."
+					}
+				},
+				"additionalProperties": false
 			},
 			"EnrolmentView": {
 				"type": "object",
@@ -4544,6 +5208,44 @@
 					"reauth_supported": {
 						"type": "boolean",
 						"description": "The provider can confirm a second factor for step-up (`POST .../reauth`)."
+					}
+				}
+			},
+			"InvitationView": {
+				"type": "object",
+				"description": "A pending invitation. The token is never part of it.",
+				"required": ["id", "email", "roles", "invited_by", "created_at", "expires_at", "expired"],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "When the current link was sent."
+					},
+					"email": {
+						"type": "string",
+						"description": "The invited address."
+					},
+					"expired": {
+						"type": "boolean",
+						"description": "The link has expired; resend the invitation to renew it."
+					},
+					"expires_at": {
+						"type": "string",
+						"description": "The link stops working at this time."
+					},
+					"id": {
+						"type": "string",
+						"description": "Invitation id."
+					},
+					"invited_by": {
+						"type": "string",
+						"description": "Id of the account that invited."
+					},
+					"roles": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Ids of the global roles the new account receives."
 					}
 				}
 			},
@@ -5904,6 +6606,19 @@
 				"description": "How the SMTP connection is secured.",
 				"enum": ["implicit", "starttls", "insecure_plain"]
 			},
+			"TokenRequest": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/auth/verify-email`.",
+				"required": ["token"],
+				"properties": {
+					"token": {
+						"type": "string",
+						"format": "password",
+						"description": "The token from the link."
+					}
+				},
+				"additionalProperties": false
+			},
 			"TokenStatus": {
 				"type": "string",
 				"description": "Where a token stands.",
@@ -6120,6 +6835,10 @@
 		{
 			"name": "tokens",
 			"description": "API tokens and service accounts"
+		},
+		{
+			"name": "invitations",
+			"description": "Invitations to create an account"
 		},
 		{
 			"name": "realtime",

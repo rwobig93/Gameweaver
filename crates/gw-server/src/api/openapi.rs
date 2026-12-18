@@ -41,6 +41,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::settings::Doc::openapi());
     doc.merge(super::smtp::Doc::openapi());
     doc.merge(super::oidc::Doc::openapi());
+    doc.merge(super::account_email::Doc::openapi());
     doc.merge(super::tokens::Doc::openapi());
     doc.merge(super::service_accounts::Doc::openapi());
     doc.merge(super::health::Doc::openapi());
@@ -69,6 +70,7 @@ pub const SESSION_ONLY: &[&str] = &[
     "auth_session",
     "auth_logout_all",
     "auth_change_password",
+    "account_email_change",
     "mfa_status",
     "mfa_begin",
     "mfa_confirm",
@@ -156,6 +158,7 @@ pub fn pretty_json() -> serde_json::Result<String> {
         (name = "settings", description = "Runtime settings"),
         (name = "email", description = "SMTP settings checks and the outbound email queue"),
         (name = "tokens", description = "API tokens and service accounts"),
+        (name = "invitations", description = "Invitations to create an account"),
         (name = "realtime", description = "Live updates"),
         (name = "system", description = "Health and API documentation"),
     ),

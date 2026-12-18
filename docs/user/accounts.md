@@ -2,7 +2,7 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers creating the first admin account and recovering access from the server host when nobody can sign in. Neither needs email, so both work before SMTP is set up.
+This page covers creating the first admin account, the account emails (address confirmation, forgotten passwords, invitations and address changes) and recovering access from the server host when nobody can sign in. Creating the first admin and the recovery commands never need email, so they work before SMTP is set up. Everything else on this page needs [email](email.md) to be set up and verified first.
 
 ## Create the first admin
 
@@ -25,6 +25,33 @@ The token is also stored in `setup-token` in the data directory, readable only b
 Open the web UI, enter the token, and choose the admin's username, email address and password. The account holds the built-in Admin role (see [permissions](permissions.md)) and works at once; email is configured afterwards. The token stops working when setup completes, and the file is deleted.
 
 Later starts do not print a new token. While setup is still pending they print where the existing token is.
+
+## Confirm an email address
+
+An address counts as confirmed once its owner opens the link sent to it. The first admin's address starts unconfirmed; accounts created from an invitation start confirmed. Without a confirmed address an account gets no password reset emails.
+
+Someone who has not confirmed yet asks for a new link with `POST /api/v1/auth/verify-email/resend` and the address. The link opens `<public URL>/verify-email#token=...` and works for 24 hours; the page sends the token to `POST /api/v1/auth/verify-email`.
+
+## Reset a forgotten password
+
+`POST /api/v1/auth/forgot` with an email address sends a reset link to that address when it belongs to an enabled account with a confirmed address. The link opens `<public URL>/reset-password#token=...`, works once and expires after 30 minutes. Using it sets the new password, signs the account out everywhere and still asks for the second factor at the next sign-in.
+
+The answer is always the same `202`, whether or not the address has an account, so nobody can use the form to find out who has one. Each address gets at most 3 reset emails per 30 minutes, and each client address is limited to a short burst of requests. Without verified SMTP nothing is sent and the answer is the same.
+
+If email does not work, an admin with `user.manage` can hand over a link instead: `POST /api/v1/users/<id>/password-reset` returns a one-time link, valid for one hour and shown once, and signs the account out everywhere. On the server host, `gw-server admin reset-password` does the same without the web UI; see [recover access](#recover-access-from-the-server-host).
+
+## Invite people
+
+Holders of `user.manage` invite an address with `POST /api/v1/invitations`, naming the global roles the new account receives. Invitations need verified SMTP: until then the request fails with `409 smtp_not_ready`.
+
+- You can only invite with roles whose permissions you hold yourself, and only an Admin can invite with the Admin role; otherwise the server refuses with `403 grant_exceeds_actor`. The check runs again when the invitation is accepted, against what the inviter holds by then. Like other changes to roles, inviting asks for a fresh second factor when your session has one
+- The email holds a link to `<public URL>/accept-invitation#token=...` that works once for 7 days. The invited person chooses a username and password, which creates the account with a confirmed address
+- `GET /api/v1/invitations` lists pending invitations (never the link), `POST /api/v1/invitations/<id>/resend` sends a new link and ends the old one, and `DELETE /api/v1/invitations/<id>` revokes the invitation
+- An address can have one pending invitation, and an address that already has an account cannot be invited
+
+## Change your email address
+
+`POST /api/v1/me/email` with the new address and your current password sends a confirmation link to the new address. Your account keeps its current address until the link is used; then the address changes, your other sessions end and the old address receives a notice. The request needs verified SMTP, and the answer does not depend on whether another account already uses the new address.
 
 ## Recover access from the server host
 

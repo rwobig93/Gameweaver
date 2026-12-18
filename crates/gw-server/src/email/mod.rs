@@ -274,7 +274,7 @@ impl EmailService {
         &self,
         tx: &mut Tx,
         prepared: &PreparedEmail,
-    ) -> Result<String, EmailError> {
+    ) -> Result<String, DbError> {
         store(&self.outbox, &self.secrets, tx, prepared).await?;
         Ok(prepared.row.id.clone())
     }

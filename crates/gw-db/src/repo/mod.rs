@@ -7,9 +7,11 @@
 pub mod api_tokens;
 pub mod audit;
 pub mod email_outbox;
+pub mod email_tokens;
 pub mod grants;
 pub mod identity_links;
 pub mod identity_providers;
+pub mod invitations;
 pub mod job_runs;
 pub mod mfa;
 pub mod notifications;

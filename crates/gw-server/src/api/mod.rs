@@ -6,6 +6,7 @@
 use crate::error::ApiError;
 use crate::rbac::Routes;
 
+pub mod account_email;
 pub mod audit;
 pub mod auth;
 pub mod grants;
@@ -37,6 +38,7 @@ pub fn router() -> Routes {
         .merge(tokens::routes())
         .merge(service_accounts::routes())
         .merge(oidc::routes())
+        .merge(account_email::routes())
         .merge(crate::ws::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)

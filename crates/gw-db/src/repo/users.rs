@@ -110,6 +110,12 @@ pub trait UserRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Fetch an account; [`DbError::NotFound`] when the id is unknown.
     fn get(&self, id: &str) -> impl Future<Output = Result<UserRow, DbError>> + Send;
+    /// Fetch an account inside `tx`; [`DbError::NotFound`] when the id is unknown.
+    fn get_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<UserRow, DbError>> + Send;
     /// The account whose username or email equals the case-folded `login`. Usernames never
     /// contain `@` and email addresses always do, so at most one account matches.
     fn find_by_login(
@@ -128,6 +134,25 @@ pub trait UserRepo: Send + Sync {
         id: &str,
         password_hash: &str,
         now: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Mark the address `email` of an account as confirmed at `at`; `false` when the account
+    /// no longer has that address.
+    fn verify_email_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        email: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Replace the address of an account with the confirmed `email`;
+    /// [`DbError::Conflict`] when another account has it, [`DbError::NotFound`] when the id
+    /// is unknown.
+    fn change_email_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        email: &str,
+        at: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Enable or disable an account; [`DbError::NotFound`] when the id is unknown.
     fn set_disabled_in(
@@ -230,6 +255,10 @@ mod sql {
         user_columns!(),
         " FROM users WHERE username = $1"
     );
+    pub const VERIFY_EMAIL: &str =
+        "UPDATE users SET email_verified_at = $1, updated_at = $1 WHERE id = $2 AND email = $3";
+    pub const CHANGE_EMAIL: &str =
+        "UPDATE users SET email = $1, email_verified_at = $2, updated_at = $2 WHERE id = $3";
     pub const SET_PASSWORD_SQLITE: &str =
         "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?";
     pub const SET_PASSWORD_PG: &str =
@@ -320,6 +349,19 @@ impl UserRepo for SqlUserRepo {
         Ok(row)
     }
 
+    async fn get_in(&self, tx: &mut Tx, id: &str) -> Result<UserRow, DbError> {
+        let row = match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_as(sql::GET_SQLITE)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => sqlx::query_as(sql::GET_PG).bind(id).fetch_one(c).await?,
+        };
+        Ok(row)
+    }
+
     async fn find_by_login(&self, login: &str) -> Result<Option<UserRow>, DbError> {
         let row = match &self.db {
             Db::Sqlite(p) => {
@@ -375,6 +417,58 @@ impl UserRepo for SqlUserRepo {
             TxConn::Postgres(c) => sqlx::query(sql::SET_PASSWORD_PG)
                 .bind(password_hash)
                 .bind(now)
+                .bind(id)
+                .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        expect_one(affected)
+    }
+
+    async fn verify_email_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        email: &str,
+        at: &str,
+    ) -> Result<bool, DbError> {
+        let affected = match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query(sql::VERIFY_EMAIL)
+                .bind(at)
+                .bind(id)
+                .bind(email)
+                .execute(c)
+                .await?
+                .rows_affected(),
+            TxConn::Postgres(c) => sqlx::query(sql::VERIFY_EMAIL)
+                .bind(at)
+                .bind(id)
+                .bind(email)
+                .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        Ok(affected > 0)
+    }
+
+    async fn change_email_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        email: &str,
+        at: &str,
+    ) -> Result<(), DbError> {
+        let affected = match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query(sql::CHANGE_EMAIL)
+                .bind(email)
+                .bind(at)
+                .bind(id)
+                .execute(c)
+                .await?
+                .rows_affected(),
+            TxConn::Postgres(c) => sqlx::query(sql::CHANGE_EMAIL)
+                .bind(email)
+                .bind(at)
                 .bind(id)
                 .execute(c)
                 .await?

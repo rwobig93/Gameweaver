@@ -2,7 +2,7 @@
 
 Audience: administrators who run Gameweaver. This page shows how to connect the server to an SMTP server, check the connection and send a test email.
 
-Gameweaver needs email. It sends address confirmations, password resets, invitations and notifications. Until the SMTP settings have passed a check and a test message was delivered, invitations and registration stay off, and the web UI shows a banner to administrators. The local administrator recovery commands never depend on email; see [accounts](accounts.md).
+Gameweaver needs email. It sends address confirmations, password resets, invitations and notifications. Until the SMTP settings have passed a check and a test message was delivered, invitations and registration stay off, and the web UI shows a banner to administrators. What each email does and how the account flows behave is in [accounts](accounts.md); the local administrator recovery commands never depend on email.
 
 ## Configure SMTP
 

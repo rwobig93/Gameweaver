@@ -208,3 +208,57 @@ repo_suite!(user_repo_suite, |db: Db| async move {
     );
     assert_eq!(take(vec![11; 32], T0).await, Some(alice.id.clone()));
 });
+
+repo_suite!(user_email_repo_suite, |db: Db| async move {
+    let repo = SqlUserRepo::new(db.clone());
+    let (alice, bob) = (user("alice"), user("bob"));
+    create(&db, &repo, alice.clone()).await.expect("alice");
+    create(&db, &repo, bob.clone()).await.expect("bob");
+    let alice_mail = alice.email.clone().expect("email");
+
+    // Confirming applies only while the account still has that address.
+    let (r, id, mail) = (repo.clone(), alice.id.clone(), alice_mail.clone());
+    let confirmed = db
+        .tx(move |tx| {
+            Box::pin(async move {
+                let first = r.verify_email_in(tx, &id, "other@example.com", T1).await?;
+                let second = r.verify_email_in(tx, &id, &mail, T1).await?;
+                let read = r.get_in(tx, &id).await?;
+                Ok((first, second, read))
+            })
+        })
+        .await
+        .expect("verify");
+    assert!(!confirmed.0);
+    assert!(confirmed.1);
+    assert_eq!(confirmed.2.email_verified_at.as_deref(), Some(T1));
+
+    // A change replaces the address and marks it confirmed; a taken address conflicts.
+    let (r, id) = (repo.clone(), alice.id.clone());
+    db.tx(move |tx| {
+        Box::pin(async move { r.change_email_in(tx, &id, "new@example.com", T2).await })
+    })
+    .await
+    .expect("change");
+    let read = repo.get(&alice.id).await.expect("get");
+    assert_eq!(read.email.as_deref(), Some("new@example.com"));
+    assert_eq!(read.email_verified_at.as_deref(), Some(T2));
+    assert_eq!(read.updated_at, T2);
+
+    let (r, id, taken) = (
+        repo.clone(),
+        alice.id.clone(),
+        bob.email.clone().expect("email"),
+    );
+    let clash = db
+        .tx(move |tx| Box::pin(async move { r.change_email_in(tx, &id, &taken, T2).await }))
+        .await;
+    assert!(matches!(clash, Err(DbError::Conflict)));
+    let r = repo.clone();
+    let missing = db
+        .tx(move |tx| {
+            Box::pin(async move { r.change_email_in(tx, "missing", "x@example.com", T2).await })
+        })
+        .await;
+    assert!(matches!(missing, Err(DbError::NotFound)));
+});

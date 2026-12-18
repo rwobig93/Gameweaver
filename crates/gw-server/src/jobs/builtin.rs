@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_db::Db;
+use gw_db::repo::email_tokens::{EmailTokenRepo, SqlEmailTokenRepo};
 use gw_db::repo::job_runs::{JobRunRepo, SqlJobRunRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
 
@@ -16,7 +17,8 @@ pub const RUN_RETENTION: Duration = Duration::from_hours(720);
 
 const SESSION_CLEANUP_INTERVAL: Duration = Duration::from_mins(15);
 
-/// Removes expired and idle sessions and expired password reset tokens.
+/// Removes expired and idle sessions, expired password reset tokens and expired email
+/// confirmation tokens.
 pub struct SessionCleanup {
     db: Db,
     auth: Arc<AuthState>,
@@ -38,7 +40,7 @@ impl Job for SessionCleanup {
     }
 
     fn description(&self) -> &'static str {
-        "Remove expired sessions and expired password reset tokens"
+        "Remove expired sessions, password reset tokens and email confirmation tokens"
     }
 
     fn schedule(&self) -> Schedule {
@@ -48,11 +50,15 @@ impl Job for SessionCleanup {
     fn run<'a>(&'a self, _ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             let sessions = Sessions::new(&self.db, &self.auth).sweep_expired().await?;
+            let at = timestamp(now());
             let tokens = SqlUserRepo::new(self.db.clone())
-                .delete_expired_reset_tokens(&timestamp(now()))
+                .delete_expired_reset_tokens(&at)
+                .await?;
+            let confirmations = SqlEmailTokenRepo::new(self.db.clone())
+                .delete_expired(&at)
                 .await?;
             Ok(JobReport::new(format!(
-                "{sessions} sessions and {tokens} reset tokens removed"
+                "{sessions} sessions, {tokens} reset tokens and {confirmations} confirmation tokens removed"
             )))
         })
     }

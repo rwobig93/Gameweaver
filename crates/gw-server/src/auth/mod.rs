@@ -7,9 +7,13 @@
 
 pub mod accounts;
 pub mod csrf;
+pub mod email_tokens;
+pub mod email_verification;
+pub mod invitations;
 pub mod mfa;
 pub mod oidc;
 pub mod password;
+pub mod password_reset;
 pub mod session;
 pub mod setup;
 pub mod stepup;
@@ -23,6 +27,7 @@ use std::time::Duration;
 use aws_lc_rs::digest;
 use gw_db::{Db, DbError};
 use time::OffsetDateTime;
+use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 
 use crate::audit::{AuditEvent, AuditSink, LogAuditSink};
@@ -30,6 +35,7 @@ use crate::config::ServerConfig;
 use crate::error::ApiError;
 
 use csrf::CsrfPolicy;
+use email_tokens::MailLimits;
 use password::{PasswordParams, Passwords};
 use session::{CookiePolicy, SessionHub, SessionPolicy};
 use setup::SetupToken;
@@ -112,6 +118,11 @@ pub struct AuthState {
     pub audit: Arc<dyn AuditSink>,
     /// `http.public_url`, for links.
     pub public_url: Option<String>,
+    /// Limits of the emails the account flows send to one address or account.
+    pub mail_limits: MailLimits,
+    /// Background work of the email request routes, which answer before they look anything
+    /// up so the response does not depend on whether the account exists.
+    pub mail_tasks: TaskTracker,
 }
 
 impl AuthState {
@@ -144,7 +155,16 @@ impl AuthState {
             setup: SetupToken::new(&config.paths.data_dir),
             audit,
             public_url: config.http.public_url.clone(),
+            mail_limits: MailLimits::new(),
+            mail_tasks: TaskTracker::new(),
         }
+    }
+
+    /// Wait until the email requests accepted so far have been handled.
+    pub async fn mail_settled(&self) {
+        self.mail_tasks.close();
+        self.mail_tasks.wait().await;
+        self.mail_tasks.reopen();
     }
 
     /// Record an audit event.
