@@ -8,6 +8,7 @@ mod keystore_windows_ffi;
 mod logging;
 mod paths;
 mod service;
+mod state;
 
 use clap::Parser;
 

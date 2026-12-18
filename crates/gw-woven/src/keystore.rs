@@ -23,11 +23,18 @@ pub enum IdentityFile {
     ClientCert,
     /// PEM CA bundle trusted for the server connection.
     CaBundle,
+    /// Raw key that seals the secrets kept in the local databases.
+    LocalKey,
 }
 
 impl IdentityFile {
     /// Every identity file.
-    pub const ALL: [Self; 3] = [Self::ClientKey, Self::ClientCert, Self::CaBundle];
+    pub const ALL: [Self; 4] = [
+        Self::ClientKey,
+        Self::ClientCert,
+        Self::CaBundle,
+        Self::LocalKey,
+    ];
 
     /// File name inside the identity directory.
     pub fn file_name(self) -> &'static str {
@@ -35,6 +42,7 @@ impl IdentityFile {
             Self::ClientKey => "client.key",
             Self::ClientCert => "client.crt",
             Self::CaBundle => "ca.pem",
+            Self::LocalKey => "local.key",
         }
     }
 }
@@ -157,6 +165,26 @@ impl Keystore {
                 source,
             })?;
         Ok(Some(Sensitive::new(bytes)))
+    }
+
+    /// Make sure `path` exists as a protected file and verify its protection on the opened
+    /// handle; the parent directory is created when missing. For files another library opens
+    /// afterwards (the databases), so they never exist with default permissions.
+    #[cfg_attr(not(test), allow(dead_code, reason = "used by the state store"))]
+    pub fn prepare_file(&self, path: &Path) -> Result<(), KeystoreError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(io_at(parent))?;
+        }
+        match self.policy.create_protected(path) {
+            Ok(handle) => {
+                handle.sync_all().map_err(io_at(path))?;
+            }
+            Err(KeystoreError::Io { source, .. })
+                if source.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        drop(self.policy.open_checked(path)?);
+        Ok(())
     }
 
     /// Replace `file` atomically with `contents`, protected for the principal.

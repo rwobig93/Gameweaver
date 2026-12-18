@@ -54,6 +54,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - dev/ - development-only config such as server.dev.toml (loopback, plain HTTP)
 - crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update
 - crates/gw-woven/src/{cli,paths,config,logging,keystore}.rs - Woven commands and diagnose, platform paths, woven.toml, logging and Sensitive redaction, identity files and Windows ACL policy; module map in docs/dev/woven.md
+- crates/gw-woven/src/state/ - Woven local state: woven.db (servers, outbox, local_secrets, settings) and runtime.db (server_runtime, runtime_secrets, command_journal, host_boot) repositories, sealing (secrets.rs), runtime schema lint (runtime_db.rs)
+- crates/gw-woven/migrations/ - embedded SQL migrations: woven/ (restored by update rollback) and runtime/ (additive only, never restored)
 - crates/gw-woven/src/service/ - service life cycle (ServiceHost), systemd notify, Windows SCM and service install; FFI only in service/windows_ffi.rs and src/keystore_windows_ffi.rs
 - crates/gw-woven/config/ - woven.example.toml, the annotated Woven config reference
 - packaging/systemd/gameweaver-woven.service - hardened Type=notify Woven unit

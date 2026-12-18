@@ -1012,12 +1012,16 @@ name = "gw-woven"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "clap",
+ "getrandom 0.4.4",
  "rustix",
  "sd-notify",
  "serde",
+ "serde_json",
  "serde_path_to_error",
  "sha1 0.11.0",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",

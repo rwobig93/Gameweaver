@@ -275,6 +275,19 @@ Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and 
 - systemd versions before 257 and polkit versions other than 125 and 126 on other distributions (best effort): not validated
 - The SteamCMD link-check time-of-check-to-time-of-use window is an owner-accepted residual risk (2026-12-17); there is nothing further to confirm
 
+## Runtime state schema contract
+
+Woven keeps what it needs to re-attach in `runtime.db`, a SQLite file separate from `woven.db`. An update rollback restores an older `woven.db` while game servers keep running, so `runtime.db` is never snapshotted, restored or replaced by a rollback, and an older Woven must be able to open it after a newer Woven migrated it.
+
+- **Additive only**: migrations in `crates/gw-woven/migrations/runtime/` may create tables and indexes, add nullable or defaulted columns and insert rows. They never drop, rename, retype or rewrite. A unit test lints every shipped migration and rejects anything else
+- **N-1 reader**: every release reads the runtime schema of the previous release. Code names its columns in every query and ignores columns it does not know, and the migrator tolerates applied migrations it does not embed. A new column is written by the new release only; an older release leaves it at its default
+- **Tests**: a `runtime.db` migrated by a newer release (extra column and table) works with the current code, and a database at the previous schema with data opens and migrates
+- **Implemented columns**: the table in [Identity record](#identity-record) is kept, with these differences. The IPC secret is not a column but a row in `runtime_secrets` (sealed with the local key), named by `ipc_secret_name`; and `launched_at` is a Unix-seconds integer. The implementation adds `ports_json`, `console_log_path`, `shim_version`, `shim_protocol`, `restart_count`, `restart_window_started_at` and `last_attached_at`
+- **Other tables**: `command_journal` (command id, status, attempt, result and acknowledgement; finished rows pruned after 7 days), `runtime_secrets` and `host_boot` (the boot id recorded at each Woven start)
+- **Secret sealing**: AES-256-GCM, with the row's table and name as associated data, under `state/identity/local.key` (owner-only file, not DPAPI: the ACL already limits it to the service, SYSTEM and Administrators, and a plain key restores on new hardware)
+
+Back up the whole state directory, both databases and `identity/local.key`: the secrets in either database cannot be read without the key.
+
 ## Evidence
 
 The spike code was throwaway and has been deleted; the transcripts below are the surviving excerpts. UUIDs and pids come from the runs; the host name and machine-specific SIDs are replaced (`<host>`, `S-1-5-21-<machine>-<rid>`). `<harness>` stands for the spike's directory. Service SIDs derive from the service name and are kept. W1 to W4 are the unelevated Windows run; W5 to W10 are the elevated run (Windows PowerShell 5.1.26100, `run.ps1 -Mode Elevated`, 153 s).
