@@ -1,0 +1,248 @@
+@layer components {
+	.skip {
+		position: fixed;
+		top: var(--gw-space-2);
+		left: var(--gw-space-2);
+		z-index: 2000;
+		padding: var(--gw-space-2) var(--gw-space-4);
+		color: var(--gw-appbar-text);
+		background: var(--gw-appbar-bg);
+		border-radius: var(--gw-radius);
+		transform: translateY(-300%);
+	}
+
+	.skip:focus {
+		transform: none;
+	}
+
+	.shell {
+		display: flex;
+		flex-direction: column;
+		min-height: 100dvh;
+	}
+
+	.appBar {
+		position: sticky;
+		top: 0;
+		z-index: 1100;
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+		min-height: 48px;
+		padding: 0 var(--gw-space-2);
+		color: var(--gw-appbar-text);
+		background: var(--gw-appbar-bg);
+		box-shadow: var(--gw-elevation-4);
+	}
+
+	.appName {
+		min-width: 0;
+		overflow: hidden;
+		font-size: 1.125rem;
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.spacer {
+		flex: 1;
+	}
+
+	.avatar {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		padding: 0;
+		font: inherit;
+		font-size: 0.8125rem;
+		font-weight: 500;
+		color: var(--gw-appbar-bg);
+		cursor: pointer;
+		background: var(--gw-appbar-text);
+		border: 0;
+		border-radius: 50%;
+	}
+
+	@media (pointer: coarse) {
+		.avatar {
+			width: 44px;
+			height: 44px;
+		}
+	}
+
+	.body {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		min-height: 0;
+	}
+
+	.rail {
+		flex: none;
+		width: 58px;
+		padding: var(--gw-space-2) 0;
+		overflow-x: hidden;
+		color: var(--gw-drawer-text);
+		background: var(--gw-drawer-bg);
+		border-right: 1px solid var(--gw-border);
+	}
+
+	.railExpanded {
+		width: 220px;
+	}
+
+	.navList {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.navLink {
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-4);
+		min-height: 44px;
+		padding: 0 var(--gw-space-4);
+		color: inherit;
+		text-decoration: none;
+	}
+
+	.navLink:hover {
+		background: rgba(var(--mud-palette-primary-rgb), 0.12);
+	}
+
+	.navLink[data-status="active"] {
+		color: var(--gw-color-primary);
+		background: rgba(var(--mud-palette-primary-rgb), 0.16);
+	}
+
+	.navIcon {
+		flex: none;
+		width: 24px;
+		height: 24px;
+	}
+
+	.navLabel {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.content {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+		padding: var(--gw-space-4);
+	}
+
+	.crumbs {
+		margin-bottom: var(--gw-space-4);
+	}
+
+	.crumbList {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-1);
+		margin: 0;
+		padding: 0;
+		font-size: 0.875rem;
+		color: var(--gw-text-muted);
+		list-style: none;
+	}
+
+	.crumb {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.crumb + .crumb::before {
+		margin-right: var(--gw-space-1);
+		content: "/";
+	}
+
+	.crumbLink {
+		color: inherit;
+	}
+
+	.main {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.main:focus,
+	.main :is(h1, h2):focus {
+		outline: none;
+	}
+
+	.bottomBar {
+		display: none;
+	}
+
+	@media (max-width: 767.98px) {
+		.content {
+			padding-bottom: calc(56px + var(--gw-space-4));
+		}
+
+		.bottomBar {
+			position: fixed;
+			right: 0;
+			bottom: 0;
+			left: 0;
+			z-index: 1100;
+			display: block;
+			color: var(--gw-drawer-text);
+			background: var(--gw-drawer-bg);
+			border-top: 1px solid var(--gw-border);
+		}
+	}
+
+	.bottomList {
+		display: flex;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.bottomItem {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.bottomLink {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		min-height: 56px;
+		padding: var(--gw-space-1);
+		font-size: 0.75rem;
+		color: inherit;
+		text-decoration: none;
+	}
+
+	.bottomLink[data-status="active"] {
+		color: var(--gw-color-primary);
+	}
+
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		padding: var(--gw-space-4);
+	}
+
+	.pageHeading {
+		margin: 0;
+		font-size: 1.5rem;
+		font-weight: 500;
+	}
+}

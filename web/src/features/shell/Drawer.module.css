@@ -1,0 +1,55 @@
+@layer components {
+	.overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 1300;
+		background: rgb(0 0 0 / 0.6);
+	}
+
+	.content {
+		position: fixed;
+		top: 0;
+		bottom: 0;
+		z-index: 1301;
+		display: flex;
+		flex-direction: column;
+		width: min(320px, 100vw);
+		max-height: 100dvh;
+		overflow: auto;
+		color: var(--gw-drawer-text);
+		background: var(--gw-drawer-bg);
+		box-shadow: var(--gw-elevation-16);
+	}
+
+	.left {
+		left: 0;
+	}
+
+	.right {
+		right: 0;
+	}
+
+	.header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-4);
+		padding: var(--gw-space-2) var(--gw-space-4);
+		border-bottom: 1px solid var(--gw-border);
+	}
+
+	.title {
+		margin: 0;
+		font-size: 1.125rem;
+		font-weight: 500;
+	}
+
+	.body {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		min-width: 0;
+		padding: var(--gw-space-4);
+	}
+}

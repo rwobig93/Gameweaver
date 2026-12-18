@@ -63,6 +63,9 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/e2e/ - Playwright specs; csp-smoke.spec.ts with its test page and Vite config in e2e/csp/
 - web/public/, web/src/assets/fonts/ - static images, favicon and self-hosted Roboto
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
+- web/src/app/ - router.tsx (router factory), providers.tsx, App.tsx, nav.ts (append-only navigation entries filtered by permissions), buildId.ts
+- web/src/routes/ - TanStack file routes (routeTree.gen.ts is generated and committed): __root, _authed layout with session guard, login placeholder, dev-only [_]_style (/__style)
+- web/src/features/shell/ - AppShell, AppBar, NavDrawer, BottomBar, SettingsDrawer, Breadcrumbs, RouteErrorBoundary and chunk reload guard, session client, return_to validation, uiStore
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
 - scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, setup-gitlab-project, verify-release)
 - scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release, codegen (gen.sh, check-codegen.sh))

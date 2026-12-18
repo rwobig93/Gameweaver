@@ -23,3 +23,4 @@ globalThis.ResizeObserver ??= class {
 	unobserve(): void {}
 	disconnect(): void {}
 };
+window.scrollTo = () => undefined;

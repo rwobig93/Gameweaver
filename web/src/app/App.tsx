@@ -1,22 +1,13 @@
-import { lazy, Suspense } from "react";
-import { ThemeBackground, ThemeProvider } from "@/features/theme";
-
-const StylePreview = import.meta.env.DEV ? lazy(() => import("@/features/theme/StylePreview").then((m) => ({ default: m.StylePreview }))) : null;
+import { RouterProvider } from "@tanstack/react-router";
+import { useState } from "react";
+import { AppProviders } from "./providers";
+import { createAppRouter } from "./router";
 
 export function App() {
-	const showPreview = StylePreview !== null && window.location.pathname === "/__style";
+	const [router] = useState(() => createAppRouter());
 	return (
-		<ThemeProvider>
-			<ThemeBackground />
-			{showPreview && StylePreview ? (
-				<Suspense fallback={null}>
-					<StylePreview />
-				</Suspense>
-			) : (
-				<main>
-					<h1>Gameweaver</h1>
-				</main>
-			)}
-		</ThemeProvider>
+		<AppProviders>
+			<RouterProvider router={router} />
+		</AppProviders>
 	);
 }

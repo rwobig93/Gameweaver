@@ -5,7 +5,7 @@ import tseslint from "typescript-eslint";
 
 // Biome owns general linting; ESLint only runs the rules Biome lacks (hooks, a11y).
 export default tseslint.config(
-	{ ignores: ["src/lib/protocol/gen"] },
+	{ ignores: ["src/lib/protocol/gen", "src/routeTree.gen.ts"] },
 	{
 		files: ["src/**/*.{ts,tsx}"],
 		languageOptions: {
