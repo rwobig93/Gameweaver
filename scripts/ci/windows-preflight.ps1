@@ -519,13 +519,16 @@ class Preflight {
 
 	[void] EnsureVs([object]$tool) {
 		$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-		$hint = "run once as an administrator: vs_buildtools.exe --add $($tool.Component) --includeRecommended --passive --norestart" +
-			" (or open the Visual Studio Installer, Modify, and tick the component)"
 		if (-not (Test-Path $vswhere)) {
-			throw "vswhere.exe not found; Visual Studio Build Tools are not installed. Install them, then $hint"
+			throw "vswhere.exe not found; install the Visual Studio Build Tools (https://aka.ms/vs/stable/vs_buildtools.exe) with --add $($tool.Component)"
 		}
 		$path = (& $vswhere -latest -products * -requires $tool.Component -property installationPath | Select-Object -First 1)
 		if (-not $path) {
+			# Existing installs are changed through the installer that vswhere ships with.
+			$existing = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+			$setup = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\setup.exe"
+			$hint = "run once as an administrator: & $setup modify --installPath $existing --add $($tool.Component) --includeRecommended --passive --norestart" +
+				" (or open the Visual Studio Installer, Modify, and tick the component)"
 			throw "$($tool.Component) is not installed; $hint"
 		}
 		$markerDir = Join-Path $this.ToolsDir $tool.Name

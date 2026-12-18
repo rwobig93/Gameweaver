@@ -263,8 +263,15 @@ Behaviour:
 
 Run once on each Windows runner machine, as an administrator (the preflight cannot elevate):
 
-1. Install the Visual Studio Build Tools with the x64 and ARM64 C++ tools:
-   `vs_buildtools.exe --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --includeRecommended --passive --norestart`
+1. Add the x64 and ARM64 C++ tools to the existing Visual Studio or Build Tools install through its installer (`vs_buildtools.exe` is only the download bootstrapper and is usually not on the machine):
+
+   ```powershell
+   $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+   $path = & "$installer\vswhere.exe" -latest -products * -property installationPath
+   Start-Process -Wait -FilePath "$installer\setup.exe" -ArgumentList "modify", "--installPath", "`"$path`"", "--add", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "--add", "Microsoft.VisualStudio.Component.VC.Tools.ARM64", "--includeRecommended", "--passive", "--norestart"
+   ```
+
+   With no Visual Studio install at all, download the Build Tools bootstrapper from https://aka.ms/vs/stable/vs_buildtools.exe and run it with the same `--add` arguments.
 2. Make sure `rustup` is installed for the runner account. The preflight installs the pinned toolchain and targets itself.
 3. `build:windows-arm64-smoke` and any job that needs `llvm` need roughly 3 GB extra under the tool cache; enable long paths (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`) if an archive fails to extract.
 
