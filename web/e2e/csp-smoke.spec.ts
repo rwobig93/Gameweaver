@@ -1,21 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
+import { SERVER_POLICY } from "./csp/policy";
 
 const CSP_URL = "http://127.0.0.1:4173/";
 
-/** The policy the server sends today (crates/gw-server/src/http/headers.rs), with `report-sample` so violations carry the blocked CSS. */
-const SERVER_POLICY =
-	"default-src 'none'; script-src 'self'; style-src 'self' 'report-sample'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
-
-/** Server policy plus inline `<style>` elements; inline style attributes stay blocked and `default-src 'none'` still stops CSS from loading anything off-site. */
-const PROPOSED_POLICY = SERVER_POLICY.replace(
-	"style-src 'self' 'report-sample';",
-	"style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none';",
-);
-
-async function openPage(page: Page, policy: string): Promise<() => Promise<string[]>> {
+async function openPage(page: Page): Promise<() => Promise<string[]>> {
 	await page.route(`${CSP_URL}**`, async (route) => {
 		const response = await route.fetch();
-		await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } });
+		await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": SERVER_POLICY } });
 	});
 	await page.addInitScript(() => {
 		const seen: string[] = [];
@@ -51,22 +42,23 @@ async function exerciseTerminal(page: Page): Promise<void> {
 }
 
 test.describe("CSP smoke", () => {
-	test("under the current server policy only inline style elements are blocked", async ({ page }) => {
-		const violations = await openPage(page, SERVER_POLICY);
-		await exerciseRadix(page);
-		await exerciseTerminal(page);
-
-		const blocked = await violations();
-		expect(blocked.length).toBeGreaterThan(0);
-		const others = blocked.filter((entry) => !entry.startsWith("style-src-elem:"));
-		expect(others, "only inline <style> elements may be blocked").toEqual([]);
-	});
-
-	test("under the proposed policy Radix components and xterm.js raise no violations", async ({ page }) => {
-		const violations = await openPage(page, PROPOSED_POLICY);
+	test("under the server policy Radix components and xterm.js raise no violations", async ({ page }) => {
+		const violations = await openPage(page);
 		await exerciseRadix(page);
 		await exerciseTerminal(page);
 
 		expect(await violations()).toEqual([]);
+	});
+
+	test("under the server policy inline style attributes are still refused", async ({ page }) => {
+		const violations = await openPage(page);
+		await page.evaluate(() => {
+			const el = document.createElement("div");
+			el.setAttribute("style", "color: red");
+			document.body.append(el);
+		});
+
+		const blocked = await violations();
+		expect(blocked.some((entry) => entry.startsWith("style-src-attr:"))).toBe(true);
 	});
 });

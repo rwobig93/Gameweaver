@@ -30,7 +30,8 @@ pub fn content_security_policy(public_url: Option<&str>, https: bool) -> String 
         None => "'self'".to_owned(),
     };
     let mut csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; \
+         style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src 'self' data:; \
          font-src 'self'; connect-src {connect}; frame-ancestors 'none'; base-uri 'none'; \
          form-action 'self'; object-src 'none'"
     );
@@ -178,6 +179,15 @@ mod tests {
         assert!(csp.contains("connect-src 'self' wss://gw.example.com:8443;"));
         assert!(!csp.contains("upgrade-insecure-requests"));
         assert!(content_security_policy(None, true).ends_with("upgrade-insecure-requests"));
+    }
+
+    #[test]
+    fn csp_allows_inline_style_elements_but_not_attributes() {
+        let csp = content_security_policy(None, false);
+        assert!(csp.contains("style-src 'self';"));
+        assert!(csp.contains("style-src-elem 'self' 'unsafe-inline';"));
+        assert!(csp.contains("style-src-attr 'none';"));
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
     }
 
     #[test]

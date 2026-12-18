@@ -276,6 +276,13 @@ Endpoints that change another account (password reset, second-factor reset, sess
 - Changes to `auth.*` and `net.*` settings notify the Admins; settings events carry keys only, never values.
 - Every changed key is audited as `setting.update`, and `setting.*` events are security events that survive audit queue pressure.
 
+## Content-Security-Policy
+
+- Every response carries `default-src 'none'` with `script-src 'self'` and `style-src 'self'`; the policy is built in `crates/gw-server/src/http/headers.rs`.
+- `style-src-elem 'self' 'unsafe-inline'` allows the inline `<style>` elements that Radix (react-remove-scroll-bar, Select viewport) and xterm.js inject; `style-src-attr 'none'` keeps inline `style` attributes blocked. Scripts never get `unsafe-inline`.
+- Injected `<style>` rules cannot load anything off-site because `img-src` is `'self' data:`, `font-src` is `'self'` and everything else falls to `default-src 'none'`.
+- `web/e2e/csp-smoke.spec.ts` fails on any violation from these components under the exact policy.
+
 ## API document
 
 `/api/openapi.json` requires a session unless `api.public_spec` is true. The document lists routes and field names, with no examples or secrets.

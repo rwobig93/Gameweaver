@@ -51,7 +51,7 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 
 - `tokens.css` defines the Dark palette on `:root` as `--mud-palette-*` (the names the ported effect CSS reads, plus `-rgb` triplets for accents), semantic aliases `--gw-*`, a 4px spacing scale (`--gw-space-N`), radii (`--gw-radius` 3px, `--gw-radius-lg` 8px) and elevation shadows. New code uses the `--gw-*` aliases. Aliases are declared on `:root, [data-theme]`, so a nested element with its own `data-theme` re-resolves them.
 - `themes.css` has one `[data-theme="..."]` block per theme: `dark`, `darker`, `hackerman`, `bright`, `custom-1`, `custom-2`, `custom-3`. Values come from the original app; unspecified tokens use the MudBlazor 8.11 palette defaults. `--mud-palette-border-opacity` (0.5) is a chosen value.
-- Custom themes carry default colours in `themes.css` and are overridden at runtime by `CustomThemeStyle` in `features/theme/themes.ts`, which validates each value as `#RRGGBB` and writes it with `style.setProperty`. No `<style>` element and no `style` attribute is used, so the CSP needs no `unsafe-inline`.
+- Custom themes carry default colours in `themes.css` and are overridden at runtime by `CustomThemeStyle` in `features/theme/themes.ts`, which validates each value as `#RRGGBB` and writes it with `style.setProperty`. No `<style>` element and no `style` attribute is used, so the app's own styles need no `unsafe-inline`; only the library-injected `<style>` elements described under "CSP smoke result" need `style-src-elem 'unsafe-inline'`.
 - `ThemeProvider` writes `data-theme`, `data-gamer`, `data-motion` (`system`, `reduced`, `full`) and `data-hidden` on `<html>`. Choices persist in `localStorage` (`gw.theme`, `gw.gamer`, `gw.motion`) until the user preferences API replaces the store.
 
 ### Bright theme contrast changes
@@ -108,7 +108,7 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 
 ### CSP smoke result
 
-`e2e/csp-smoke.spec.ts` serves a built page (`e2e/csp/`) with the server's policy and exercises Dialog, Popover, Tooltip, Select and an xterm.js terminal. Under `style-src 'self'` these inject inline `<style>` elements, which the browser blocks:
+`e2e/csp-smoke.spec.ts` serves a built page (`e2e/csp/`) with the server's policy (`e2e/csp/policy.ts`, which mirrors `content_security_policy` in `crates/gw-server/src/http/headers.rs`) and exercises Dialog, Popover, Tooltip, Select and an xterm.js terminal. Under a plain `style-src 'self'` these inject inline `<style>` elements, which the browser blocks:
 
 | Source | Injected style | Nonce support |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 
 Inline `style` attributes are not an issue: React and Radix set styles through the CSSOM, which CSP allows.
 
-xterm.js has no nonce hook, so a per-response nonce does not fix it. Chosen fix for 7-4 and the server CSP (needs the server change before the console ships): keep `style-src 'self'`, add `style-src-elem 'self' 'unsafe-inline'` and `style-src-attr 'none'`. Risk: injected markup could add `<style>` rules, but `default-src 'none'` with `img-src 'self' data:` and `font-src 'self'` stops CSS from requesting anything off-site, and scripts and attributes stay blocked. The second test in the spec proves zero violations under this policy; the first test pins the current behaviour (only `style-src-elem` violations) and will need updating when the server policy changes. The alternative is patching xterm.js to take a nonce, at the cost of maintaining a patch.
+xterm.js has no nonce hook, so a per-response nonce does not fix it. The server CSP therefore keeps `style-src 'self'` and adds `style-src-elem 'self' 'unsafe-inline'` and `style-src-attr 'none'` (applied in `headers.rs`). Risk: injected markup could add `<style>` rules, but `default-src 'none'` with `img-src 'self' data:` and `font-src 'self'` stops CSS from requesting anything off-site, and scripts and inline style attributes stay blocked. The spec asserts zero violations from the components under this policy and that an inline `style` attribute is still refused. The alternative is patching xterm.js to take a nonce, at the cost of maintaining a patch.
 
 ## Routing and shell
 
