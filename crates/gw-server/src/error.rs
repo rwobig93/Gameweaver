@@ -14,6 +14,9 @@ pub enum ApiError {
     /// The resource does not exist or is not visible to the caller.
     #[error("{0}")]
     NotFound(String),
+    /// The caller is not authenticated, or its credentials were rejected.
+    #[error("{0}")]
+    Unauthorized(String),
     /// The caller is authenticated but not allowed.
     #[error("{0}")]
     Forbidden(String),
@@ -49,6 +52,7 @@ impl ApiError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound(_) => "not_found",
+            Self::Unauthorized(_) => "unauthorized",
             Self::Forbidden(_) => "forbidden",
             Self::Validation(_) => "validation",
             Self::Conflict(_) => "conflict",
@@ -61,6 +65,7 @@ impl ApiError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Validation(_) => StatusCode::BAD_REQUEST,
             Self::Conflict(_) => StatusCode::CONFLICT,

@@ -2,7 +2,10 @@
 
 pub mod api;
 pub mod app;
+pub mod audit;
+pub mod auth;
 pub mod cli;
+pub mod cli_admin;
 pub mod client_ip;
 pub mod config;
 pub mod crypto;

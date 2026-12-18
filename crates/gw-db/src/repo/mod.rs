@@ -5,3 +5,5 @@
 //! per repository below; neighbouring lines are left untouched.
 
 pub mod secrets;
+pub mod sessions;
+pub mod users;

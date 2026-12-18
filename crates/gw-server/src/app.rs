@@ -19,6 +19,8 @@ use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::api;
+use crate::audit::AuditSink;
+use crate::auth::{self, AuthState};
 use crate::client_ip::ClientIpResolver;
 use crate::config::ServerConfig;
 use crate::crypto::SecretStore;
@@ -57,6 +59,8 @@ pub struct AppState {
     pub db: Option<Db>,
     /// Sealing and opening of secrets at rest; attached at startup with the database.
     pub secrets: Option<Arc<SecretStore>>,
+    /// Password hashing, sessions, CSRF, throttling and setup.
+    pub auth: Arc<AuthState>,
 }
 
 impl AppState {
@@ -64,7 +68,9 @@ impl AppState {
     pub fn new(config: ServerConfig) -> Self {
         let client_ip = ClientIpResolver::new(config.http.trusted_proxies.clone());
         let spa = SpaAssets::new(config.http.web_dir.as_deref());
+        let auth = AuthState::new(&config);
         Self {
+            auth: Arc::new(auth),
             config: Arc::new(config),
             shutdown: CancellationToken::new(),
             client_ip: Arc::new(client_ip),
@@ -87,6 +93,13 @@ impl AppState {
     #[must_use]
     pub fn with_secrets(mut self, store: SecretStore) -> Self {
         self.secrets = Some(Arc::new(store));
+        self
+    }
+
+    /// Send audit events to `sink` instead of the server log.
+    #[must_use]
+    pub fn with_audit(mut self, sink: Arc<dyn AuditSink>) -> Self {
+        self.auth = Arc::new(AuthState::with_audit(&self.config, sink));
         self
     }
 
@@ -123,7 +136,8 @@ impl std::fmt::Debug for AppState {
 ///
 /// Layers are listed inner to outer: the request-context layer runs after the security headers
 /// so every inner layer and handler sees the request id, and every response, including
-/// timeouts and body-limit rejections, carries the security headers.
+/// timeouts and body-limit rejections, carries the security headers. CSRF checks run innermost,
+/// before any handler.
 pub fn build_router(state: AppState) -> Router {
     let http = &state.config.http;
     let timeout = Duration::from_secs(http.request_timeout_secs);
@@ -141,6 +155,10 @@ pub fn build_router(state: AppState) -> Router {
             response.headers_mut().remove(header::CONTENT_TYPE);
             response
         })
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::csrf::enforce,
+        ))
         .layer(RequestBodyLimitLayer::new(body_limit))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

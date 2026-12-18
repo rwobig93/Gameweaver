@@ -2,7 +2,19 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers secrets at rest: how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it.
+This page covers accounts and sign-in, and secrets at rest: how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it.
+
+## Accounts and sign-in
+
+There are no default credentials. On first start the server prints a one-time setup token, and the first admin account is created with it in the web UI. See [accounts](accounts.md) for the setup steps and for recovering access from the server host.
+
+- Passwords are 12 to 128 characters with no composition rules. They are stored as Argon2id hashes; the cost settings are under `security` in [configuration](configuration.md). Hashes made with older settings are upgraded at the next sign-in
+- A failed sign-in always returns the same message, whether the account exists or not
+- Each address gets 5 rapid sign-in attempts, then one every 12 seconds; repeated bursts wait longer, up to 15 minutes. Each account gets 10 failed attempts before the same backoff applies. There is no permanent lockout. Behind a reverse proxy, list it in `http.trusted_proxies` so limits apply to the real client address
+- Sessions live on the server. The browser holds a random session id in a cookie the page scripts cannot read. A session ends after 30 minutes without use or 7 days after sign-in, whichever comes first (`security.session_idle_minutes`, `security.session_absolute_hours`)
+- Signing in, and changing your password, gives the session a new id. Changing your password signs out every other session; "sign out everywhere" ends them all. Disabling an account ends its sessions at once
+- With an `https://` `http.public_url` the cookie is `__Host-gw_session` and is only sent over HTTPS. With an `http://` public URL the cookie is `gw_session` without the HTTPS-only flag, and the web UI warns about it; use HTTPS for anything beyond a trusted LAN
+- Requests that change data must come from the web UI's own origin; requests from other sites are refused
 
 ## How secrets are stored
 

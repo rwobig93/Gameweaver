@@ -37,6 +37,7 @@ async fn main() -> anyhow::Result<()> {
                 gw_server::cli::rotate_kek(path.as_deref(), &new_kek_file).await
             }
         },
+        Command::Admin { action } => gw_server::cli_admin::run(action).await,
         Command::Run { config } => run(config).await,
     }
 }
@@ -78,6 +79,13 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     let state = gw_server::app::AppState::new(config)
         .with_db(db.clone())
         .with_secrets(SecretStore::new(repo, kek));
+    if let Err(e) = state.auth.start(&db).await {
+        db.close().await;
+        return Err(fatal("cannot prepare authentication", &e));
+    }
+    state
+        .auth
+        .spawn_session_sweeper(db.clone(), state.shutdown.clone());
     gw_server::app::cancel_on_signal(state.shutdown.clone());
     let result = gw_server::app::serve(state).await;
     db.close().await;

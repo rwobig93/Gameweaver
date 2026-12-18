@@ -36,9 +36,18 @@ max_connections = 10
 # /run/secrets/gw_kek, then a "kek" file (Windows "kek.dpapi") next to this config file.
 # A missing file is generated on first start. Never place it inside paths.data_dir.
 # kek_file = "/etc/gameweaver/kek"
-session_idle_minutes = 60
-session_absolute_hours = 24
+# Sessions end after this much inactivity, and at the latest this long after sign-in.
+session_idle_minutes = 30
+session_absolute_hours = 168
+# Used only when http.public_url is unset; otherwise an https:// public_url gives a Secure
+# __Host- cookie and an http:// one a plain cookie.
 cookie_secure = true
+# Argon2id cost per password hash (floor: 19456 KiB and 2 passes). Peak memory for hashing is
+# password_hash_concurrency x password_memory_kib.
+password_memory_kib = 65536
+password_iterations = 3
+password_parallelism = 1
+password_hash_concurrency = 2
 
 [log]
 level = "info"

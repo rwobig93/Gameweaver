@@ -160,17 +160,30 @@ pub struct SecurityConfig {
     pub session_idle_minutes: u32,
     /// Maximum session lifetime in hours.
     pub session_absolute_hours: u32,
-    /// Mark session cookies `Secure`; disable only for plain-HTTP development.
+    /// Mark session cookies `Secure` when `http.public_url` is unset; otherwise the scheme of
+    /// `public_url` decides.
     pub cookie_secure: bool,
+    /// Argon2id memory cost in KiB; at least 19456 (19 MiB).
+    pub password_memory_kib: u32,
+    /// Argon2id passes; at least 2.
+    pub password_iterations: u32,
+    /// Argon2id lanes.
+    pub password_parallelism: u32,
+    /// Password hashes computed at once; each holds `password_memory_kib` while it runs.
+    pub password_hash_concurrency: usize,
 }
 
 impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
             kek_file: None,
-            session_idle_minutes: 60,
-            session_absolute_hours: 24,
+            session_idle_minutes: 30,
+            session_absolute_hours: 168,
             cookie_secure: true,
+            password_memory_kib: 64 * 1024,
+            password_iterations: 3,
+            password_parallelism: 1,
+            password_hash_concurrency: 2,
         }
     }
 }
@@ -302,6 +315,17 @@ impl ServerConfig {
         }
         if self.security.session_idle_minutes == 0 || self.security.session_absolute_hours == 0 {
             return bad("security: session lifetimes must be greater than 0");
+        }
+        let params = crate::auth::password::PasswordParams {
+            memory_kib: self.security.password_memory_kib,
+            iterations: self.security.password_iterations,
+            parallelism: self.security.password_parallelism,
+        };
+        if let Err(message) = params.validate() {
+            return Err(ConfigError::Invalid(format!("security.{message}")));
+        }
+        if !(1..=64).contains(&self.security.password_hash_concurrency) {
+            return bad("security.password_hash_concurrency: must be between 1 and 64");
         }
         if tracing_subscriber::EnvFilter::try_new(&self.log.level).is_err() {
             return bad("log.level: not a valid filter directive");
@@ -509,5 +533,26 @@ mod tests {
         assert!(load("[http]\npublic_url = 'ftp://x'\n", &[]).is_err());
         assert!(load("[log]\nlevel = '[[['\n", &[]).is_err());
         assert!(load("[http.tls]\ncert_file = 'a.pem'\n", &[]).is_err());
+    }
+
+    #[test]
+    fn password_hashing_floor_is_enforced() {
+        let c = load("", &[]).unwrap();
+        assert_eq!(c.security.password_memory_kib, 65536);
+        assert_eq!(c.security.session_idle_minutes, 30);
+        assert_eq!(c.security.session_absolute_hours, 168);
+        let err = load("[security]\npassword_memory_kib = 8192\n", &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("security.password_memory_kib"), "{err}");
+        assert!(load("[security]\npassword_iterations = 1\n", &[]).is_err());
+        assert!(load("[security]\npassword_hash_concurrency = 0\n", &[]).is_err());
+        assert!(
+            load(
+                "[security]\npassword_memory_kib = 19456\npassword_iterations = 2\n",
+                &[]
+            )
+            .is_ok()
+        );
     }
 }

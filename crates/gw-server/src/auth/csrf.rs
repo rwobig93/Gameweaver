@@ -1,0 +1,277 @@
+//! CSRF protection for state-changing API requests.
+//!
+//! Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api/` must carry `X-GW-CSRF: 1`. A
+//! cross-site page cannot add that header without a CORS preflight, which the server never
+//! answers. Defence in depth on top of `SameSite=Lax`: a request body must be JSON (multipart
+//! only on upload routes), an `Origin` header must match the server, and browsers' `Sec-Fetch-Site:
+//! cross-site` is refused.
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+
+use crate::app::AppState;
+use crate::error::ApiError;
+
+/// Header the web client sends on every state-changing request.
+pub const CSRF_HEADER: &str = "x-gw-csrf";
+/// Required value of [`CSRF_HEADER`].
+pub const CSRF_VALUE: &str = "1";
+
+/// Paths (below `/api/`) that accept `multipart/form-data` uploads. Upload routes add their
+/// prefix here.
+const MULTIPART_PREFIXES: &[&str] = &[];
+
+/// Origin rules derived from `http.public_url`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CsrfPolicy {
+    expected_origin: Option<String>,
+}
+
+impl CsrfPolicy {
+    /// Policy for `public_url`; without one, `Origin` must match the request's `Host`.
+    pub fn new(public_url: Option<&str>) -> Self {
+        Self {
+            expected_origin: public_url.and_then(origin_of),
+        }
+    }
+
+    /// Check a request; `Err` holds the reason for the 403.
+    pub fn check(
+        &self,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+    ) -> Result<(), &'static str> {
+        if !is_state_changing(method) || !(path == "/api" || path.starts_with("/api/")) {
+            return Ok(());
+        }
+        if headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) != Some(CSRF_VALUE) {
+            return Err("missing or invalid X-GW-CSRF header");
+        }
+        if headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"))
+        {
+            return Err("cross-site request refused");
+        }
+        if let Some(origin) = headers.get(header::ORIGIN) {
+            let origin = origin.to_str().ok().and_then(origin_of);
+            let allowed = match (&self.expected_origin, origin) {
+                (Some(expected), Some(origin)) => *expected == origin,
+                (None, Some(origin)) => host_matches(&origin, headers),
+                (_, None) => false,
+            };
+            if !allowed {
+                return Err("origin not allowed");
+            }
+        }
+        if has_body(headers) && !content_type_allowed(path, headers) {
+            return Err("request body must be application/json");
+        }
+        Ok(())
+    }
+}
+
+/// Middleware applying [`CsrfPolicy`] from the application state.
+pub async fn enforce(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match state
+        .auth
+        .csrf
+        .check(request.method(), request.uri().path(), request.headers())
+    {
+        Ok(()) => next.run(request).await,
+        Err(reason) => ApiError::Forbidden(reason.to_owned()).into_response(),
+    }
+}
+
+fn is_state_changing(method: &Method) -> bool {
+    !matches!(
+        *method,
+        Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE
+    )
+}
+
+/// A declared content type, chunked encoding or a non-zero length means a body.
+fn has_body(headers: &HeaderMap) -> bool {
+    if headers.contains_key(header::TRANSFER_ENCODING) || headers.contains_key(header::CONTENT_TYPE)
+    {
+        return true;
+    }
+    headers
+        .get(header::CONTENT_LENGTH)
+        .is_some_and(|v| v.to_str().map_or(true, |v| v.trim() != "0"))
+}
+
+fn content_type_allowed(path: &str, headers: &HeaderMap) -> bool {
+    let Some(value) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let essence = value.split(';').next().unwrap_or("").trim();
+    if essence.eq_ignore_ascii_case("application/json") {
+        return true;
+    }
+    essence.eq_ignore_ascii_case("multipart/form-data")
+        && path
+            .strip_prefix("/api")
+            .is_some_and(|rest| MULTIPART_PREFIXES.iter().any(|p| rest.starts_with(p)))
+}
+
+/// `scheme://host[:port]` in lowercase with the default port removed, or `None` when `url`
+/// is not an absolute HTTP(S) URL. The opaque origin `null` yields `None`.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => ":443",
+        "http" => ":80",
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let authority = authority
+        .strip_suffix(default_port)
+        .map_or(authority.clone(), str::to_owned);
+    Some(format!("{scheme}://{authority}"))
+}
+
+fn host_matches(origin: &str, headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let authority = origin.split_once("://").map_or("", |(_, a)| a);
+    let host = host.trim().to_ascii_lowercase();
+    let host = host
+        .strip_suffix(":443")
+        .or_else(|| host.strip_suffix(":80"))
+        .unwrap_or(&host);
+    authority == host
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(*k, HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    const JSON: (&str, &str) = ("content-type", "application/json");
+    const CSRF: (&str, &str) = ("x-gw-csrf", "1");
+
+    #[test]
+    fn safe_methods_and_non_api_paths_pass() {
+        let p = CsrfPolicy::new(None);
+        assert!(
+            p.check(&Method::GET, "/api/v1/session", &HeaderMap::new())
+                .is_ok()
+        );
+        assert!(
+            p.check(&Method::POST, "/healthz", &HeaderMap::new())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn post_needs_the_header_and_json() {
+        let p = CsrfPolicy::new(None);
+        assert!(
+            p.check(&Method::POST, "/api/v1/auth/login", &headers(&[JSON]))
+                .is_err()
+        );
+        assert!(
+            p.check(
+                &Method::POST,
+                "/api/v1/auth/login",
+                &headers(&[("x-gw-csrf", "0"), JSON])
+            )
+            .is_err()
+        );
+        assert!(
+            p.check(&Method::POST, "/api/v1/auth/login", &headers(&[CSRF, JSON]))
+                .is_ok()
+        );
+        assert!(
+            p.check(
+                &Method::POST,
+                "/api/v1/auth/login",
+                &headers(&[CSRF, ("content-type", "text/plain")])
+            )
+            .is_err()
+        );
+        assert!(
+            p.check(
+                &Method::POST,
+                "/api/v1/auth/login",
+                &headers(&[CSRF, ("content-type", "multipart/form-data; boundary=x")])
+            )
+            .is_err()
+        );
+        // A bodiless request needs no content type.
+        assert!(
+            p.check(
+                &Method::DELETE,
+                "/api/v1/sessions",
+                &headers(&[CSRF, ("content-length", "0")])
+            )
+            .is_ok()
+        );
+        assert!(
+            p.check(&Method::DELETE, "/api/v1/sessions", &headers(&[CSRF]))
+                .is_ok()
+        );
+        assert!(
+            p.check(
+                &Method::POST,
+                "/api/v1/auth/login",
+                &headers(&[CSRF, ("content-length", "12")])
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn origin_must_match_public_url() {
+        let p = CsrfPolicy::new(Some("https://GW.example.com:443/base"));
+        let ok = headers(&[CSRF, JSON, ("origin", "https://gw.example.com")]);
+        assert!(p.check(&Method::POST, "/api/x", &ok).is_ok());
+        for bad in ["https://evil.example", "http://gw.example.com", "null"] {
+            let mut h = headers(&[CSRF, JSON]);
+            h.insert("origin", HeaderValue::from_static(bad));
+            assert!(p.check(&Method::POST, "/api/x", &h).is_err(), "{bad}");
+        }
+        let cross = headers(&[CSRF, JSON, ("sec-fetch-site", "cross-site")]);
+        assert!(p.check(&Method::POST, "/api/x", &cross).is_err());
+    }
+
+    #[test]
+    fn origin_matches_host_without_public_url() {
+        let p = CsrfPolicy::new(None);
+        let ok = headers(&[
+            CSRF,
+            JSON,
+            ("origin", "http://127.0.0.1:8080"),
+            ("host", "127.0.0.1:8080"),
+        ]);
+        assert!(p.check(&Method::POST, "/api/x", &ok).is_ok());
+        let bad = headers(&[
+            CSRF,
+            JSON,
+            ("origin", "http://evil.example"),
+            ("host", "127.0.0.1:8080"),
+        ]);
+        assert!(p.check(&Method::POST, "/api/x", &bad).is_err());
+    }
+}

@@ -5,10 +5,13 @@ use axum::Router;
 use crate::app::AppState;
 use crate::error::ApiError;
 
+pub mod auth;
 pub mod health;
 
 /// The full application router; handlers get [`AppState`].
 pub fn router() -> Router<AppState> {
-    let api = Router::new().fallback(|| async { ApiError::not_found("not found") });
+    let api = Router::new()
+        .merge(auth::router())
+        .fallback(|| async { ApiError::not_found("not found") });
     Router::new().merge(health::router()).nest("/api", api)
 }

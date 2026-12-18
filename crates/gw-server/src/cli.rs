@@ -45,6 +45,12 @@ pub enum Command {
         #[command(subcommand)]
         action: SecretsAction,
     },
+    /// Host-local account recovery; works without email and with the server stopped.
+    Admin {
+        /// The admin action.
+        #[command(subcommand)]
+        action: crate::cli_admin::AdminAction,
+    },
     /// Probe a running server and exit non-zero when it is unhealthy.
     Healthcheck {
         /// Plain-HTTP health URL to request.

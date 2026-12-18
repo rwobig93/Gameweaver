@@ -1,6 +1,6 @@
 # Security scanning
 
-Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up, and how secrets are encrypted at rest
+Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up, how secrets are encrypted at rest, and how authentication and sessions work
 
 ## Coverage
 
@@ -90,3 +90,68 @@ The server refuses to start when the KEK does not wrap every stored secret, when
 - Key material is held in `zeroize` buffers and secret values in `secrecy::SecretString`; `Debug` for every secret-bearing type prints `[redacted]`.
 - Decryption failures log the secret id, table and column, never ciphertext or plaintext.
 - Never log a KEK, a DEK or an opened value, and never copy the KEK into `data_dir`.
+
+## Authentication and sessions
+
+User-facing behaviour is in [docs/user/security.md](../user/security.md) and [docs/user/accounts.md](../user/accounts.md). This section covers the design and the contracts other features build on.
+
+### Where the code lives
+
+- `crates/gw-server/src/auth/mod.rs` - `AuthState` (shared per process), `AuthError`, `OpaqueToken`, timestamps
+- `crates/gw-server/src/auth/password.rs` - Argon2id hashing on the blocking pool behind a semaphore, the dummy hash for unknown accounts, the password policy
+- `crates/gw-server/src/auth/session.rs` - cookie policy, `Sessions`, the `CurrentSession` and `MaybeSession` extractors, `SessionHub`
+- `crates/gw-server/src/auth/csrf.rs` - CSRF middleware for every state-changing `/api/` request
+- `crates/gw-server/src/auth/throttle.rs` - in-memory token buckets with exponential backoff
+- `crates/gw-server/src/auth/setup.rs` - setup token file and first-admin creation
+- `crates/gw-server/src/auth/accounts.rs` - sign-in, password change, reset links, enable and disable
+- `crates/gw-server/src/api/auth.rs` - the `/api/v1` routes
+- `crates/gw-server/src/cli_admin.rs` - `gw-server admin ...` recovery commands
+- `crates/gw-server/src/audit/mod.rs` - `AuditSink`, `AuditEvent` and the log and stderr sinks
+- `crates/gw-db/src/repo/users.rs`, `crates/gw-db/src/repo/sessions.rs` - accounts, reset tokens, the setup claim and sessions
+
+### Decisions
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| Password hash | Argon2id v19 PHC string, default m=64 MiB, t=3, p=1; floor m=19 MiB, t=2 enforced by config validation | OWASP floor; parameters travel with the hash so a changed config rehashes at the next sign-in |
+| Unknown account | Verify against a dummy hash computed with the live parameters | Sign-in timing does not reveal whether an account exists |
+| Session id | 256 random bits in the cookie; only its SHA-256 is stored | A database copy cannot be replayed as cookies |
+| Cookie | `__Host-gw_session`, `Secure; HttpOnly; SameSite=Lax; Path=/` when `public_url` is `https://`; `gw_session` without `Secure` on plain HTTP, flagged by `insecure_cookie` in `GET /api/v1/session` | `__Host-` blocks subdomain cookie injection; Lax keeps top-level OIDC callbacks working |
+| Lifetimes | Idle 30 min, absolute 7 days, checked by string comparison of fixed-width UTC timestamps; `last_seen_at` is written at most once a minute | No per-request write storm on SQLite |
+| Rotation | `rotate_in` replaces the id hash in place on password change; sign-in always creates a new session and deletes the one presented | Defeats fixation and keeps the absolute expiry |
+| CSRF | `X-GW-CSRF: 1` on `POST`, `PUT`, `PATCH`, `DELETE` under `/api/`; a body must be `application/json`; `Origin`, when sent, must equal `public_url` (or the `Host` when unset); `Sec-Fetch-Site: cross-site` is refused | The custom header forces a CORS preflight the server never answers |
+| Throttle | Per IP (IPv6 by /64): burst 5, one per 12 s. Per account, failures only: burst 10, one per minute. A violation blocks for the refill time doubled per repeat, capped at 15 min | Backoff instead of lockout, so an attacker cannot lock a victim out for long |
+| Setup race | `setup_claim` has a singleton primary key inserted in the same transaction as the admin | Of two concurrent setups exactly one commits |
+| Randomness | Tokens and salts come from the OS CSPRNG through `getrandom` | `aws_lc_rs::rand` keeps a per-thread DRBG; on Windows, aws-lc-sys 0.48.0 aborts the process (`STATUS_STACK_BUFFER_OVERRUN`) when many threads that used it exit concurrently, and the blocking pool's threads exit when idle |
+
+### Use the session from a feature
+
+Take `CurrentSession` as a handler argument; it returns 401 without a valid session and caches the lookup for the request:
+
+```rust
+async fn handler(State(state): State<AppState>, current: CurrentSession) -> Result<Json<Value>, ApiError> {
+    // current.user, current.session, current.key
+}
+```
+
+Admin-only actions check `current.user.is_admin` until central authorization replaces the flag with the Admin role.
+
+### Revoke sessions
+
+Anything that changes credentials or access deletes the affected rows inside its own transaction with `SessionRepo::delete_for_user_in`, then calls `Sessions::published_user_revocation` after the commit. Long-lived connections subscribe with `state.auth.hub.subscribe()` and receive `SessionRevoked::{Session, User, Rotated}`. Revocations made by the recovery CLI run in another process and only reach the database, so connections must also re-check their session periodically.
+
+### Throttle a new route
+
+Call `state.auth.throttle.hit_ip(Scope::..., ip)` for every attempt and `check_account`, `fail_account` and `succeed_account` around credential checks. Take the address from the `ClientIp` extractor only, never from headers.
+
+### Accept uploads
+
+The CSRF middleware refuses `multipart/form-data` except under the prefixes in `MULTIPART_PREFIXES` in `auth/csrf.rs`. Upload routes add their prefix there.
+
+### Audit
+
+Call `state.auth.audit(AuditEvent::new(action, actor)...)`. Events never carry passwords, tokens or hashes. Until the durable audit store exists, `LogAuditSink` writes them to the server log under the `gw_audit` target and the CLI writes them to standard error.
+
+### Recovery CLI trust boundary
+
+`gw-server admin` works on the database directly, so host access is the trust boundary: anyone with the config file, the data directory and database write access can take over any account, and with the KEK can also open every sealed secret, including second-factor secrets once they are stored. Password reset itself needs no KEK.

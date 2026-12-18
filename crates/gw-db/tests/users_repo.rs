@@ -1,0 +1,186 @@
+//! `UserRepo` conformance on every available backend.
+#![allow(clippy::expect_used)]
+
+#[path = "harness.rs"]
+mod harness;
+
+use gw_db::repo::users::{ResetTokenRow, SqlUserRepo, UserKind, UserRepo, UserRow};
+use gw_db::{Db, DbError, new_id};
+
+const T0: &str = "2026-01-01T00:00:00.000Z";
+const T1: &str = "2026-01-01T01:00:00.000Z";
+const T2: &str = "2026-01-01T02:00:00.000Z";
+
+fn user(username: &str, admin: bool) -> UserRow {
+    UserRow {
+        id: new_id(),
+        username: username.to_owned(),
+        email: Some(format!("{username}@example.com")),
+        email_verified_at: None,
+        display_name: username.to_uppercase(),
+        kind: UserKind::User,
+        is_admin: admin,
+        disabled: false,
+        password_hash: Some(format!("$argon2id$v=19$placeholder-{username}")),
+        created_at: T0.to_owned(),
+        updated_at: T0.to_owned(),
+    }
+}
+
+async fn create(db: &Db, repo: &SqlUserRepo, row: UserRow) -> Result<(), DbError> {
+    let repo = repo.clone();
+    db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &row).await }))
+        .await
+}
+
+repo_suite!(user_repo_suite, |db: Db| async move {
+    let repo = SqlUserRepo::new(db.clone());
+
+    let alice = user("alice", true);
+    create(&db, &repo, alice.clone()).await.expect("create");
+    assert_eq!(repo.get(&alice.id).await.expect("get"), alice);
+    assert!(matches!(repo.get("missing").await, Err(DbError::NotFound)));
+
+    // Username and email are unique.
+    let mut dup = user("alice", false);
+    dup.email = Some("other@example.com".into());
+    assert!(matches!(
+        create(&db, &repo, dup).await,
+        Err(DbError::Conflict)
+    ));
+    let mut dup_mail = user("alice2", false);
+    dup_mail.email.clone_from(&alice.email);
+    assert!(matches!(
+        create(&db, &repo, dup_mail).await,
+        Err(DbError::Conflict)
+    ));
+
+    // A user needs an email; a service account must not have one.
+    let mut no_mail = user("bob", false);
+    no_mail.email = None;
+    assert!(matches!(
+        create(&db, &repo, no_mail).await,
+        Err(DbError::Conflict)
+    ));
+    let mut service = user("robot", false);
+    service.kind = UserKind::Service;
+    service.email = None;
+    service.password_hash = None;
+    create(&db, &repo, service.clone())
+        .await
+        .expect("create service");
+    assert_eq!(
+        repo.get(&service.id).await.expect("get").kind,
+        UserKind::Service
+    );
+
+    let found = repo.find_by_login("alice").await.expect("by name");
+    assert_eq!(found.map(|u| u.id), Some(alice.id.clone()));
+    let found = repo
+        .find_by_login("alice@example.com")
+        .await
+        .expect("by email");
+    assert_eq!(found.map(|u| u.id), Some(alice.id.clone()));
+    assert!(repo.find_by_login("nobody").await.expect("none").is_none());
+    assert!(
+        repo.find_by_username("alice@example.com")
+            .await
+            .expect("username only")
+            .is_none()
+    );
+
+    assert_eq!(repo.count_enabled_admins().await.expect("count"), 1);
+
+    let (r, id) = (repo.clone(), alice.id.clone());
+    db.tx(move |tx| {
+        Box::pin(async move {
+            r.set_password_hash_in(tx, &id, "$argon2id$new", T1).await?;
+            r.set_disabled_in(tx, &id, true, T1).await
+        })
+    })
+    .await
+    .expect("update");
+    let updated = repo.get(&alice.id).await.expect("get updated");
+    assert_eq!(updated.password_hash.as_deref(), Some("$argon2id$new"));
+    assert!(updated.disabled);
+    assert_eq!(updated.updated_at, T1);
+    assert_eq!(repo.count_enabled_admins().await.expect("count"), 0);
+
+    let r = repo.clone();
+    let missing = db
+        .tx(move |tx| Box::pin(async move { r.set_disabled_in(tx, "missing", true, T1).await }))
+        .await;
+    assert!(matches!(missing, Err(DbError::NotFound)));
+
+    // Setup is claimed once; a second claim conflicts until released.
+    assert!(!repo.setup_claimed().await.expect("claimed"));
+    let (r, id) = (repo.clone(), alice.id.clone());
+    db.tx(move |tx| Box::pin(async move { r.claim_setup_in(tx, &id, T0).await }))
+        .await
+        .expect("claim");
+    assert!(repo.setup_claimed().await.expect("claimed"));
+    let (r, id) = (repo.clone(), alice.id.clone());
+    let again = db
+        .tx(move |tx| Box::pin(async move { r.claim_setup_in(tx, &id, T0).await }))
+        .await;
+    assert!(matches!(again, Err(DbError::Conflict)));
+    let r = repo.clone();
+    db.tx(move |tx| Box::pin(async move { r.release_setup_in(tx).await }))
+        .await
+        .expect("release");
+    assert!(!repo.setup_claimed().await.expect("claimed"));
+
+    // A reset token is redeemed once and only before it expires.
+    let token = ResetTokenRow {
+        token_hash: vec![7; 32],
+        user_id: alice.id.clone(),
+        created_by: "local-cli".into(),
+        created_at: T0.into(),
+        expires_at: T1.into(),
+    };
+    let expired = ResetTokenRow {
+        token_hash: vec![8; 32],
+        expires_at: T0.into(),
+        ..token.clone()
+    };
+    let (r, a, b) = (repo.clone(), token.clone(), expired.clone());
+    db.tx(move |tx| {
+        Box::pin(async move {
+            r.insert_reset_token_in(tx, &a).await?;
+            r.insert_reset_token_in(tx, &b).await
+        })
+    })
+    .await
+    .expect("insert tokens");
+    let take = |hash: Vec<u8>, now: &'static str| {
+        let r = repo.clone();
+        let db = db.clone();
+        async move {
+            db.tx(move |tx| Box::pin(async move { r.take_reset_token_in(tx, &hash, now).await }))
+                .await
+                .expect("take")
+        }
+    };
+    assert_eq!(take(vec![8; 32], T0).await, None, "expired token");
+    assert_eq!(take(vec![7; 32], T0).await, Some(alice.id.clone()));
+    assert_eq!(take(vec![7; 32], T0).await, None, "second use");
+
+    let (r, a) = (
+        repo.clone(),
+        ResetTokenRow {
+            token_hash: vec![9; 32],
+            expires_at: T2.into(),
+            ..token.clone()
+        },
+    );
+    db.tx(move |tx| Box::pin(async move { r.insert_reset_token_in(tx, &a).await }))
+        .await
+        .expect("insert");
+    let (r, id) = (repo.clone(), alice.id.clone());
+    let deleted = db
+        .tx(move |tx| Box::pin(async move { r.delete_reset_tokens_in(tx, &id).await }))
+        .await
+        .expect("delete tokens");
+    assert_eq!(deleted, 1);
+    assert_eq!(take(vec![9; 32], T0).await, None);
+});

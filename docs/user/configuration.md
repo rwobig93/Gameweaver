@@ -42,9 +42,13 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `database.url_file` | unset | File holding the connection URL |
 | `database.max_connections` | `10` | Maximum pooled connections |
 | `security.kek_file` | unset | File holding the key-encryption key for secrets at rest; see [security](security.md) |
-| `security.session_idle_minutes` | `60` | Idle session lifetime |
-| `security.session_absolute_hours` | `24` | Maximum session lifetime |
-| `security.cookie_secure` | `true` | Send session cookies over HTTPS only |
+| `security.session_idle_minutes` | `30` | A session unused this long ends |
+| `security.session_absolute_hours` | `168` | A session ends this long after sign-in, used or not |
+| `security.cookie_secure` | `true` | Send session cookies over HTTPS only; applies only when `http.public_url` is unset, otherwise its scheme decides |
+| `security.password_memory_kib` | `65536` | Argon2id memory per password hash, at least `19456` |
+| `security.password_iterations` | `3` | Argon2id passes, at least `2` |
+| `security.password_parallelism` | `1` | Argon2id lanes, `1` to `16` |
+| `security.password_hash_concurrency` | `2` | Password hashes computed at once; peak memory is this times `password_memory_kib` |
 | `log.level` | `info` | Filter such as `info` or `gw_server=debug` |
 | `log.format` | `text` | `text` or `json` |
 | `log.dir` | unset | Directory for daily-rotated log files; stderr when unset |
