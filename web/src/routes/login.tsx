@@ -23,14 +23,14 @@ export const Route = createFileRoute("/login")({
 		}
 	},
 	// A failed provider lookup must not lock people out of the form
-	loader: () => authApi.providers().catch(() => ({ providers: [], sso_only: false })),
+	loader: () => authApi.providers().catch(() => ({ providers: [], sso_only: false, registration_enabled: false })),
 	staticData: { crumb: "Sign in" },
 	component: LoginPage,
 });
 
 function LoginPage() {
 	const search = Route.useSearch();
-	const { providers, sso_only: ssoOnly } = Route.useLoaderData();
+	const { providers, sso_only: ssoOnly, registration_enabled: canRegister } = Route.useLoaderData();
 	const returnTo = cleanReturnTo(search.return_to);
 	// With no provider to use, hiding the form would leave nobody able to sign in
 	const showLocal = !ssoOnly || search.local === true || providers.length === 0;
@@ -44,6 +44,11 @@ function LoginPage() {
 						<Link to="/forgot-password">Forgot your password?</Link>
 					</p>
 				</>
+			) : null}
+			{canRegister ? (
+				<p>
+					<Link to="/register">Create an account</Link>
+				</p>
 			) : null}
 		</AuthPage>
 	);

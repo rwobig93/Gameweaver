@@ -117,6 +117,17 @@ impl Rig {
             .await
     }
 
+    /// What the public providers listing says about self-registration.
+    async fn advertised(&self) -> Value {
+        let reply = self
+            .world
+            .app
+            .send(Call::new(Method::GET, "/api/v1/auth/providers").ip(79).build())
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        reply.body["registration_enabled"].clone()
+    }
+
     async fn configure(&self) {
         let reply = self
             .patch(json!({
@@ -276,6 +287,7 @@ async fn registration_is_404_while_off_and_turning_it_on_needs_verified_smtp() {
             .register(11, "alice", "alice@example.com", &secret)
             .await;
         assert_eq!(closed.status, StatusCode::NOT_FOUND);
+        assert_eq!(rig.advertised().await, json!(false));
 
         // SMTP is configured but not verified: the setting stays off.
         let refused = rig.patch(json!({ REGISTRATION: true })).await;
@@ -289,6 +301,7 @@ async fn registration_is_404_while_off_and_turning_it_on_needs_verified_smtp() {
         rig.verify_smtp().await;
         let opened = rig.patch(json!({ REGISTRATION: true })).await;
         assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
+        assert_eq!(rig.advertised().await, json!(true));
         let accepted = rig
             .register(13, "alice", "alice@example.com", &secret)
             .await;
@@ -297,6 +310,7 @@ async fn registration_is_404_while_off_and_turning_it_on_needs_verified_smtp() {
         // Turning it off needs no email.
         let closed = rig.patch(json!({ REGISTRATION: false })).await;
         assert_eq!(closed.status, StatusCode::OK);
+        assert_eq!(rig.advertised().await, json!(false));
         let off = rig.register(14, "bob", "bob@example.com", &secret).await;
         assert_eq!(off.status, StatusCode::NOT_FOUND);
         assert!(rig.audit_text().contains("setting.update"));

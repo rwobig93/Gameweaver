@@ -1971,6 +1971,8 @@ export interface components {
 		/** @description Providers on the sign-in page. */
 		ProviderList: {
 			providers: components["schemas"]["PublicProvider"][];
+			/** @description Self-registration is open: `POST /api/v1/auth/register` does not answer 404. */
+			registration_enabled: boolean;
 			/** @description The local sign-in form is hidden; it stays reachable at `/login?local=1`. */
 			sso_only: boolean;
 		};

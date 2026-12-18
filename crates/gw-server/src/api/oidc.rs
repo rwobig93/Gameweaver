@@ -101,6 +101,8 @@ pub fn routes() -> Routes {
 struct ProviderList {
     /// The local sign-in form is hidden; it stays reachable at `/login?local=1`.
     sso_only: bool,
+    /// Self-registration is open: `POST /api/v1/auth/register` does not answer 404.
+    registration_enabled: bool,
     providers: Vec<PublicProvider>,
 }
 
@@ -115,6 +117,7 @@ struct ProviderList {
 async fn providers(State(state): State<AppState>) -> Result<Json<ProviderList>, ApiError> {
     Ok(Json(ProviderList {
         sso_only: sso_only(state.settings.as_deref()),
+        registration_enabled: crate::auth::registration::enabled(&state),
         providers: public_list(&state).await?,
     }))
 }

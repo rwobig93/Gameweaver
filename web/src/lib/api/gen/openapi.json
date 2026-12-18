@@ -6765,13 +6765,17 @@
 			"ProviderList": {
 				"type": "object",
 				"description": "Providers on the sign-in page.",
-				"required": ["sso_only", "providers"],
+				"required": ["sso_only", "registration_enabled", "providers"],
 				"properties": {
 					"providers": {
 						"type": "array",
 						"items": {
 							"$ref": "#/components/schemas/PublicProvider"
 						}
+					},
+					"registration_enabled": {
+						"type": "boolean",
+						"description": "Self-registration is open: `POST /api/v1/auth/register` does not answer 404."
 					},
 					"sso_only": {
 						"type": "boolean",

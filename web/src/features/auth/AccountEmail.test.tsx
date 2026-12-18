@@ -172,4 +172,12 @@ describe("RegisterForm", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Create account" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Registration is not open");
 	});
+
+	it("says registration is closed up front when the server reports it", () => {
+		const register = vi.spyOn(authApi, "register");
+		wrap(<RegisterForm closed />);
+		expect(screen.getByRole("alert")).toHaveTextContent("Registration is not open");
+		expect(screen.queryByLabelText("Username")).toBeNull();
+		expect(register).not.toHaveBeenCalled();
+	});
 });

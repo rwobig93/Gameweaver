@@ -1386,6 +1386,7 @@ async fn sso_only_needs_an_admin_sign_in_and_keeps_the_local_form_reachable() {
         let listed = rig.send(Method::GET, PUBLIC_PROVIDERS, &[], None).await;
         assert_eq!(listed.status, StatusCode::OK);
         assert_eq!(listed.body["sso_only"], false);
+        assert_eq!(listed.body["registration_enabled"], false);
         assert_eq!(listed.body["providers"][0]["slug"], "corp");
         assert!(listed.body["providers"][0].get("client_id").is_none());
 
@@ -1401,6 +1402,7 @@ async fn sso_only_needs_an_admin_sign_in_and_keeps_the_local_form_reachable() {
         assert_eq!(enabled.status, StatusCode::OK, "{enabled:?}");
         let listed = rig.send(Method::GET, PUBLIC_PROVIDERS, &[], None).await;
         assert_eq!(listed.body["sso_only"], true);
+        assert_eq!(listed.body["registration_enabled"], false);
 
         let alice = rig
             .world

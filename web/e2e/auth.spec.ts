@@ -21,8 +21,8 @@ const PASSWORD = `${crypto.randomUUID()}-pw`;
 const respond = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
 const refuse = (route: Route, code: string, message: string, status = 403) => route.fulfill({ status, json: { code, message, request_id: "r1" } });
 
-async function mockProviders(page: Page, providers: unknown[], ssoOnly = false): Promise<void> {
-	await page.route("**/api/v1/auth/providers", (route) => respond(route, { providers, sso_only: ssoOnly }));
+async function mockProviders(page: Page, providers: unknown[], ssoOnly = false, registrationEnabled = false): Promise<void> {
+	await page.route("**/api/v1/auth/providers", (route) => respond(route, { providers, sso_only: ssoOnly, registration_enabled: registrationEnabled }));
 	await page.route("**/api/v1/setup", (route) => respond(route, { required: false }));
 }
 
@@ -89,6 +89,26 @@ test.describe("provider sign-in", () => {
 		await page.goto("/login?local=1");
 		await expect(page.getByLabel("Username")).toBeVisible();
 		await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
+	});
+
+	test("the create-an-account link and the register form follow registration_enabled", async ({ page }) => {
+		await page.route("**/api/v1/session", (route) => refuse(route, "unauthorized", "Sign in", 401));
+		await mockProviders(page, [], false, true);
+		await page.goto("/login");
+		await page.getByRole("link", { name: "Create an account" }).click();
+		await expect(page).toHaveURL(/\/register$/);
+		await expect(page.getByLabel("Username")).toBeVisible();
+	});
+
+	test("without registration there is no link and /register says it is closed", async ({ page }) => {
+		await page.route("**/api/v1/session", (route) => refuse(route, "unauthorized", "Sign in", 401));
+		await mockProviders(page, [], false, false);
+		await page.goto("/login");
+		await expect(page.getByLabel("Username")).toBeVisible();
+		await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
+		await page.goto("/register");
+		await expect(page.getByRole("alert")).toContainText("Registration is not open");
+		await expect(page.getByLabel("Username")).toHaveCount(0);
 	});
 });
 

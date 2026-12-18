@@ -12,8 +12,8 @@ import { passwordStrength } from "./passwordStrength";
 export const REGISTER_CONFIRMATION =
 	"If the details can be used, an email with a link to confirm your address is on its way. Your account is ready after you open it.";
 
-/** Self-registration; the server answers 404 while registration is closed. */
-export function RegisterForm() {
+/** Self-registration; `closed` is what the providers listing says, and a 404 on submit stays the fallback. */
+export function RegisterForm({ closed = false }: { closed?: boolean }) {
 	const [username, setUsername] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
@@ -33,7 +33,7 @@ export function RegisterForm() {
 		);
 	}
 
-	if (register.error instanceof ApiError && register.error.status === 404) {
+	if (closed || (register.error instanceof ApiError && register.error.status === 404)) {
 		return (
 			<>
 				<p role="alert" className={classes.alert}>
