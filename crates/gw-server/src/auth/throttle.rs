@@ -300,7 +300,9 @@ impl Attempt<'_> {
     }
 }
 
-/// Drop entries that are back to a full bucket; if that is not enough, drop the oldest half.
+/// Drop entries that are back to a full bucket; if that is not enough, drop the oldest half
+/// of the address keys. Account and session keys are only dropped once idle, so address
+/// pressure can never reset a blocked or failing account.
 fn prune(buckets: &mut HashMap<(Scope, Subject), Bucket>, now: Instant) {
     buckets.retain(|(_, subject), bucket| {
         let limit = match subject {
@@ -310,10 +312,19 @@ fn prune(buckets: &mut HashMap<(Scope, Subject), Bucket>, now: Instant) {
         !bucket.idle(limit, now)
     });
     if buckets.len() >= MAX_KEYS {
-        let mut ages: Vec<Instant> = buckets.values().map(|b| b.updated).collect();
+        let mut ages: Vec<Instant> = buckets
+            .iter()
+            .filter(|((_, subject), _)| matches!(subject, Subject::Ip(_)))
+            .map(|(_, b)| b.updated)
+            .collect();
+        if ages.is_empty() {
+            return;
+        }
         ages.sort_unstable();
         let cutoff = ages[ages.len() / 2];
-        buckets.retain(|_, bucket| bucket.updated > cutoff);
+        buckets.retain(|(_, subject), bucket| {
+            !matches!(subject, Subject::Ip(_)) || bucket.updated > cutoff
+        });
     }
 }
 
@@ -464,6 +475,47 @@ mod tests {
         assert_eq!(ip_key(ip("2001:db8::1")), ip_key(ip("2001:db8::ffff")));
         assert_ne!(ip_key(ip("2001:db8::1")), ip_key(ip("2001:db8:0:1::1")));
         assert_eq!(ip_key(ip("::ffff:192.0.2.1")), ip("192.0.2.1"));
+    }
+
+    /// One attempt from each of `count` distinct /64 prefixes.
+    fn flood(t: &Throttle, count: usize) {
+        for i in 0..count {
+            let addr = ip(&format!("2001:db8:{:x}:{:x}::1", i >> 16, i & 0xffff));
+            let _ = t.hit_ip(Scope::Login, addr);
+        }
+    }
+
+    #[test]
+    fn address_flood_keeps_blocked_and_failing_accounts() {
+        let t = Throttle::default();
+        for _ in 0..Limit::PER_ACCOUNT.burst {
+            t.reserve_account(Scope::Login, "blocked").unwrap().fail();
+        }
+        assert!(t.reserve_account(Scope::Login, "blocked").is_err());
+        for _ in 0..3 {
+            t.reserve_account(Scope::Login, "failing").unwrap().fail();
+        }
+        let held = t.reserve_account(Scope::Mfa, "session:1").unwrap();
+
+        flood(&t, 3 * MAX_KEYS);
+
+        assert!(t.reserve_account(Scope::Login, "blocked").is_err());
+        {
+            let buckets = t.lock();
+            let key = (Scope::Login, Subject::Account("failing".to_owned()));
+            assert!(buckets[&key].tokens < f64::from(Limit::PER_ACCOUNT.burst) - 2.0);
+            let key = (Scope::Mfa, Subject::Account("session:1".to_owned()));
+            assert!(buckets.contains_key(&key));
+        }
+        held.fail();
+    }
+
+    #[test]
+    fn memory_stays_bounded_under_address_flood() {
+        let t = Throttle::default();
+        t.reserve_account(Scope::Login, "alice").unwrap().fail();
+        flood(&t, 4 * MAX_KEYS);
+        assert!(t.lock().len() <= MAX_KEYS);
     }
 
     #[test]
