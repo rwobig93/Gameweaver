@@ -266,7 +266,7 @@ The scheduled-task fallback was not needed.
 
 The spike harness is deleted, so these are re-checks by the owning items rather than reruns.
 
-Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation items 4-4 (unit, polkit rule and privileges) and 6-3 (detached start and re-attach).
+Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". The server container is the distroless image (owner decision, 2026-12-17). Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation items 4-4 (unit, polkit rule and privileges) and 6-3 (detached start and re-attach).
 
 - Replacing a running Windows shim through the versioned copy under Woven's state dir is design only. 6-19 tests a shim upgrade while a game runs
 - The package tests re-run the transient denial on Ubuntu (a validated platform); systemd and polkit versions there are unverified by the spike
