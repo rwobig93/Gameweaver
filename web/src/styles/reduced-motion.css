@@ -1,0 +1,31 @@
+/* Reduced motion: no infinite animations and a static background frame. Active when the OS asks for it
+   (unless the user forced full motion) or when the user chose reduced motion in the app.
+   Pseudo-elements cannot sit inside :is(), so each selector is spelled out. */
+@layer reduced-motion {
+	:root[data-motion="reduced"] *,
+	:root[data-motion="reduced"] *::before,
+	:root[data-motion="reduced"] *::after {
+		animation: none;
+	}
+	:root[data-motion="reduced"] :is(.game-card-slide, .host-card, .game-card-lift, .number-display-lift):hover {
+		transform: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:root:not([data-motion="full"]) *,
+		:root:not([data-motion="full"]) *::before,
+		:root:not([data-motion="full"]) *::after {
+			animation: none;
+		}
+		:root:not([data-motion="full"]) :is(.game-card-slide, .host-card, .game-card-lift, .number-display-lift):hover {
+			transform: none;
+		}
+	}
+
+	/* Hidden tabs do not need to burn GPU on decorative loops */
+	:root[data-hidden] *,
+	:root[data-hidden] *::before,
+	:root[data-hidden] *::after {
+		animation-play-state: paused;
+	}
+}

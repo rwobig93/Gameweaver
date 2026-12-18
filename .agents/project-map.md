@@ -55,6 +55,9 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-testkit - fake Woven, helper binaries, test fixtures (dev only)
 - fuzz/ - cargo-fuzz targets (separate workspace)
 - web/ - React SPA (pnpm, Vite, TanStack Router/Query): src/{app,routes,features,components,lib,styles,test}, e2e/
+- web/src/styles/ - global CSS in layer order (layers, fonts, tokens, themes, base, background, animations, effects, reduced-motion); index.css is the entry
+- web/src/features/theme/ - ThemeProvider, themes catalogue and custom theme validation, motion preference, ThemeBackground, dev-only StylePreview (/__style)
+- web/public/, web/src/assets/fonts/ - static images, favicon and self-hosted Roboto
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
 - scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, setup-gitlab-project, verify-release)

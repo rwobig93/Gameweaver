@@ -1,0 +1,130 @@
+@layer components {
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-6);
+		padding: var(--gw-space-6);
+		max-width: 1400px;
+		margin: 0 auto;
+	}
+
+	.controls {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+		align-items: center;
+	}
+
+	.button {
+		font: inherit;
+		color: var(--gw-text);
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+		padding: var(--gw-space-1) var(--gw-space-3);
+		cursor: pointer;
+	}
+
+	.button[aria-pressed="true"] {
+		border-color: var(--gw-color-primary);
+		color: var(--gw-color-primary);
+	}
+
+	.grid {
+		flex: 1 1 100%;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+		gap: var(--gw-space-6);
+	}
+
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+		padding: var(--gw-space-4);
+		background: var(--gw-surface);
+		color: var(--gw-text);
+		border-radius: var(--gw-radius-lg);
+		box-shadow: var(--gw-elevation-4);
+	}
+
+	.swatches {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-1);
+	}
+
+	.swatch {
+		width: 28px;
+		height: 28px;
+		border-radius: var(--gw-radius);
+		border: 1px solid var(--gw-border);
+	}
+
+	.swatchPrimary {
+		background: var(--gw-color-primary);
+	}
+	.swatchSecondary {
+		background: var(--gw-color-secondary);
+	}
+	.swatchTertiary {
+		background: var(--gw-color-tertiary);
+	}
+	.swatchInfo {
+		background: var(--gw-color-info);
+	}
+	.swatchSuccess {
+		background: var(--gw-color-success);
+	}
+	.swatchWarning {
+		background: var(--gw-color-warning);
+	}
+	.swatchError {
+		background: var(--gw-color-error);
+	}
+
+	.muted {
+		color: var(--gw-text-muted);
+	}
+
+	.appbar {
+		padding: var(--gw-space-2) var(--gw-space-3);
+		background: var(--gw-appbar-bg);
+		color: var(--gw-appbar-text);
+		border-radius: var(--gw-radius);
+	}
+
+	.box {
+		padding: var(--gw-space-4);
+		background: var(--gw-surface);
+		border-radius: var(--gw-radius-lg);
+		min-height: 72px;
+	}
+
+	.cardImage {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+
+	.card {
+		width: 200px;
+	}
+
+	.section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-6);
+		align-items: flex-start;
+		padding: var(--gw-space-3);
+	}
+}

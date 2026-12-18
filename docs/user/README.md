@@ -16,6 +16,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
 - Configure the server - [configuration](configuration.md)
+- Choose a theme and motion setting - [themes](themes.md)
 - Set up email (SMTP) - [email](email.md)
 - Sign in with an identity provider (SSO) - [sso](sso.md)
 - Put the server behind a reverse proxy - [reverse-proxy](reverse-proxy.md)
