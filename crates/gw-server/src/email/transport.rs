@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use lettre::message::{Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
+use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use secrecy::{ExposeSecret, SecretString};
@@ -21,7 +21,8 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
 use super::settings::{
-    FROM_ADDRESS, FROM_NAME, HOST, PASSWORD, PORT, TIMEOUT_SECS, TLS_MODE, TlsMode, USERNAME,
+    CA_CERTIFICATE, FROM_ADDRESS, FROM_NAME, HOST, PASSWORD, PORT, TIMEOUT_SECS, TLS_MODE,
+    TRUST_ALL_CERTIFICATES, TlsMode, USERNAME,
 };
 use crate::settings::{FromSetting, Settings};
 
@@ -145,6 +146,10 @@ pub struct SmtpConfig {
     pub from_name: String,
     /// Time allowed per connection step.
     pub timeout: Duration,
+    /// PEM certificates trusted for this server besides the bundled public roots; empty for none.
+    pub ca_certificate: String,
+    /// Accept any certificate and host name from the server.
+    pub trust_all_certificates: bool,
     /// Name announced in EHLO; the client default (`localhost`) when absent.
     pub hello: Option<String>,
 }
@@ -192,6 +197,10 @@ impl SmtpConfig {
         let from_name: Option<String> = read(settings, overrides, FROM_NAME, &mut problems);
         let timeout: Option<std::time::Duration> =
             read(settings, overrides, TIMEOUT_SECS, &mut problems);
+        let ca_certificate: Option<String> =
+            read(settings, overrides, CA_CERTIFICATE, &mut problems);
+        let trust_all: Option<bool> =
+            read(settings, overrides, TRUST_ALL_CERTIFICATES, &mut problems);
 
         let target_changed = [HOST, PORT, TLS_MODE, USERNAME]
             .iter()
@@ -226,6 +235,10 @@ impl SmtpConfig {
         else {
             return Err(problems);
         };
+        let (Some(ca_certificate), Some(trust_all_certificates)) = (ca_certificate, trust_all)
+        else {
+            return Err(problems);
+        };
         let (Ok(port), Some(tls)) = (u16::try_from(port), TlsMode::parse(&tls)) else {
             problems.push("the port or TLS mode is invalid".to_owned());
             return Err(problems);
@@ -245,6 +258,8 @@ impl SmtpConfig {
             from_address,
             from_name,
             timeout,
+            ca_certificate,
+            trust_all_certificates,
             hello: None,
         })
     }
@@ -298,6 +313,8 @@ impl SmtpConfig {
         field(self.from_address.as_bytes());
         field(self.from_name.as_bytes());
         field(&self.timeout.as_secs().to_be_bytes());
+        field(self.ca_certificate.as_bytes());
+        field(&[u8::from(self.trust_all_certificates)]);
         hash.finalize()
             .iter()
             .fold(String::with_capacity(64), |mut out, byte| {
@@ -307,9 +324,30 @@ impl SmtpConfig {
             })
     }
 
+    /// Whether certificates are not verified at all: the connection is encrypted but the
+    /// server is not authenticated. Never true without TLS.
+    pub fn verification_off(&self) -> bool {
+        self.trust_all_certificates && self.tls != TlsMode::InsecurePlain
+    }
+
+    /// The bundled public roots plus the pasted CA certificates, or, with trust-all, no
+    /// certificate or host name check. lettre's permissive mode still verifies the handshake
+    /// signature with the aws-lc-rs algorithms.
     fn tls_parameters(&self) -> Result<TlsParameters, String> {
-        TlsParameters::new(self.host.clone())
-            .map_err(|_| "the TLS settings could not be prepared".to_owned())
+        let fail = || "the TLS settings could not be prepared".to_owned();
+        let mut builder = TlsParameters::builder(self.host.clone());
+        if self.verification_off() {
+            tracing::warn!(
+                "SMTP certificate verification is off (smtp.trust_all_certificates); the server is not authenticated"
+            );
+            builder = builder
+                .dangerous_accept_invalid_certs(true)
+                .dangerous_accept_invalid_hostnames(true);
+        } else if !self.ca_certificate.trim().is_empty() {
+            let cert = Certificate::from_pem(self.ca_certificate.as_bytes()).map_err(|_| fail())?;
+            builder = builder.add_root_certificate(cert);
+        }
+        builder.build_rustls().map_err(|_| fail())
     }
 
     fn transport(
@@ -406,7 +444,11 @@ impl SmtpConfig {
             (Ok(Ok(_)), _) => report.push(
                 Stage::Tls,
                 StageOutcome::Ok,
-                "the connection is encrypted and the certificate is accepted",
+                if self.verification_off() {
+                    "the connection is encrypted but the certificate was not verified (trust all certificates is on)"
+                } else {
+                    "the connection is encrypted and the certificate is accepted"
+                },
             ),
             (Ok(Err(error)), TlsMode::InsecurePlain) => {
                 tracing::debug!(%error, "smtp check: handshake failed");
@@ -571,6 +613,8 @@ mod tests {
             from_address: "gw@example.com".into(),
             from_name: "Gameweaver".into(),
             timeout: Duration::from_secs(15),
+            ca_certificate: String::new(),
+            trust_all_certificates: false,
             hello: None,
         }
     }
@@ -603,11 +647,27 @@ mod tests {
         let mut c = config();
         c.timeout = Duration::from_secs(20);
         variants.push(c);
+        let mut c = config();
+        c.ca_certificate = "pem".into();
+        variants.push(c);
+        let mut c = config();
+        c.trust_all_certificates = true;
+        variants.push(c);
         for variant in variants {
             assert_ne!(variant.digest(), base);
         }
         assert_eq!(config().digest(), base);
         assert_eq!(base.len(), 64);
+    }
+
+    #[test]
+    fn verification_is_only_off_with_tls() {
+        let mut c = config();
+        assert!(!c.verification_off());
+        c.trust_all_certificates = true;
+        assert!(c.verification_off());
+        c.tls = TlsMode::InsecurePlain;
+        assert!(!c.verification_off());
     }
 
     #[test]

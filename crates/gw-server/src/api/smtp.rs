@@ -20,7 +20,8 @@ use crate::app::AppState;
 use crate::audit::{AuditEvent, AuditOutcome};
 use crate::client_ip::ClientIp;
 use crate::email::settings::{
-    FROM_ADDRESS, FROM_NAME, HOST, PASSWORD, PORT, TIMEOUT_SECS, TLS_MODE, TlsMode, USERNAME,
+    CA_CERTIFICATE, FROM_ADDRESS, FROM_NAME, HOST, PASSWORD, PORT, TIMEOUT_SECS, TLS_MODE,
+    TRUST_ALL_CERTIFICATES, TlsMode, USERNAME,
 };
 use crate::email::templates::{self, Template};
 use crate::email::transport::{Mail, Overrides, StageResult};
@@ -104,6 +105,8 @@ struct OutboxTotals {
 struct StatusResponse {
     status: SmtpStatus,
     outbox: OutboxTotals,
+    /// The saved settings accept any certificate from the server without verifying it.
+    certificate_verification_off: bool,
 }
 
 /// The derived SMTP status and the size of the outbound queue.
@@ -123,6 +126,7 @@ async fn status(
     let email = state.email()?;
     let counts = email.outbox_counts().await?;
     Ok(Json(StatusResponse {
+        certificate_verification_off: email.config().is_ok_and(|config| config.verification_off()),
         status: email.status().await?,
         outbox: OutboxTotals {
             queued: counts.queued,
@@ -147,6 +151,10 @@ struct ValidateRequest {
     from_address: Option<String>,
     from_name: Option<String>,
     timeout_secs: Option<u64>,
+    /// PEM certificates to trust for this check.
+    ca_certificate: Option<String>,
+    /// Accept any certificate for this check.
+    trust_all_certificates: Option<bool>,
 }
 
 impl ValidateRequest {
@@ -170,6 +178,11 @@ impl ValidateRequest {
         put(FROM_ADDRESS, self.from_address.clone().map(Value::from));
         put(FROM_NAME, self.from_name.clone().map(Value::from));
         put(TIMEOUT_SECS, self.timeout_secs.map(Value::from));
+        put(CA_CERTIFICATE, self.ca_certificate.clone().map(Value::from));
+        put(
+            TRUST_ALL_CERTIFICATES,
+            self.trust_all_certificates.map(Value::from),
+        );
         out
     }
 }
@@ -181,6 +194,8 @@ struct ValidateResponse {
     ok: bool,
     /// The steps that ran, ending with the first that failed.
     stages: Vec<StageResult>,
+    /// The checked values accept any certificate from the server without verifying it.
+    certificate_verification_off: bool,
     /// The saved settings' status after the check.
     status: SmtpStatus,
 }
@@ -216,8 +231,10 @@ async fn validate(
         .hit(&account_key(&authz))
         .map_err(rate_limited)?;
 
+    let mut verification_off = false;
     let report = match email.config_with(&request.overrides()) {
         Ok(config) => {
+            verification_off = config.verification_off();
             let report = config.validate().await;
             let saved = email.config().ok().map(|saved| saved.digest());
             if report.passed() && saved.as_deref() == Some(config.digest().as_str()) {
@@ -255,6 +272,7 @@ async fn validate(
     );
     Ok(Json(ValidateResponse {
         ok: passed,
+        certificate_verification_off: verification_off,
         stages: report.stages,
         status: email.status().await?,
     }))

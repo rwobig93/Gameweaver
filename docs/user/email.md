@@ -19,6 +19,8 @@ Only an Admin can read or change the SMTP settings. They are runtime settings, s
 | `smtp.from_name` | `Gameweaver` | Name shown as the sender |
 | `smtp.timeout_secs` | `15` | Seconds the server may take to answer one step |
 | `smtp.max_per_minute` | `30` | Most emails sent per minute; the rest wait in the queue |
+| `smtp.ca_certificate` | empty | CA certificate (PEM) of a relay with a private or self-signed certificate; see [Relays with a private certificate](#relays-with-a-private-certificate) |
+| `smtp.trust_all_certificates` | off | "Trust all certificates": the relay's certificate is not verified at all; see [Relays with a private certificate](#relays-with-a-private-certificate) |
 
 Changing any of these settings also sends every Admin a notification, because a changed server or sender redirects account emails.
 
@@ -30,7 +32,16 @@ Changing any of these settings also sends every Admin a notification, because a 
 | `starttls` | `587` | The connection must upgrade with STARTTLS. If the server does not offer it, the session fails; Gameweaver never falls back to a plain connection |
 | `insecure_plain` | `25` | No encryption. The password and every email cross the network in the clear. Use it only for a relay on a trusted LAN |
 
-Gameweaver checks the server certificate against the public certificate authorities it ships with and against the host name you entered. A server with a certificate from a private authority or a self-signed certificate is refused. Use a public certificate, or `insecure_plain` on a trusted network.
+Gameweaver checks the server certificate against the public certificate authorities it ships with and against the host name you entered. A server with a certificate from a private authority or a self-signed certificate is refused unless you use one of the options below.
+
+### Relays with a private certificate
+
+For a relay whose certificate comes from a private authority or is self-signed, choose one of these. Both apply to `implicit` and `starttls` only.
+
+- **Paste the relay's CA certificate (recommended).** Put the PEM text of the authority that issued the relay's certificate (one or more `-----BEGIN CERTIFICATE-----` blocks, up to 64 KiB and 10 certificates) into `smtp.ca_certificate`. It is trusted for SMTP only, in addition to the public authorities, and the host name is still checked. Private keys and anything other than certificates are refused when you save.
+- **Trust all certificates.** Turn on `smtp.trust_all_certificates` and the relay's certificate and host name are not verified at all: any certificate is accepted. The connection is encrypted, but the relay is not authenticated, so anyone who can intercept the traffic can impersonate it and read the password and every email. Prefer the CA certificate. While it is on, the status and validate responses show `certificate_verification_off: true` and each connection logs a warning.
+
+Changing either setting needs a fresh second factor like any other `smtp.*` setting, notifies every Admin and drops the status back to `configured`.
 
 ### Provide the settings with environment variables
 
@@ -114,7 +125,7 @@ Administrators list the queue, including failed emails and why they failed, with
 | `dns` fails | The host name is misspelled or the server's resolver cannot reach it |
 | `connect` fails | Wrong port, a firewall between the server and the SMTP server, or the SMTP server is down |
 | `tls` fails with STARTTLS | The server does not offer STARTTLS on this port; try implicit TLS on `465`, or check the port |
-| `tls` fails with the certificate | The certificate is not from a public authority, expired, or issued for another name than `smtp.host` |
+| `tls` fails with the certificate | The certificate is not from a public authority, expired, or issued for another name than `smtp.host`; for a private authority paste its CA in `smtp.ca_certificate` |
 | `auth` fails | Wrong account or password, or the provider needs an app password |
 | Test email is accepted but never arrives | The recipient's spam filter or the sender address is not allowed; check the provider's sending rules |
 | Emails stay queued | The settings are incomplete, or the per-minute limit holds them |

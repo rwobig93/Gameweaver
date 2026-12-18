@@ -29,6 +29,16 @@ pub const FROM_NAME: &str = "smtp.from_name";
 pub const TIMEOUT_SECS: &str = "smtp.timeout_secs";
 /// Most messages the server sends per minute.
 pub const MAX_PER_MINUTE: &str = "smtp.max_per_minute";
+/// CA certificate (PEM) of a relay with a private or self-signed certificate, trusted for SMTP
+/// in addition to the bundled public roots.
+pub const CA_CERTIFICATE: &str = "smtp.ca_certificate";
+/// Accept any certificate from the relay without verifying it.
+pub const TRUST_ALL_CERTIFICATES: &str = "smtp.trust_all_certificates";
+
+/// Longest PEM text accepted for [`CA_CERTIFICATE`], in characters.
+pub const MAX_CA_CHARS: usize = 64 * 1024;
+/// Most certificates in [`CA_CERTIFICATE`].
+const MAX_CA_CERTIFICATES: usize = 10;
 
 /// How the SMTP connection is secured.
 #[derive(
@@ -100,6 +110,53 @@ fn display_name(value: &str) -> Result<(), String> {
     }
 }
 
+/// The certificates of a PEM text that holds nothing but `CERTIFICATE` blocks. A private key
+/// or any other block is refused, so a key pasted by mistake is never stored.
+pub fn parse_ca_certificates(
+    value: &str,
+) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, String> {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+
+    for line in value.lines() {
+        if let Some(label) = line.trim().strip_prefix("-----BEGIN ")
+            && label != "CERTIFICATE-----"
+        {
+            return Err(
+                "must hold only CERTIFICATE blocks; remove private keys and other items".to_owned(),
+            );
+        }
+    }
+    let certs = CertificateDer::pem_slice_iter(value.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "is not valid PEM".to_owned())?;
+    if certs.is_empty() {
+        return Err(
+            "must hold at least one PEM certificate (-----BEGIN CERTIFICATE-----)".to_owned(),
+        );
+    }
+    if certs.len() > MAX_CA_CERTIFICATES {
+        return Err(format!(
+            "must hold at most {MAX_CA_CERTIFICATES} certificates"
+        ));
+    }
+    let mut store = rustls::RootCertStore::empty();
+    for cert in &certs {
+        store
+            .add(cert.clone())
+            .map_err(|_| "holds a certificate that cannot be used as a CA".to_owned())?;
+    }
+    Ok(certs)
+}
+
+/// An empty value (no extra CA) or PEM text of CA certificates.
+fn ca_certificate(value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Ok(());
+    }
+    parse_ca_certificates(value).map(|_| ())
+}
+
 fn text(max_len: usize, check: Option<crate::settings::StringCheck>) -> SettingKind {
     SettingKind::String { max_len, check }
 }
@@ -168,6 +225,20 @@ pub fn register(registry: &mut SettingsRegistry) {
             json!(30),
             "Most emails sent per minute; the rest wait in the queue",
         ),
+        SettingDef::new(
+            CA_CERTIFICATE,
+            SettingKind::Text {
+                max_len: MAX_CA_CHARS,
+                check: Some(ca_certificate),
+            },
+            json!(""),
+            "CA certificate (PEM) of an SMTP relay with a private or self-signed certificate; trusted for SMTP only, in addition to the public roots. Safer than trusting all certificates",
+        ),
+        SettingDef::boolean(
+            TRUST_ALL_CERTIFICATES,
+            false,
+            "Trust all certificates: the relay's certificate and host name are not verified at all, so the connection is encrypted but the relay is not authenticated and anyone on the path can impersonate it. Paste the relay's CA certificate instead where possible. Applies to implicit TLS and STARTTLS only",
+        ),
     ];
     for def in defs {
         registry.add(def.admin_only());
@@ -188,7 +259,7 @@ mod tests {
             assert!(def.admin_only, "{}", def.key);
             assert_eq!(def.sensitive, def.key == PASSWORD, "{}", def.key);
         }
-        assert_eq!(registry.iter().count(), 9);
+        assert_eq!(registry.iter().count(), 11);
     }
 
     #[test]

@@ -1053,3 +1053,247 @@ async fn smtp_changes_are_not_asked_for_a_second_factor_when_the_toggle_is_off()
     })
     .await;
 }
+
+/// What a send reports when the connection dies during an implicit TLS handshake: the same
+/// fixed text as any other connection failure.
+const TLS_FAILED: &str = "the server could not be reached or closed the connection";
+
+impl Rig {
+    /// Save settings that reach `fake` over implicit TLS.
+    async fn configure_tls(&self, fake: &FakeSmtp) {
+        self.configure(fake).await;
+        assert_eq!(
+            self.patch(json!({ "smtp.tls_mode": "implicit" })).await,
+            StatusCode::OK
+        );
+    }
+
+    async fn test_send(&self) -> Value {
+        let (status, body) = self
+            .admin(
+                Method::POST,
+                TEST,
+                Some(json!({ "to": "dest@example.com" })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+}
+
+fn tls_behavior(rig: &Rig) -> Behavior {
+    let mut behavior = rig.behavior();
+    behavior.tls = true;
+    behavior
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_ca_relay_is_refused_until_its_ca_is_pasted_or_all_certificates_are_trusted() {
+    with_each_backend(|db, _| async move {
+        let rig = rig(db).await;
+        let fake = FakeSmtp::start(tls_behavior(&rig)).await;
+        rig.configure_tls(&fake).await;
+
+        // Neither setting: the certificate is not trusted and nothing is delivered.
+        let body = rig.test_send().await;
+        assert_eq!(body["ok"], false, "{body}");
+        assert_eq!(body["message"], TLS_FAILED, "{body}");
+        assert!(fake.messages().is_empty());
+        let (_, body) = rig.admin(Method::POST, VALIDATE, Some(json!({}))).await;
+        assert_eq!(body["ok"], false, "{body}");
+        assert_eq!(body["certificate_verification_off"], false, "{body}");
+
+        // The relay's CA certificate makes it trusted.
+        assert_eq!(
+            rig.patch(json!({ "smtp.ca_certificate": fake.ca_pem }))
+                .await,
+            StatusCode::OK
+        );
+        assert_eq!(rig.status().await, "configured");
+        let (_, body) = rig.admin(Method::POST, VALIDATE, Some(json!({}))).await;
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["certificate_verification_off"], false, "{body}");
+        let body = rig.test_send().await;
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["status"], "verified");
+        assert_eq!(fake.messages().len(), 1);
+
+        // Removing it resets the status and the relay is refused again.
+        assert_eq!(
+            rig.patch(json!({ "smtp.ca_certificate": "" })).await,
+            StatusCode::OK
+        );
+        assert_eq!(rig.status().await, "configured");
+        let body = rig.test_send().await;
+        assert_eq!(body["message"], TLS_FAILED, "{body}");
+
+        // Trusting all certificates sends, and says so.
+        assert_eq!(
+            rig.patch(json!({ "smtp.trust_all_certificates": true }))
+                .await,
+            StatusCode::OK
+        );
+        let (_, body) = rig.admin(Method::GET, STATUS, None).await;
+        assert_eq!(body["certificate_verification_off"], true, "{body}");
+        let (_, body) = rig.admin(Method::POST, VALIDATE, Some(json!({}))).await;
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["certificate_verification_off"], true, "{body}");
+        let tls = body["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "tls")
+            .unwrap();
+        assert!(
+            tls["message"].as_str().unwrap().contains("not verified"),
+            "{tls}"
+        );
+        let body = rig.test_send().await;
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["status"], "verified");
+        assert_eq!(fake.messages().len(), 2);
+
+        // Turning it off again resets "verified".
+        assert_eq!(
+            rig.patch(json!({ "smtp.trust_all_certificates": false }))
+                .await,
+            StatusCode::OK
+        );
+        assert_eq!(rig.status().await, "configured");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsaved_certificate_values_are_used_by_validate_without_being_saved() {
+    with_each_backend(|db, _| async move {
+        let rig = rig(db).await;
+        let fake = FakeSmtp::start(tls_behavior(&rig)).await;
+        rig.configure_tls(&fake).await;
+
+        let (_, body) = rig
+            .admin(
+                Method::POST,
+                VALIDATE,
+                Some(json!({ "ca_certificate": fake.ca_pem })),
+            )
+            .await;
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["certificate_verification_off"], false, "{body}");
+        // The checked values differ from the saved ones, so nothing counts as validated.
+        assert_eq!(body["status"], "configured", "{body}");
+        assert_eq!(rig.email.config().unwrap().ca_certificate, "");
+
+        let (_, body) = rig
+            .admin(
+                Method::POST,
+                VALIDATE,
+                Some(json!({ "trust_all_certificates": true })),
+            )
+            .await;
+        assert_eq!(body["ok"], true, "{body}");
+        assert_eq!(body["certificate_verification_off"], true, "{body}");
+        assert!(!rig.email.config().unwrap().trust_all_certificates);
+
+        let (status, body) = rig
+            .admin(
+                Method::POST,
+                VALIDATE,
+                Some(json!({ "ca_certificate": "not a certificate" })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["ok"], false, "{body}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trusting_all_certificates_does_not_apply_without_tls() {
+    with_each_backend(|db, _| async move {
+        let rig = rig(db).await;
+        let fake = FakeSmtp::start(rig.behavior()).await;
+        rig.configure(&fake).await;
+        assert_eq!(
+            rig.patch(json!({ "smtp.trust_all_certificates": true }))
+                .await,
+            StatusCode::OK
+        );
+        let (_, body) = rig.admin(Method::GET, STATUS, None).await;
+        assert_eq!(body["certificate_verification_off"], false, "{body}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invalid_ca_certificate_is_refused_on_save() {
+    with_each_backend(|db, _| async move {
+        let rig = rig(db).await;
+        let fake = FakeSmtp::start(tls_behavior(&rig)).await;
+        let key = rcgen::KeyPair::generate().unwrap().serialize_pem();
+        let bad = [
+            "not a certificate".to_owned(),
+            "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n".to_owned(),
+            "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_owned(),
+            key.clone(),
+            format!("{}\n{key}", fake.ca_pem),
+            fake.ca_pem.replace("CERTIFICATE", "TRUSTED CERTIFICATE"),
+            format!("{}{}", fake.ca_pem, "x".repeat(64 * 1024)),
+        ];
+        for value in bad {
+            let (status, body) = rig
+                .admin(
+                    Method::PATCH,
+                    "/api/v1/settings",
+                    Some(json!({ "smtp.ca_certificate": value })),
+                )
+                .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(body["code"], "validation", "{body}");
+        }
+        // Nothing was stored.
+        assert_eq!(rig.email.config().unwrap().ca_certificate, "");
+        // Several certificates are fine, and so is clearing the value.
+        let two = format!("{}{}", fake.ca_pem, fake.ca_pem);
+        assert_eq!(
+            rig.patch(json!({ "smtp.ca_certificate": two })).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            rig.patch(json!({ "smtp.ca_certificate": "" })).await,
+            StatusCode::OK
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn certificate_trust_changes_need_a_fresh_second_factor() {
+    with_each_backend(|db, _| async move {
+        let rig = rig(db).await;
+        let fake = FakeSmtp::start(tls_behavior(&rig)).await;
+        enrol_admin_mfa(&rig).await;
+        let stale = mfa_cookie(&rig, 30).await;
+        for body in [
+            json!({ "smtp.ca_certificate": fake.ca_pem }),
+            json!({ "smtp.trust_all_certificates": true }),
+        ] {
+            let (status, reply) = patch_with(&rig, &stale, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{reply}");
+            assert_eq!(reply["code"], "mfa_stepup_required", "{reply}");
+        }
+        let config = rig.email.config().unwrap();
+        assert!(config.ca_certificate.is_empty() && !config.trust_all_certificates);
+
+        let fresh = mfa_cookie(&rig, 1).await;
+        let (status, reply) = patch_with(
+            &rig,
+            &fresh,
+            json!({ "smtp.ca_certificate": fake.ca_pem, "smtp.trust_all_certificates": true }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert!(rig.email.config().unwrap().trust_all_certificates);
+    })
+    .await;
+}

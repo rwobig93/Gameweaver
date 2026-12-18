@@ -62,6 +62,9 @@ pub struct Seen {
 /// A running fake server; it stops when dropped.
 pub struct FakeSmtp {
     pub port: u16,
+    /// The PEM certificate of the private CA that signed the server certificate; empty
+    /// without TLS.
+    pub ca_pem: String,
     seen: Arc<Mutex<Seen>>,
     behavior: Arc<Mutex<Behavior>>,
     task: JoinHandle<()>,
@@ -95,12 +98,27 @@ fn decode_base64(text: &str) -> Vec<u8> {
     out
 }
 
-fn self_signed() -> tokio_rustls::TlsAcceptor {
+/// A private CA and a server certificate it signed for the loopback names. Nothing is
+/// written to disk; the CA's private key is dropped once the leaf is signed.
+fn private_ca() -> (tokio_rustls::TlsAcceptor, String) {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let mut ca_params = rcgen::CertificateParams::new(Vec::new()).unwrap();
+    ca_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Fake SMTP test CA");
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![
+        rcgen::KeyUsagePurpose::KeyCertSign,
+        rcgen::KeyUsagePurpose::CrlSign,
+    ];
+    let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned(), "localhost".to_owned()])
         .unwrap()
-        .self_signed(&key)
+        .signed_by(&key, &issuer)
         .unwrap();
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -111,7 +129,10 @@ fn self_signed() -> tokio_rustls::TlsAcceptor {
             rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
         )
         .unwrap();
-    tokio_rustls::TlsAcceptor::from(Arc::new(config))
+    (
+        tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+        ca_cert.pem(),
+    )
 }
 
 impl FakeSmtp {
@@ -121,7 +142,12 @@ impl FakeSmtp {
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Seen::default()));
         let behavior = Arc::new(Mutex::new(behavior));
-        let acceptor = behavior.lock().unwrap().tls.then(self_signed);
+        let (acceptor, ca_pem) = if behavior.lock().unwrap().tls {
+            let (acceptor, ca_pem) = private_ca();
+            (Some(acceptor), ca_pem)
+        } else {
+            (None, String::new())
+        };
         let (task_seen, task_behavior) = (Arc::clone(&seen), Arc::clone(&behavior));
         let task = tokio::spawn(async move {
             loop {
@@ -148,6 +174,7 @@ impl FakeSmtp {
         });
         Self {
             port,
+            ca_pem,
             seen,
             behavior,
             task,

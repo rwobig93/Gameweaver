@@ -62,6 +62,14 @@ pub enum SettingKind {
         /// Further rule for the text.
         check: Option<StringCheck>,
     },
+    /// Text that may span several lines (line breaks and tabs are allowed), such as a PEM
+    /// block. Described as a string on the wire.
+    Text {
+        /// Longest value in characters.
+        max_len: usize,
+        /// Further rule for the text.
+        check: Option<StringCheck>,
+    },
     /// One of a fixed set of texts.
     Enum {
         /// The accepted values.
@@ -132,11 +140,17 @@ fn text(value: &Value) -> Result<&str, String> {
     value.as_str().ok_or_else(|| "must be text".to_owned())
 }
 
-fn checked_text(value: &str, max_len: usize, check: Option<StringCheck>) -> Result<(), String> {
+fn checked_text(
+    value: &str,
+    max_len: usize,
+    check: Option<StringCheck>,
+    multiline: bool,
+) -> Result<(), String> {
     if value.chars().count() > max_len {
         return Err(format!("must be at most {max_len} characters"));
     }
-    if value.chars().any(char::is_control) {
+    let allowed = |c: char| multiline && matches!(c, '\n' | '\r' | '\t');
+    if value.chars().any(|c| c.is_control() && !allowed(c)) {
         return Err("must not contain control characters".to_owned());
     }
     match check {
@@ -151,7 +165,9 @@ impl SettingKind {
         match *self {
             Self::Bool => KindView::Bool,
             Self::Int { min, max } => KindView::Int { min, max },
-            Self::String { max_len, .. } => KindView::String { max_len },
+            Self::String { max_len, .. } | Self::Text { max_len, .. } => {
+                KindView::String { max_len }
+            }
             Self::Enum { values } => KindView::Enum {
                 values: values.to_vec(),
             },
@@ -181,7 +197,11 @@ impl SettingKind {
                 None => Err("must be a whole number".to_owned()),
             },
             Self::String { max_len, check } => {
-                checked_text(text(value)?, max_len, check)?;
+                checked_text(text(value)?, max_len, check, false)?;
+                Ok(value.clone())
+            }
+            Self::Text { max_len, check } => {
+                checked_text(text(value)?, max_len, check, true)?;
                 Ok(value.clone())
             }
             Self::Enum { values } => {
@@ -214,7 +234,7 @@ impl SettingKind {
                 let mut seen = std::collections::HashSet::new();
                 for item in items {
                     let entry = text(item).map_err(|_| "every entry must be text".to_owned())?;
-                    checked_text(entry, item_max_len, check)
+                    checked_text(entry, item_max_len, check, false)
                         .map_err(|reason| format!("entry {entry:?}: {reason}"))?;
                     if !seen.insert(entry) {
                         return Err(format!("entry {entry:?} appears twice"));
@@ -232,7 +252,7 @@ impl SettingKind {
         let raw = raw.trim();
         let json = || serde_json::from_str::<Value>(raw).ok();
         match self {
-            Self::String { .. } | Self::Enum { .. } | Self::TimeOfDay => {
+            Self::String { .. } | Self::Text { .. } | Self::Enum { .. } | Self::TimeOfDay => {
                 Ok(Value::String(raw.to_owned()))
             }
             Self::List { .. } => Ok(json().filter(Value::is_array).unwrap_or_else(|| {
