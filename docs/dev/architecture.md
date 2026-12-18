@@ -53,6 +53,10 @@ flowchart LR
 | `app` | `AppState`, router layers (body limit, timeout, tracing), serve loop and graceful shutdown |
 | `api` | Router composition root; each feature adds one `.merge(...)` line. `api/health.rs` serves `/healthz` and `/readyz` |
 | `http` | Serves the web UI (embedded `web/dist` in release, read from disk in debug or from `http.web_dir` / `GW_WEB_DIR`); adds CSP and security headers to every response; sends HSTS only over https; terminates TLS directly when `[http.tls]` is set (aws-lc-rs provider) |
+| `crypto` | Envelope encryption of secrets at rest: KEK location and creation, rotation, and `SecretStore` |
+| `database` | Opens the database and runs migrations at startup; `DbProbe` is the database readiness probe |
+
+Startup order: config -> telemetry -> database open and migrate -> KEK locate or create and check against the database -> `AppState` with database and secrets -> serve -> close database on shutdown. `config check` does not connect to the database.
 
 Readiness checks implement `app::ReadinessProbe` and are registered with `AppState::with_probe`.
 

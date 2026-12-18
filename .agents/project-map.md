@@ -12,7 +12,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - justfile - development entry point; run `just --list`
 - .editorconfig, .node-version - editor settings and pinned Node version
 - crates/gw-protocol - Woven <-> server and browser WS wire types (serde, ts-rs)
-- crates/gw-common - confined paths, atomic writes, hashing, safe archive extraction
+- crates/gw-common - confined paths, atomic writes, hashing, safe archive extraction, DPAPI and owner-only ACLs (Windows)
 - crates/gw-gamedef - game definitions, profile layering, placeholders, config formats (INI/XML/JSON/raw)
 - crates/gw-query - A2S and Minecraft SLP query clients
 - crates/gw-update - signed manifest, minisign verification, verified download, swap primitives, update records and trust state
@@ -21,6 +21,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalogue, servers, updates, http, service
 - crates/gw-server/src/http/ - SPA serving (embedded web/dist), security headers and CSP, direct TLS
+- crates/gw-server/src/crypto/ - envelope encryption of secrets at rest, KEK location and creation, rotation, SecretStore
+- crates/gw-server/src/database.rs - database open and migrate at startup, database readiness probe
 - crates/gw-server/config/ - server.example.toml, the annotated config reference example
 - dev/ - development-only config such as server.dev.toml (loopback, plain HTTP)
 - crates/gw-woven - Woven host service: service, conn, state, exec, runtime, steamcmd, install, console, backup, files, update

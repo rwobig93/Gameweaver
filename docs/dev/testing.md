@@ -32,6 +32,8 @@ export GW_TEST_PG_URL=postgres://gw_test@localhost:5432/gw_test
 
 The example URL assumes a container started with `POSTGRES_HOST_AUTH_METHOD=trust`, which accepts connections without a password.
 
+The gw-server integration tests reuse the gw-db harness (`#[path = "../../gw-db/tests/harness.rs"]`) and honour `GW_TEST_PG_URL` too.
+
 ## Pipeline jobs
 
 | Job | Runs | Report |
