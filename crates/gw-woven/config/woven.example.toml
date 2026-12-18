@@ -2,7 +2,7 @@
 #
 # Location: /etc/gameweaver-woven/woven.toml on Linux,
 # %ProgramData%\Gameweaver\Woven\woven.toml on Windows.
-# Woven reads this file once at start-up and never writes it. Enrolment stores the host
+# Woven reads this file once at start-up and never writes it. Enrollment stores the host
 # identity in the state directory, not here. Every key is optional; the values below are the
 # defaults unless marked as an example.
 

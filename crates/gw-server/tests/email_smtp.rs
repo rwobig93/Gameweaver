@@ -932,7 +932,7 @@ async fn the_status_is_unconfigured_until_a_host_and_sender_exist() {
 }
 
 /// Give the Admin a confirmed authenticator, so step-up applies to their sessions.
-async fn enrol_admin_mfa(rig: &Rig) {
+async fn enroll_admin_mfa(rig: &Rig) {
     use gw_db::repo::mfa::{MfaRepo, MfaRow, SqlMfaRepo};
     use gw_db::repo::secrets::SecretRow;
 
@@ -1012,7 +1012,7 @@ async fn patch_with(rig: &Rig, cookie: &str, body: Value) -> (StatusCode, Value)
 async fn smtp_changes_need_a_fresh_second_factor_while_the_secrets_toggle_is_on() {
     with_each_backend(|db, _| async move {
         let rig = rig(db).await;
-        enrol_admin_mfa(&rig).await;
+        enroll_admin_mfa(&rig).await;
         let stale = mfa_cookie(&rig, 30).await;
         for body in [
             json!({ "smtp.host": "smtp.example.com" }),
@@ -1044,7 +1044,7 @@ async fn smtp_changes_are_not_asked_for_a_second_factor_when_the_toggle_is_off()
             rig.patch(json!({ "auth.stepup.secrets": false })).await,
             StatusCode::OK
         );
-        enrol_admin_mfa(&rig).await;
+        enroll_admin_mfa(&rig).await;
         let stale = mfa_cookie(&rig, 30).await;
         let (status, reply) =
             patch_with(&rig, &stale, json!({ "smtp.host": "smtp.example.com" })).await;
@@ -1272,7 +1272,7 @@ async fn certificate_trust_changes_need_a_fresh_second_factor() {
     with_each_backend(|db, _| async move {
         let rig = rig(db).await;
         let fake = FakeSmtp::start(tls_behavior(&rig)).await;
-        enrol_admin_mfa(&rig).await;
+        enroll_admin_mfa(&rig).await;
         let stale = mfa_cookie(&rig, 30).await;
         for body in [
             json!({ "smtp.ca_certificate": fake.ca_pem }),

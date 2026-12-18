@@ -298,7 +298,7 @@ impl<'a> Sessions<'a> {
             ip: Some(client.ip.to_string()),
             user_agent: client.user_agent.clone(),
             mfa_satisfied: columns.satisfied,
-            mfa_enrolment_required: columns.enrolment_required,
+            mfa_enrollment_required: columns.enrollment_required,
             mfa_verified_at: columns.verified_at,
             // A fresh provider sign-in is itself a re-authentication at the provider, which
             // matters for providers that cannot be asked to re-authenticate later.

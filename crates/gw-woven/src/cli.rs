@@ -10,7 +10,7 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::config::{ConfigSource, WovenConfig};
 use crate::conn::client::{self, ConnState, StatusRecord};
-use crate::conn::enroll::{Enrolment, Token, TokenSource};
+use crate::conn::enroll::{Enrollment, Token, TokenSource};
 use crate::conn::{Identity, ListenerHttp, format_utc, renew, tls, unix_secs};
 use crate::keystore::{Keystore, KeystoreStatus, Principal};
 use crate::paths::WovenPaths;
@@ -39,7 +39,7 @@ pub enum Command {
     },
     /// Print the configuration, paths and connectivity checks; never prints secrets.
     Diagnose(LocationArgs),
-    /// Enrol this host with a server using a one-time token from the server.
+    /// Enroll this host with a server using a one-time token from the server.
     Enroll(EnrollArgs),
     /// Print the version.
     Version,
@@ -48,7 +48,7 @@ pub enum Command {
 /// Arguments of `enroll`.
 #[derive(Debug, Clone, Args)]
 pub struct EnrollArgs {
-    /// The server from the enrolment command, `https://host:port`.
+    /// The server from the enrollment command, `https://host:port`.
     #[arg(long, value_name = "URL")]
     pub server: String,
     /// The one-time token. --token-file or standard input keep it out of the shell history.
@@ -58,7 +58,7 @@ pub struct EnrollArgs {
     /// --token-file the token is read from standard input.
     #[arg(long, value_name = "PATH")]
     pub token_file: Option<PathBuf>,
-    /// SHA-256 fingerprint of the server's Woven CA, from the enrolment command.
+    /// SHA-256 fingerprint of the server's Woven CA, from the enrollment command.
     #[arg(long = "ca-sha256", value_name = "FINGERPRINT")]
     pub ca_sha256: String,
     /// Replace this host's existing identity; the old host stays on the server until removed.
@@ -270,7 +270,7 @@ fn diagnose_identity(report: &mut Report, identity: &Identity, config: Option<&W
         report.check(
             "client certificate",
             Err(format!(
-                "expired {until}; enrol the host again with a new token"
+                "expired {until}; enroll the host again with a new token"
             )),
         );
     }
@@ -314,7 +314,7 @@ fn diagnose_connection(report: &mut Report, status_file: &Path) {
     let Some(record) = StatusRecord::read(status_file) else {
         Report::line(
             "connection",
-            "no state recorded; the service has not run since enrolment",
+            "no state recorded; the service has not run since enrollment",
         );
         return;
     };
@@ -340,7 +340,7 @@ fn diagnose_connection(report: &mut Report, status_file: &Path) {
             retry_secs / 60
         )),
         ConnState::Revoked => Err(format!(
-            "the server revoked this host at {since}; enrol it again with a new token"
+            "the server revoked this host at {since}; enroll it again with a new token"
         )),
         ConnState::Starting | ConnState::Connecting { .. } => {
             Ok(format!("connecting since {since}"))
@@ -350,14 +350,14 @@ fn diagnose_connection(report: &mut Report, status_file: &Path) {
     report.check("connection", result);
 }
 
-/// `enroll`: read the token, enrol over the pinned CA and store the identity.
+/// `enroll`: read the token, enroll over the pinned CA and store the identity.
 fn enroll(args: EnrollArgs) -> anyhow::Result<()> {
     let paths = WovenPaths::resolve(
         args.location.config.clone(),
         args.location.state_dir.clone(),
     )?;
     let keystore = Keystore::new(paths.identity_dir(), args.location.principal())?;
-    let enrolment = Enrolment::new(&args.server, &args.ca_sha256, args.force)?;
+    let enrollment = Enrollment::new(&args.server, &args.ca_sha256, args.force)?;
     let source = match (args.token, args.token_file) {
         (Some(token), _) => TokenSource::Arg(token),
         (None, Some(path)) if path.as_os_str() == "-" => TokenSource::Stdin,
@@ -369,7 +369,7 @@ fn enroll(args: EnrollArgs) -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("cannot start the async runtime")?;
-    let server = runtime.block_on(enrolment.run(&keystore, token))?;
+    let server = runtime.block_on(enrollment.run(&keystore, token))?;
     println!(
         "Enrolled as host {} with {}",
         server.host_id, server.server_url
@@ -381,7 +381,7 @@ fn enroll(args: EnrollArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Resolve the server host and open a TCP connection to it; used before enrolment, when no
+/// Resolve the server host and open a TCP connection to it; used before enrollment, when no
 /// identity is there to check TLS with.
 fn probe(url: &str) -> Result<String, String> {
     let authority = host_port(url).ok_or_else(|| "cannot read host and port".to_owned())?;

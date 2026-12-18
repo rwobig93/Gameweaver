@@ -2,7 +2,7 @@
 //! client certificate used afterwards, and the certificate helpers both rely on.
 //!
 //! Every connection is TLS 1.3 with the aws-lc-rs provider. No system roots are ever loaded:
-//! enrolment trusts only a CA whose key matches the pinned fingerprint, and every later
+//! enrollment trusts only a CA whose key matches the pinned fingerprint, and every later
 //! connection trusts only the bundle the server returned.
 
 use std::fmt;
@@ -252,9 +252,9 @@ fn finish(mut config: ClientConfig) -> ClientConfig {
     config
 }
 
-/// The configuration for enrolment: no client certificate, and only a server whose chain
+/// The configuration for enrollment: no client certificate, and only a server whose chain
 /// carries a CA with the pinned key is accepted.
-pub fn enrolment_config(ca_sha256: &str) -> Result<ClientConfig, TlsError> {
+pub fn enrollment_config(ca_sha256: &str) -> Result<ClientConfig, TlsError> {
     let verifier = Arc::new(PinnedCaVerifier {
         pin: ca_sha256.to_ascii_lowercase(),
         provider: provider(),
@@ -267,7 +267,7 @@ pub fn enrolment_config(ca_sha256: &str) -> Result<ClientConfig, TlsError> {
     ))
 }
 
-/// The configuration for every connection after enrolment: the stored bundle as the only
+/// The configuration for every connection after enrollment: the stored bundle as the only
 /// roots and the client certificate.
 pub fn session_config(
     roots: &[CertificateDer<'static>],

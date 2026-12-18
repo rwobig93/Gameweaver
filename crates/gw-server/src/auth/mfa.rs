@@ -5,9 +5,9 @@
 //! [`SecretStore`] and bound to `user_mfa.totp_secret_id` of its row. Codes are six digits
 //! over 30-second steps with HMAC-SHA-1, the default every authenticator app understands;
 //! one step of clock skew either way is accepted, and each step is accepted once per
-//! account. Ten recovery codes are issued at enrolment and stored as SHA-256 only.
+//! account. Ten recovery codes are issued at enrollment and stored as SHA-256 only.
 //!
-//! The gate is evaluated on every request from the session, the account's enrolment and
+//! The gate is evaluated on every request from the session, the account's enrollment and
 //! its roles, so a role that starts requiring MFA applies at the next request without
 //! signing anyone out.
 
@@ -38,15 +38,15 @@ use crate::rbac::Authz;
 
 /// Issuer shown by authenticator apps.
 pub const ISSUER: &str = "Gameweaver";
-/// Recovery codes issued per enrolment.
+/// Recovery codes issued per enrollment.
 pub const RECOVERY_CODE_COUNT: usize = 10;
 /// Error code of a session that still needs its second factor.
 pub const MFA_REQUIRED: &str = "mfa_required";
-/// Error code of a session whose account must enrol a second factor first.
-pub const MFA_ENROLMENT_REQUIRED: &str = "mfa_enrolment_required";
+/// Error code of a session whose account must enroll a second factor first.
+pub const MFA_ENROLLMENT_REQUIRED: &str = "mfa_enrollment_required";
 /// Error code of a wrong, malformed or already used code.
 pub const MFA_INVALID_CODE: &str = "mfa_invalid_code";
-/// Error code of an enrolment that needs a recent confirmation at the identity provider.
+/// Error code of an enrollment that needs a recent confirmation at the identity provider.
 pub const REAUTH_REQUIRED: &str = "reauth_required";
 
 const SECRET_BYTES: usize = 20;
@@ -81,11 +81,11 @@ pub fn mfa_required_error() -> ApiError {
     )
 }
 
-/// The 403 `mfa_enrolment_required` refusal.
-pub fn enrolment_required_error() -> ApiError {
+/// The 403 `mfa_enrollment_required` refusal.
+pub fn enrollment_required_error() -> ApiError {
     coded(
         StatusCode::FORBIDDEN,
-        MFA_ENROLMENT_REQUIRED,
+        MFA_ENROLLMENT_REQUIRED,
         "set up two-factor authentication to continue",
     )
 }
@@ -123,7 +123,7 @@ pub enum MfaState {
     /// The account has an authenticator and the session has not presented a code yet.
     VerificationRequired,
     /// A role of the account requires MFA and the account has none.
-    EnrolmentRequired,
+    EnrollmentRequired,
 }
 
 /// What a route accepts before the session's second factor is complete.
@@ -131,8 +131,8 @@ pub enum MfaState {
 pub enum MfaAllowance {
     /// Nothing: the second factor must be complete.
     Complete,
-    /// Sessions that must enrol first, but not sessions waiting for a code.
-    Enrolment,
+    /// Sessions that must enroll first, but not sessions waiting for a code.
+    Enrollment,
     /// Both: only the route that takes the code.
     SecondFactor,
 }
@@ -146,7 +146,7 @@ pub fn decide(enrolled: bool, session: &SessionRow, require_mfa: bool) -> MfaSta
     if enrolled && !session.mfa_satisfied {
         MfaState::VerificationRequired
     } else if !enrolled && require_mfa && !idp_asserted(enrolled, session) {
-        MfaState::EnrolmentRequired
+        MfaState::EnrollmentRequired
     } else {
         MfaState::Satisfied
     }
@@ -184,10 +184,10 @@ pub async fn gate(
         .map_err(db_error)?;
     match (mfa, allowance) {
         (MfaState::Satisfied, _)
-        | (MfaState::EnrolmentRequired, MfaAllowance::Enrolment | MfaAllowance::SecondFactor)
+        | (MfaState::EnrollmentRequired, MfaAllowance::Enrollment | MfaAllowance::SecondFactor)
         | (MfaState::VerificationRequired, MfaAllowance::SecondFactor) => Ok(mfa),
         (MfaState::VerificationRequired, _) => Err(mfa_required_error()),
-        (MfaState::EnrolmentRequired, MfaAllowance::Complete) => Err(enrolment_required_error()),
+        (MfaState::EnrollmentRequired, MfaAllowance::Complete) => Err(enrollment_required_error()),
     }
 }
 
@@ -240,7 +240,7 @@ pub async fn initial_state(
     if let SignIn::IdentityProvider { mfa_asserted: true } = sign_in {
         let state = SessionMfa {
             satisfied: true,
-            enrolment_required: false,
+            enrollment_required: false,
             verified_at: Some(at.to_owned()),
         };
         return Ok((state, MfaState::Satisfied));
@@ -253,13 +253,13 @@ pub async fn initial_state(
         .any(|role| role.require_mfa);
     let columns = SessionMfa {
         satisfied: !enrolled,
-        enrolment_required: !enrolled && require,
+        enrollment_required: !enrolled && require,
         verified_at: None,
     };
     let mfa = if enrolled {
         MfaState::VerificationRequired
     } else if require {
-        MfaState::EnrolmentRequired
+        MfaState::EnrollmentRequired
     } else {
         MfaState::Satisfied
     };
@@ -364,7 +364,7 @@ pub enum Proof {
 }
 
 /// A new authenticator waiting for its first code. Shown once.
-pub struct Enrolment {
+pub struct Enrollment {
     /// The secret in base32 for manual entry.
     pub secret: Zeroizing<String>,
     /// The `otpauth://` URI the QR code carries.
@@ -373,9 +373,9 @@ pub struct Enrolment {
     pub qr_svg: Zeroizing<String>,
 }
 
-impl std::fmt::Debug for Enrolment {
+impl std::fmt::Debug for Enrollment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Enrolment([redacted])")
+        f.write_str("Enrollment([redacted])")
     }
 }
 
@@ -384,7 +384,7 @@ impl std::fmt::Debug for Enrolment {
 pub struct MfaStatus {
     /// An authenticator is confirmed.
     pub enabled: bool,
-    /// An enrolment was begun and waits for its first code.
+    /// An enrollment was begun and waits for its first code.
     pub pending: bool,
     /// When the authenticator was confirmed.
     pub enabled_at: Option<String>,
@@ -449,7 +449,7 @@ impl<'a> Mfa<'a> {
         store: &SecretStore,
         password: Option<&SecretString>,
         ip: IpAddr,
-    ) -> Result<Enrolment, ApiError> {
+    ) -> Result<Enrollment, ApiError> {
         let user = &current.user;
         if user.kind != UserKind::User {
             return Err(ApiError::Validation(
@@ -502,15 +502,15 @@ impl<'a> Mfa<'a> {
                 "two-factor authentication is already on; turn it off first to replace the authenticator",
             ));
         }
-        self.auth.audit(Self::event("mfa.enrol_begin", current, ip));
-        Ok(Enrolment {
+        self.auth.audit(Self::event("mfa.enroll_begin", current, ip));
+        Ok(Enrollment {
             secret: encoded,
             otpauth_uri,
             qr_svg,
         })
     }
 
-    /// Check that the person at the keyboard owns the account before an enrolment starts:
+    /// Check that the person at the keyboard owns the account before an enrollment starts:
     /// the current password, or a recent provider re-authentication when there is no password.
     async fn require_ownership(
         &self,
@@ -524,7 +524,7 @@ impl<'a> Mfa<'a> {
                 return Ok(());
             }
             self.auth.audit(
-                Self::event("mfa.enrol_begin", current, ip)
+                Self::event("mfa.enroll_begin", current, ip)
                     .outcome(AuditOutcome::Denied)
                     .summary("no recent re-authentication at the identity provider"),
             );
@@ -558,7 +558,7 @@ impl<'a> Mfa<'a> {
         if !verified {
             attempt.fail();
             self.auth.audit(
-                Self::event("mfa.enrol_begin", current, ip)
+                Self::event("mfa.enroll_begin", current, ip)
                     .outcome(AuditOutcome::Denied)
                     .summary("current password incorrect"),
             );
@@ -659,7 +659,7 @@ impl<'a> Mfa<'a> {
                     return Err(coded(
                         StatusCode::CONFLICT,
                         "mfa_not_pending",
-                        "begin the enrolment first",
+                        "begin the enrollment first",
                     ));
                 }
             };
@@ -695,7 +695,7 @@ impl<'a> Mfa<'a> {
                 DbError::NotFound => coded(
                     StatusCode::CONFLICT,
                     "mfa_not_pending",
-                    "begin the enrolment first",
+                    "begin the enrollment first",
                 ),
                 other => db_error(other),
             })?;
@@ -835,7 +835,7 @@ impl<'a> Mfa<'a> {
                             &key.0,
                             &SessionMfa {
                                 satisfied: true,
-                                enrolment_required: false,
+                                enrollment_required: false,
                                 verified_at: None,
                             },
                         )
@@ -937,7 +937,7 @@ fn session_subject(current: &CurrentSession) -> String {
 pub fn verified(at: &str) -> SessionMfa {
     SessionMfa {
         satisfied: true,
-        enrolment_required: false,
+        enrollment_required: false,
         verified_at: Some(at.to_owned()),
     }
 }
@@ -988,14 +988,14 @@ mod tests {
             ip: None,
             user_agent: None,
             mfa_satisfied: satisfied,
-            mfa_enrolment_required: false,
+            mfa_enrollment_required: false,
             mfa_verified_at: verified_at.map(str::to_owned),
             reauthenticated_at: None,
         }
     }
 
     #[test]
-    fn the_gate_follows_enrolment_session_and_roles() {
+    fn the_gate_follows_enrollment_session_and_roles() {
         let at = Some("2026-01-01T00:00:00.000Z");
         // Enrolled: a session waits for its code until it presents one.
         assert_eq!(
@@ -1015,7 +1015,7 @@ mod tests {
         );
         assert_eq!(
             decide(false, &session(true, None), true),
-            MfaState::EnrolmentRequired
+            MfaState::EnrollmentRequired
         );
         assert_eq!(decide(false, &session(true, at), true), MfaState::Satisfied);
     }
@@ -1110,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn the_enrolment_uri_and_qr_code_are_built_locally() {
+    fn the_enrollment_uri_and_qr_code_are_built_locally() {
         let totp = totp(Secret::new_stack([7; 20]), "alice").unwrap();
         let uri = totp.to_url().unwrap();
         assert!(uri.starts_with("otpauth://totp/Gameweaver:alice?"), "{uri}");

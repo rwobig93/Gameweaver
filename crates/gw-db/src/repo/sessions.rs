@@ -27,8 +27,8 @@ pub struct SessionRow {
     pub user_agent: Option<String>,
     /// Every second factor the account requires has been presented.
     pub mfa_satisfied: bool,
-    /// The account must enrol a second factor before using anything else.
-    pub mfa_enrolment_required: bool,
+    /// The account must enroll a second factor before using anything else.
+    pub mfa_enrollment_required: bool,
     /// Last TOTP, recovery code or identity-provider MFA time.
     pub mfa_verified_at: Option<String>,
     /// Last time the session confirmed the account at an identity provider.
@@ -51,8 +51,8 @@ impl fmt::Debug for SessionRow {
 pub struct SessionMfa {
     /// Every second factor the account requires has been presented.
     pub satisfied: bool,
-    /// The account must enrol a second factor before using anything else.
-    pub enrolment_required: bool,
+    /// The account must enroll a second factor before using anything else.
+    pub enrollment_required: bool,
     /// Last TOTP, recovery code or identity-provider MFA time.
     pub verified_at: Option<String>,
 }
@@ -152,7 +152,7 @@ impl SqlSessionRepo {
 
 macro_rules! session_columns {
     () => {
-        "id_hash, user_id, created_at, last_seen_at, absolute_expiry, ip, user_agent, mfa_satisfied, mfa_enrolment_required, mfa_verified_at, reauthenticated_at"
+        "id_hash, user_id, created_at, last_seen_at, absolute_expiry, ip, user_agent, mfa_satisfied, mfa_enrollment_required, mfa_verified_at, reauthenticated_at"
     };
 }
 
@@ -185,7 +185,7 @@ mod sql {
         "UPDATE sessions SET id_hash = ?, last_seen_at = ? WHERE id_hash = ?";
     pub const ROTATE_PG: &str =
         "UPDATE sessions SET id_hash = $1, last_seen_at = $2 WHERE id_hash = $3";
-    pub const SET_MFA: &str = "UPDATE sessions SET mfa_satisfied = $1, mfa_enrolment_required = $2, mfa_verified_at = $3 WHERE id_hash = $4";
+    pub const SET_MFA: &str = "UPDATE sessions SET mfa_satisfied = $1, mfa_enrollment_required = $2, mfa_verified_at = $3 WHERE id_hash = $4";
     pub const SET_REAUTH: &str = "UPDATE sessions SET reauthenticated_at = $1 WHERE id_hash = $2";
     pub const DELETE_SQLITE: &str = "DELETE FROM sessions WHERE id_hash = ?";
     pub const DELETE_PG: &str = "DELETE FROM sessions WHERE id_hash = $1";
@@ -222,7 +222,7 @@ macro_rules! bind_session {
             .bind(&$s.ip)
             .bind(&$s.user_agent)
             .bind($s.mfa_satisfied)
-            .bind($s.mfa_enrolment_required)
+            .bind($s.mfa_enrollment_required)
             .bind(&$s.mfa_verified_at)
             .bind(&$s.reauthenticated_at)
     };
@@ -338,7 +338,7 @@ impl SessionRepo for SqlSessionRepo {
         let affected = match tx.conn() {
             TxConn::Sqlite(c) => sqlx::query(sql::SET_MFA)
                 .bind(state.satisfied)
-                .bind(state.enrolment_required)
+                .bind(state.enrollment_required)
                 .bind(&state.verified_at)
                 .bind(id_hash)
                 .execute(c)
@@ -346,7 +346,7 @@ impl SessionRepo for SqlSessionRepo {
                 .rows_affected(),
             TxConn::Postgres(c) => sqlx::query(sql::SET_MFA)
                 .bind(state.satisfied)
-                .bind(state.enrolment_required)
+                .bind(state.enrollment_required)
                 .bind(&state.verified_at)
                 .bind(id_hash)
                 .execute(c)
@@ -504,7 +504,7 @@ mod tests {
             ip: None,
             user_agent: None,
             mfa_satisfied: true,
-            mfa_enrolment_required: false,
+            mfa_enrollment_required: false,
             mfa_verified_at: None,
             reauthenticated_at: None,
         };

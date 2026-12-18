@@ -25,7 +25,7 @@ CREATE TABLE sessions (
     ip TEXT,
     user_agent TEXT,
     mfa_satisfied BOOLEAN NOT NULL DEFAULT FALSE,
-    mfa_enrolment_required BOOLEAN NOT NULL DEFAULT FALSE,
+    mfa_enrollment_required BOOLEAN NOT NULL DEFAULT FALSE,
     mfa_verified_at TEXT
 );
 

@@ -512,7 +512,7 @@ impl WovenCa {
         &self.bundle
     }
 
-    /// The trust bundle as concatenated PEM, handed to Woven at enrolment and renewal.
+    /// The trust bundle as concatenated PEM, handed to Woven at enrollment and renewal.
     pub fn bundle_pem(&self) -> String {
         self.bundle.iter().map(|ca| ca.pem.as_str()).collect()
     }

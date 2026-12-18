@@ -1,4 +1,4 @@
-//! The connection to the server: enrolment, the mTLS session WebSocket with heartbeats and
+//! The connection to the server: enrollment, the mTLS session WebSocket with heartbeats and
 //! reconnects, and client certificate renewal.
 //!
 //! - [`enroll`] trades a one-time token for a client certificate, trusting the server only
@@ -7,7 +7,7 @@
 //!   commands and outbound frames between the server and the rest of Woven.
 //! - [`renew`] replaces the client certificate and key once two thirds of the certificate's
 //!   lifetime have passed.
-//! - [`tls`] holds the trust rules: the pin at enrolment, then the stored bundle only.
+//! - [`tls`] holds the trust rules: the pin at enrollment, then the stored bundle only.
 
 pub mod backoff;
 pub mod client;
@@ -52,7 +52,7 @@ pub fn woven_version() -> String {
     }
 }
 
-/// What Woven reports about its host at enrolment and in `hello`.
+/// What Woven reports about its host at enrollment and in `hello`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostFacts {
     /// Host name, at most 128 bytes without control characters.
@@ -113,7 +113,7 @@ pub enum ConnError {
     #[error("this host is not enrolled; run `gw-woven enroll`")]
     NotEnrolled,
     /// An identity file is missing.
-    #[error("identity file {0} is missing; enrol the host again")]
+    #[error("identity file {0} is missing; enroll the host again")]
     Missing(&'static str),
     /// An identity file is malformed.
     #[error("identity file {file} is invalid: {reason}")]
@@ -152,7 +152,7 @@ impl ServerUrl {
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
         if !path.is_empty() {
             return Err(ConnError::ServerUrl(
-                "must not contain a path; use the URL from the enrolment command".into(),
+                "must not contain a path; use the URL from the enrollment command".into(),
             ));
         }
         let bad = |why: &str| ConnError::ServerUrl(why.to_owned());
@@ -233,14 +233,14 @@ impl ServerUrl {
     }
 }
 
-/// `identity/server.toml`: the server this host enrolled with. Written by enrolment; the
+/// `identity/server.toml`: the server this host enrolled with. Written by enrollment; the
 /// connection reads its address from here, not from `woven.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnrolledServer {
     /// `https://host:port` of the Woven listener.
     pub server_url: String,
-    /// The CA fingerprint pinned at enrolment, lowercase hex.
+    /// The CA fingerprint pinned at enrollment, lowercase hex.
     pub ca_sha256: String,
     /// The host id the server issued.
     pub host_id: String,

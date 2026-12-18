@@ -1,10 +1,10 @@
-//! `HostRepo`, `EnrolTokenRepo` and `WovenCertRepo` conformance on every available backend.
+//! `HostRepo`, `EnrollTokenRepo` and `WovenCertRepo` conformance on every available backend.
 #![allow(clippy::expect_used)]
 
 #[path = "harness.rs"]
 mod harness;
 
-use gw_db::repo::enrol_tokens::{EnrolTokenRepo, EnrolTokenRow, SqlEnrolTokenRepo};
+use gw_db::repo::enroll_tokens::{EnrollTokenRepo, EnrollTokenRow, SqlEnrollTokenRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::secrets::{SecretRepo, SecretRow, SqlSecretRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
@@ -49,8 +49,8 @@ fn host(owner: &str, name: &str) -> HostRow {
     }
 }
 
-fn token(user: &str, byte: u8, expires_at: &str) -> EnrolTokenRow {
-    EnrolTokenRow {
+fn token(user: &str, byte: u8, expires_at: &str) -> EnrollTokenRow {
+    EnrollTokenRow {
         id: new_id(),
         token_hash: vec![byte; 32],
         created_by: user.to_owned(),
@@ -122,8 +122,8 @@ repo_suite!(host_repo_suite, |db: Db| async move {
     assert!(!remaining[0].enabled);
 });
 
-repo_suite!(enrol_token_repo_suite, |db: Db| async move {
-    let repo = SqlEnrolTokenRepo::new(db.clone());
+repo_suite!(enroll_token_repo_suite, |db: Db| async move {
+    let repo = SqlEnrollTokenRepo::new(db.clone());
     let alice = account(&db, "alice").await;
     let live = token(&alice, 1, T2);
     let expired = token(&alice, 2, T1);

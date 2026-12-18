@@ -296,7 +296,7 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
                 )))
             }
         }
-        Policy::Authenticated | Policy::Enrolment | Policy::SecondFactor | Policy::Scoped(_) => {
+        Policy::Authenticated | Policy::Enrollment | Policy::SecondFactor | Policy::Scoped(_) => {
             if authz.disabled {
                 Err(ApiError::Forbidden("the account is disabled".into()))
             } else {

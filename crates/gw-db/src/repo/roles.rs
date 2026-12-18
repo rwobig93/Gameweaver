@@ -28,7 +28,7 @@ pub struct RoleRow {
     pub description: String,
     /// Built-in roles cannot be deleted or renamed.
     pub builtin: bool,
-    /// Holders must enrol a second factor.
+    /// Holders must enroll a second factor.
     pub require_mfa: bool,
     /// Optimistic concurrency version, bumped by every update.
     pub version: i64,

@@ -1,11 +1,11 @@
-//! The Woven listener's HTTP surface and session close codes: the enrolment and renewal
+//! The Woven listener's HTTP surface and session close codes: the enrollment and renewal
 //! bodies with their paths and error codes, the session WebSocket path, and the WebSocket
 //! close codes the server sends. The server and Woven both build on these, so the two sides
 //! cannot drift apart.
 
 use serde::{Deserialize, Serialize};
 
-/// Path of the enrolment route; no client certificate.
+/// Path of the enrollment route; no client certificate.
 pub const ENROLL_PATH: &str = "/woven/v1/enroll";
 /// Path of the renewal route; needs the current client certificate.
 pub const RENEW_PATH: &str = "/woven/v1/renew";
@@ -18,7 +18,7 @@ pub const RENEWAL_NOT_DUE: &str = "renewal_not_due";
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnrollRequest {
-    /// The one-time enrolment token.
+    /// The one-time enrollment token.
     pub token: String,
     /// PEM CSR over a key generated on the host (ECDSA P-256 or Ed25519).
     pub csr_pem: String,

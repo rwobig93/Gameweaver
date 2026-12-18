@@ -66,7 +66,7 @@ impl Rig {
     }
 
     async fn woven(&self, ip: u8) -> (Identity, FakeWoven) {
-        let identity = Identity::enrol(&self.world, ip).await;
+        let identity = Identity::enroll(&self.world, ip).await;
         let fake = FakeWoven::connect(self.port, &identity, hello("0.1.0")).await;
         (identity, fake)
     }

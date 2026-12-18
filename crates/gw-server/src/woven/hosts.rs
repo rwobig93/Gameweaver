@@ -1,4 +1,4 @@
-//! Host records: enrolment tokens, disabling and removal, the host lookup used by
+//! Host records: enrollment tokens, disabling and removal, the host lookup used by
 //! authorization, the check that maps a client certificate to an enabled host, and the job
 //! that removes expired tokens.
 //!
@@ -9,7 +9,7 @@
 use std::net::IpAddr;
 
 use axum::http::StatusCode;
-use gw_db::repo::enrol_tokens::{EnrolTokenRepo, EnrolTokenRow, SqlEnrolTokenRepo};
+use gw_db::repo::enroll_tokens::{EnrollTokenRepo, EnrollTokenRow, SqlEnrollTokenRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
@@ -29,16 +29,16 @@ use crate::rbac::manage::audit_actor;
 use crate::rbac::scope::{EntityLookup, LookupFuture};
 use crate::rbac::{Authz, Scope, ScopeKind, Verb};
 
-/// Lifetime of an enrolment token unless the request asks for another.
+/// Lifetime of an enrollment token unless the request asks for another.
 pub const DEFAULT_TOKEN_TTL_MINUTES: u32 = 30;
-/// Longest lifetime of an enrolment token.
+/// Longest lifetime of an enrollment token.
 pub const MAX_TOKEN_TTL_MINUTES: u32 = 24 * 60;
 /// Unused, unexpired tokens one account may hold.
 pub const MAX_PENDING_TOKENS: i64 = 20;
 /// Longest token label.
 pub const MAX_LABEL: usize = 64;
 /// Error code when the account holds [`MAX_PENDING_TOKENS`].
-pub const ENROL_TOKEN_LIMIT: &str = "enrol_token_limit";
+pub const ENROLL_TOKEN_LIMIT: &str = "enroll_token_limit";
 /// Error code when no public host for Woven is configured.
 pub const WOVEN_HOST_UNSET: &str = "woven_public_host_unset";
 
@@ -147,8 +147,8 @@ pub async fn authenticate_peer(
     })
 }
 
-/// A new enrolment token, returned once.
-pub struct CreatedEnrolment {
+/// A new enrollment token, returned once.
+pub struct CreatedEnrollment {
     /// Token row id.
     pub id: String,
     /// The token text (64 hex characters); shown once, never stored.
@@ -163,9 +163,9 @@ pub struct CreatedEnrolment {
     pub ca_sha256: String,
 }
 
-impl std::fmt::Debug for CreatedEnrolment {
+impl std::fmt::Debug for CreatedEnrollment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CreatedEnrolment")
+        f.debug_struct("CreatedEnrollment")
             .field("id", &self.id)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
@@ -202,17 +202,17 @@ impl<'a> Hosts<'a> {
         })
     }
 
-    /// Create an enrolment token for the acting account, valid for `ttl_minutes`.
-    pub async fn create_enrolment(
+    /// Create an enrollment token for the acting account, valid for `ttl_minutes`.
+    pub async fn create_enrollment(
         &self,
         authz: &Authz,
         label: String,
         ttl_minutes: u32,
         ip: IpAddr,
-    ) -> Result<CreatedEnrolment, ApiError> {
+    ) -> Result<CreatedEnrollment, ApiError> {
         let creator = authz
             .account_id()
-            .ok_or_else(|| ApiError::Forbidden("only accounts enrol hosts".into()))?
+            .ok_or_else(|| ApiError::Forbidden("only accounts enroll hosts".into()))?
             .to_owned();
         if !(1..=MAX_TOKEN_TTL_MINUTES).contains(&ttl_minutes) {
             return Err(ApiError::Validation(format!(
@@ -228,7 +228,7 @@ impl<'a> Hosts<'a> {
         })?;
         let secret = OpaqueToken::generate()?;
         let at = now();
-        let row = EnrolTokenRow {
+        let row = EnrollTokenRow {
             id: gw_db::new_id(),
             token_hash: secret.hash().to_vec(),
             created_by: creator.clone(),
@@ -239,7 +239,7 @@ impl<'a> Hosts<'a> {
             used_by_host: None,
         };
         let (repo, insert, now_text) = (
-            SqlEnrolTokenRepo::new(self.db.clone()),
+            SqlEnrollTokenRepo::new(self.db.clone()),
             row.clone(),
             row.created_at.clone(),
         );
@@ -262,22 +262,22 @@ impl<'a> Hosts<'a> {
         if !stored {
             return Err(ApiError::Coded {
                 status: StatusCode::CONFLICT,
-                code: ENROL_TOKEN_LIMIT,
+                code: ENROLL_TOKEN_LIMIT,
                 message: format!(
-                    "at most {MAX_PENDING_TOKENS} unused enrolment tokens may be pending; wait for some to expire"
+                    "at most {MAX_PENDING_TOKENS} unused enrollment tokens may be pending; wait for some to expire"
                 ),
             });
         }
         self.state.auth.audit(
-            AuditEvent::new("host.enrol_token_create", audit_actor(authz))
-                .target("enrol_token", &row.id)
+            AuditEvent::new("host.enroll_token_create", audit_actor(authz))
+                .target("enroll_token", &row.id)
                 .ip(ip)
                 .summary(format!(
-                    "enrolment token expiring {} ({ttl_minutes} minutes)",
+                    "enrollment token expiring {} ({ttl_minutes} minutes)",
                     row.expires_at
                 )),
         );
-        Ok(CreatedEnrolment {
+        Ok(CreatedEnrollment {
             id: row.id,
             token: secret.to_hex(),
             label: row.label,
@@ -396,12 +396,12 @@ pub(super) fn audit_refused(state: &AppState, action: &'static str, ip: IpAddr, 
     );
 }
 
-/// Deletes enrolment tokens that expired unused.
-pub struct EnrolTokenCleanup {
+/// Deletes enrollment tokens that expired unused.
+pub struct EnrollTokenCleanup {
     db: Db,
 }
 
-impl EnrolTokenCleanup {
+impl EnrollTokenCleanup {
     /// The job over the database in `deps`.
     pub fn new(deps: &JobDeps) -> Self {
         Self {
@@ -410,13 +410,13 @@ impl EnrolTokenCleanup {
     }
 }
 
-impl Job for EnrolTokenCleanup {
+impl Job for EnrollTokenCleanup {
     fn name(&self) -> &'static str {
-        "hosts.enrol_tokens_cleanup"
+        "hosts.enroll_tokens_cleanup"
     }
 
     fn description(&self) -> &'static str {
-        "Delete host enrolment tokens that expired unused"
+        "Delete host enrollment tokens that expired unused"
     }
 
     fn schedule(&self) -> Schedule {
@@ -425,11 +425,11 @@ impl Job for EnrolTokenCleanup {
 
     fn run<'a>(&'a self, _ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
-            let removed = SqlEnrolTokenRepo::new(self.db.clone())
+            let removed = SqlEnrollTokenRepo::new(self.db.clone())
                 .delete_expired_unused(&timestamp(now()))
                 .await?;
             Ok(JobReport::new(format!(
-                "{removed} expired enrolment tokens removed"
+                "{removed} expired enrollment tokens removed"
             )))
         })
     }

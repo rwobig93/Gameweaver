@@ -4,7 +4,7 @@ import { useToast } from "@/components/ui";
 import { apiTransport } from "@/lib/api/client";
 import { ApiError, ErrorCodes } from "@/lib/api/errors";
 import { mutationErrors } from "@/lib/api/queryClient";
-import { MFA_CHALLENGE_PATH, MFA_ENROL_PATH } from "./authPaths";
+import { MFA_CHALLENGE_PATH, MFA_ENROLL_PATH } from "./authPaths";
 import { reauthPrompt } from "./reauth";
 import { cleanReturnTo } from "./returnTo";
 import { sessionClient } from "./session";
@@ -13,7 +13,7 @@ import { stepUpPrompt } from "./stepUp";
 /** Pages that read the session themselves and pick the next page, so the global 403 rules stay out of their way. */
 const SELF_ROUTED_PATHS = ["/login/sso"];
 
-const REDIRECTED_CODES: string[] = [ErrorCodes.mfaRequired, ErrorCodes.mfaEnrolmentRequired];
+const REDIRECTED_CODES: string[] = [ErrorCodes.mfaRequired, ErrorCodes.mfaEnrollmentRequired];
 
 /** Connects the API transport's global rules (sign-in redirect, MFA routing, step-up prompt) and the mutation error toast to the router and the toaster. */
 export function ApiBindings() {
@@ -39,7 +39,7 @@ export function ApiBindings() {
 				}
 			},
 			mfaRequired: () => goto(MFA_CHALLENGE_PATH),
-			enrolmentRequired: () => goto(MFA_ENROL_PATH),
+			enrollmentRequired: () => goto(MFA_ENROLL_PATH),
 			stepUp: stepUpPrompt.request,
 			reauth: reauthPrompt.request,
 		});

@@ -213,7 +213,7 @@ impl Woven {
 
     /// Wait until the host is enrolled, so `gw-woven enroll` works while the service runs;
     /// `false` when stopped first.
-    async fn wait_for_enrolment(&self, stop: &CancellationToken) -> bool {
+    async fn wait_for_enrollment(&self, stop: &CancellationToken) -> bool {
         let mut logged = false;
         loop {
             match self.keystore.status() {
@@ -226,7 +226,7 @@ impl Woven {
             }
             tokio::select! {
                 () = stop.cancelled() => return false,
-                () = tokio::time::sleep(ENROLMENT_POLL) => {}
+                () = tokio::time::sleep(ENROLLMENT_POLL) => {}
             }
         }
     }
@@ -241,7 +241,7 @@ impl Woven {
 }
 
 /// How often a service without an identity checks whether `gw-woven enroll` has run.
-const ENROLMENT_POLL: Duration = Duration::from_secs(10);
+const ENROLLMENT_POLL: Duration = Duration::from_secs(10);
 
 impl HostedService for Woven {
     fn start(&mut self) -> impl Future<Output = anyhow::Result<()>> {
@@ -250,7 +250,7 @@ impl HostedService for Woven {
 
     async fn serve(&mut self, stop: CancellationToken) -> anyhow::Result<()> {
         tracing::info!(state = %self.paths.state_dir.display(), "Woven running");
-        if self.wait_for_enrolment(&stop).await {
+        if self.wait_for_enrollment(&stop).await {
             let mut connection = client::start(
                 Arc::clone(&self.keystore),
                 self.connection_config(),

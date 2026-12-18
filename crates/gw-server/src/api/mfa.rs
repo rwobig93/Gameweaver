@@ -1,7 +1,7 @@
-//! Second-factor routes under `/api/v1`: enrolment, the sign-in and step-up code, turning
+//! Second-factor routes under `/api/v1`: enrollment, the sign-in and step-up code, turning
 //! MFA off, recovery codes, and the admin reset.
 //!
-//! Enrolment and session info stay reachable while a role requires the account to enrol;
+//! Enrollment and session info stay reachable while a role requires the account to enroll;
 //! `POST /auth/mfa` also stays reachable while the session waits for its code. Every other
 //! route refuses such sessions in the route guard.
 
@@ -35,9 +35,9 @@ pub(super) struct Doc;
 /// Routes for second factors.
 pub fn routes() -> Routes {
     Routes::new()
-        .get("/v1/me/mfa", status, Policy::Enrolment)
-        .post("/v1/me/mfa/totp/begin", begin, Policy::Enrolment)
-        .post("/v1/me/mfa/totp/confirm", confirm, Policy::Enrolment)
+        .get("/v1/me/mfa", status, Policy::Enrollment)
+        .post("/v1/me/mfa/totp/begin", begin, Policy::Enrollment)
+        .post("/v1/me/mfa/totp/confirm", confirm, Policy::Enrollment)
         .post("/v1/me/mfa/disable", disable, Policy::Authenticated)
         .post(
             "/v1/me/mfa/recovery-codes",
@@ -70,7 +70,7 @@ fn reveal(secret: &SecretString) -> Zeroizing<String> {
 struct StatusView {
     /// An authenticator is confirmed.
     enabled: bool,
-    /// An enrolment was begun and waits for its first code.
+    /// An enrollment was begun and waits for its first code.
     pending: bool,
     /// When the authenticator was confirmed.
     #[schema(required = true)]
@@ -111,7 +111,7 @@ async fn status(
 
 /// A new authenticator to add to an app. Shown once.
 #[derive(Serialize, ToSchema)]
-struct EnrolmentView {
+struct EnrollmentView {
     /// The secret in base32, for typing it in.
     #[schema(value_type = String, format = Password)]
     secret: String,
@@ -122,7 +122,7 @@ struct EnrolmentView {
     qr_svg: String,
 }
 
-/// Body of the enrolment start.
+/// Body of the enrollment start.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct BeginRequest {
@@ -133,7 +133,7 @@ struct BeginRequest {
     password: Option<SecretString>,
 }
 
-/// Start enrolling an authenticator app; replaces an enrolment that was not confirmed. Needs
+/// Start enrolling an authenticator app; replaces an enrollment that was not confirmed. Needs
 /// the current password; an account without one needs a recent re-authentication at its
 /// identity provider (`reauth_required`).
 #[utoipa::path(
@@ -144,7 +144,7 @@ struct BeginRequest {
     security(("session_cookie" = [])),
     request_body = BeginRequest,
     responses(
-        (status = 200, description = "The secret, its URI and QR code", body = EnrolmentView),
+        (status = 200, description = "The secret, its URI and QR code", body = EnrollmentView),
         BadRequest,
         Unauthorized,
         Forbidden,
@@ -159,7 +159,7 @@ async fn begin(
     current: CurrentSession,
     JsonBody(request): JsonBody<BeginRequest>,
 ) -> Result<Response, ApiError> {
-    let enrolment = Mfa::new(state.db()?, &state.auth)
+    let enrollment = Mfa::new(state.db()?, &state.auth)
         .begin(
             &current,
             state.secrets()?,
@@ -167,10 +167,10 @@ async fn begin(
             ip.addr,
         )
         .await?;
-    Ok(no_store(EnrolmentView {
-        secret: enrolment.secret.as_str().to_owned(),
-        otpauth_uri: enrolment.otpauth_uri.as_str().to_owned(),
-        qr_svg: enrolment.qr_svg.as_str().to_owned(),
+    Ok(no_store(EnrollmentView {
+        secret: enrollment.secret.as_str().to_owned(),
+        otpauth_uri: enrollment.otpauth_uri.as_str().to_owned(),
+        qr_svg: enrollment.qr_svg.as_str().to_owned(),
     }))
 }
 
@@ -199,7 +199,7 @@ impl RecoveryCodesView {
     }
 }
 
-/// Confirm the enrolment with the app's first code. Turns two-factor authentication on,
+/// Confirm the enrollment with the app's first code. Turns two-factor authentication on,
 /// signs out every other session and returns the recovery codes once.
 #[utoipa::path(
     post,
@@ -213,7 +213,7 @@ impl RecoveryCodesView {
         (status = 400, description = "The code is wrong (`mfa_invalid_code`)", body = ApiErrorBody),
         Unauthorized,
         Forbidden,
-        (status = 409, description = "No enrolment was begun (`mfa_not_pending`)", body = ApiErrorBody),
+        (status = 409, description = "No enrollment was begun (`mfa_not_pending`)", body = ApiErrorBody),
         RateLimited,
     ),
 )]

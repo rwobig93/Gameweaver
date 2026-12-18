@@ -4,7 +4,7 @@ export { authApi } from "./api";
 export { ForgotPasswordForm } from "./ForgotPasswordForm";
 export { LoginForm } from "./LoginForm";
 export { MfaChallenge } from "./MfaChallenge";
-export { MfaEnrol } from "./MfaEnrol";
+export { MfaEnroll } from "./MfaEnroll";
 export { ProviderButtons } from "./ProviderButtons";
 export { ReauthModal } from "./ReauthModal";
 export { RegisterForm } from "./RegisterForm";

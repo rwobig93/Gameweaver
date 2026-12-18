@@ -6,7 +6,7 @@ import type { components } from "@/lib/api/gen/schema";
 import classes from "./MfaStepUpDialog.module.css";
 
 export interface MfaCodeFormProps {
-	/** Called once the server accepted the code; the response says whether enrolment is still outstanding. */
+	/** Called once the server accepted the code; the response says whether enrollment is still outstanding. */
 	onVerified: (signedIn: components["schemas"]["SignedIn"]) => void;
 	submitLabel?: string;
 	/** Move focus into the code field when the form appears. */

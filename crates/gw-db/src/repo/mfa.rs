@@ -16,16 +16,16 @@ pub struct MfaRow {
     pub user_id: String,
     /// The sealed TOTP secret in `secrets`.
     pub totp_secret_id: String,
-    /// When the first code confirmed the enrolment; `None` while it is pending.
+    /// When the first code confirmed the enrollment; `None` while it is pending.
     pub enabled_at: Option<String>,
     /// The newest accepted TOTP time step.
     pub last_used_step: Option<i64>,
-    /// When the enrolment began.
+    /// When the enrollment began.
     pub created_at: String,
 }
 
 impl MfaRow {
-    /// Whether the enrolment was confirmed.
+    /// Whether the enrollment was confirmed.
     pub fn enabled(&self) -> bool {
         self.enabled_at.is_some()
     }

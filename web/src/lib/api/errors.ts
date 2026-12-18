@@ -7,7 +7,7 @@ export const ErrorCodes = {
 	unauthorized: "unauthorized",
 	mfaRequired: "mfa_required",
 	mfaStepUpRequired: "mfa_stepup_required",
-	mfaEnrolmentRequired: "mfa_enrolment_required",
+	mfaEnrollmentRequired: "mfa_enrollment_required",
 } as const;
 
 /** An error answer from the server; `message` is server text and must only be rendered as text. */

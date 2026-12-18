@@ -217,8 +217,8 @@ verbs! {
     HostView = "host.view", [Host], [View, Start, Stop, Configure, Edit, Permission];
     /// Change a host's settings or remove it.
     HostManage = "host.manage", [Host], [Configure, Edit];
-    /// Enrol new hosts.
-    HostEnrol = "host.enrol", [], [];
+    /// Enroll new hosts.
+    HostEnroll = "host.enroll", [], [];
     /// See the game catalogue.
     GameView = "game.view", [], [];
     /// Add, edit and remove games.

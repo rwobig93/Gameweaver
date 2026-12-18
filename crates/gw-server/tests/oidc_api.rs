@@ -806,7 +806,7 @@ async fn provider_mfa_counts_only_when_trusted_and_the_token_matches() {
             let info = rig.get(SESSION, &session).await;
             assert_eq!(info.body["session"]["mfa_satisfied"], false, "{slug}");
             let catalog = rig.get(CATALOG, &session).await;
-            assert_eq!(code_of(&catalog), "mfa_enrolment_required", "{slug}");
+            assert_eq!(code_of(&catalog), "mfa_enrollment_required", "{slug}");
         }
         // Trusted with a matching method or class: satisfied and fresh.
         for (slug, token) in [
@@ -991,7 +991,7 @@ async fn age_reauthentication(db: &Db, minutes: i64) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_account_without_a_password_starts_enrolment_only_after_a_provider_reauth() {
+async fn an_account_without_a_password_starts_enrollment_only_after_a_provider_reauth() {
     with_each_backend(|db, _| async move {
         let rig = Rig::new(db.clone()).await;
         rig.provider(
@@ -1052,7 +1052,7 @@ async fn an_account_without_a_password_starts_enrolment_only_after_a_provider_re
         let refused = begin(session.clone()).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{refused:?}");
         assert_eq!(code_of(&refused), "reauth_required");
-        assert!(rig.world.app.audit.actions().contains(&"mfa.enrol_begin"));
+        assert!(rig.world.app.audit.actions().contains(&"mfa.enroll_begin"));
 
         let reauth = "/api/v1/auth/oidc/strict/reauth";
         let (url, binding) = rig.begin_signed_in(reauth, &session).await;
@@ -1061,8 +1061,8 @@ async fn an_account_without_a_password_starts_enrolment_only_after_a_provider_re
             .callback("strict", &auth, Some(&binding), Some(&session))
             .await;
         let session = reply.session_cookie().unwrap_or(session);
-        let enrolment = begin(session.clone()).await;
-        assert_eq!(enrolment.status, StatusCode::OK, "{enrolment:?}");
+        let enrollment = begin(session.clone()).await;
+        assert_eq!(enrollment.status, StatusCode::OK, "{enrollment:?}");
 
         // The confirmation expires with the five minutes the provider's check allows.
         age_reauthentication(&db, 6).await;
@@ -1074,7 +1074,7 @@ async fn an_account_without_a_password_starts_enrolment_only_after_a_provider_re
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_fresh_discord_or_spotify_sign_in_lets_an_account_without_a_password_enrol() {
+async fn a_fresh_discord_or_spotify_sign_in_lets_an_account_without_a_password_enroll() {
     with_each_backend(|db, _| async move {
         let rig = Rig::new(db.clone()).await;
         let role = mfa_role(&rig).await;
@@ -1128,7 +1128,7 @@ async fn a_fresh_discord_or_spotify_sign_in_lets_an_account_without_a_password_e
             let session = signed_in(&rig.login(slug, profile).await);
             assert_eq!(
                 code_of(&rig.get(CATALOG, &session).await),
-                "mfa_enrolment_required",
+                "mfa_enrollment_required",
                 "{slug}"
             );
             let begin = |session: String| {
@@ -1143,8 +1143,8 @@ async fn a_fresh_discord_or_spotify_sign_in_lets_an_account_without_a_password_e
                     .await
                 }
             };
-            let enrolment = begin(session.clone()).await;
-            assert_eq!(enrolment.status, StatusCode::OK, "{slug}: {enrolment:?}");
+            let enrollment = begin(session.clone()).await;
+            assert_eq!(enrollment.status, StatusCode::OK, "{slug}: {enrollment:?}");
 
             age_reauthentication(&db, 6).await;
             let expired = begin(session.clone()).await;
@@ -1159,7 +1159,7 @@ async fn a_fresh_discord_or_spotify_sign_in_lets_an_account_without_a_password_e
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_untrusted_provider_reauth_unlocks_enrolment_without_counting_as_a_second_factor() {
+async fn an_untrusted_provider_reauth_unlocks_enrollment_without_counting_as_a_second_factor() {
     with_each_backend(|db, _| async move {
         let rig = Rig::new(db.clone()).await;
         rig.provider("plain", "oidc", rig.oidc_settings(&json!({})))
@@ -1208,7 +1208,7 @@ async fn an_untrusted_provider_reauth_unlocks_enrolment_without_counting_as_a_se
         let session = signed_in(&rig.login("plain", fresh.clone()).await);
         assert_eq!(
             code_of(&rig.get(CATALOG, &session).await),
-            "mfa_enrolment_required"
+            "mfa_enrollment_required"
         );
         let begin = |session: String| {
             let rig = &rig;
@@ -1242,8 +1242,8 @@ async fn an_untrusted_provider_reauth_unlocks_enrolment_without_counting_as_a_se
             "{reply:?}"
         );
         let session = reply.session_cookie().unwrap_or(session);
-        let enrolment = begin(session.clone()).await;
-        assert_eq!(enrolment.status, StatusCode::OK, "{enrolment:?}");
+        let enrollment = begin(session.clone()).await;
+        assert_eq!(enrollment.status, StatusCode::OK, "{enrollment:?}");
 
         // The provider is not trusted: the session still needs its own second factor.
         let info = rig.get(SESSION, &session).await;
@@ -1251,7 +1251,7 @@ async fn an_untrusted_provider_reauth_unlocks_enrolment_without_counting_as_a_se
         assert!(info.body["session"]["mfa_verified_at"].is_null());
         assert_eq!(
             code_of(&rig.get(CATALOG, &session).await),
-            "mfa_enrolment_required"
+            "mfa_enrollment_required"
         );
     })
     .await;

@@ -833,7 +833,7 @@ async fn invitations_stay_within_what_the_inviter_holds() {
 }
 
 /// Give the Admin a confirmed authenticator, so step-up applies to their sessions.
-async fn enrol_admin_mfa(rig: &Rig) {
+async fn enroll_admin_mfa(rig: &Rig) {
     use gw_db::repo::mfa::{MfaRepo, MfaRow, SqlMfaRepo};
     use gw_db::repo::secrets::{SecretRepo, SecretRow};
 
@@ -900,7 +900,7 @@ async fn inviting_needs_a_fresh_second_factor_while_the_users_toggle_is_on() {
     with_each_backend(|db, _| async move {
         let rig = rig(db).await;
         rig.verify_smtp().await;
-        enrol_admin_mfa(&rig).await;
+        enroll_admin_mfa(&rig).await;
         let cookie = rig.world.session_for(Who::Admin).await.unwrap();
         verified_ago(&rig, 30).await;
         let stale = rig

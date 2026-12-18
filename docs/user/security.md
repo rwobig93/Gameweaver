@@ -22,7 +22,7 @@ Any account can add an authenticator app as a second factor (TOTP, RFC 6238). On
 
 ### Turn it on
 
-1. Start enrolment with `POST /api/v1/me/mfa/totp/begin` and a body of `{ "password": "<your current password>" }`. A wrong or missing password is refused like a wrong current password when changing it (`400`), is audited as a denied `mfa.enrol_begin` and counts toward the same attempt limit. An account that has no password and signs in only through an identity provider sends `{}` instead, and needs to have signed in, or re-authenticated at the provider (`POST /api/v1/auth/oidc/{provider}/reauth`), within the last 5 minutes; otherwise the server answers `403 reauth_required`. The reply holds a QR code (SVG), the `otpauth://` link and the secret as text
+1. Start enrollment with `POST /api/v1/me/mfa/totp/begin` and a body of `{ "password": "<your current password>" }`. A wrong or missing password is refused like a wrong current password when changing it (`400`), is audited as a denied `mfa.enroll_begin` and counts toward the same attempt limit. An account that has no password and signs in only through an identity provider sends `{}` instead, and needs to have signed in, or re-authenticated at the provider (`POST /api/v1/auth/oidc/{provider}/reauth`), within the last 5 minutes; otherwise the server answers `403 reauth_required`. The reply holds a QR code (SVG), the `otpauth://` link and the secret as text
 2. Scan the code with an authenticator app, or type the secret into it
 3. Send the 6-digit code the app shows to `POST /api/v1/me/mfa/totp/confirm`. The server turns the second factor on and returns 10 recovery codes once
 4. Store the recovery codes somewhere safe. Each one signs you in once when you do not have the app
@@ -35,7 +35,7 @@ After the password, the server asks for a code, sent to `POST /api/v1/auth/mfa` 
 
 ### Require it for a role
 
-No role requires a second factor out of the box, and the first admin is never forced to enrol. An Admin can turn on **Require MFA** for a role. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrolment, session info and sign-out is refused with `mfa_enrolment_required` until they enrol. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
+No role requires a second factor out of the box, and the first admin is never forced to enroll. An Admin can turn on **Require MFA** for a role. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrollment, session info and sign-out is refused with `mfa_enrollment_required` until they enroll. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
 
 ### Confirm sensitive changes
 
@@ -48,7 +48,7 @@ Each `auth.stepup.*` setting in [configuration](configuration.md#runtime-setting
 | `auth.stepup.users_roles` | Changing roles, role assignments and grants, creating service accounts, issuing a password reset link and resetting someone's second factor |
 | `auth.stepup.updates` | Changing `updates.*` settings |
 | `auth.stepup.tokens` | Creating and revoking API tokens, your own and service accounts' |
-| `auth.stepup.hosts` | Creating host enrolment tokens and removing hosts |
+| `auth.stepup.hosts` | Creating host enrollment tokens and removing hosts |
 | `auth.stepup.secrets` | Stored secret operations, as those features arrive |
 
 Only an Admin can change these settings, and an Admin with a second factor always needs a fresh code to do so
@@ -221,9 +221,9 @@ On Windows, in an elevated PowerShell:
 New-NetFirewallRule -DisplayName "Gameweaver Woven" -Direction Inbound -Protocol TCP -LocalPort 7443 -Action Allow
 ```
 
-- The port speaks TLS 1.3 only and checks the client certificate each host received at enrolment. It has no plain HTTP and no TLS 1.2
-- Only enrolment works without a certificate, and each address gets 20 enrolment attempts a minute
+- The port speaks TLS 1.3 only and checks the client certificate each host received at enrollment. It has no plain HTTP and no TLS 1.2
+- Only enrollment works without a certificate, and each address gets 20 enrollment attempts a minute
 - A disabled or removed host is disconnected at once and refused when it reconnects
-- Behind a reverse proxy, pass the port through as raw TCP: see [Woven port passthrough](reverse-proxy.md#woven-port-passthrough). The server then sees the proxy's address, so the enrolment limit is shared by every host
+- Behind a reverse proxy, pass the port through as raw TCP: see [Woven port passthrough](reverse-proxy.md#woven-port-passthrough). The server then sees the proxy's address, so the enrollment limit is shared by every host
 
 Back to the [user guide](README.md).

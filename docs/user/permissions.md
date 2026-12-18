@@ -6,7 +6,7 @@ Every request is checked against the caller's permissions. Anything not explicit
 
 ## Permissions
 
-A permission is a verb such as `server.start` or `user.manage`. `GET /api/v1/permissions/catalog` lists every verb with a description and the levels that include it. Some verbs are global only (`user.manage`, `role.manage`, `audit.read`, `settings.manage`, `jobs.manage`, `system.update`, `host.enrol`, `game.view`, `game.manage`); the rest can also be granted on one entity.
+A permission is a verb such as `server.start` or `user.manage`. `GET /api/v1/permissions/catalog` lists every verb with a description and the levels that include it. Some verbs are global only (`user.manage`, `role.manage`, `audit.read`, `settings.manage`, `jobs.manage`, `system.update`, `host.enroll`, `game.view`, `game.manage`); the rest can also be granted on one entity.
 
 You receive permissions in three ways:
 

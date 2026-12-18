@@ -908,7 +908,7 @@ async fn reauthenticate(
         .mfa_policy()
         .accepts(&identity.amr, identity.acr.as_deref());
     if !vouched {
-        // The confirmation proves the account owner is present, which is all enrolment
+        // The confirmation proves the account owner is present, which is all enrollment
         // needs; it never counts as a second factor.
         let (repo, key, stamp) = (
             SqlSessionRepo::new(db.clone()),

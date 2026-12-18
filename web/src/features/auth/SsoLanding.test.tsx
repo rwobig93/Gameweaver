@@ -26,9 +26,9 @@ describe("SsoLanding", () => {
 		await waitFor(() => expect(replace).toHaveBeenCalledWith("/servers?tab=files"));
 	});
 
-	it("goes to enrolment when the account must enrol", async () => {
+	it("goes to enrollment when the account must enroll", async () => {
 		const session = fakeSession();
-		session.session.mfa_enrolment_required = true;
+		session.session.mfa_enrollment_required = true;
 		vi.spyOn(sessionClient, "load").mockResolvedValue(session);
 		render(<SsoLanding result="ok" reason={undefined} flow="login" returnTo="/servers" />);
 		await waitFor(() => expect(replace).toHaveBeenCalledWith("/account/mfa?return_to=%2Fservers"));

@@ -57,10 +57,10 @@ pub enum Policy {
     Public,
     /// Any signed-in principal, acting on their own account only.
     Authenticated,
-    /// Like [`Policy::Authenticated`], and also reachable while the account must enrol a
-    /// second factor: session info and the enrolment routes.
-    Enrolment,
-    /// Like [`Policy::Enrolment`], and also reachable while the session waits for its
+    /// Like [`Policy::Authenticated`], and also reachable while the account must enroll a
+    /// second factor: session info and the enrollment routes.
+    Enrollment,
+    /// Like [`Policy::Enrollment`], and also reachable while the session waits for its
     /// second factor: only the route that takes the code.
     SecondFactor,
     /// The verb, held globally.
@@ -77,7 +77,7 @@ impl Policy {
     /// What the route accepts before the session's second factor is complete.
     pub fn mfa_allowance(self) -> MfaAllowance {
         match self {
-            Self::Enrolment => MfaAllowance::Enrolment,
+            Self::Enrollment => MfaAllowance::Enrollment,
             Self::SecondFactor => MfaAllowance::SecondFactor,
             _ => MfaAllowance::Complete,
         }
@@ -100,7 +100,7 @@ impl Policy {
         match self {
             Self::Public => "public".into(),
             Self::Authenticated => "authenticated".into(),
-            Self::Enrolment => "authenticated, during MFA enrolment".into(),
+            Self::Enrollment => "authenticated, during MFA enrollment".into(),
             Self::SecondFactor => "authenticated, before the second factor".into(),
             Self::Global(verb) => format!("global {verb}"),
             Self::AnyGlobal(verbs) => format!("global {}", list(verbs)),

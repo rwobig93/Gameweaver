@@ -1,4 +1,4 @@
-//! Woven's connection against a real in-process server listener: enrolment with the CA pin,
+//! Woven's connection against a real in-process server listener: enrollment with the CA pin,
 //! the hello and welcome exchange, heartbeats, frames both ways, reconnect backoff after the
 //! server stops, certificate renewal, `update_required` and revocation.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -31,7 +31,7 @@ use gw_woven::conn::client::{
     self, ConnState, ConnectionConfig, ConnectionEnd, ConnectionHandle, SendError, SessionEvent,
     SessionInfo, StatusRecord,
 };
-use gw_woven::conn::enroll::{EnrollError, Enrolment, Token};
+use gw_woven::conn::enroll::{EnrollError, Enrollment, Token};
 use gw_woven::conn::renew::{self, Renewal};
 use gw_woven::conn::{EnrolledServer, Identity, woven_version};
 use gw_woven::keystore::{IdentityFile, Keystore, KeystoreStatus, Principal};
@@ -82,9 +82,9 @@ fn keystore(dir: &Path) -> Arc<Keystore> {
     Arc::new(Keystore::new(dir.join("identity"), Principal::CurrentUser).unwrap())
 }
 
-async fn enrol(world: &World, port: u16, store: &Keystore) -> EnrolledServer {
+async fn enroll(world: &World, port: u16, store: &Keystore) -> EnrolledServer {
     let (token, _) = admin_token(world).await;
-    Enrolment::new(&url(port), &fingerprint(world), false)
+    Enrollment::new(&url(port), &fingerprint(world), false)
         .unwrap()
         .run(store, Token::parse(&token).unwrap())
         .await
@@ -133,7 +133,7 @@ async fn ended(conn: ConnectionHandle) -> ConnectionEnd {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn enrolment_pins_the_ca_and_never_sends_the_token_elsewhere() {
+async fn enrollment_pins_the_ca_and_never_sends_the_token_elsewhere() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
         let (port, handle) = serve(&world).await;
@@ -142,15 +142,15 @@ async fn enrolment_pins_the_ca_and_never_sends_the_token_elsewhere() {
         let (token, _) = admin_token(&world).await;
 
         let wrong = "0f".repeat(32);
-        let err = Enrolment::new(&url(port), &wrong, false)
+        let err = Enrollment::new(&url(port), &wrong, false)
             .unwrap()
             .run(&store, Token::parse(&token).unwrap())
             .await
             .unwrap_err();
         assert!(matches!(err, EnrollError::Unreachable(_)), "{err}");
         assert!(err.to_string().contains("--ca-sha256"), "{err}");
-        // The handshake failed, so no request reached the enrolment route.
-        assert!(!world.app.audit.actions().contains(&"host.enrol"));
+        // The handshake failed, so no request reached the enrollment route.
+        assert!(!world.app.audit.actions().contains(&"host.enroll"));
         assert!(
             hub(&world)
                 .unattributed_errors()
@@ -166,12 +166,12 @@ async fn enrolment_pins_the_ca_and_never_sends_the_token_elsewhere() {
         );
 
         // The untouched token still works with the right pin.
-        let server = Enrolment::new(&url(port), &fingerprint(&world), false)
+        let server = Enrollment::new(&url(port), &fingerprint(&world), false)
             .unwrap()
             .run(&store, Token::parse(&token).unwrap())
             .await
             .unwrap();
-        assert!(world.app.audit.actions().contains(&"host.enrol"));
+        assert!(world.app.audit.actions().contains(&"host.enroll"));
         assert_eq!(store.status().unwrap(), KeystoreStatus::Enrolled);
         assert_eq!(server.server_url, url(port));
         assert_eq!(server.ca_sha256, fingerprint(&world));
@@ -190,13 +190,13 @@ async fn enrolment_pins_the_ca_and_never_sends_the_token_elsewhere() {
 
         // Enrolling again needs --force, and the used token is refused without touching the
         // stored identity.
-        let again = Enrolment::new(&url(port), &fingerprint(&world), false)
+        let again = Enrollment::new(&url(port), &fingerprint(&world), false)
             .unwrap()
             .run(&store, Token::parse(&token).unwrap())
             .await
             .unwrap_err();
         assert!(matches!(again, EnrollError::AlreadyEnrolled(_)), "{again}");
-        let refused = Enrolment::new(&url(port), &fingerprint(&world), true)
+        let refused = Enrollment::new(&url(port), &fingerprint(&world), true)
             .unwrap()
             .run(&store, Token::parse(&token).unwrap())
             .await
@@ -227,7 +227,7 @@ async fn the_session_heartbeats_and_carries_frames_and_backs_off_while_the_serve
         });
         let dir = tempfile::tempdir().unwrap();
         let store = keystore(dir.path());
-        let server = enrol(&world, port, &store).await;
+        let server = enroll(&world, port, &store).await;
         let mut heartbeats = hub.subscribe_inbound(InboundKind::Heartbeat);
         let mut results = hub.subscribe_inbound(InboundKind::Result);
         let status = dir.path().join(client::STATUS_FILE_NAME);
@@ -373,7 +373,7 @@ async fn renewal_replaces_the_certificate_and_the_session_reconnects_with_it() {
         let (port, handle) = serve(&world).await;
         let dir = tempfile::tempdir().unwrap();
         let store = keystore(dir.path());
-        let server = enrol(&world, port, &store).await;
+        let server = enroll(&world, port, &store).await;
         let stop = CancellationToken::new();
         let mut conn = client::start(
             Arc::clone(&store),
@@ -448,7 +448,7 @@ async fn update_required_waits_and_revocation_stops_reconnecting() {
         });
         let dir = tempfile::tempdir().unwrap();
         let store = keystore(dir.path());
-        let server = enrol(&world, port, &store).await;
+        let server = enroll(&world, port, &store).await;
         let status = dir.path().join(client::STATUS_FILE_NAME);
         let stop = CancellationToken::new();
         let mut conn = client::start(Arc::clone(&store), fast(status.clone()), stop.clone());

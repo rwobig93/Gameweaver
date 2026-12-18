@@ -8,7 +8,7 @@ export function fakeSession(overrides: { admin?: boolean; verbs?: string[] } = {
 		session: {
 			absolute_expiry: "2030-01-01T00:00:00Z",
 			created_at: "2029-01-01T00:00:00Z",
-			mfa_enrolment_required: false,
+			mfa_enrollment_required: false,
 			mfa_satisfied: true,
 			mfa_verified_at: null,
 		},

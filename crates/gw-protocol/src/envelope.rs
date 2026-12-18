@@ -143,7 +143,7 @@ pub enum RejectReason {
         /// Oldest acceptable Woven release.
         min_version: String,
     },
-    /// The host's enrolment was revoked.
+    /// The host's enrollment was revoked.
     Revoked,
     /// No protocol version in common, or the request is malformed.
     Unsupported,

@@ -3,7 +3,7 @@
 //! [`require_fresh_mfa`] guards an operation of an [`OperationGroup`]. It applies only when
 //! the acting session has a second factor (an authenticator, or an identity provider that
 //! vouched for one at sign-in); accounts without one are never blocked, so turning step-up
-//! on cannot lock anybody out. Admins who want every account covered require enrolment per
+//! on cannot lock anybody out. Admins who want every account covered require enrollment per
 //! role. Each group has an Admin-only toggle, `auth.stepup.<group>`, on by default; changing
 //! a toggle itself always asks for a fresh second factor ([`require_fresh_mfa_always`]).
 

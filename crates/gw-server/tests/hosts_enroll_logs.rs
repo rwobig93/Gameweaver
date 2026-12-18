@@ -1,4 +1,4 @@
-//! Enrolment logs neither the token nor the CSR. It lives in its own test binary because the
+//! Enrollment logs neither the token nor the CSR. It lives in its own test binary because the
 //! global callsite interest cache makes a thread-local subscriber unreliable when other tests
 //! run in the same process.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -16,10 +16,10 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use gw_server::woven::enrol::ENROLL_PATH;
+use gw_server::woven::enroll::ENROLL_PATH;
 use harness::TestDb;
 use rcgen::PKCS_ECDSA_P384_SHA384;
-use woven_support::{admin_token, csr, csr_with, enrol_body, rig, woven, woven_raw};
+use woven_support::{admin_token, csr, csr_with, enroll_body, rig, woven, woven_raw};
 
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -35,7 +35,7 @@ impl Write for Capture {
 }
 
 #[tokio::test]
-async fn enrolment_logs_neither_the_token_nor_the_csr() {
+async fn enrollment_logs_neither_the_token_nor_the_csr() {
     let capture = Capture::default();
     let sink = capture.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -52,18 +52,18 @@ async fn enrolment_logs_neither_the_token_nor_the_csr() {
     let wrong = "cd".repeat(32);
     let cases = [
         (
-            enrol_body(&token, &csr_with(&PKCS_ECDSA_P384_SHA384)),
+            enroll_body(&token, &csr_with(&PKCS_ECDSA_P384_SHA384)),
             StatusCode::BAD_REQUEST,
         ),
-        (enrol_body(&wrong, &request_csr), StatusCode::UNAUTHORIZED),
-        (enrol_body(&token, &request_csr), StatusCode::OK),
-        (enrol_body(&token, &request_csr), StatusCode::UNAUTHORIZED),
+        (enroll_body(&wrong, &request_csr), StatusCode::UNAUTHORIZED),
+        (enroll_body(&token, &request_csr), StatusCode::OK),
+        (enroll_body(&token, &request_csr), StatusCode::UNAUTHORIZED),
     ];
     for (body, expect) in &cases {
         let reply = woven(&world, ENROLL_PATH, body, 1, None).await;
         assert_eq!(reply.status, *expect, "{reply:?}");
     }
-    let mut broken = enrol_body(&token, &request_csr).to_string();
+    let mut broken = enroll_body(&token, &request_csr).to_string();
     broken.truncate(broken.len() - 2);
     let reply = woven_raw(&world, ENROLL_PATH, broken.into_bytes(), 1, None).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);

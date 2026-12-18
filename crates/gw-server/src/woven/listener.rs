@@ -1,5 +1,5 @@
 //! The Woven listener on `woven.bind`: TLS 1.3 only, with client certificates of the internal
-//! CA, serving the enrolment and renewal routes and the Woven WebSocket.
+//! CA, serving the enrollment and renewal routes and the Woven WebSocket.
 //!
 //! TLS offers client authentication but does not require it, so a host without a certificate
 //! can reach `POST /woven/v1/enroll`. Every other route enforces the certificate itself:
@@ -49,7 +49,7 @@ use tower_http::timeout::TimeoutLayer;
 
 use super::WovenState;
 use super::ca::{ClientCertId, ServerIdentity};
-use super::enrol::{self, PeerAddr};
+use super::enroll::{self, PeerAddr};
 use super::hosts::{PeerRejection, WovenPeer, authenticate_peer};
 use super::hub::{ErrorStage, WovenHub};
 use super::session::{self, Admission};
@@ -73,7 +73,7 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Time an HTTP request may take; the WebSocket only needs it until the upgrade.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest request body on any route of this listener.
-const BODY_LIMIT: usize = enrol::BODY_LIMIT;
+const BODY_LIMIT: usize = enroll::BODY_LIMIT;
 /// How often the listener certificate is checked for renewal.
 const IDENTITY_REFRESH: Duration = Duration::from_hours(1);
 /// Time sessions get to close at shutdown.
@@ -166,7 +166,7 @@ async fn refresh_identity(woven: Arc<WovenState>, shutdown: tokio_util::sync::Ca
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route(WS_PATH, get(upgrade))
-        .merge(enrol::routes())
+        .merge(enroll::routes())
         .layer(middleware::from_fn_with_state(state.clone(), identify))
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(TimeoutLayer::with_status_code(

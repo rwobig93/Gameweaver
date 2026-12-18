@@ -7,7 +7,7 @@ const SESSION = {
 	session: {
 		absolute_expiry: "2030-01-01T00:00:00Z",
 		created_at: "2029-01-01T00:00:00Z",
-		mfa_enrolment_required: false,
+		mfa_enrollment_required: false,
 		mfa_satisfied: true,
 		mfa_verified_at: null,
 	},
@@ -15,7 +15,7 @@ const SESSION = {
 	user: { display_name: "Ada Lovelace", email: "ada@example.test", email_verified: true, id: "u1", kind: "user", username: "ada" },
 };
 
-const SIGNED_IN = { mfa_required: false, mfa_enrolment_required: false, user: SESSION.user };
+const SIGNED_IN = { mfa_required: false, mfa_enrollment_required: false, user: SESSION.user };
 const PASSWORD = `${crypto.randomUUID()}-pw`;
 
 const respond = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
@@ -112,7 +112,7 @@ test.describe("second factor", () => {
 
 	test("a role that requires MFA reaches the dashboard only after a confirmed code", async ({ page }) => {
 		let enrolled = false;
-		const session = () => ({ ...SESSION, session: { ...SESSION.session, mfa_enrolment_required: !enrolled } });
+		const session = () => ({ ...SESSION, session: { ...SESSION.session, mfa_enrollment_required: !enrolled } });
 		await page.route("**/api/v1/session", (route) => respond(route, session()));
 		await page.route("**/api/v1/me/mfa", (route) => respond(route, { enabled: enrolled, enabled_at: null, pending: false, recovery_codes_left: 0 }));
 		let beginBody: unknown = null;
@@ -147,7 +147,7 @@ test.describe("second factor", () => {
 		await expect(page.getByRole("heading", { name: "Dashboard", level: 1 })).toBeVisible();
 	});
 
-	test("the first-run admin lands on the dashboard without an enrolment prompt", async ({ page }) => {
+	test("the first-run admin lands on the dashboard without an enrollment prompt", async ({ page }) => {
 		await page.route("**/api/v1/session", (route) => respond(route, SESSION));
 		await page.goto("/");
 		await expect(page.getByRole("heading", { name: "Dashboard", level: 1 })).toBeVisible();

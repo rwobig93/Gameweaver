@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { Button, PasswordField, TextField } from "@/components/ui";
-import { MFA_CHALLENGE_PATH, MFA_ENROL_PATH, sessionClient } from "@/features/shell";
+import { MFA_CHALLENGE_PATH, MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import classes from "./AuthPage.module.css";
 import { authApi, loginErrorMessage } from "./api";
 
@@ -25,8 +25,8 @@ export function LoginForm({ returnTo, local }: LoginFormProps) {
 			const search = `?return_to=${encodeURIComponent(returnTo)}`;
 			if (signedIn.mfa_required) {
 				router.history.push(`${MFA_CHALLENGE_PATH}${search}`);
-			} else if (signedIn.mfa_enrolment_required) {
-				router.history.push(`${MFA_ENROL_PATH}${search}`);
+			} else if (signedIn.mfa_enrollment_required) {
+				router.history.push(`${MFA_ENROLL_PATH}${search}`);
 			} else {
 				router.history.push(returnTo);
 			}

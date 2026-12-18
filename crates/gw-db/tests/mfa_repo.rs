@@ -45,7 +45,7 @@ fn secret(marker: u8) -> SecretRow {
     }
 }
 
-async fn enrol(db: &Db, user_id: &str, marker: u8) -> MfaRow {
+async fn enroll(db: &Db, user_id: &str, marker: u8) -> MfaRow {
     let (secrets, repo) = (SqlSecretRepo::new(db.clone()), SqlMfaRepo::new(db.clone()));
     let sealed = secret(marker);
     let row = MfaRow {
@@ -92,11 +92,11 @@ repo_suite!(mfa_repo_suite, |db: Db| async move {
     assert!(!repo.is_enabled(&alice).await.expect("enabled"));
 
     // A pending authenticator is not enabled and refuses steps.
-    let pending = enrol(&db, &alice, 1).await;
+    let pending = enroll(&db, &alice, 1).await;
     assert_eq!(repo.get(&alice).await.expect("get"), Some(pending.clone()));
     assert!(!repo.is_enabled(&alice).await.expect("enabled"));
     assert!(!repo.accept_step(&alice, 10).await.expect("step"));
-    let again = enrol_twice(&db, &alice).await;
+    let again = enroll_twice(&db, &alice).await;
     assert!(matches!(again, Err(DbError::Conflict)), "{again:?}");
 
     // Confirming records the step; only newer steps are accepted afterwards.
@@ -161,7 +161,7 @@ repo_suite!(mfa_repo_suite, |db: Db| async move {
 
     // Deleting the authenticator deletes its sealed secret and leaves other accounts alone.
     let bob = create_user(&db, "bob").await;
-    let bobs = enrol(&db, &bob, 2).await;
+    let bobs = enroll(&db, &bob, 2).await;
     let (tx_repo, id) = (repo.clone(), alice.clone());
     let (removed, codes_removed) = db
         .tx(move |tx| {
@@ -202,7 +202,7 @@ repo_suite!(mfa_repo_suite, |db: Db| async move {
     );
 });
 
-async fn enrol_twice(db: &Db, user_id: &str) -> Result<(), DbError> {
+async fn enroll_twice(db: &Db, user_id: &str) -> Result<(), DbError> {
     let (secrets, repo) = (SqlSecretRepo::new(db.clone()), SqlMfaRepo::new(db.clone()));
     let sealed = secret(9);
     let row = MfaRow {
@@ -253,7 +253,7 @@ repo_suite!(session_mfa_state_suite, |db: Db| async move {
         ip: None,
         user_agent: None,
         mfa_satisfied: false,
-        mfa_enrolment_required: false,
+        mfa_enrollment_required: false,
         mfa_verified_at: None,
         reauthenticated_at: None,
     };
@@ -267,7 +267,7 @@ repo_suite!(session_mfa_state_suite, |db: Db| async move {
                     &[7; 32],
                     &SessionMfa {
                         satisfied: true,
-                        enrolment_required: false,
+                        enrollment_required: false,
                         verified_at: Some(T1.to_owned()),
                     },
                 )
@@ -289,7 +289,7 @@ repo_suite!(session_mfa_state_suite, |db: Db| async move {
                         &[8; 32],
                         &SessionMfa {
                             satisfied: true,
-                            enrolment_required: false,
+                            enrollment_required: false,
                             verified_at: None,
                         },
                     )

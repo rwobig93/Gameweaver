@@ -205,7 +205,7 @@ impl<'a> Accounts<'a> {
         let summary = match session.mfa {
             MfaState::Satisfied => "",
             MfaState::VerificationRequired => "password accepted; second factor pending",
-            MfaState::EnrolmentRequired => "password accepted; second factor enrolment required",
+            MfaState::EnrollmentRequired => "password accepted; second factor enrollment required",
         };
         self.auth.audit(
             AuditEvent::new("auth.login", actor(&user))

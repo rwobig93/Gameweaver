@@ -180,13 +180,13 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 
 ### Second factor (TOTP)
 
-- The gate runs on every request in `rbac::routes` from live enrolment plus `EffectiveGrants.require_mfa`, so role changes apply without signing anyone out. Exempt routes use `Policy::Enrolment` or `Policy::SecondFactor`; logout is always allowed.
-- Sessions record `mfa_satisfied`, `mfa_verified_at` and `mfa_enrolment_required`. A successful verification rotates the session id; confirming or disabling MFA ends the account's other sessions.
+- The gate runs on every request in `rbac::routes` from live enrollment plus `EffectiveGrants.require_mfa`, so role changes apply without signing anyone out. Exempt routes use `Policy::Enrollment` or `Policy::SecondFactor`; logout is always allowed.
+- Sessions record `mfa_satisfied`, `mfa_verified_at` and `mfa_enrollment_required`. A successful verification rotates the session id; confirming or disabling MFA ends the account's other sessions.
 - TOTP secrets are 20 random bytes from `getrandom`, sealed through `SecretStore` and bound to `user_mfa.totp_secret_id`; a trigger removes orphaned secrets. Recovery codes are stored as domain-separated SHA-256 and compared in constant time.
 - Replay protection is an atomic `last_used_step` update with one step of skew. Attempts are throttled with `Scope::Mfa` per address, account and session.
 - Step-up asks only accounts with MFA for a verification within the last 10 minutes; `auth.stepup.*` writes need the Admin role plus a fresh code. Identity-provider sign-ins satisfy MFA only when the provider is trusted and its `amr` or `acr` claims match.
 - Open WebSockets are closed with code 4403 when MFA becomes required; the session stays valid. `mfa.*` audit events are security events; gate refusals are not audited, to avoid flooding the log.
-- Starting an enrolment (`POST /api/v1/me/mfa/totp/begin`) proves ownership of the account first. An account with a password must send it, checked with `Passwords::verify` under `hit_ip` and `reserve_account` on `Scope::PasswordChange`; a wrong or missing password is a 400 validation and a denied `mfa.enrol_begin` audit event. An account without a password needs `sessions.reauthenticated_at` within `REAUTH_MAX_AGE` (5 minutes), else 403 `reauth_required`. `reauthenticated_at` is set when a provider sign-in creates the session and by the provider re-authentication callback; `mfa_verified_at` does not count.
+- Starting an enrollment (`POST /api/v1/me/mfa/totp/begin`) proves ownership of the account first. An account with a password must send it, checked with `Passwords::verify` under `hit_ip` and `reserve_account` on `Scope::PasswordChange`; a wrong or missing password is a 400 validation and a denied `mfa.enroll_begin` audit event. An account without a password needs `sessions.reauthenticated_at` within `REAUTH_MAX_AGE` (5 minutes), else 403 `reauth_required`. `reauthenticated_at` is set when a provider sign-in creates the session and by the provider re-authentication callback; `mfa_verified_at` does not count.
 
 ### API tokens
 
@@ -306,7 +306,7 @@ Every server-side fetch made for a user goes through `gw_common::net::NetClient`
 - The browser flow uses PKCE `S256`, a state bound to the browser cookie (single use, 10 minutes, stored only as hashes), a nonce derived by HMAC from the cookie key and the state, and an exact redirect URI from `http.public_url`. Any failed callback consumes the state.
 - ID tokens are accepted only with `RS256`, `ES256` or `EdDSA`, verified with `jsonwebtoken` on `aws-lc-rs` against a JWKS taken only from the issuer's discovery document (cached 1 hour, refetched on an unknown `kid` with a 30 second cooldown), with issuer, audience, expiry and nonce checks.
 - Accounts are never linked by email. Auto-provisioning needs a verified, unused email and grants no default roles; group-to-role mapping touches only the mapped roles, never removes the sole enabled Admin, and applies live through the grant cache.
-- Provider sign-ins create sessions only through `Sessions::create_with(.., SignIn::IdentityProvider { .. })`, so the MFA gate applies. A provider satisfies MFA only when it is trusted, names `required_amr` or `required_acr` (a provider with neither is refused and never counts) and the token's `amr` or `acr` matches; Re-authentication (`prompt=login`, `max_age=0`, `auth_time` within 5 minutes) is offered for every enabled OIDC or Google provider and proves presence, which unlocks second-factor enrolment; only a provider trusted for MFA whose token matches the required `amr` or `acr` also makes the second factor fresh. Discord and Spotify cannot force a re-login, so a fresh sign-in through them is the re-authentication.
+- Provider sign-ins create sessions only through `Sessions::create_with(.., SignIn::IdentityProvider { .. })`, so the MFA gate applies. A provider satisfies MFA only when it is trusted, names `required_amr` or `required_acr` (a provider with neither is refused and never counts) and the token's `amr` or `acr` matches; Re-authentication (`prompt=login`, `max_age=0`, `auth_time` within 5 minutes) is offered for every enabled OIDC or Google provider and proves presence, which unlocks second-factor enrollment; only a provider trusted for MFA whose token matches the required `amr` or `acr` also makes the second factor fresh. Discord and Spotify cannot force a re-login, so a fresh sign-in through them is the re-authentication.
 - Client secrets are sealed through `SecretStore`, never returned and redacted from the audit log; credential changes (including `enabled`, `allow_auto_provision` and the MFA trust fields) need step-up (`secrets` group), mapping changes need the `users_roles` group, and every change notifies the Admins. `auth.sso_only` is a convenience, not a security boundary: the local form stays reachable with `local: true`.
 
 ## Woven PKI
@@ -316,10 +316,10 @@ User-facing steps are in [docs/user/install-woven.md](../user/install-woven.md).
 ### Where the code lives
 
 - `crates/gw-server/src/woven/ca.rs` - CA creation and loading, CSR validation, client and listener certificate issuance, `renewal_due`
-- `crates/gw-server/src/woven/hosts.rs` - enrolment tokens, `authenticate_peer`, disable and delete with revocation, the token cleanup job
-- `crates/gw-server/src/woven/enrol.rs` - the unauthenticated `/woven/v1/enroll` and peer-authenticated `/woven/v1/renew` routes, mounted on the Woven listener, not on `/api`
-- `crates/gw-server/src/api/hosts_enrol.rs` - token creation, disable and delete under `/api/v1/hosts`
-- `crates/gw-db/src/repo/{hosts,enrol_tokens,woven_certs}.rs` - `hosts`, `enrol_tokens`, `woven_ca` and `woven_certs`
+- `crates/gw-server/src/woven/hosts.rs` - enrollment tokens, `authenticate_peer`, disable and delete with revocation, the token cleanup job
+- `crates/gw-server/src/woven/enroll.rs` - the unauthenticated `/woven/v1/enroll` and peer-authenticated `/woven/v1/renew` routes, mounted on the Woven listener, not on `/api`
+- `crates/gw-server/src/api/hosts_enroll.rs` - token creation, disable and delete under `/api/v1/hosts`
+- `crates/gw-db/src/repo/{hosts,enroll_tokens,woven_certs}.rs` - `hosts`, `enroll_tokens`, `woven_ca` and `woven_certs`
 
 ### Decisions
 
@@ -328,40 +328,40 @@ User-facing steps are in [docs/user/install-woven.md](../user/install-woven.md).
 | CA | ECDSA P-256, 10 years, path length 0, created on first start. The PKCS#8 key is sealed through `SecretStore` (binding `woven_ca`/`<id>`/`key`); it is opened only to sign and zeroized after use | The key never rests in plaintext and a database copy alone cannot sign |
 | Fingerprint | Lowercase hex SHA-256 of the CA's SubjectPublicKeyInfo DER, 64 characters (`--ca-sha256`) | Survives re-issuing the CA certificate with the same key; checked against the stored value on every load |
 | Tokens | 256-bit OS-random, shown once, stored only as SHA-256; 1 to 1440 minutes (default 30); at most 20 unused per account; consumed by a single conditional `UPDATE`, so two racing requests cannot both succeed | No plaintext at rest and no double use |
-| Refusals | Wrong, used, expired and malformed tokens, and a disabled token creator, all get the same 401 `enrolment refused`; the attempt is audited as anonymous and denied | No oracle on token state |
+| Refusals | Wrong, used, expired and malformed tokens, and a disabled token creator, all get the same 401 `enrollment refused`; the attempt is audited as anonymous and denied | No oracle on token state |
 | CSR | At most 8 KiB PEM; the key itself must be P-256 (uncompressed point, ECDSA-SHA256 signature) or Ed25519, whatever the signature algorithm claims; the signature must verify; the only requested extensions allowed are non-CA basic constraints, key usage and an EKU of client authentication alone. Requested names, other extensions and any CA request are refused | Only the public key is taken from the CSR; everything else in the certificate comes from the server |
 | Client certificate | CN = host id, no SAN, 90 days starting 5 minutes back for clock skew, `clientAuth` only, key usage `digitalSignature`, random positive 128-bit serial recorded in `woven_certs` | One identity per host; serials let revocation work without a CRL |
 | Listener certificate | Signed by the CA with a fresh key, SANs from `woven.public_host` (else the host of `http.public_url`) plus loopback, `serverAuth` only, one year, held in memory and reissued per process and at two thirds of its lifetime | A changed public host takes effect at the next start without a stored key |
 | Peer check | After the TLS handshake the listener calls `authenticate_peer`: the serial must exist, belong to the host in the CN, be unrevoked and unexpired, and the host must exist and be enabled | A disabled or deleted host is refused at its next connection even though its certificate still chains |
 | Renewal | `/woven/v1/renew` needs an authenticated peer and is allowed once two thirds of the current certificate's lifetime has passed (409 `renewal_not_due` before). The host's enabled state is re-checked in the issuing transaction. The previous certificate stays valid until it expires | A host cannot mint certificates at will; an in-flight renewal cannot outlive a disable |
 | Revocation | Disable and delete set `revoked_at` on every certificate of the host in the same transaction, then announce the host id on `WovenState::subscribe_revocations`, which the session hub uses to close the live session | Immediate cut-off without CRLs or OCSP |
-| Abuse limits | Enrol bodies are capped at 16 KiB; each client address gets 20 enrol attempts a minute, counted before the body is parsed. The address is the TCP peer; forwarded headers are ignored on the Woven listener | Bounded work for an unauthenticated endpoint |
+| Abuse limits | Enroll bodies are capped at 16 KiB; each client address gets 20 enroll attempts a minute, counted before the body is parsed. The address is the TCP peer; forwarded headers are ignored on the Woven listener | Bounded work for an unauthenticated endpoint |
 | Step-up | Token creation and host deletion call `require_fresh_mfa(.., OperationGroup::Hosts)`; disabling is protective and does not | A stolen session cannot add or silently remove hosts |
-| Logging | Tokens and CSR bodies never reach logs, audit summaries or error bodies; the request types redact them in `Debug` | `tests/hosts_enrol_logs.rs` checks this |
+| Logging | Tokens and CSR bodies never reach logs, audit summaries or error bodies; the request types redact them in `Debug` | `tests/hosts_enroll_logs.rs` checks this |
 
 ### Rotate the CA
 
 The schema supports several trusted CAs at once: `woven_ca` rows that are not retired form the bundle returned as `ca_bundle_pem`, and exactly one is `active` (signs new certificates). There is no rotation command yet; the procedure is:
 
-1. Insert a new CA row, not active, with its sealed key. Restart the server: the bundle now carries both CAs, and every enrolment and renewal hands hosts the two-CA bundle
+1. Insert a new CA row, not active, with its sealed key. Restart the server: the bundle now carries both CAs, and every enrollment and renewal hands hosts the two-CA bundle
 2. Wait until every host has renewed at least once (at most 60 days with the 90-day lifetime), so every host trusts the new CA
 3. In one transaction, clear `active` on the old CA and then set it on the new one (a unique index allows one active row), then restart. New client certificates and the listener certificate are signed by the new CA; old client certificates still chain to the old CA, which is still trusted
 4. Wait until every certificate signed by the old CA has expired or been renewed (at most 90 days), then set `retired_at` on the old row and restart. Hosts drop it from their bundle at their next renewal
 
-Woven pins the fingerprint only at enrolment; after that it trusts the bundle it was given, so the overlap is what keeps hosts connected. A compromised CA key cannot use this slow path: disable every host, retire the CA, start with a new CA and re-enrol the hosts with new tokens.
+Woven pins the fingerprint only at enrollment; after that it trusts the bundle it was given, so the overlap is what keeps hosts connected. A compromised CA key cannot use this slow path: disable every host, retire the CA, start with a new CA and re-enroll the hosts with new tokens.
 
 ## Woven listener
 
-The listener on `woven.bind` (`crates/gw-server/src/woven/listener.rs`) carries enrolment, renewal and the session WebSocket. The session protocol is in [protocol.md](protocol.md#sessions).
+The listener on `woven.bind` (`crates/gw-server/src/woven/listener.rs`) carries enrollment, renewal and the session WebSocket. The session protocol is in [protocol.md](protocol.md#sessions).
 
 | Concern | Choice | Why |
 | --- | --- | --- |
 | TLS | TLS 1.3 only, ALPN `http/1.1`, aws-lc-rs; no plain HTTP or TLS 1.2 on the port | No downgrade path on the host channel |
-| Client certificates | `WebPkiClientVerifier` over the CA bundle with `allow_unauthenticated()`: offered and verified, not required at TLS level | Enrolment must work before a host has a certificate |
+| Client certificates | `WebPkiClientVerifier` over the CA bundle with `allow_unauthenticated()`: offered and verified, not required at TLS level | Enrollment must work before a host has a certificate |
 | Route enforcement | A middleware runs `authenticate_peer` on every request that presented a certificate and attaches `WovenPeer`; `/woven/v1/ws` answers 401 without it, 503 when the check cannot run, and upgrades only to send `reject` `revoked` to a disabled or revoked host of this CA | Admission is checked per request against `hosts.enabled` and `woven_certs.revoked_at`, not just per handshake or resumed session |
 | Revocation | The hub closes the live session when a host id is announced on `subscribe_revocations`, re-checks every session after a lagged announcement, every 5 minutes, and once right after a session registers | A disable takes effect immediately, and a revocation that races a connect is not missed |
 | Listener certificate | Resolved per handshake from `WovenState::cached_server_identity`; an hourly task calls `server_identity()` to reissue it at two thirds of its life | Rotation without a restart |
 | Connection limits | 256 pending handshakes, 10-second handshake timeout, 4096 established connections, 120 seconds without inbound bytes closes a connection, 30-second request timeout, 16 KiB bodies | Bounded work for unauthenticated peers |
 | Diagnostics | An expired or not yet valid certificate is attributed to its host only after its chain verifies at a time inside its validity; other handshake failures are kept by peer address (last 64) | A forged certificate cannot write diagnostics for a host it names |
 | Logging | Frame contents, certificates and keys are never logged; malformed frames are counted, not echoed | Frames can carry console output, file data and config secrets |
-| Forwarded addresses | Ignored; the TCP peer is the client address | A forwarded header on this port could only be spoofed. With proxy passthrough every host shares the proxy's enrolment rate bucket |
+| Forwarded addresses | Ignored; the TCP peer is the client address | A forwarded header on this port could only be spoofed. With proxy passthrough every host shares the proxy's enrollment rate bucket |

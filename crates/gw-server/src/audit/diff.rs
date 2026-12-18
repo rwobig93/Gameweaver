@@ -18,7 +18,7 @@ pub const REDACTED: &str = "[redacted]";
 pub const ENTITY_SECRETS: &[(&str, &[&str])] = &[
     ("user", &["password_hash", "password"]),
     ("server", &["rcon_password", "password", "admin_password"]),
-    ("host", &["enrolment_token", "token_hash"]),
+    ("host", &["enrollment_token", "token_hash"]),
     ("token", &["secret", "token_hash", "value"]),
     ("email_token", &["token", "token_hash"]),
     ("invitation", &["token", "token_hash"]),

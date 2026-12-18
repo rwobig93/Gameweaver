@@ -3,8 +3,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "@/lib/api/errors";
 import { axeViolations } from "@/test/axe";
-import { authApi, type Enrolment, type LinkedIdentity, type MfaStatus } from "./api";
-import { MfaEnrol, qrImageSource } from "./MfaEnrol";
+import { authApi, type Enrollment, type LinkedIdentity, type MfaStatus } from "./api";
+import { MfaEnroll, qrImageSource } from "./MfaEnroll";
 
 const replace = vi.fn();
 const push = vi.fn();
@@ -12,19 +12,19 @@ vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push, 
 
 const OFF: MfaStatus = { enabled: false, enabled_at: null, pending: false, recovery_codes_left: 0 };
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
-const ENROLMENT: Enrolment = { otpauth_uri: "otpauth://totp/x", qr_svg: SVG, secret: "ABCDEFGHIJKLMNOP" };
+const ENROLLMENT: Enrollment = { otpauth_uri: "otpauth://totp/x", qr_svg: SVG, secret: "ABCDEFGHIJKLMNOP" };
 const CODES = ["aaaaaaaaaa", "bbbbbbbbbb"];
 
-function renderEnrol() {
+function renderEnroll() {
 	const client = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={client}>
-			<MfaEnrol returnTo="/servers" />
+			<MfaEnroll returnTo="/servers" />
 		</QueryClientProvider>,
 	);
 }
 
-describe("MfaEnrol", () => {
+describe("MfaEnroll", () => {
 	beforeEach(() => vi.spyOn(authApi, "mfaStatus").mockResolvedValue(OFF));
 	afterEach(() => {
 		vi.restoreAllMocks();
@@ -34,9 +34,9 @@ describe("MfaEnrol", () => {
 
 	it("needs the current password, shows the QR and the key, then the recovery codes once", async () => {
 		const password = crypto.randomUUID();
-		const begin = vi.spyOn(authApi, "beginEnrolment").mockResolvedValue(ENROLMENT);
-		const confirm = vi.spyOn(authApi, "confirmEnrolment").mockResolvedValue(CODES);
-		const { container } = renderEnrol();
+		const begin = vi.spyOn(authApi, "beginEnrollment").mockResolvedValue(ENROLLMENT);
+		const confirm = vi.spyOn(authApi, "confirmEnrollment").mockResolvedValue(CODES);
+		const { container } = renderEnroll();
 
 		await userEvent.type(await screen.findByLabelText("Current password"), password);
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -64,8 +64,8 @@ describe("MfaEnrol", () => {
 	});
 
 	it("shows the server text for a wrong password and clears the field", async () => {
-		vi.spyOn(authApi, "beginEnrolment").mockRejectedValue(new ApiError(400, "validation", "the current password is incorrect", "r1"));
-		renderEnrol();
+		vi.spyOn(authApi, "beginEnrollment").mockRejectedValue(new ApiError(400, "validation", "the current password is incorrect", "r1"));
+		renderEnroll();
 		await userEvent.type(await screen.findByLabelText("Current password"), "wrong");
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("the current password is incorrect");
@@ -73,7 +73,7 @@ describe("MfaEnrol", () => {
 	});
 
 	it("offers provider re-authentication when the account has no password", async () => {
-		const begin = vi.spyOn(authApi, "beginEnrolment").mockRejectedValue(new ApiError(403, "reauth_required", "sign in again", "r1"));
+		const begin = vi.spyOn(authApi, "beginEnrollment").mockRejectedValue(new ApiError(403, "reauth_required", "sign in again", "r1"));
 		const identities: LinkedIdentity[] = [
 			{
 				id: "i1",
@@ -97,7 +97,7 @@ describe("MfaEnrol", () => {
 			},
 		];
 		vi.spyOn(authApi, "identities").mockResolvedValue(identities);
-		renderEnrol();
+		renderEnroll();
 		await userEvent.click(await screen.findByRole("button", { name: "My account has no password" }));
 		expect(begin).toHaveBeenCalledWith(null);
 		expect(await screen.findByRole("button", { name: "Confirm at Corp SSO" })).toBeInTheDocument();
@@ -107,7 +107,7 @@ describe("MfaEnrol", () => {
 
 	it("says so when two-factor authentication is already on", async () => {
 		vi.spyOn(authApi, "mfaStatus").mockResolvedValue({ ...OFF, enabled: true });
-		renderEnrol();
+		renderEnroll();
 		expect(await screen.findByText(/already on/)).toBeInTheDocument();
 	});
 });

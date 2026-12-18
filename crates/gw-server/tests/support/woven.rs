@@ -1,4 +1,4 @@
-//! Shared set-up for Woven enrolment tests: a seeded world with secrets, settings, a public
+//! Shared set-up for Woven enrollment tests: a seeded world with secrets, settings, a public
 //! Woven host and the Woven state attached, plus helpers that call the Woven listener routes
 //! directly and build CSRs.
 //!
@@ -23,7 +23,7 @@ use gw_db::repo::secrets::SqlSecretRepo;
 use gw_server::auth::{now, timestamp};
 use gw_server::crypto::{self, KekLocator, SecretStore};
 use gw_server::settings::{Settings, SettingsRegistry};
-use gw_server::woven::enrol::ENROLL_PATH;
+use gw_server::woven::enroll::ENROLL_PATH;
 use gw_server::woven::hosts::{PeerRejection, WovenPeer, authenticate_peer};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::RootCertStore;
@@ -35,7 +35,7 @@ use tower::ServiceExt;
 use crate::auth_support::{Call, Reply, TestApp};
 use crate::authz::{Who, World};
 
-pub const ENROLMENTS: &str = "/api/v1/hosts/enrolments";
+pub const ENROLLMENTS: &str = "/api/v1/hosts/enrollments";
 pub const PUBLIC_HOST: &str = "woven.test";
 
 pub async fn store_for(db: &Db, dir: &std::path::Path) -> SecretStore {
@@ -107,7 +107,7 @@ pub async fn insert_host(db: &Db, id: &str, owner: &str) {
 }
 
 pub fn woven_router(world: &World) -> Router {
-    gw_server::woven::enrol::routes().with_state(world.app.state.clone())
+    gw_server::woven::enroll::routes().with_state(world.app.state.clone())
 }
 
 /// Send a raw body to a Woven route from `ip`, optionally as an authenticated peer.
@@ -167,7 +167,7 @@ pub fn csr() -> String {
     csr_with(&PKCS_ECDSA_P256_SHA256)
 }
 
-pub fn enrol_body(token: &str, csr_pem: &str) -> Value {
+pub fn enroll_body(token: &str, csr_pem: &str) -> Value {
     json!({
         "token": token,
         "csr_pem": csr_pem,
@@ -178,9 +178,9 @@ pub fn enrol_body(token: &str, csr_pem: &str) -> Value {
     })
 }
 
-/// Create an enrolment token through the API as `cookie`; returns the reply.
+/// Create an enrollment token through the API as `cookie`; returns the reply.
 pub async fn create_token(app: &TestApp, cookie: &str, body: Value) -> Reply {
-    app.send(Call::post(ENROLMENTS).cookie(cookie).json(body).build())
+    app.send(Call::post(ENROLLMENTS).cookie(cookie).json(body).build())
         .await
 }
 
@@ -191,10 +191,10 @@ pub async fn admin_token(world: &World) -> (String, Value) {
     (reply.body["token"].as_str().unwrap().to_owned(), reply.body)
 }
 
-/// Enrol a host with a fresh admin token; returns the response body.
-pub async fn enrol_host(world: &World, ip: u8) -> Value {
+/// Enroll a host with a fresh admin token; returns the response body.
+pub async fn enroll_host(world: &World, ip: u8) -> Value {
     let (token, _) = admin_token(world).await;
-    let reply = woven(world, ENROLL_PATH, &enrol_body(&token, &csr()), ip, None).await;
+    let reply = woven(world, ENROLL_PATH, &enroll_body(&token, &csr()), ip, None).await;
     assert_eq!(reply.status, StatusCode::OK, "{reply:?}");
     reply.body
 }

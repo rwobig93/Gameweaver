@@ -9,7 +9,7 @@ pub mod audit;
 pub mod commands;
 pub mod email_outbox;
 pub mod email_tokens;
-pub mod enrol_tokens;
+pub mod enroll_tokens;
 pub mod grants;
 pub mod hosts;
 pub mod identity_links;

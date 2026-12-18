@@ -11,7 +11,7 @@ export type SetupBody = components["schemas"]["SetupRequest"];
 export type ProviderList = components["schemas"]["ProviderList"];
 export type PublicProvider = components["schemas"]["PublicProvider"];
 export type ProviderKind = components["schemas"]["ProviderKind"];
-export type Enrolment = components["schemas"]["EnrolmentView"];
+export type Enrollment = components["schemas"]["EnrollmentView"];
 export type MfaStatus = components["schemas"]["StatusView"];
 export type LinkedIdentity = components["schemas"]["IdentityView"];
 export type RegisterBody = components["schemas"]["RegisterRequest"];
@@ -69,13 +69,13 @@ export class AuthApi {
 		return unwrap(await api.GET("/api/v1/me/mfa"));
 	}
 
-	/** Starts an enrolment; the password is the account's current one and is left out for accounts that only sign in through a provider. */
-	public async beginEnrolment(password: string | null): Promise<Enrolment> {
+	/** Starts an enrollment; the password is the account's current one and is left out for accounts that only sign in through a provider. */
+	public async beginEnrollment(password: string | null): Promise<Enrollment> {
 		return unwrap(await api.POST("/api/v1/me/mfa/totp/begin", { body: password === null ? {} : { password } }));
 	}
 
 	/** Confirms the first code and returns the recovery codes, which the server shows once. */
-	public async confirmEnrolment(code: string): Promise<string[]> {
+	public async confirmEnrollment(code: string): Promise<string[]> {
 		return unwrap(await api.POST("/api/v1/me/mfa/totp/confirm", { body: { code } })).recovery_codes;
 	}
 

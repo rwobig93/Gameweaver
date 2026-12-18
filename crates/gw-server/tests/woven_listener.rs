@@ -27,7 +27,7 @@ use gw_protocol::version::PROTOCOL_VERSION;
 use gw_server::auth::{now, timestamp};
 use gw_server::events::Topic;
 use gw_server::http::tls;
-use gw_server::woven::enrol::ENROLL_PATH;
+use gw_server::woven::enroll::ENROLL_PATH;
 use gw_server::woven::hub::{ErrorStage, HubConfig, InboundKind, Outbound, PresenceChange};
 use gw_server::woven::listener::{self, ListenerHandle, WS_PATH};
 use harness::with_each_backend;
@@ -45,13 +45,13 @@ use tokio_rustls::client::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{self, Message};
 use uuid::Uuid;
-use woven_support::{admin_token, enrol_body, leaf, provider, rig, roots, woven};
+use woven_support::{admin_token, enroll_body, leaf, provider, rig, roots, woven};
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A host enrolled through the enrol route, with its key.
+/// A host enrolled through the enroll route, with its key.
 struct Enrolled {
     host_id: String,
     cert: CertificateDer<'static>,
@@ -68,7 +68,7 @@ impl Enrolled {
     }
 }
 
-async fn enrol(world: &World, ip: u8) -> Enrolled {
+async fn enroll(world: &World, ip: u8) -> Enrolled {
     let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
     let csr = CertificateParams::default()
         .serialize_request(&key)
@@ -76,7 +76,7 @@ async fn enrol(world: &World, ip: u8) -> Enrolled {
         .pem()
         .unwrap();
     let (token, _) = admin_token(world).await;
-    let reply = woven(world, ENROLL_PATH, &enrol_body(&token, &csr), ip, None).await;
+    let reply = woven(world, ENROLL_PATH, &enroll_body(&token, &csr), ip, None).await;
     assert_eq!(reply.status, StatusCode::OK, "{reply:?}");
     Enrolled {
         host_id: reply.body["host_id"].as_str().unwrap().to_owned(),
@@ -282,16 +282,16 @@ async fn revoke_certs(world: &World, host_id: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_socket_needs_a_certificate_and_enrolment_does_not() {
+async fn the_socket_needs_a_certificate_and_enrollment_does_not() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 1).await;
+        let host = enroll(&world, 1).await;
         let (port, handle) = serve(&world).await;
 
         let anonymous = || client_config(Arc::clone(&host.roots), None, false);
         assert_eq!(connect(port, anonymous()).await.err().as_deref(), Some("http 401 Unauthorized"));
 
-        // Enrolment over the real listener, without a client certificate.
+        // Enrollment over the real listener, without a client certificate.
         let (token, _) = admin_token(&world).await;
         let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let csr = CertificateParams::default()
@@ -299,7 +299,7 @@ async fn the_socket_needs_a_certificate_and_enrolment_does_not() {
             .unwrap()
             .pem()
             .unwrap();
-        let body = enrol_body(&token, &csr).to_string();
+        let body = enroll_body(&token, &csr).to_string();
         let mut stream = tls(port, anonymous()).await.unwrap();
         let request = format!(
             "POST {ENROLL_PATH} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -331,7 +331,7 @@ async fn the_socket_needs_a_certificate_and_enrolment_does_not() {
 async fn a_certificate_from_another_ca_is_refused() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 2).await;
+        let host = enroll(&world, 2).await;
         let (port, handle) = serve(&world).await;
 
         let ca_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
@@ -381,7 +381,7 @@ async fn a_certificate_from_another_ca_is_refused() {
 async fn a_valid_certificate_is_welcomed_and_frames_flow() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 3).await;
+        let host = enroll(&world, 3).await;
         let (port, handle) = serve(&world).await;
         let hub = hub(&world);
         let mut presence = hub.subscribe_presence();
@@ -461,8 +461,8 @@ async fn a_valid_certificate_is_welcomed_and_frames_flow() {
 async fn disabled_and_revoked_hosts_get_reject_revoked() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let disabled = enrol(&world, 4).await;
-        let revoked = enrol(&world, 5).await;
+        let disabled = enroll(&world, 4).await;
+        let revoked = enroll(&world, 5).await;
         let (port, handle) = serve(&world).await;
 
         disable_host(&world, &disabled.host_id).await;
@@ -490,7 +490,7 @@ async fn disabled_and_revoked_hosts_get_reject_revoked() {
 async fn a_protocol_mismatch_gets_update_required() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 6).await;
+        let host = enroll(&world, 6).await;
         let (port, handle) = serve(&world).await;
         let hub = hub(&world);
 
@@ -539,7 +539,7 @@ async fn a_protocol_mismatch_gets_update_required() {
 async fn a_newer_connection_replaces_the_older_and_revocation_ends_it() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 7).await;
+        let host = enroll(&world, 7).await;
         let (port, handle) = serve(&world).await;
         let hub = hub(&world);
         let mut presence = hub.subscribe_presence();
@@ -585,7 +585,7 @@ async fn a_newer_connection_replaces_the_older_and_revocation_ends_it() {
 async fn heartbeats_keep_a_session_alive() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 8).await;
+        let host = enroll(&world, 8).await;
         let (port, handle) = serve(&world).await;
         let hub = hub(&world);
         hub.set_config(HubConfig {
@@ -622,7 +622,7 @@ async fn heartbeats_keep_a_session_alive() {
 async fn the_host_goes_offline_after_three_missed_heartbeats() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        let host = enrol(&world, 9).await;
+        let host = enroll(&world, 9).await;
         let (port, handle) = serve(&world).await;
         let hub = hub(&world);
         let mut presence = hub.subscribe_presence();

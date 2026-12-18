@@ -1,15 +1,15 @@
-//! Woven hosts: the internal certificate authority, enrolment, renewal and revocation, the
+//! Woven hosts: the internal certificate authority, enrollment, renewal and revocation, the
 //! Woven listener and the session hub.
 //!
-//! [`WovenState`] holds the trust bundle, the Woven listener's certificate, the enrolment
+//! [`WovenState`] holds the trust bundle, the Woven listener's certificate, the enrollment
 //! throttle, the revocation signal and the [`hub::WovenHub`]. It is attached to `AppState`
-//! at startup by [`start`]. The Woven listener ([`listener`]) serves [`enrol::routes`] and
-//! the session WebSocket; the user API is in `api::hosts_enrol`.
+//! at startup by [`start`]. The Woven listener ([`listener`]) serves [`enroll::routes`] and
+//! the session WebSocket; the user API is in `api::hosts_enroll`.
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
 pub mod ca;
-pub mod enrol;
+pub mod enroll;
 pub mod hosts;
 pub mod hub;
 pub mod listener;
@@ -30,10 +30,10 @@ use crate::rbac::ScopeKind;
 use ca::{CaError, ServerIdentity, WovenCa};
 use hub::WovenHub;
 
-/// Enrolment attempts accepted per client address and [`ENROL_WINDOW`].
-pub const ENROL_LIMIT: usize = 20;
-/// Window of [`ENROL_LIMIT`].
-pub const ENROL_WINDOW: Duration = Duration::from_mins(1);
+/// Enrollment attempts accepted per client address and [`ENROLL_WINDOW`].
+pub const ENROLL_LIMIT: usize = 20;
+/// Window of [`ENROLL_LIMIT`].
+pub const ENROLL_WINDOW: Duration = Duration::from_mins(1);
 /// Revocations a slow subscriber may fall behind by before it must re-check every session.
 const REVOCATION_BUFFER: usize = 256;
 
@@ -96,8 +96,8 @@ pub struct WovenState {
     endpoint: Option<WovenEndpoint>,
     names: Vec<String>,
     server: Mutex<Option<Arc<ServerIdentity>>>,
-    /// Enrolment attempts per client address.
-    pub enrol_limit: RateWindow,
+    /// Enrollment attempts per client address.
+    pub enroll_limit: RateWindow,
     revocations: broadcast::Sender<String>,
     hub: Arc<WovenHub>,
     commands: Arc<commands::CommandService>,
@@ -118,7 +118,7 @@ impl WovenState {
             names: listener_names(endpoint.as_ref()),
             endpoint,
             server: Mutex::new(None),
-            enrol_limit: RateWindow::new(ENROL_LIMIT, ENROL_WINDOW),
+            enroll_limit: RateWindow::new(ENROLL_LIMIT, ENROLL_WINDOW),
             revocations: broadcast::channel(REVOCATION_BUFFER).0,
             hub,
             commands,

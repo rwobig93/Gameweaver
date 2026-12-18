@@ -21,8 +21,8 @@ export interface ApiHandlers {
 	unauthorized?: (path: string) => void;
 	/** The second factor of the sign-in is outstanding. */
 	mfaRequired?: () => void;
-	/** The account must enrol a second factor before continuing. */
-	enrolmentRequired?: () => void;
+	/** The account must enroll a second factor before continuing. */
+	enrollmentRequired?: () => void;
 	/** Asks the user for a fresh second factor; resolves true when the session was confirmed. */
 	stepUp?: () => Promise<boolean>;
 	/** Asks the user to sign in again in place; resolves true when a new session exists and the request may run once more. */
@@ -101,8 +101,8 @@ export class ApiTransport {
 			}
 		} else if (error.code === ErrorCodes.mfaRequired) {
 			this.#handlers.mfaRequired?.();
-		} else if (error.code === ErrorCodes.mfaEnrolmentRequired) {
-			this.#handlers.enrolmentRequired?.();
+		} else if (error.code === ErrorCodes.mfaEnrollmentRequired) {
+			this.#handlers.enrollmentRequired?.();
 		}
 		return response;
 	};

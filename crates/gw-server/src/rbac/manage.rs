@@ -46,7 +46,7 @@ pub struct RoleView {
     pub builtin: bool,
     /// The Admin role: every verb, not editable.
     pub admin: bool,
-    /// Holders must enrol a second factor.
+    /// Holders must enroll a second factor.
     pub require_mfa: bool,
     /// Version for `expected_version`.
     pub version: i64,
@@ -88,7 +88,7 @@ pub struct NewRole {
     /// Global verbs.
     #[serde(default)]
     pub verbs: Vec<String>,
-    /// Holders must enrol a second factor; only Admins may set it.
+    /// Holders must enroll a second factor; only Admins may set it.
     #[serde(default)]
     pub require_mfa: bool,
 }

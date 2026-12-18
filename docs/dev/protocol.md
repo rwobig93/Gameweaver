@@ -14,7 +14,7 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/event.rs` | `Ack`, `Progress`, `CommandResult`, `Event`, `Heartbeat`, `Busy` |
 | `crates/gw-protocol/src/inventory.rs`, `metrics.rs` | Host inventory and metrics payloads |
 | `crates/gw-protocol/src/limits.rs` | Size limits and the `Validate` trait |
-| `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enrol and renew request and response bodies, session close codes |
+| `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enroll and renew request and response bodies, session close codes |
 | `crates/gw-protocol/tests/roundtrip.rs` | Property round-trip tests and limit tests |
 
 ## Envelope

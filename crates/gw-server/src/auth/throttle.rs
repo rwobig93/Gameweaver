@@ -33,7 +33,7 @@ pub enum Scope {
     PasswordChange,
     /// API token creation and use.
     Token,
-    /// Second-factor codes: sign-in, step-up, enrolment and turning MFA off.
+    /// Second-factor codes: sign-in, step-up, enrollment and turning MFA off.
     Mfa,
 }
 

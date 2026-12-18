@@ -125,7 +125,7 @@ fn store(
 
 /// Finish or discard a swap a crash interrupted: keep whichever key and certificate belong
 /// together, preferring the live pair, and remove the staged leftovers. Run once at start-up,
-/// before any renewal or enrolment of this process stages files.
+/// before any renewal or enrollment of this process stages files.
 pub fn recover(keystore: &Keystore) -> Result<(), ConnError> {
     let _swap = swap_lock();
     let staged_key = keystore.read_staged(IdentityFile::ClientKey)?;

@@ -1,5 +1,5 @@
--- Woven hosts. A host is created by enrolment and owned by the account that made the
--- enrolment token; the owner also holds the owner grant on it. A disabled host keeps its row
+-- Woven hosts. A host is created by enrollment and owned by the account that made the
+-- enrollment token; the owner also holds the owner grant on it. A disabled host keeps its row
 -- but every certificate it holds is revoked.
 CREATE TABLE hosts (
     id TEXT PRIMARY KEY NOT NULL,
@@ -15,9 +15,9 @@ CREATE TABLE hosts (
 
 CREATE INDEX hosts_owner_id ON hosts (owner_id);
 
--- One-time enrolment tokens, stored as SHA-256 only. A token is consumed by setting used_at;
+-- One-time enrollment tokens, stored as SHA-256 only. A token is consumed by setting used_at;
 -- the row stays as a record of which host it enrolled. Expired, unused rows are deleted by a job.
-CREATE TABLE enrol_tokens (
+CREATE TABLE enroll_tokens (
     id TEXT PRIMARY KEY NOT NULL,
     token_hash BLOB NOT NULL UNIQUE CHECK (length(token_hash) = 32),
     created_by TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -28,8 +28,8 @@ CREATE TABLE enrol_tokens (
     used_by_host TEXT REFERENCES hosts (id) ON DELETE SET NULL
 );
 
-CREATE INDEX enrol_tokens_created_by ON enrol_tokens (created_by);
-CREATE INDEX enrol_tokens_expires_at ON enrol_tokens (expires_at);
+CREATE INDEX enroll_tokens_created_by ON enroll_tokens (created_by);
+CREATE INDEX enroll_tokens_expires_at ON enroll_tokens (expires_at);
 
 -- The internal certificate authority that signs Woven client certificates and the Woven
 -- listener certificate. The private key is sealed in secrets. Rows that are not retired form

@@ -44,7 +44,7 @@ fn session(user_id: &str, marker: u8, last_seen: &str) -> SessionRow {
         ip: Some("192.0.2.1".into()),
         user_agent: Some("test".into()),
         mfa_satisfied: true,
-        mfa_enrolment_required: false,
+        mfa_enrollment_required: false,
         mfa_verified_at: None,
         reauthenticated_at: None,
     }

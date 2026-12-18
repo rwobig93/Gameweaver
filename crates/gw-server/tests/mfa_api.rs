@@ -1,5 +1,5 @@
 //! TOTP second factors end to end: enforcement at sign-in, replay protection, recovery
-//! codes, required enrolment per role (applied live), step-up, identity-provider
+//! codes, required enrollment per role (applied live), step-up, identity-provider
 //! assertions, resets, the WebSocket close and the authorization rows of every route.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -138,8 +138,8 @@ impl<'a> Client<'a> {
         self.post(BEGIN, cookie, body).await
     }
 
-    /// Enrol an authenticator on the session `cookie`; returns the secret and recovery codes.
-    async fn enrol(&self, cookie: &str, password: &str) -> (String, Vec<String>) {
+    /// Enroll an authenticator on the session `cookie`; returns the secret and recovery codes.
+    async fn enroll(&self, cookie: &str, password: &str) -> (String, Vec<String>) {
         let begun = self.begin(cookie, json!({ "password": password })).await;
         assert_eq!(begun.status, StatusCode::OK, "{begun:?}");
         assert_eq!(begun.headers["cache-control"], "no-store");
@@ -345,7 +345,7 @@ async fn assign(client: &Client<'_>, admin_cookie: &str, user: &str, role: &str)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn starting_enrolment_needs_the_current_password_and_counts_wrong_ones() {
+async fn starting_enrollment_needs_the_current_password_and_counts_wrong_ones() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
         let client = Client::new(&world.app);
@@ -368,7 +368,7 @@ async fn starting_enrolment_needs_the_current_password_and_counts_wrong_ones() {
             .audit
             .events()
             .into_iter()
-            .filter(|e| e.action == "mfa.enrol_begin" && e.outcome == AuditOutcome::Denied)
+            .filter(|e| e.action == "mfa.enroll_begin" && e.outcome == AuditOutcome::Denied)
             .count();
         assert_eq!(denied, 3);
 
@@ -405,7 +405,7 @@ async fn a_password_alone_does_not_unlock_an_account_with_mfa() {
         let alice = world.app.user_with_roles("alice", &[USER_ROLE_ID]).await;
         let (_, first) = client.login(&alice).await;
         let (_, second) = client.login(&alice).await;
-        let (secret, recovery) = client.enrol(&first, &alice.1).await;
+        let (secret, recovery) = client.enroll(&first, &alice.1).await;
         assert_eq!(recovery.len(), 10);
         // Enrolling ends the account's other sessions and keeps this one.
         assert_eq!(
@@ -533,7 +533,7 @@ async fn mfa_attempts_are_throttled_per_account() {
         let client = Client::new(&world.app);
         let bob = world.app.user_with_roles("bob", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&bob).await;
-        let (secret, _) = client.enrol(&cookie, &bob.1).await;
+        let (secret, _) = client.enroll(&cookie, &bob.1).await;
         let (_, pending) = client.login(&bob).await;
         let mut limited = false;
         for _ in 0..12 {
@@ -562,7 +562,7 @@ async fn concurrent_wrong_codes_from_many_addresses_stop_at_the_account_limit() 
         let client = Client::new(&world.app);
         let bob = world.app.user_with_roles("bob", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&bob).await;
-        let (secret, _) = client.enrol(&cookie, &bob.1).await;
+        let (secret, _) = client.enroll(&cookie, &bob.1).await;
         let (_, pending) = client.login(&bob).await;
         let burst = Limit::PER_ACCOUNT.burst as usize;
         // Every guess comes from its own address, so only the account and session limits
@@ -609,20 +609,20 @@ async fn concurrent_wrong_codes_from_many_addresses_stop_at_the_account_limit() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_role_that_requires_mfa_forces_enrolment_without_signing_anyone_out() {
+async fn a_role_that_requires_mfa_forces_enrollment_without_signing_anyone_out() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db.clone()).await;
         let client = Client::new(&world.app);
         let admin = world.session_for(Who::Admin).await.unwrap();
 
-        // No role requires MFA out of the box, and the Admin is not asked to enrol.
+        // No role requires MFA out of the box, and the Admin is not asked to enroll.
         let roles = client.get(ROLES, &admin).await;
         assert_eq!(roles.status, StatusCode::OK);
         for role in roles.body.as_array().unwrap() {
             assert_eq!(role["require_mfa"], false, "{role}");
         }
         let info = client.get(SESSION, &admin).await;
-        assert_eq!(info.body["session"]["mfa_enrolment_required"], false);
+        assert_eq!(info.body["session"]["mfa_enrollment_required"], false);
 
         let role = mfa_role(&client, &admin, "Needs MFA").await;
         let carol = world.app.user_with_roles("carol", &[USER_ROLE_ID]).await;
@@ -634,23 +634,23 @@ async fn a_role_that_requires_mfa_forces_enrolment_without_signing_anyone_out() 
         require_mfa(&client, &admin, &role, true).await;
         let blocked = client.get(CATALOG, &cookie).await;
         assert_eq!(blocked.status, StatusCode::FORBIDDEN, "{blocked:?}");
-        assert_eq!(code_of(&blocked), "mfa_enrolment_required");
+        assert_eq!(code_of(&blocked), "mfa_enrollment_required");
         let reply = client
             .post(DISABLE, &cookie, json!({ "code": "123456" }))
             .await;
-        assert_eq!(code_of(&reply), "mfa_enrolment_required");
+        assert_eq!(code_of(&reply), "mfa_enrollment_required");
         let info = client.get(SESSION, &cookie).await;
         assert_eq!(info.status, StatusCode::OK, "session info stays reachable");
-        assert_eq!(info.body["session"]["mfa_enrolment_required"], true);
+        assert_eq!(info.body["session"]["mfa_enrollment_required"], true);
         assert_eq!(info.body["session"]["mfa_satisfied"], false);
         assert_eq!(client.get(MFA_STATUS, &cookie).await.status, StatusCode::OK);
 
         // A new sign-in says so up front.
         let (signed, _) = client.login(&carol).await;
-        assert_eq!(signed.body["mfa_enrolment_required"], true);
+        assert_eq!(signed.body["mfa_enrollment_required"], true);
 
         // Enrolling on the same session unlocks it.
-        let (secret, _) = client.enrol(&cookie, &carol.1).await;
+        let (secret, _) = client.enroll(&cookie, &carol.1).await;
         assert_eq!(client.get(CATALOG, &cookie).await.status, StatusCode::OK);
         // While the role requires MFA it cannot be turned off.
         let refused = client
@@ -675,7 +675,7 @@ async fn a_role_that_requires_mfa_forces_enrolment_without_signing_anyone_out() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_first_run_admin_is_not_forced_to_enrol() {
+async fn the_first_run_admin_is_not_forced_to_enroll() {
     with_each_backend(|db, _| async move {
         let app = TestApp::new(db.clone());
         app.state.auth.start(&app.db).await.unwrap();
@@ -695,7 +695,7 @@ async fn the_first_run_admin_is_not_forced_to_enrol() {
             .await;
         assert_eq!(reply.status, StatusCode::CREATED, "{reply:?}");
         assert_eq!(reply.body["mfa_required"], false);
-        assert_eq!(reply.body["mfa_enrolment_required"], false);
+        assert_eq!(reply.body["mfa_enrollment_required"], false);
         let cookie = reply.session_cookie().unwrap();
         let roles = app.send(Call::get(ROLES).cookie(&cookie).build()).await;
         assert_eq!(roles.status, StatusCode::OK);
@@ -718,10 +718,10 @@ async fn step_up_asks_only_accounts_with_mfa_for_a_recent_code() {
         let client = Client::new(&world.app);
         let plain_admin = world.session_for(Who::Admin).await.unwrap();
         let (_, cookie) = client.login(&strong).await;
-        let (secret, _) = client.enrol(&cookie, &strong.1).await;
+        let (secret, _) = client.enroll(&cookie, &strong.1).await;
         let new_role = |name: &str| json!({ "name": name, "verbs": [] });
 
-        // Enrolment counts as a fresh verification.
+        // Enrollment counts as a fresh verification.
         assert_eq!(
             client.post(ROLES, &cookie, new_role("a")).await.status,
             StatusCode::CREATED
@@ -868,7 +868,7 @@ async fn identity_provider_sign_ins_satisfy_mfa_only_when_trusted_and_matching()
         let enrolled = world.app.user_with_roles("enrolled", &[USER_ROLE_ID]).await;
         let fresh = world.app.user_with_roles("fresh", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&enrolled).await;
-        let (secret, _) = client.enrol(&cookie, &enrolled.1).await;
+        let (secret, _) = client.enroll(&cookie, &enrolled.1).await;
         for user in [&enrolled, &fresh] {
             assign(&client, &admin, &user.0.id, &role).await;
         }
@@ -887,7 +887,7 @@ async fn identity_provider_sign_ins_satisfy_mfa_only_when_trusted_and_matching()
         };
         let sso = |user: &UserRow, asserted: bool| sso_session(&world.app, user.clone(), asserted);
 
-        // Untrusted provider: the enrolled user still enters a local code, the other enrols.
+        // Untrusted provider: the enrolled user still enters a local code, the other enrolls.
         let pending = sso(&enrolled.0, untrusted.accepts(&amr, None)).await;
         assert_eq!(
             code_of(&client.get(SESSION, &pending).await),
@@ -900,13 +900,13 @@ async fn identity_provider_sign_ins_satisfy_mfa_only_when_trusted_and_matching()
         let pending = sso(&fresh.0, untrusted.accepts(&amr, None)).await;
         assert_eq!(
             code_of(&client.get(CATALOG, &pending).await),
-            "mfa_enrolment_required"
+            "mfa_enrollment_required"
         );
         // A trusted provider whose token lacks the required method is not enough either.
         let pending = sso(&fresh.0, trusted.accepts(&["pwd".to_owned()], None)).await;
         assert_eq!(
             code_of(&client.get(CATALOG, &pending).await),
-            "mfa_enrolment_required"
+            "mfa_enrollment_required"
         );
 
         // Trusted with a matching amr: satisfied, and fresh for step-up.
@@ -929,7 +929,7 @@ async fn admin_and_cli_resets_remove_the_second_factors() {
         let admin = world.session_for(Who::Admin).await.unwrap();
         let dave = world.app.user_with_roles("dave", &[USER_ROLE_ID]).await;
         let (_, cookie) = client.login(&dave).await;
-        client.enrol(&cookie, &dave.1).await;
+        client.enroll(&cookie, &dave.1).await;
         let secrets_before = secret_rows(&db).await;
 
         let path = RESET.replace("{user}", &dave.0.id);
@@ -953,7 +953,7 @@ async fn admin_and_cli_resets_remove_the_second_factors() {
         assert!(reset.is_security());
 
         // The recovery CLI clears them too, without the KEK.
-        client.enrol(&cookie, &dave.1).await;
+        client.enroll(&cookie, &dave.1).await;
         let cli = AdminCli::new(
             &auth_support::test_config(world.app.dir.path()),
             db.clone(),
@@ -990,7 +990,7 @@ async fn a_socket_closes_when_mfa_becomes_required_and_the_session_survives() {
             socket.expect_close(ws_support::PATIENCE).await,
             Some(close_code::MFA_REQUIRED)
         );
-        // Still signed in; the socket is refused until the account enrols.
+        // Still signed in; the socket is refused until the account enrolls.
         assert_eq!(client.get(SESSION, &cookie).await.status, StatusCode::OK);
         let refused =
             ws_support::Client::connect(live.addr, Some(&cookie), Some(&live.origin())).await;

@@ -1,4 +1,4 @@
-//! The Woven-facing enrolment and renewal routes, served on the Woven listener only:
+//! The Woven-facing enrollment and renewal routes, served on the Woven listener only:
 //!
 //! - `POST /woven/v1/enroll` takes a one-time token and a CSR without a client certificate.
 //!   It is throttled per client address, has a 16 KiB body limit and answers every invalid,
@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use gw_db::DbError;
-use gw_db::repo::enrol_tokens::{EnrolTokenRepo, SqlEnrolTokenRepo};
+use gw_db::repo::enroll_tokens::{EnrollTokenRepo, SqlEnrollTokenRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
@@ -48,10 +48,10 @@ pub use gw_protocol::listener::{
 
 /// Largest request body on these routes.
 pub const BODY_LIMIT: usize = 16 * 1024;
-/// Message of every refused enrolment token, whatever the reason.
-const REFUSED: &str = "enrolment refused";
+/// Message of every refused enrollment token, whatever the reason.
+const REFUSED: &str = "enrollment refused";
 
-/// The enrolment and renewal routes, for the Woven listener.
+/// The enrollment and renewal routes, for the Woven listener.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(ENROLL_PATH, post(enroll))
@@ -155,7 +155,7 @@ async fn enroll_inner(
     let woven = state.woven()?;
     // Counted before the body is read, so every attempt counts.
     woven
-        .enrol_limit
+        .enroll_limit
         .hit(&ip.to_string())
         .map_err(|wait| ApiError::RateLimited {
             retry_after_secs: Some(wait.as_secs().max(1)),
@@ -165,16 +165,16 @@ async fn enroll_inner(
     let csr =
         CsrKey::from_pem(&request.csr_pem).map_err(|e| ApiError::Validation(e.to_string()))?;
     let Some(token) = OpaqueToken::parse(&request.token) else {
-        audit_refused(state, "host.enrol", ip, "malformed enrolment token");
+        audit_refused(state, "host.enroll", ip, "malformed enrollment token");
         return Err(refused());
     };
     drop(request);
-    enrol(state, woven, &token, &csr, facts, ip).await
+    enroll_host(state, woven, &token, &csr, facts, ip).await
 }
 
-/// Consume `token` and enrol a host over `csr`; 401 with one generic message for unknown,
+/// Consume `token` and enroll a host over `csr`; 401 with one generic message for unknown,
 /// used and expired tokens and tokens whose creator is disabled.
-async fn enrol(
+async fn enroll_host(
     state: &AppState,
     woven: &WovenState,
     token: &OpaqueToken,
@@ -194,7 +194,7 @@ async fn enrol(
         .map_err(ApiError::internal)?
         .issue_client(csr, &host_id, at)
         .map_err(ApiError::internal)?;
-    let tokens = SqlEnrolTokenRepo::new(db.clone());
+    let tokens = SqlEnrollTokenRepo::new(db.clone());
     let hosts = SqlHostRepo::new(db.clone());
     let certs = SqlWovenCertRepo::new(db.clone());
     let grants = SqlGrantRepo::new(db.clone());
@@ -206,12 +206,12 @@ async fn enrol(
         .tx(move |tx| {
             Box::pin(async move {
                 let Some(token) = tokens.consume_in(tx, &hash, &now_text).await? else {
-                    return Ok(Err("invalid, used or expired enrolment token"));
+                    return Ok(Err("invalid, used or expired enrollment token"));
                 };
                 let creator = users.get_in(tx, &token.created_by).await?;
                 if creator.disabled {
                     // The token stays consumed: a disabled account's tokens must not work.
-                    return Ok(Err("enrolment token of a disabled account"));
+                    return Ok(Err("enrollment token of a disabled account"));
                 }
                 let name = if token.label.is_empty() {
                     facts.hostname
@@ -246,7 +246,7 @@ async fn enrol(
     let (token_row, host) = match outcome {
         Ok(done) => done,
         Err(why) => {
-            audit_refused(state, "host.enrol", ip, why);
+            audit_refused(state, "host.enroll", ip, why);
             return Err(refused());
         }
     };
@@ -256,7 +256,7 @@ async fn enrol(
         .invalidate(&Invalidation::User(token_row.created_by.clone()));
     state.auth.audit(
         AuditEvent::new(
-            "host.enrol",
+            "host.enroll",
             AuditActor::Woven {
                 id: host.id.clone(),
             },

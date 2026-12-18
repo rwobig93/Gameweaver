@@ -764,8 +764,8 @@ fn totp(secret: &str) -> String {
         .to_string()
 }
 
-/// Enrol an authenticator on `cookie`; returns its secret.
-async fn enrol(app: &TestApp, cookie: &str, password: &str) -> String {
+/// Enroll an authenticator on `cookie`; returns its secret.
+async fn enroll(app: &TestApp, cookie: &str, password: &str) -> String {
     let begun = send(
         app,
         Call::post("/api/v1/me/mfa/totp/begin")
@@ -794,10 +794,10 @@ async fn minting_asks_accounts_with_mfa_for_a_fresh_code() {
         let (login, cookie) = world.app.login("alice", &password, 70).await;
         assert_eq!(login.status, StatusCode::OK);
         let cookie = cookie.unwrap();
-        enrol(&world.app, &cookie, &password).await;
+        enroll(&world.app, &cookie, &password).await;
         let body = json!({ "name": "ci", "scopes": ["game.view"] });
 
-        // Enrolment counts as a fresh verification; eleven minutes later it does not.
+        // Enrollment counts as a fresh verification; eleven minutes later it does not.
         assert_eq!(
             create_own(&world.app, &cookie, body.clone()).await.status,
             StatusCode::CREATED

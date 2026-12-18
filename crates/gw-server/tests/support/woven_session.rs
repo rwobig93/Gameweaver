@@ -1,4 +1,4 @@
-//! A fake Woven for tests that drive the server over the real Woven listener: it enrols with
+//! A fake Woven for tests that drive the server over the real Woven listener: it enrolls with
 //! a fresh token, connects with its client certificate, says hello and then sends and
 //! receives protocol frames.
 //!
@@ -19,7 +19,7 @@ use gw_protocol::envelope::{Body, Envelope, Hello};
 use gw_protocol::event::{Ack, CommandResult, Heartbeat, Outcome, Progress};
 use gw_protocol::version::PROTOCOL_VERSION;
 use gw_server::http::tls;
-use gw_server::woven::enrol::ENROLL_PATH;
+use gw_server::woven::enroll::ENROLL_PATH;
 use gw_server::woven::listener::{self, ListenerHandle, WS_PATH};
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::RootCertStore;
@@ -32,7 +32,7 @@ use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 use crate::authz::World;
-use crate::woven_support::{admin_token, enrol_body, leaf, provider, roots, woven};
+use crate::woven_support::{admin_token, enroll_body, leaf, provider, roots, woven};
 
 type Ws = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -53,7 +53,7 @@ pub async fn stop(world: &World, handle: ListenerHandle) {
     tokio::time::timeout(WAIT, handle.join()).await.unwrap();
 }
 
-/// A host enrolled through the enrol route, with its key and trust bundle.
+/// A host enrolled through the enroll route, with its key and trust bundle.
 pub struct Identity {
     pub host_id: String,
     cert: CertificateDer<'static>,
@@ -62,8 +62,8 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// Enrol a new host from client address `ip` with a fresh Admin token.
-    pub async fn enrol(world: &World, ip: u8) -> Self {
+    /// Enroll a new host from client address `ip` with a fresh Admin token.
+    pub async fn enroll(world: &World, ip: u8) -> Self {
         let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let csr = CertificateParams::default()
             .serialize_request(&key)
@@ -71,7 +71,7 @@ impl Identity {
             .pem()
             .unwrap();
         let (token, _) = admin_token(world).await;
-        let reply = woven(world, ENROLL_PATH, &enrol_body(&token, &csr), ip, None).await;
+        let reply = woven(world, ENROLL_PATH, &enroll_body(&token, &csr), ip, None).await;
         assert!(reply.status.is_success(), "{reply:?}");
         Self {
             host_id: reply.body["host_id"].as_str().unwrap().to_owned(),

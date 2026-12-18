@@ -25,7 +25,7 @@ pub enum IdentityFile {
     CaBundle,
     /// Raw key that seals the secrets kept in the local databases.
     LocalKey,
-    /// The enrolled server: its URL, the CA fingerprint pinned at enrolment and the host id.
+    /// The enrolled server: its URL, the CA fingerprint pinned at enrollment and the host id.
     Server,
 }
 

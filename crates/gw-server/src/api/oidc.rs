@@ -61,7 +61,7 @@ pub fn routes() -> Routes {
             callback,
             Policy::Public,
         )
-        .post("/v1/auth/oidc/{provider}/reauth", reauth, Policy::Enrolment)
+        .post("/v1/auth/oidc/{provider}/reauth", reauth, Policy::Enrollment)
         .get("/v1/me/identities", identities, Policy::Authenticated)
         .post(
             "/v1/me/identities/{provider}/link",

@@ -81,7 +81,7 @@ pub struct AppState {
     pub sockets: Arc<SocketHub>,
     /// Identity-provider sign-in: outbound client and metadata caches.
     pub oidc: Arc<crate::auth::oidc::OidcState>,
-    /// Woven certificate authority, enrolment throttle and revocations; attached at startup,
+    /// Woven certificate authority, enrollment throttle and revocations; attached at startup,
     /// absent in router-only tests.
     pub woven: Option<Arc<crate::woven::WovenState>>,
 }

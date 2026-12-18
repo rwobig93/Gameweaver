@@ -131,7 +131,7 @@ impl AdminCli {
     }
 
     /// Remove the account's authenticator and recovery codes and end its sessions, so it
-    /// signs in with its password alone and may enrol again. Needs no KEK.
+    /// signs in with its password alone and may enroll again. Needs no KEK.
     pub async fn reset_mfa(&self, username: &str) -> anyhow::Result<String> {
         let user = self.user(username).await?;
         let (had, _) = Mfa::new(&self.db, &self.auth)

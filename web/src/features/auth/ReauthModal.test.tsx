@@ -34,7 +34,7 @@ describe("ReauthModal", () => {
 	it("keeps the page underneath, signs in again and confirms the prompt", async () => {
 		const login = vi
 			.spyOn(authApi, "login")
-			.mockResolvedValue({ mfa_required: false, mfa_enrolment_required: false, user: { id: "u1", username: "ada" } } as SignedIn);
+			.mockResolvedValue({ mfa_required: false, mfa_enrollment_required: false, user: { id: "u1", username: "ada" } } as SignedIn);
 		renderModal();
 		await userEvent.type(screen.getByLabelText("Draft"), "unsaved text");
 		let answer: Promise<boolean> | undefined;
@@ -64,7 +64,7 @@ describe("ReauthModal", () => {
 	it("does not accept a different account", async () => {
 		vi.spyOn(authApi, "login").mockResolvedValue({
 			mfa_required: false,
-			mfa_enrolment_required: false,
+			mfa_enrollment_required: false,
 			user: { id: "someone-else", username: "bob" },
 		} as SignedIn);
 		const logout = vi.spyOn(sessionClient, "logout").mockResolvedValue();

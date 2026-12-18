@@ -1,5 +1,5 @@
 -- TOTP second factors, one per account. enabled_at stays NULL until the first code confirms
--- the enrolment. The secret is sealed in `secrets`; last_used_step is the newest accepted
+-- the enrollment. The secret is sealed in `secrets`; last_used_step is the newest accepted
 -- 30-second time step, so each code is accepted once.
 CREATE TABLE user_mfa (
     user_id TEXT PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,

@@ -54,7 +54,7 @@ pub fn routes() -> Routes {
         .post("/v1/auth/login", login, Policy::Public)
         .post("/v1/auth/logout", logout, Policy::Public)
         .post("/v1/auth/reset", redeem_reset, Policy::Public)
-        .get("/v1/session", session, Policy::Enrolment)
+        .get("/v1/session", session, Policy::Enrollment)
         .delete("/v1/sessions", logout_everywhere, Policy::Authenticated)
         .post("/v1/me/password", change_password, Policy::Authenticated)
         .post(
@@ -140,9 +140,9 @@ pub(super) struct SignedIn {
     user: UserView,
     /// The session waits for a code: only `POST /api/v1/auth/mfa` and sign-out work until then.
     mfa_required: bool,
-    /// The account must set up a second factor before anything but enrolment, session info
+    /// The account must set up a second factor before anything but enrollment, session info
     /// and sign-out works.
-    mfa_enrolment_required: bool,
+    mfa_enrollment_required: bool,
 }
 
 impl SignedIn {
@@ -150,7 +150,7 @@ impl SignedIn {
         Self {
             user: UserView::from(user),
             mfa_required: mfa == MfaState::VerificationRequired,
-            mfa_enrolment_required: mfa == MfaState::EnrolmentRequired,
+            mfa_enrollment_required: mfa == MfaState::EnrollmentRequired,
         }
     }
 }
@@ -319,7 +319,7 @@ struct SessionInfo {
     /// Nothing is outstanding for the second factor.
     mfa_satisfied: bool,
     /// The account must set up a second factor before using anything else.
-    mfa_enrolment_required: bool,
+    mfa_enrollment_required: bool,
     /// Last second-factor verification, for step-up.
     #[schema(required = true)]
     mfa_verified_at: Option<String>,
@@ -331,7 +331,7 @@ impl SessionInfo {
             created_at: row.created_at.clone(),
             absolute_expiry: row.absolute_expiry.clone(),
             mfa_satisfied: mfa == MfaState::Satisfied,
-            mfa_enrolment_required: mfa == MfaState::EnrolmentRequired,
+            mfa_enrollment_required: mfa == MfaState::EnrollmentRequired,
             mfa_verified_at: row.mfa_verified_at.clone(),
         }
     }

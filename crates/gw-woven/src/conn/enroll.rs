@@ -3,7 +3,7 @@
 //! 1. The key is generated here and staged in the keystore before anything is sent, so a
 //!    host that cannot store its identity never spends the token.
 //! 2. The connection trusts the server only when its chain carries a CA whose key matches the
-//!    `--ca-sha256` pin ([`tls::enrolment_config`]); a wrong pin fails the TLS handshake, so
+//!    `--ca-sha256` pin ([`tls::enrollment_config`]); a wrong pin fails the TLS handshake, so
 //!    the token is never sent to a server that does not prove the pinned key.
 //! 3. The answer is checked (the certificate fits the key and chains to the returned bundle,
 //!    which must hold the pinned CA), then the certificate, bundle, `server.toml` and key are
@@ -26,7 +26,7 @@ use crate::keystore::{IdentityFile, Keystore, KeystoreStatus};
 /// Largest token file or standard input read, in bytes.
 const MAX_TOKEN_INPUT: u64 = 4096;
 
-/// A one-time enrolment token: 64 hex characters, wiped on drop and never shown.
+/// A one-time enrollment token: 64 hex characters, wiped on drop and never shown.
 #[derive(Clone)]
 pub struct Token(Zeroizing<String>);
 
@@ -43,7 +43,7 @@ impl Token {
         if text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
             Ok(Self(Zeroizing::new(text.to_owned())))
         } else {
-            Err("an enrolment token is 64 hex characters".to_owned())
+            Err("an enrollment token is 64 hex characters".to_owned())
         }
     }
 
@@ -84,7 +84,7 @@ impl TokenSource {
             Self::Stdin => {
                 let stdin = std::io::stdin();
                 if stdin.is_terminal() {
-                    eprint!("Enrolment token: ");
+                    eprint!("Enrollment token: ");
                     let _ = std::io::stderr().flush();
                     let mut line = Zeroizing::new(String::new());
                     stdin
@@ -114,7 +114,7 @@ fn read_limited(reader: impl Read, from: &str) -> Result<Token, EnrollError> {
     Token::parse(&text).map_err(EnrollError::Token)
 }
 
-/// Why enrolment failed.
+/// Why enrollment failed.
 #[derive(Debug, thiserror::Error)]
 pub enum EnrollError {
     /// The token is malformed.
@@ -145,11 +145,11 @@ pub enum EnrollError {
     Unreachable(String),
     /// The server refused the token.
     #[error(
-        "enrolment refused: the token is wrong, used or expired, or its creator was disabled; create a new token"
+        "enrollment refused: the token is wrong, used or expired, or its creator was disabled; create a new token"
     )]
     Refused,
-    /// The server is throttling enrolment from this address.
-    #[error("too many enrolment attempts from this address; try again in {0} s")]
+    /// The server is throttling enrollment from this address.
+    #[error("too many enrollment attempts from this address; try again in {0} s")]
     RateLimited(u64),
     /// The server answered with another error.
     #[error(transparent)]
@@ -171,12 +171,12 @@ impl From<tls::TlsError> for EnrollError {
     }
 }
 
-/// What to enrol with.
+/// What to enroll with.
 #[derive(Debug, Clone)]
-pub struct Enrolment {
-    /// The server from the enrolment command.
+pub struct Enrollment {
+    /// The server from the enrollment command.
     pub server: ServerUrl,
-    /// The CA fingerprint from the enrolment command, normalized.
+    /// The CA fingerprint from the enrollment command, normalized.
     pub ca_sha256: String,
     /// What the host reports about itself.
     pub facts: HostFacts,
@@ -186,8 +186,8 @@ pub struct Enrolment {
     pub force: bool,
 }
 
-impl Enrolment {
-    /// Enrolment for `server` pinned to `ca_sha256`, with this machine's facts.
+impl Enrollment {
+    /// Enrollment for `server` pinned to `ca_sha256`, with this machine's facts.
     pub fn new(server: &str, ca_sha256: &str, force: bool) -> Result<Self, EnrollError> {
         Ok(Self {
             server: ServerUrl::parse(server)?,
@@ -198,7 +198,7 @@ impl Enrolment {
         })
     }
 
-    /// Enrol, storing the identity in `keystore`. Returns what was written to `server.toml`.
+    /// Enroll, storing the identity in `keystore`. Returns what was written to `server.toml`.
     pub async fn run(
         &self,
         keystore: &Keystore,
@@ -228,7 +228,7 @@ impl Enrolment {
         fresh: &KeyAndCsr,
         token: Token,
     ) -> Result<EnrolledServer, EnrollError> {
-        let http = ListenerHttp::new(&self.server, tls::enrolment_config(&self.ca_sha256)?)
+        let http = ListenerHttp::new(&self.server, tls::enrollment_config(&self.ca_sha256)?)
             .map_err(|e| EnrollError::Unreachable(e.to_string()))?;
         let request = EnrollRequest {
             token: token.expose().to_owned(),
@@ -348,13 +348,13 @@ mod tests {
     }
 
     #[test]
-    fn enrolment_arguments_are_validated() {
+    fn enrollment_arguments_are_validated() {
         let fp = "AB:".repeat(31) + "AB";
-        let enrolment = Enrolment::new("https://gw.example.test:7443", &fp, false).unwrap();
-        assert_eq!(enrolment.ca_sha256, "ab".repeat(32));
-        assert!(Enrolment::new("http://gw.example.test", &fp, false).is_err());
+        let enrollment = Enrollment::new("https://gw.example.test:7443", &fp, false).unwrap();
+        assert_eq!(enrollment.ca_sha256, "ab".repeat(32));
+        assert!(Enrollment::new("http://gw.example.test", &fp, false).is_err());
         assert!(matches!(
-            Enrolment::new("https://gw.example.test", "abc", false),
+            Enrollment::new("https://gw.example.test", "abc", false),
             Err(EnrollError::Fingerprint(_))
         ));
     }
@@ -371,9 +371,9 @@ mod tests {
             .write(IdentityFile::ClientKey, b"existing")
             .unwrap();
         let fp = "ab".repeat(32);
-        let enrolment = Enrolment::new("https://127.0.0.1:9", &fp, false).unwrap();
+        let enrollment = Enrollment::new("https://127.0.0.1:9", &fp, false).unwrap();
         let token = Token::parse(&hex64()).unwrap();
-        let err = enrolment.run(&keystore, token).await.unwrap_err();
+        let err = enrollment.run(&keystore, token).await.unwrap_err();
         assert!(matches!(err, EnrollError::AlreadyEnrolled(_)), "{err}");
         let key = keystore.read(IdentityFile::ClientKey).unwrap().unwrap();
         assert_eq!(key.expose().as_slice(), b"existing");
@@ -391,8 +391,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let fp = "ab".repeat(32);
-        let enrolment = Enrolment::new(&format!("https://127.0.0.1:{port}"), &fp, false).unwrap();
-        let err = enrolment
+        let enrollment = Enrollment::new(&format!("https://127.0.0.1:{port}"), &fp, false).unwrap();
+        let err = enrollment
             .run(&keystore, Token::parse(&hex64()).unwrap())
             .await
             .unwrap_err();

@@ -11,7 +11,7 @@ function json(status: number, body: unknown): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-const SIGNED_IN = { mfa_required: false, mfa_enrolment_required: false, user: {} };
+const SIGNED_IN = { mfa_required: false, mfa_enrollment_required: false, user: {} };
 
 describe("MfaChallenge", () => {
 	afterEach(() => {
@@ -47,10 +47,10 @@ describe("MfaChallenge", () => {
 		expect(await request.json()).toEqual({ recovery_code: "abcde12345" });
 	});
 
-	it("goes on to enrolment when the account must still enrol", async () => {
+	it("goes on to enrollment when the account must still enroll", async () => {
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async () => json(200, { ...SIGNED_IN, mfa_enrolment_required: true })),
+			vi.fn(async () => json(200, { ...SIGNED_IN, mfa_enrollment_required: true })),
 		);
 		render(<MfaChallenge returnTo="/servers" />);
 		await userEvent.type(screen.getByLabelText("Authenticator code"), "123456");

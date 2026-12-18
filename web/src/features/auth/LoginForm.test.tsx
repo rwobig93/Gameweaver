@@ -9,7 +9,7 @@ import { LoginForm } from "./LoginForm";
 const push = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push } }) }));
 
-const SIGNED_IN = { mfa_required: false, mfa_enrolment_required: false } as SignedIn;
+const SIGNED_IN = { mfa_required: false, mfa_enrollment_required: false } as SignedIn;
 const PASSWORD = crypto.randomUUID();
 
 function renderForm(local = false) {

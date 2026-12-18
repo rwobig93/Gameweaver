@@ -1,4 +1,4 @@
-//! Woven enrolment: tokens, the enrol and renew routes of the Woven listener, the issued
+//! Woven enrollment: tokens, the enroll and renew routes of the Woven listener, the issued
 //! certificates, revocation through disabling and removal, step-up, and authorization of the
 //! host routes.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -17,15 +17,15 @@ use std::sync::Arc;
 use auth_support::{Call, TestApp};
 use authz::{Relation, Who, authz_cases, case};
 use axum::http::{Method, StatusCode, header};
-use gw_db::repo::enrol_tokens::{EnrolTokenRepo, SqlEnrolTokenRepo};
+use gw_db::repo::enroll_tokens::{EnrollTokenRepo, SqlEnrollTokenRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::roles::ADMIN_ROLE_ID;
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
 use gw_server::auth::{now, sha256, timestamp};
 use gw_server::jobs::{Job, JobContext, JobDeps, SystemClock};
-use gw_server::woven::enrol::{ENROLL_PATH, RENEW_PATH};
-use gw_server::woven::hosts::{EnrolTokenCleanup, PeerRejection, WovenPeer};
+use gw_server::woven::enroll::{ENROLL_PATH, RENEW_PATH};
+use gw_server::woven::hosts::{EnrollTokenCleanup, PeerRejection, WovenPeer};
 use harness::with_each_backend;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384};
 use rustls::client::WebPkiServerVerifier;
@@ -37,8 +37,8 @@ use serde_json::json;
 use totp_rs::{Algorithm, Builder, Secret};
 use tower::ServiceExt;
 use woven_support::{
-    ENROLMENTS, PUBLIC_HOST, admin_token, age_cert, create_token, csr, csr_with, enrol_body,
-    enrol_host, exec, leaf, peer_of, provider, rig, roots, woven, woven_raw,
+    ENROLLMENTS, PUBLIC_HOST, admin_token, age_cert, create_token, csr, csr_with, enroll_body,
+    enroll_host, exec, leaf, peer_of, provider, rig, roots, woven, woven_raw,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -53,7 +53,7 @@ async fn host_routes_follow_the_route_policy() {
         let cases = [
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::Admin,
                 Relation::Own,
                 StatusCode::CREATED,
@@ -61,7 +61,7 @@ async fn host_routes_follow_the_route_policy() {
             .with_body(body),
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::Operator,
                 Relation::Own,
                 StatusCode::FORBIDDEN,
@@ -69,7 +69,7 @@ async fn host_routes_follow_the_route_policy() {
             .with_body(body),
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::Owner,
                 Relation::Own,
                 StatusCode::FORBIDDEN,
@@ -77,7 +77,7 @@ async fn host_routes_follow_the_route_policy() {
             .with_body(body),
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::ServiceAccount,
                 Relation::Own,
                 StatusCode::FORBIDDEN,
@@ -85,7 +85,7 @@ async fn host_routes_follow_the_route_policy() {
             .with_body(body),
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::Anonymous,
                 Relation::Own,
                 StatusCode::UNAUTHORIZED,
@@ -93,7 +93,7 @@ async fn host_routes_follow_the_route_policy() {
             .with_body(body),
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::Disabled,
                 Relation::Own,
                 StatusCode::UNAUTHORIZED,
@@ -101,7 +101,7 @@ async fn host_routes_follow_the_route_policy() {
             .with_body(body),
             case(
                 post.clone(),
-                ENROLMENTS,
+                ENROLLMENTS,
                 Who::Woven,
                 Relation::Own,
                 StatusCode::UNAUTHORIZED,
@@ -231,7 +231,7 @@ async fn host_routes_follow_the_route_policy() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_token_enrols_one_host_with_a_client_certificate_chained_to_the_ca() {
+async fn a_token_enrolls_one_host_with_a_client_certificate_chained_to_the_ca() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db.clone()).await;
         let woven_state = world.app.state.woven().unwrap();
@@ -265,7 +265,7 @@ async fn a_token_enrols_one_host_with_a_client_certificate_chained_to_the_ca() {
 
         // Only the hash is stored.
         let token_id = reply.body["id"].as_str().unwrap().to_owned();
-        let tokens = SqlEnrolTokenRepo::new(db.clone());
+        let tokens = SqlEnrollTokenRepo::new(db.clone());
         let row = tokens.get(&token_id).await.unwrap();
         let raw: Vec<u8> = (0..32)
             .map(|i| u8::from_str_radix(&token[i * 2..i * 2 + 2], 16).unwrap())
@@ -274,7 +274,7 @@ async fn a_token_enrols_one_host_with_a_client_certificate_chained_to_the_ca() {
         assert!(!format!("{row:?}").contains(&token));
         assert!(!row.label.contains(&token) && !row.created_by.contains(&token));
 
-        let enrolled = woven(&world, ENROLL_PATH, &enrol_body(&token, &csr()), 1, None).await;
+        let enrolled = woven(&world, ENROLL_PATH, &enroll_body(&token, &csr()), 1, None).await;
         assert_eq!(enrolled.status, StatusCode::OK, "{enrolled:?}");
         assert_eq!(enrolled.headers[header::CACHE_CONTROL], "no-store");
         let host_id = enrolled.body["host_id"].as_str().unwrap().to_owned();
@@ -330,9 +330,9 @@ async fn a_token_enrols_one_host_with_a_client_certificate_chained_to_the_ca() {
             .unwrap();
 
         // The token works once.
-        let again = woven(&world, ENROLL_PATH, &enrol_body(&token, &csr()), 1, None).await;
+        let again = woven(&world, ENROLL_PATH, &enroll_body(&token, &csr()), 1, None).await;
         assert_eq!(again.status, StatusCode::UNAUTHORIZED, "{again:?}");
-        assert_eq!(again.body["message"], "enrolment refused");
+        assert_eq!(again.body["message"], "enrollment refused");
 
         // The host belongs to the token's creator, who owns it.
         let host = SqlHostRepo::new(db.clone()).get(&host_id).await.unwrap();
@@ -355,8 +355,8 @@ async fn a_token_enrols_one_host_with_a_client_certificate_chained_to_the_ca() {
         assert_eq!(peer.host_id, host_id);
 
         let actions = world.app.audit.actions();
-        assert!(actions.contains(&"host.enrol_token_create"), "{actions:?}");
-        assert!(actions.contains(&"host.enrol"), "{actions:?}");
+        assert!(actions.contains(&"host.enroll_token_create"), "{actions:?}");
+        assert!(actions.contains(&"host.enroll"), "{actions:?}");
         for event in world.app.audit.events() {
             assert!(!event.summary.contains(&token), "{event:?}");
         }
@@ -371,14 +371,14 @@ async fn used_expired_wrong_and_malformed_tokens_get_the_same_401() {
         let (expired, created) = admin_token(&world).await;
         exec(
             &db,
-            "UPDATE enrol_tokens SET expires_at = ? WHERE id = ?",
-            "UPDATE enrol_tokens SET expires_at = $1 WHERE id = $2",
+            "UPDATE enroll_tokens SET expires_at = ? WHERE id = ?",
+            "UPDATE enroll_tokens SET expires_at = $1 WHERE id = $2",
             &timestamp(now() - time::Duration::minutes(1)),
             created["id"].as_str().unwrap(),
         )
         .await;
         let (used, _) = admin_token(&world).await;
-        let first = woven(&world, ENROLL_PATH, &enrol_body(&used, &csr()), 2, None).await;
+        let first = woven(&world, ENROLL_PATH, &enroll_body(&used, &csr()), 2, None).await;
         assert_eq!(first.status, StatusCode::OK);
         let wrong = "ab".repeat(32);
         let mut bodies = Vec::new();
@@ -388,13 +388,13 @@ async fn used_expired_wrong_and_malformed_tokens_get_the_same_401() {
             wrong.as_str(),
             "not-a-token",
         ] {
-            let reply = woven(&world, ENROLL_PATH, &enrol_body(token, &csr()), 2, None).await;
+            let reply = woven(&world, ENROLL_PATH, &enroll_body(token, &csr()), 2, None).await;
             assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{reply:?}");
             bodies.push((reply.body["code"].clone(), reply.body["message"].clone()));
         }
         assert!(bodies.windows(2).all(|w| w[0] == w[1]), "{bodies:?}");
         assert_eq!(bodies[0].0, "unauthorized");
-        // Only the one successful enrolment created a host besides the world's two.
+        // Only the one successful enrollment created a host besides the world's two.
         assert_eq!(SqlHostRepo::new(db).list().await.unwrap().len(), 3);
     })
     .await;
@@ -408,7 +408,7 @@ async fn refused_csrs_do_not_consume_the_token() {
         let p384 = woven(
             &world,
             ENROLL_PATH,
-            &enrol_body(&token, &csr_with(&PKCS_ECDSA_P384_SHA384)),
+            &enroll_body(&token, &csr_with(&PKCS_ECDSA_P384_SHA384)),
             3,
             None,
         )
@@ -427,27 +427,27 @@ async fn refused_csrs_do_not_consume_the_token() {
             .unwrap()
             .pem()
             .unwrap();
-        let reply = woven(&world, ENROLL_PATH, &enrol_body(&token, &named), 3, None).await;
+        let reply = woven(&world, ENROLL_PATH, &enroll_body(&token, &named), 3, None).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{reply:?}");
-        let mut odd = enrol_body(&token, &csr());
+        let mut odd = enroll_body(&token, &csr());
         odd["os"] = json!("linux; rm -rf /");
         let reply = woven(&world, ENROLL_PATH, &odd, 3, None).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{reply:?}");
-        let mut extra = enrol_body(&token, &csr());
+        let mut extra = enroll_body(&token, &csr());
         extra["owner"] = json!("someone");
         let reply = woven(&world, ENROLL_PATH, &extra, 3, None).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{reply:?}");
         assert!(!reply.body.to_string().contains(&token));
 
         let ed = csr_with(&rcgen::PKCS_ED25519);
-        let ok = woven(&world, ENROLL_PATH, &enrol_body(&token, &ed), 3, None).await;
+        let ok = woven(&world, ENROLL_PATH, &enroll_body(&token, &ed), 3, None).await;
         assert_eq!(ok.status, StatusCode::OK, "{ok:?}");
     })
     .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn enrolment_is_throttled_per_address_and_bodies_are_capped() {
+async fn enrollment_is_throttled_per_address_and_bodies_are_capped() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
         for _ in 0..20 {
@@ -471,7 +471,7 @@ async fn enrolment_is_throttled_per_address_and_bodies_are_capped() {
 async fn renewal_needs_a_peer_and_two_thirds_of_the_lifetime() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db.clone()).await;
-        let enrolled = enrol_host(&world, 7).await;
+        let enrolled = enroll_host(&world, 7).await;
         let cert_pem = enrolled["cert_pem"].as_str().unwrap();
         let peer = peer_of(&world, cert_pem).await.unwrap();
         let body = json!({ "csr_pem": csr() });
@@ -517,7 +517,7 @@ async fn disabling_and_removing_revoke_and_announce() {
         let (world, _) = rig(db.clone()).await;
         let woven_state = world.app.state.woven().unwrap();
         let mut revocations = woven_state.subscribe_revocations();
-        let enrolled = enrol_host(&world, 8).await;
+        let enrolled = enroll_host(&world, 8).await;
         let host_id = enrolled["host_id"].as_str().unwrap().to_owned();
         let cert_pem = enrolled["cert_pem"].as_str().unwrap().to_owned();
         let peer = peer_of(&world, &cert_pem).await.unwrap();
@@ -594,7 +594,7 @@ fn totp(secret: &str) -> String {
         .to_string()
 }
 
-async fn enrol_mfa(app: &TestApp, cookie: &str, password: &str) {
+async fn enroll_mfa(app: &TestApp, cookie: &str, password: &str) {
     let begun = app
         .send(
             Call::post("/api/v1/me/mfa/totp/begin")
@@ -624,10 +624,10 @@ async fn tokens_and_removal_ask_accounts_with_mfa_for_a_fresh_code() {
         let (login, cookie) = world.app.login("alice", &password, 90).await;
         assert_eq!(login.status, StatusCode::OK);
         let cookie = cookie.unwrap();
-        enrol_mfa(&world.app, &cookie, &password).await;
+        enroll_mfa(&world.app, &cookie, &password).await;
         let remove_own = format!("/api/v1/hosts/{}", world.entities.host_own);
 
-        // Fresh from enrolment: allowed.
+        // Fresh from enrollment: allowed.
         assert_eq!(
             create_token(&world.app, &cookie, json!({})).await.status,
             StatusCode::CREATED
@@ -715,7 +715,7 @@ async fn token_requests_are_validated_and_capped() {
         }
         let capped = create_token(&world.app, &cookie, json!({})).await;
         assert_eq!(capped.status, StatusCode::CONFLICT);
-        assert_eq!(capped.body["code"], "enrol_token_limit");
+        assert_eq!(capped.body["code"], "enroll_token_limit");
 
         // Without a public host there is nothing to put in the commands.
         let mut state = world.app.state.clone();
@@ -725,7 +725,7 @@ async fn token_requests_are_validated_and_capped() {
         let unset = gw_server::woven::start(state).await.unwrap();
         let reply = gw_server::app::build_router(unset)
             .oneshot(
-                Call::post(ENROLMENTS)
+                Call::post(ENROLLMENTS)
                     .cookie(&world.session_for(Who::Admin).await.unwrap())
                     .json(json!({}))
                     .build(),
@@ -744,14 +744,14 @@ async fn the_cleanup_job_removes_expired_unused_tokens_only() {
         let (_, expired) = admin_token(&world).await;
         let (_, live) = admin_token(&world).await;
         let (used, used_body) = admin_token(&world).await;
-        let reply = woven(&world, ENROLL_PATH, &enrol_body(&used, &csr()), 9, None).await;
+        let reply = woven(&world, ENROLL_PATH, &enroll_body(&used, &csr()), 9, None).await;
         assert_eq!(reply.status, StatusCode::OK);
         let past = timestamp(now() - time::Duration::minutes(1));
         for id in [&expired["id"], &used_body["id"]] {
             exec(
                 &db,
-                "UPDATE enrol_tokens SET expires_at = ? WHERE id = ?",
-                "UPDATE enrol_tokens SET expires_at = $1 WHERE id = $2",
+                "UPDATE enroll_tokens SET expires_at = ? WHERE id = ?",
+                "UPDATE enroll_tokens SET expires_at = $1 WHERE id = $2",
                 &past,
                 id.as_str().unwrap(),
             )
@@ -763,7 +763,7 @@ async fn the_cleanup_job_removes_expired_unused_tokens_only() {
             Arc::clone(&world.app.state.auth),
         )
         .unwrap();
-        let job = EnrolTokenCleanup::new(&deps);
+        let job = EnrollTokenCleanup::new(&deps);
         let ctx = JobContext {
             run_id: "test".into(),
             cancel: tokio_util::sync::CancellationToken::new(),
@@ -771,7 +771,7 @@ async fn the_cleanup_job_removes_expired_unused_tokens_only() {
         };
         let report = job.run(&ctx).await.unwrap();
         assert!(report.message.starts_with("1 "), "{}", report.message);
-        let tokens = SqlEnrolTokenRepo::new(db);
+        let tokens = SqlEnrollTokenRepo::new(db);
         assert!(tokens.get(expired["id"].as_str().unwrap()).await.is_err());
         assert!(tokens.get(live["id"].as_str().unwrap()).await.is_ok());
         assert!(tokens.get(used_body["id"].as_str().unwrap()).await.is_ok());
@@ -779,7 +779,7 @@ async fn the_cleanup_job_removes_expired_unused_tokens_only() {
             gw_server::jobs::registry::build(&deps)
                 .unwrap()
                 .iter()
-                .any(|job| job.name() == "hosts.enrol_tokens_cleanup")
+                .any(|job| job.name() == "hosts.enroll_tokens_cleanup")
         );
     })
     .await;

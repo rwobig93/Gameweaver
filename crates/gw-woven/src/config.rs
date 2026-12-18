@@ -1,4 +1,4 @@
-//! Woven configuration, read from a TOML file once at start-up. Woven never writes it; enrolment
+//! Woven configuration, read from a TOML file once at start-up. Woven never writes it; enrollment
 //! writes credentials to the state dir.
 
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ pub enum ConfigSource {
 /// The validated Woven configuration.
 #[derive(Debug, Clone)]
 pub struct WovenConfig {
-    /// Server URL (`https://host:port`); set by the installer or by enrolment.
+    /// Server URL (`https://host:port`); set by the installer or by enrollment.
     pub server_url: Option<String>,
     /// SHA-256 fingerprint of the server CA, lowercase hex without separators.
     pub ca_sha256: Option<String>,

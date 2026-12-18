@@ -1,6 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { Button } from "@/components/ui";
-import { MFA_ENROL_PATH, MfaCodeForm, sessionClient } from "@/features/shell";
+import { MFA_ENROLL_PATH, MfaCodeForm, sessionClient } from "@/features/shell";
 import classes from "./AuthPage.module.css";
 
 export interface MfaChallengeProps {
@@ -24,7 +24,7 @@ export function MfaChallenge({ returnTo }: MfaChallengeProps) {
 				submitLabel="Verify"
 				onVerified={(signedIn) => {
 					sessionClient.invalidate();
-					router.history.replace(signedIn.mfa_enrolment_required ? `${MFA_ENROL_PATH}?return_to=${encodeURIComponent(returnTo)}` : returnTo);
+					router.history.replace(signedIn.mfa_enrollment_required ? `${MFA_ENROLL_PATH}?return_to=${encodeURIComponent(returnTo)}` : returnTo);
 				}}
 			/>
 			<div>

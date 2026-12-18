@@ -2,15 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { Button, CopyButton, ErrorState, PasswordField, Spinner, Switch, TextField } from "@/components/ui";
-import { MFA_ENROL_PATH, sessionClient } from "@/features/shell";
+import { MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import classes from "./AuthPage.module.css";
-import { accountErrorMessage, authApi, type Enrolment, REAUTH_REQUIRED_CODE } from "./api";
-import enrolClasses from "./MfaEnrol.module.css";
+import { accountErrorMessage, authApi, type Enrollment, REAUTH_REQUIRED_CODE } from "./api";
+import enrollClasses from "./MfaEnroll.module.css";
 import { safeProviderUrl } from "./providerRedirect";
 
-export interface MfaEnrolProps {
+export interface MfaEnrollProps {
 	/** Already validated with `cleanReturnTo`. */
 	returnTo: string;
 }
@@ -31,23 +31,23 @@ function groupKey(secret: string): string {
 }
 
 /** Sets up an authenticator app: confirm the password, scan, confirm a code, then keep the recovery codes the server shows once. */
-export function MfaEnrol({ returnTo }: MfaEnrolProps) {
+export function MfaEnroll({ returnTo }: MfaEnrollProps) {
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const status = useQuery({ queryKey: queryKeys.mfa.status(), queryFn: () => authApi.mfaStatus(), retry: false });
 	const [password, setPassword] = useState("");
-	const [enrolment, setEnrolment] = useState<Enrolment | null>(null);
+	const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
 	const [needsReauth, setNeedsReauth] = useState(false);
 	const [code, setCode] = useState("");
 	const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 	const [saved, setSaved] = useState(false);
 
 	const begin = useMutation({
-		mutationFn: (current: string | null) => authApi.beginEnrolment(current),
+		mutationFn: (current: string | null) => authApi.beginEnrollment(current),
 		onSuccess: (view) => {
 			setNeedsReauth(false);
 			setPassword("");
-			setEnrolment(view);
+			setEnrollment(view);
 		},
 		onError: (error) => {
 			setPassword("");
@@ -56,9 +56,9 @@ export function MfaEnrol({ returnTo }: MfaEnrolProps) {
 	});
 
 	const confirm = useMutation({
-		mutationFn: () => authApi.confirmEnrolment(code.trim()),
+		mutationFn: () => authApi.confirmEnrollment(code.trim()),
 		onSuccess: (codes) => {
-			setEnrolment(null);
+			setEnrollment(null);
 			setCode("");
 			setRecoveryCodes(codes);
 			sessionClient.invalidate();
@@ -86,7 +86,7 @@ export function MfaEnrol({ returnTo }: MfaEnrolProps) {
 	if (status.isError) {
 		return <ErrorState message={accountErrorMessage(status.error)} {...requestIdOf(status.error)} onRetry={() => void status.refetch()} />;
 	}
-	if (status.data.enabled && !enrolment) {
+	if (status.data.enabled && !enrollment) {
 		return (
 			<>
 				<p className={classes.muted}>Two-factor authentication is already on for this account.</p>
@@ -99,7 +99,7 @@ export function MfaEnrol({ returnTo }: MfaEnrolProps) {
 		);
 	}
 
-	if (enrolment) {
+	if (enrollment) {
 		const submitCode = (event: FormEvent): void => {
 			event.preventDefault();
 			if (code.trim() !== "" && !confirm.isPending) {
@@ -111,11 +111,11 @@ export function MfaEnrol({ returnTo }: MfaEnrolProps) {
 				<p className={classes.muted}>
 					Scan the QR code with an authenticator app, or type the key in by hand. Then enter the six-digit code the app shows.
 				</p>
-				<img className={enrolClasses.qr} src={qrImageSource(enrolment.qr_svg)} alt="QR code for your authenticator app" width={200} height={200} />
-				<div className={enrolClasses.key}>
-					<span className={enrolClasses.keyLabel}>Setup key</span>
-					<code>{groupKey(enrolment.secret)}</code>
-					<CopyButton text={enrolment.secret} label="Copy setup key" />
+				<img className={enrollClasses.qr} src={qrImageSource(enrollment.qr_svg)} alt="QR code for your authenticator app" width={200} height={200} />
+				<div className={enrollClasses.key}>
+					<span className={enrollClasses.keyLabel}>Setup key</span>
+					<code>{groupKey(enrollment.secret)}</code>
+					<CopyButton text={enrollment.secret} label="Copy setup key" />
 				</div>
 				{confirm.isError ? (
 					<p role="alert" className={classes.alert}>
@@ -196,16 +196,16 @@ function RecoveryCodes({ codes, saved, onSavedChange, onContinue }: RecoveryCode
 			<p className={classes.muted}>
 				Two-factor authentication is on. Save these recovery codes now: each works once if you lose your authenticator, and they are not shown again.
 			</p>
-			<ul className={enrolClasses.codes} aria-label="Recovery codes">
+			<ul className={enrollClasses.codes} aria-label="Recovery codes">
 				{codes.map((value) => (
 					<li key={value}>
 						<code>{value}</code>
 					</li>
 				))}
 			</ul>
-			<div className={enrolClasses.actions}>
+			<div className={enrollClasses.actions}>
 				<CopyButton text={text} label="Copy recovery codes" />
-				<a className={enrolClasses.download} href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={RECOVERY_FILE}>
+				<a className={enrollClasses.download} href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={RECOVERY_FILE}>
 					Download recovery codes
 				</a>
 			</div>
@@ -222,7 +222,7 @@ function ProviderReauth({ returnTo }: { returnTo: string }) {
 	const router = useRouter();
 	const identities = useQuery({ queryKey: queryKeys.mfa.identities(), queryFn: () => authApi.identities(), retry: false });
 	const [error, setError] = useState<string | null>(null);
-	const back = `${MFA_ENROL_PATH}?return_to=${encodeURIComponent(returnTo)}`;
+	const back = `${MFA_ENROLL_PATH}?return_to=${encodeURIComponent(returnTo)}`;
 
 	const confirmAt = async (provider: string): Promise<void> => {
 		setError(null);
@@ -248,7 +248,7 @@ function ProviderReauth({ returnTo }: { returnTo: string }) {
 	const others = linked.filter((identity) => !identity.reauth_supported);
 
 	return (
-		<div className={enrolClasses.reauth}>
+		<div className={enrollClasses.reauth}>
 			<p role="alert" className={classes.alert}>
 				This account has no password. Confirm it is you first, then come back to this page within 5 minutes and continue.
 			</p>

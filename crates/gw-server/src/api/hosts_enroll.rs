@@ -1,9 +1,9 @@
-//! Host enrolment tokens, disabling and removal under `/api/v1/hosts`.
+//! Host enrollment tokens, disabling and removal under `/api/v1/hosts`.
 //!
-//! Creating a token needs `host.enrol`; disabling or removing a host needs `host.manage` on
+//! Creating a token needs `host.enroll`; disabling or removing a host needs `host.manage` on
 //! it. Creating a token and removing a host ask for a fresh second factor
-//! (`auth.stepup.hosts`). The Woven side of enrolment is served on the Woven listener
-//! (`woven::enrol`).
+//! (`auth.stepup.hosts`). The Woven side of enrollment is served on the Woven listener
+//! (`woven::enroll`).
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -22,22 +22,22 @@ use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
 use crate::rbac::{Authorized, Authz, Policy, Routes, verb};
-use crate::woven::hosts::{CreatedEnrolment, DEFAULT_TOKEN_TTL_MINUTES, Hosts, clean_label};
+use crate::woven::hosts::{CreatedEnrollment, DEFAULT_TOKEN_TTL_MINUTES, Hosts, clean_label};
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
-#[openapi(paths(create_enrolment, disable_host, delete_host))]
+#[openapi(paths(create_enrollment, disable_host, delete_host))]
 pub(super) struct Doc;
 
 const MANAGE: &[Verb] = &[Verb::HostManage];
 
-/// Routes for enrolment tokens and host removal.
+/// Routes for enrollment tokens and host removal.
 pub fn routes() -> Routes {
     Routes::new()
         .post(
-            "/v1/hosts/enrolments",
-            create_enrolment,
-            Policy::Global(Verb::HostEnrol),
+            "/v1/hosts/enrollments",
+            create_enrollment,
+            Policy::Global(Verb::HostEnroll),
         )
         .post(
             "/v1/hosts/{id}/disable",
@@ -47,10 +47,10 @@ pub fn routes() -> Routes {
         .delete("/v1/hosts/{id}", delete_host, Policy::Scoped(MANAGE))
 }
 
-/// Body of `POST /api/v1/hosts/enrolments`.
+/// Body of `POST /api/v1/hosts/enrollments`.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-struct NewEnrolment {
+struct NewEnrollment {
     /// Up to 64 characters; becomes the host's name. The host's own name is used when empty.
     #[serde(default)]
     label: Option<String>,
@@ -59,7 +59,7 @@ struct NewEnrolment {
     ttl_minutes: Option<u32>,
 }
 
-/// Commands that enrol a host with the token, ready to copy.
+/// Commands that enroll a host with the token, ready to copy.
 #[derive(Debug, Serialize, ToSchema)]
 struct InstallCommands {
     /// For a Linux shell.
@@ -68,9 +68,9 @@ struct InstallCommands {
     windows: String,
 }
 
-/// A new enrolment token. The token is in this response only and works once.
+/// A new enrollment token. The token is in this response only and works once.
 #[derive(Debug, Serialize, ToSchema)]
-struct EnrolmentView {
+struct EnrollmentView {
     /// Token id, as recorded in the audit log.
     id: String,
     /// The token, 64 hex characters.
@@ -84,12 +84,12 @@ struct EnrolmentView {
     /// Lowercase hex SHA-256 of the CA's public key; Woven trusts the server only when its
     /// certificate chains to this key.
     ca_sha256: String,
-    /// Enrolment commands for the new host.
+    /// Enrollment commands for the new host.
     commands: InstallCommands,
 }
 
-impl From<CreatedEnrolment> for EnrolmentView {
-    fn from(created: CreatedEnrolment) -> Self {
+impl From<CreatedEnrollment> for EnrollmentView {
+    fn from(created: CreatedEnrollment) -> Self {
         let args = format!(
             "enroll --server {} --token {} --ca-sha256 {}",
             created.server_url,
@@ -123,16 +123,16 @@ pub struct HostView {
     owner_id: Option<String>,
     /// Disabled hosts cannot connect.
     enabled: bool,
-    /// Operating system reported at enrolment.
+    /// Operating system reported at enrollment.
     os: String,
-    /// CPU architecture reported at enrolment.
+    /// CPU architecture reported at enrollment.
     arch: String,
     /// Woven version last reported.
     woven_version: String,
     /// Last time the host was connected.
     #[schema(required = true)]
     last_seen_at: Option<String>,
-    /// Enrolment time.
+    /// Enrollment time.
     created_at: String,
 }
 
@@ -152,39 +152,39 @@ impl From<HostRow> for HostView {
     }
 }
 
-/// Create a one-time enrolment token. The token and the enrolment commands are in this
+/// Create a one-time enrollment token. The token and the enrollment commands are in this
 /// response only. Asks for a fresh second factor (`auth.stepup.hosts`).
 #[utoipa::path(
     post,
-    path = "/api/v1/hosts/enrolments",
-    operation_id = "hosts_create_enrolment",
+    path = "/api/v1/hosts/enrollments",
+    operation_id = "hosts_create_enrollment",
     tag = "hosts",
     security(("session_cookie" = [])),
-    request_body = NewEnrolment,
+    request_body = NewEnrollment,
     responses(
-        (status = 201, description = "The token, shown once", body = EnrolmentView),
+        (status = 201, description = "The token, shown once", body = EnrollmentView),
         BadRequest,
         Unauthorized,
         Forbidden,
-        (status = 409, description = "No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enrol_token_limit`)", body = super::openapi::ApiErrorBody),
+        (status = 409, description = "No public host for Woven is configured (`woven_public_host_unset`), or too many tokens are pending (`enroll_token_limit`)", body = super::openapi::ApiErrorBody),
     ),
 )]
-async fn create_enrolment(
+async fn create_enrollment(
     State(state): State<AppState>,
     ip: ClientIp,
-    Authorized(authz, _): Authorized<verb::HostEnrol>,
-    JsonBody(request): JsonBody<NewEnrolment>,
+    Authorized(authz, _): Authorized<verb::HostEnroll>,
+    JsonBody(request): JsonBody<NewEnrollment>,
 ) -> Result<Response, ApiError> {
     require_fresh_mfa(&state, &authz, OperationGroup::Hosts).await?;
     let label = clean_label(request.label.as_deref())?;
     let ttl = request.ttl_minutes.unwrap_or(DEFAULT_TOKEN_TTL_MINUTES);
     let created = Hosts::new(&state)?
-        .create_enrolment(&authz, label, ttl, ip.addr)
+        .create_enrollment(&authz, label, ttl, ip.addr)
         .await?;
     Ok((
         StatusCode::CREATED,
         [(CACHE_CONTROL, "no-store")],
-        Json(EnrolmentView::from(created)),
+        Json(EnrollmentView::from(created)),
     )
         .into_response())
 }

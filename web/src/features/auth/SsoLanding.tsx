@@ -1,7 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Button, Spinner } from "@/components/ui";
-import { MFA_CHALLENGE_PATH, MFA_ENROL_PATH, sessionClient } from "@/features/shell";
+import { MFA_CHALLENGE_PATH, MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import { ApiError, ErrorCodes } from "@/lib/api/errors";
 import classes from "./AuthPage.module.css";
 import { ssoFailureMessage } from "./api";
@@ -37,8 +37,8 @@ export function SsoLanding({ result, reason, flow, returnTo }: SsoLandingProps) 
 				}
 				if (!session) {
 					setOutcome({ state: "failed", message: ssoFailureMessage("session_mismatch") });
-				} else if (session.session.mfa_enrolment_required) {
-					router.history.replace(`${MFA_ENROL_PATH}${search}`);
+				} else if (session.session.mfa_enrollment_required) {
+					router.history.replace(`${MFA_ENROLL_PATH}${search}`);
 				} else {
 					router.history.replace(returnTo);
 				}

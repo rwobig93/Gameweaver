@@ -243,7 +243,7 @@ pub enum ConnState {
         /// Seconds between attempts.
         retry_secs: u64,
     },
-    /// The host was revoked; enrol it again.
+    /// The host was revoked; enroll it again.
     Revoked,
     /// Stopped.
     Stopped,

@@ -26,7 +26,7 @@ pub struct HostRow {
     pub woven_version: String,
     /// Last time the host was seen connected.
     pub last_seen_at: Option<String>,
-    /// Enrolment time.
+    /// Enrollment time.
     pub created_at: String,
 }
 

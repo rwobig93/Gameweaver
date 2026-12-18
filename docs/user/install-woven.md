@@ -6,13 +6,13 @@ Woven (`gw-woven`) runs as a service on every game host. It connects out to the 
 
 Game servers run outside the Woven service, so stopping, restarting or updating Woven does not stop them.
 
-## Enrol a host
+## Enroll a host
 
-Enrolment connects a host to the server. An account with the `host.enrol` permission creates a one-time token on the server, and the host trades that token for its own certificate with `gw-woven enroll`.
+Enrollment connects a host to the server. An account with the `host.enroll` permission creates a one-time token on the server, and the host trades that token for its own certificate with `gw-woven enroll`.
 
 Before you create a token, set `woven.public_host` in the [server configuration](configuration.md) to the name hosts use to reach the server. Without it, and without a public URL to fall back on, creating a token fails with `woven_public_host_unset`. Hosts connect to the Woven listener (`woven.bind`, port 7443 by default), so that port must be reachable from the host.
 
-Create a token with `POST /api/v1/hosts/enrolments`. It asks for a fresh second factor (`auth.stepup.hosts`). The body is optional:
+Create a token with `POST /api/v1/hosts/enrollments`. It asks for a fresh second factor (`auth.stepup.hosts`). The body is optional:
 
 | Field | Meaning |
 | --- | --- |
@@ -25,7 +25,7 @@ The response is shown once and is not stored in readable form, so copy it before
 - `expires_at` - the token is refused at or after this time
 - `server_url` - where the host reaches the server
 - `ca_sha256` - the fingerprint of the server's Woven certificate authority; the host trusts the server only when its certificate chains to this key
-- `commands.linux` and `commands.windows` - the enrolment command for each system
+- `commands.linux` and `commands.windows` - the enrollment command for each system
 
 The commands have this shape, with the values filled in for you:
 
@@ -33,7 +33,7 @@ The commands have this shape, with the values filled in for you:
 gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
 ```
 
-On Windows the command starts with `gw-woven.exe`. Run it on the host with `sudo` on Linux, or from an elevated PowerShell on Windows, so the identity files go to the Woven service account. On Linux the `gameweaver-woven` account must exist first; enrolment stops if it does not.
+On Windows the command starts with `gw-woven.exe`. Run it on the host with `sudo` on Linux, or from an elevated PowerShell on Windows, so the identity files go to the Woven service account. On Linux the `gameweaver-woven` account must exist first; enrollment stops if it does not.
 
 A token on the command line can end up in the shell history. To keep it out, put the token in a file and use `--token-file` in place of `--token`, or leave both out and paste the token when asked. `--token-file -` reads it from standard input:
 
@@ -49,11 +49,11 @@ Woven checks the server's certificate authority against `--ca-sha256` before it 
 Enrolled as host 0193f1c2-... with https://gw.example.test:7443
 ```
 
-A running Woven service picks the new identity up within 10 seconds and connects; otherwise start it with `gw-woven service start`. A host that is already enrolled refuses to enrol again; add `--force` to replace its identity, then remove the old host on the server. If enrolment or the connection fails, see [troubleshooting](troubleshooting.md).
+A running Woven service picks the new identity up within 10 seconds and connects; otherwise start it with `gw-woven service start`. A host that is already enrolled refuses to enroll again; add `--force` to replace its identity, then remove the old host on the server. If enrollment or the connection fails, see [troubleshooting](troubleshooting.md).
 
-Keep the token private until it is used. A token that is wrong, already used, expired or created by a disabled account is refused with the same `enrolment refused` answer, so a failed attempt tells nothing about the token. One account can have at most 20 unused tokens; past that, creating another fails with `enrol_token_limit` until some expire.
+Keep the token private until it is used. A token that is wrong, already used, expired or created by a disabled account is refused with the same `enrollment refused` answer, so a failed attempt tells nothing about the token. One account can have at most 20 unused tokens; past that, creating another fails with `enroll_token_limit` until some expire.
 
-After enrolment the host holds a certificate that is valid for 90 days. Woven asks the server for a new one, with a new key, once two thirds of that time has passed; the old certificate stays valid until it expires.
+After enrollment the host holds a certificate that is valid for 90 days. Woven asks the server for a new one, with a new key, once two thirds of that time has passed; the old certificate stays valid until it expires.
 
 ### Disable or remove a host
 
@@ -64,7 +64,7 @@ An account with `host.manage` on the host can cut it off:
 
 Revocation takes effect at once, even though the host's certificate has not expired.
 
-Creating a token, enrolment, renewal, disabling and removing a host are all recorded in the [audit log](audit.md). Tokens never appear in it.
+Creating a token, enrollment, renewal, disabling and removing a host are all recorded in the [audit log](audit.md). Tokens never appear in it.
 
 ## Where Woven keeps its files
 
@@ -178,7 +178,7 @@ On Windows run it from an elevated PowerShell, because only the service and Admi
 
 ## How the host identity is protected
 
-Enrolment stores the host's private key, certificate and CA bundle in the `identity` folder of the state directory. On Linux the files are mode 0600 and owned by `gameweaver-woven`; on Windows only SYSTEM, Administrators and the Woven service can open them.
+Enrollment stores the host's private key, certificate and CA bundle in the `identity` folder of the state directory. On Linux the files are mode 0600 and owned by `gameweaver-woven`; on Windows only SYSTEM, Administrators and the Woven service can open them.
 
 Woven checks this every time it starts. If another account can read the key, for example after a copy or a permission change, Woven refuses to start and names the file. Restore the permissions, for example:
 

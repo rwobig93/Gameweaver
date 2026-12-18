@@ -79,13 +79,13 @@ describe("ApiTransport", () => {
 		expect(calls).toHaveLength(1);
 	});
 
-	it("redirects on mfa_enrolment_required and mfa_required", async () => {
-		const { transport } = setup([forbidden("mfa_enrolment_required"), forbidden("mfa_required")]);
-		const enrolmentRequired = vi.fn();
+	it("redirects on mfa_enrollment_required and mfa_required", async () => {
+		const { transport } = setup([forbidden("mfa_enrollment_required"), forbidden("mfa_required")]);
+		const enrollmentRequired = vi.fn();
 		const mfaRequired = vi.fn();
-		transport.configure({ enrolmentRequired, mfaRequired });
+		transport.configure({ enrollmentRequired, mfaRequired });
 		await transport.fetch(post());
-		expect(enrolmentRequired).toHaveBeenCalledTimes(1);
+		expect(enrollmentRequired).toHaveBeenCalledTimes(1);
 		expect(mfaRequired).not.toHaveBeenCalled();
 		await transport.fetch(post());
 		expect(mfaRequired).toHaveBeenCalledTimes(1);

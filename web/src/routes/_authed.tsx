@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { AppShell, cleanReturnTo, MFA_CHALLENGE_PATH, MFA_ENROL_PATH, sessionClient } from "@/features/shell";
+import { AppShell, cleanReturnTo, MFA_CHALLENGE_PATH, MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import { ApiError, ErrorCodes } from "@/lib/api/errors";
 
 export const Route = createFileRoute("/_authed")({
@@ -14,8 +14,8 @@ export const Route = createFileRoute("/_authed")({
 		if (!session) {
 			throw redirect({ to: "/login", search: { return_to: returnTo } });
 		}
-		if (session.session.mfa_enrolment_required) {
-			throw redirect({ href: `${MFA_ENROL_PATH}?return_to=${encodeURIComponent(returnTo)}` });
+		if (session.session.mfa_enrollment_required) {
+			throw redirect({ href: `${MFA_ENROLL_PATH}?return_to=${encodeURIComponent(returnTo)}` });
 		}
 		return { session };
 	},
