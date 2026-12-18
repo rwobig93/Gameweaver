@@ -9,12 +9,19 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as _listRouteImport } from './routes/[_]_list'
 import { Route as _styleRouteImport } from './routes/[_]_style'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedSplatRouteImport } from './routes/_authed/$'
 
+const _listRoute = _listRouteImport.update({
+  id: '/__list',
+  path: '/__list',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const _styleRoute = _styleRouteImport.update({
   id: '/__style',
   path: '/__style',
@@ -29,6 +36,11 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SetupRoute = SetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthedIndexRoute = AuthedIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -41,42 +53,64 @@ const AuthedSplatRoute = AuthedSplatRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
+  '/__list': typeof _listRoute
   '/__style': typeof _styleRoute
   '/': typeof AuthedIndexRoute
   '/login': typeof LoginRoute
+  '/setup': typeof SetupRoute
   '/$': typeof AuthedSplatRoute
 }
 export interface FileRoutesByTo {
+  '/__list': typeof _listRoute
   '/__style': typeof _styleRoute
   '/login': typeof LoginRoute
+  '/setup': typeof SetupRoute
   '/$': typeof AuthedSplatRoute
   '/': typeof AuthedIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/__list': typeof _listRoute
   '/__style': typeof _styleRoute
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
+  '/setup': typeof SetupRoute
   '/_authed/$': typeof AuthedSplatRoute
   '/_authed/': typeof AuthedIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/__style' | '/' | '/login' | '/$'
+  fullPaths: '/__list' | '/__style' | '/' | '/login' | '/setup' | '/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/__style' | '/login' | '/$' | '/'
+  to: '/__list' | '/__style' | '/login' | '/setup' | '/$' | '/'
   id:
-    '__root__' | '/__style' | '/_authed' | '/login' | '/_authed/$' | '/_authed/'
+    | '__root__'
+    | '/__list'
+    | '/__style'
+    | '/_authed'
+    | '/login'
+    | '/setup'
+    | '/_authed/$'
+    | '/_authed/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  _listRoute: typeof _listRoute
   _styleRoute: typeof _styleRoute
   AuthedRoute: typeof AuthedRouteWithChildren
   LoginRoute: typeof LoginRoute
+  SetupRoute: typeof SetupRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/__list': {
+      id: '/__list'
+      path: '/__list'
+      fullPath: '/__list'
+      preLoaderRoute: typeof _listRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/__style': {
       id: '/__style'
       path: '/__style'
@@ -96,6 +130,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/setup': {
+      id: '/setup'
+      path: '/setup'
+      fullPath: '/setup'
+      preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/': {
@@ -129,9 +170,11 @@ const AuthedRouteWithChildren =
   AuthedRoute._addFileChildren(AuthedRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
+  _listRoute: _listRoute,
   _styleRoute: _styleRoute,
   AuthedRoute: AuthedRouteWithChildren,
   LoginRoute: LoginRoute,
+  SetupRoute: SetupRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

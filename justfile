@@ -61,3 +61,7 @@ verify: lint test
 # Check repository file structure against docs/dev/conventions.md
 check-structure:
     bash scripts/ci/check-structure.sh
+
+# Build, start a real gw-server on a throwaway data directory and run the Playwright smoke specs against it
+e2e-smoke *args:
+    bash scripts/e2e-smoke.sh {{ args }}

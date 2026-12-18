@@ -13,6 +13,7 @@ pub mod grants;
 pub mod health;
 pub mod hosts_enrol;
 pub mod jobs;
+pub mod list;
 pub mod mfa;
 pub mod notifications;
 pub mod oidc;

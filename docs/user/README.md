@@ -16,6 +16,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
 - Configure the server - [configuration](configuration.md)
+- Create the first admin and sign in - [getting-started](getting-started.md)
 - Find your way around the interface - [getting-around](getting-around.md)
 - Choose a theme and motion setting - [themes](themes.md)
 - Set up email (SMTP) - [email](email.md)

@@ -62,3 +62,18 @@ The tests in `openapi.rs` fail when a route has no operation, an operation has n
 ## Access to the document
 
 `GET /api/openapi.json` needs a signed-in session. Set `api.public_spec = true` to serve it to anonymous callers; the document contains no secrets, but it lists every route.
+
+## List endpoints
+
+`api/list.rs` is the shared shape of list endpoints. An endpoint declares a `ListSpec` (allowlisted `SORT_FIELDS`, `DEFAULT_SORT`, optional `DEFAULT_DIR`, allowlisted `FILTER_KEYS`), takes `ListQuery<Spec>` as an extractor and returns `ListPage<T>` (`items`, `total`, `page`, `per_page`) built with `params.page_of(items, total)`. Document the query with `params(ListDoc)` and name the `filter[key]` parameters in the operation description.
+
+| Parameter | Rule |
+| --- | --- |
+| `q` | Trimmed, at most 200 characters; empty means absent |
+| `sort` | One of the spec's `SORT_FIELDS`, otherwise 400 |
+| `dir` | `asc` or `desc`, otherwise 400 |
+| `page` | Positive whole number from 1, capped at 1,000,000; otherwise 400 |
+| `per_page` | Positive whole number, default 50, capped at 200; otherwise 400 |
+| `filter[key]` | Only keys in `FILTER_KEYS`, at most 200 characters; any other parameter is 400 |
+
+`sort` is mapped to a fixed column by the endpoint (`ListParams::sort` is always one of the allowlisted `&'static str`), `dir.sql()` is a fixed keyword, and `q` and filter values are bound as query parameters; none is ever interpolated into SQL.
