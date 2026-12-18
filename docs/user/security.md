@@ -48,7 +48,8 @@ Each `auth.stepup.*` setting in [configuration](configuration.md#runtime-setting
 | `auth.stepup.users_roles` | Changing roles, role assignments and grants, creating service accounts, issuing a password reset link and resetting someone's second factor |
 | `auth.stepup.updates` | Changing `updates.*` settings |
 | `auth.stepup.tokens` | Creating and revoking API tokens, your own and service accounts' |
-| `auth.stepup.secrets`, `auth.stepup.hosts` | Stored secret and host operations, as those features arrive |
+| `auth.stepup.hosts` | Creating host enrolment tokens and removing hosts |
+| `auth.stepup.secrets` | Stored secret operations, as those features arrive |
 
 Only an Admin can change these settings, and an Admin with a second factor always needs a fresh code to do so
 

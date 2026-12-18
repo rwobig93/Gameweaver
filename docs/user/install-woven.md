@@ -2,9 +2,53 @@
 
 Audience: people who install and run Gameweaver.
 
-Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. The installers and the enrolment command are coming soon; this page covers running and managing the service once the binary is installed.
+Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. The installers and the `gw-woven enroll` command are coming soon. This page covers creating the enrolment token on the server, then running and managing the service once the binary is installed.
 
 Game servers run outside the Woven service, so stopping, restarting or updating Woven does not stop them.
+
+## Enrol a host
+
+Enrolment connects a host to the server. An account with the `host.enrol` permission creates a one-time token on the server, and the host trades that token for its own certificate. The `gw-woven enroll` command that uses the token is coming soon; the server side described here is available today.
+
+Before you create a token, set `woven.public_host` in the [server configuration](configuration.md) to the name hosts use to reach the server. Without it, and without a public URL to fall back on, creating a token fails with `woven_public_host_unset`. Hosts connect to the Woven listener (`woven.bind`, port 7443 by default), so that port must be reachable from the host.
+
+Create a token with `POST /api/v1/hosts/enrolments`. It asks for a fresh second factor (`auth.stepup.hosts`). The body is optional:
+
+| Field | Meaning |
+| --- | --- |
+| `label` | Up to 64 characters; becomes the host's name. The host's own name is used when empty |
+| `ttl_minutes` | How long the token works, 1 to 1440; 30 when omitted |
+
+The response is shown once and is not stored in readable form, so copy it before you leave. It holds:
+
+- `token` - 64 hex characters that work once
+- `expires_at` - the token is refused at or after this time
+- `server_url` - where the host reaches the server
+- `ca_sha256` - the fingerprint of the server's Woven certificate authority; the host trusts the server only when its certificate chains to this key
+- `commands.linux` and `commands.windows` - the enrolment command for each system
+
+The commands have this shape, with the values filled in for you:
+
+```bash
+gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
+```
+
+On Windows the command starts with `gw-woven.exe`. The command is coming soon; until it ships, a host cannot be enrolled.
+
+Keep the token private until it is used. A token that is wrong, already used, expired or created by a disabled account is refused with the same `enrolment refused` answer, so a failed attempt tells nothing about the token. One account can have at most 20 unused tokens; past that, creating another fails with `enrol_token_limit` until some expire.
+
+After enrolment the host holds a certificate that is valid for 90 days. Woven asks the server for a new one once two thirds of that time has passed; the old certificate stays valid until it expires.
+
+### Disable or remove a host
+
+An account with `host.manage` on the host can cut it off:
+
+- Disable (`POST /api/v1/hosts/<id>/disable`) revokes the host's certificates and closes its connection. A disabled host cannot reconnect and must be enrolled again with a new token.
+- Remove (`DELETE /api/v1/hosts/<id>`) does the same, then deletes the host and the grants on it. It asks for a fresh second factor (`auth.stepup.hosts`).
+
+Revocation takes effect at once, even though the host's certificate has not expired.
+
+Creating a token, enrolment, renewal, disabling and removing a host are all recorded in the [audit log](audit.md). Tokens never appear in it.
 
 ## Where Woven keeps its files
 

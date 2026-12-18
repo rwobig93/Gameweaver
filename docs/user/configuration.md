@@ -37,7 +37,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `http.tls.cert_file` | unset | PEM certificate chain for built-in HTTPS; set together with `key_file` |
 | `http.tls.key_file` | unset | PEM private key for built-in HTTPS |
 | `woven.bind` | `0.0.0.0:7443` | Listener Woven hosts connect to |
-| `woven.public_host` | unset | Name Woven hosts use to reach the server |
+| `woven.public_host` | unset | Name Woven hosts use to reach the server; falls back to the host of `http.public_url` |
 | `database.url` | SQLite file in the data directory | Connection URL |
 | `database.url_file` | unset | File holding the connection URL |
 | `database.max_connections` | `10` | Maximum pooled connections |
