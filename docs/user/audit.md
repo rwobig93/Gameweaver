@@ -19,8 +19,8 @@ These actions are recorded:
 
 | Area | Actions |
 | --- | --- |
-| Sign-in | `auth.login`, `auth.logout`, `auth.logout_all`, `auth.setup`, `auth.setup_token` |
-| Accounts | `user.password_change`, `user.password_set`, `user.password_reset_issued`, `user.password_reset`, `user.disable`, `user.enable` |
+| Sign-in | `auth.login`, `auth.logout`, `auth.logout_all`, `auth.setup`, `auth.setup_token`, `auth.password_forgot`, `auth.verification_resend` |
+| Accounts | `user.password_change`, `user.password_set`, `user.password_reset_issued`, `user.password_reset`, `user.disable`, `user.enable`, `user.email_verify`, `user.email_change_request`, `user.email_change`, `user.invite`, `user.invite_resend`, `user.invite_revoke`, `user.invite_accept` |
 | Second factor | `mfa.enrol_begin`, `mfa.enable`, `mfa.verify`, `mfa.recovery_code_used`, `mfa.recovery_codes`, `mfa.disable`, `mfa.reset`, `mfa.stepup` (refused for want of a fresh code) |
 | Roles | `role.create`, `role.update`, `role.require_mfa`, `role.delete`, `role.assign`, `role.unassign` |
 | Grants | `grant.create`, `grant.delete`, `grant.owner_transfer` |

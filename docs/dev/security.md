@@ -196,6 +196,13 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 - Failed bearer attempts are throttled per address (`Scope::Token`); the owner's account is never locked. Disabling an account revokes its tokens in the same transaction.
 - Audit actions `token.create`, `token.revoke` and `token.auth` (denied) carry the token id, never the token.
 
+### Account emails
+
+- Reset, confirmation and invitation tokens are 256-bit OS-random, stored as SHA-256, single use and short-lived (30 minutes for an emailed reset, 24 hours for confirmation and email change, 7 days for an invitation), and travel only as sealed outbox secrets. Admin-issued and CLI reset links keep 1 hour.
+- `POST /api/v1/auth/forgot` and `/auth/verify-email/resend` answer `202` before any lookup, whether or not the account exists, and are throttled per client address (`Scope::Mail`) and per target address (3 per 30 minutes, surplus dropped silently). Anonymous callers get the same answer when SMTP is not ready; Admins get `409 smtp_not_ready`.
+- Invitations obey the grant ceiling when created and again when accepted, against the inviter's current verbs, and need a fresh second factor in the `users_roles` step-up group.
+- An email change needs the password, applies only after the new address confirms, revokes the account's other sessions and notifies the old address.
+
 ## Authorization
 
 User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). Every API route is deny by default: a route without a declared policy is refused, and a principal without a matching grant is refused.
