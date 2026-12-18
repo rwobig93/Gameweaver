@@ -35,7 +35,7 @@
 		--mud-palette-appbar-background: #373740;
 		--mud-palette-appbar-text: rgba(255, 255, 255, 0.7);
 		--mud-palette-text-primary: rgba(255, 255, 255, 0.7);
-		--mud-palette-text-secondary: rgba(255, 255, 255, 0.5);
+		--mud-palette-text-secondary: rgba(255, 255, 255, 0.55);
 	}
 
 	[data-theme="darker"] {
@@ -98,10 +98,10 @@
 		--mud-palette-skeleton: rgba(255, 255, 255, 0.11);
 		--mud-palette-primary: #00bf00;
 		--mud-palette-primary-rgb: 0, 191, 0;
-		--mud-palette-secondary: #800080;
-		--mud-palette-secondary-rgb: 128, 0, 128;
-		--mud-palette-success: #800080;
-		--mud-palette-success-rgb: 128, 0, 128;
+		--mud-palette-secondary: #c933c9;
+		--mud-palette-secondary-rgb: 201, 51, 201;
+		--mud-palette-success: #00d000;
+		--mud-palette-success-rgb: 0, 208, 0;
 		--mud-palette-background: #000000;
 		--mud-palette-background-gray: #000000;
 		--mud-palette-surface: #010101;
@@ -111,7 +111,7 @@
 		--mud-palette-appbar-background: #000000;
 		--mud-palette-appbar-text: #00bf00;
 		--mud-palette-text-primary: #00bf00;
-		--mud-palette-text-secondary: #800080;
+		--mud-palette-text-secondary: #c933c9;
 	}
 
 	[data-theme="bright"] {

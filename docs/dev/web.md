@@ -68,7 +68,15 @@ Bright is a real light theme (white surface, `#fafafa` background). The original
 | error | `#f64e62` | `#c73f4f` |
 | surface | `#616161` | `#ffffff` |
 
-The other themes keep the original values. Known AA gaps there: Dark secondary text (about 4.4:1 on the background) and Hackerman secondary text (`#800080` on black, about 2.2:1).
+Dark and Hackerman also keep their text at AA, enforced by the same test; only the failing values changed:
+
+| Theme | Token | Original | Now |
+| --- | --- | --- | --- |
+| Dark | secondary text | `rgba(255, 255, 255, 0.5)` (4.4:1 on background) | `rgba(255, 255, 255, 0.55)` (5.0:1) |
+| Hackerman | secondary text and secondary | `#800080` (2.2:1 on black) | `#c933c9` (4.8:1) |
+| Hackerman | success | `#800080` (purple) | `#00d000` (green, 10:1) |
+
+Darker keeps the original values.
 
 ### Effects
 

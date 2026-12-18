@@ -57,6 +57,24 @@ describe("theme stylesheet", () => {
 		}
 	});
 
+	it.each(["dark", "hackerman"])("keeps the %s theme text at WCAG AA contrast", (id) => {
+		const block = themeBlock(id);
+		const get = (name: string) => block.get(name) ?? "";
+		for (const base of [get("surface"), get("background")]) {
+			for (const textVar of ["text-primary", "text-secondary"]) {
+				expect(contrast(flatten(get(textVar), base), base), `${textVar} on ${base}`).toBeGreaterThanOrEqual(4.5);
+			}
+		}
+		expect(contrast(flatten(get("appbar-text"), get("appbar-background")), get("appbar-background"))).toBeGreaterThanOrEqual(4.5);
+		expect(contrast(flatten(get("drawer-text"), get("drawer-background")), get("drawer-background"))).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it("draws the Hackerman success colour in green", () => {
+		const [r = 0, g = 0, b = 0] = channels(themeBlock("hackerman").get("success") ?? "#000000");
+		expect(g).toBeGreaterThan(r * 2);
+		expect(g).toBeGreaterThan(b * 2);
+	});
+
 	it("keeps the Bright theme text at WCAG AA contrast", () => {
 		const block = themeBlock("bright");
 		const get = (name: string) => block.get(name) ?? "";
