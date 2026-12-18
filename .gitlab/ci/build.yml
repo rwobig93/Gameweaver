@@ -4,7 +4,7 @@
 # Runs:
 #   - build:linux-smoke: merge requests, main and develop pushes, web runs; one job per musl
 #     target through parallel:matrix, the x86_64 binary is also run
-#   - build:windows-tls-smoke: manual on merge requests, main and develop pushes and web runs;
+#   - build:windows-tls-smoke: main and develop pushes; manual on merge requests and web runs;
 #     builds both Windows MSVC targets and runs the x64 binary
 #
 # Both build gw-testkit's tls_smoke binary, which pins the aws-lc-rs crypto provider, completes
@@ -34,7 +34,8 @@ build:linux-smoke:
   script:
     - bash scripts/ci/tls-smoke.sh "$TARGET"
 
-# Manual because the cold build compiles AWS-LC and SQLite twice on the shared windows runner.
+# Manual on merge requests because the cold build compiles AWS-LC and SQLite twice on the shared
+# windows runner; it runs on every main and develop push.
 # AWS_LC_SYS_PREBUILT_NASM=0 makes a missing NASM fail the x64 build instead of falling back to
 # the object files shipped in aws-lc-sys.
 build:windows-tls-smoke:
@@ -53,8 +54,6 @@ build:windows-tls-smoke:
       when: manual
       allow_failure: true
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
-      when: manual
-      allow_failure: true
     - if: $CI_PIPELINE_SOURCE == "web"
       when: manual
       allow_failure: true

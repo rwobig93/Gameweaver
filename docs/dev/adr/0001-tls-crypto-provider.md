@@ -67,10 +67,10 @@ Developer machines need the same tools for the same targets. A Windows x64 build
 | Target | Build | Run | Where |
 | --- | --- | --- | --- |
 | `x86_64-pc-windows-msvc` | passed | exit 0 | developer machine, 2026-12-17: rustc 1.100.1, Visual Studio 2022 Build Tools, no NASM or clang-cl on `PATH` (shipped NASM objects) |
-| `x86_64-unknown-linux-musl` | pending | pending | `build:linux-smoke` |
-| `aarch64-unknown-linux-musl` | pending | not run (x64 runner) | `build:linux-smoke` |
-| `x86_64-pc-windows-msvc` | pending | pending | `build:windows-tls-smoke` (NASM from source) |
-| `aarch64-pc-windows-msvc` | pending | not run (x64 runner) | `build:windows-tls-smoke` |
+| `x86_64-unknown-linux-musl` | passed | exit 0 | `build:linux-smoke`, pipeline 1382, [job 6773](https://gitlab.wobig.tech/applications/gameweaver/-/jobs/6773) |
+| `aarch64-unknown-linux-musl` | passed | not run (x64 runner) | `build:linux-smoke`, pipeline 1382, [job 6774](https://gitlab.wobig.tech/applications/gameweaver/-/jobs/6774) |
+| `x86_64-pc-windows-msvc` | passed | exit 0 | `build:windows-tls-smoke` (NASM from source), pipeline 1382, [job 6775](https://gitlab.wobig.tech/applications/gameweaver/-/jobs/6775) |
+| `aarch64-pc-windows-msvc` | passed | not run (x64 runner) | `build:windows-tls-smoke`, pipeline 1382, [job 6775](https://gitlab.wobig.tech/applications/gameweaver/-/jobs/6775) |
 
 Developer machine output:
 

@@ -52,12 +52,14 @@ describe_tool() {
         just) PROBE="just --version" WANT="$JUST_VERSION" ;;
         cargo-nextest) PROBE="cargo-nextest nextest --version" WANT="$NEXTEST_VERSION" ;;
         cargo-deny) PROBE="cargo-deny --version" WANT="$DENY_VERSION" ;;
-        cargo-llvm-cov) PROBE="cargo-llvm-cov --version" WANT="$LLVM_COV_VERSION" ;;
+        # cargo subcommand binaries expect their subcommand name as the first argument.
+        cargo-llvm-cov) PROBE="cargo-llvm-cov llvm-cov --version" WANT="$LLVM_COV_VERSION" ;;
         git-cliff) PROBE="git-cliff --version" WANT="$GIT_CLIFF_VERSION" ;;
         cargo-zigbuild) PROBE="cargo-zigbuild --version" WANT="$ZIGBUILD_VERSION" ;;
         zig) PROBE="zig version" WANT="$ZIG_VERSION" ;;
-        cargo-auditable) PROBE="cargo-auditable --version" WANT="$AUDITABLE_VERSION" ;;
-        cargo-cyclonedx) PROBE="cargo-cyclonedx --version" WANT="$CYCLONEDX_VERSION" ;;
+        # cargo-auditable prints the cargo version, so only its presence is checked.
+        cargo-auditable) PROBE="cargo-auditable auditable --version" ;;
+        cargo-cyclonedx) PROBE="cargo-cyclonedx cyclonedx --version" WANT="$CYCLONEDX_VERSION" ;;
         osv-scanner) PROBE="osv-scanner --version" WANT="$OSV_SCANNER_VERSION" ;;
         nfpm) PROBE="nfpm --version" WANT="$NFPM_VERSION" ;;
         makensis) PROBE="makensis -VERSION" WANT="$NSIS_VERSION" ;;
