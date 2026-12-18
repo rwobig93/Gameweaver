@@ -5,6 +5,10 @@
 //! has refilled. There is no permanent lockout, so a target account recovers on its own.
 //! IPv6 clients are keyed by their /64 so rotating addresses within one allocation does not
 //! reset the limit.
+//!
+//! Account limits are reserved with [`Throttle::reserve_account`] before the credential is
+//! checked: the reservation takes a token under the same lock as the check, so concurrent
+//! attempts from many addresses cannot all pass before the first failure is recorded.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -51,7 +55,8 @@ impl Limit {
         refill: Duration::from_secs(12),
         max_backoff: Duration::from_mins(15),
     };
-    /// Per account, counting failures only: 10 failures, then one every minute.
+    /// Per account, counting attempts in flight and failures: 10 failures, then one every
+    /// minute. A success clears the account.
     pub const PER_ACCOUNT: Self = Self {
         burst: 10,
         refill: Duration::from_secs(60),
@@ -109,6 +114,11 @@ impl Bucket {
             self.tokens -= 1.0;
             return Ok(());
         }
+        Err(self.penalise(limit, now))
+    }
+
+    /// Start or extend the backoff after an attempt on an empty bucket and return it.
+    fn penalise(&mut self, limit: Limit, now: Instant) -> Duration {
         self.strikes = self.strikes.saturating_add(1);
         let factor = 1_u32.checked_shl(self.strikes - 1).unwrap_or(u32::MAX);
         let backoff = limit
@@ -117,7 +127,12 @@ impl Bucket {
             .unwrap_or(limit.max_backoff)
             .min(limit.max_backoff);
         self.blocked_until = Some(now + backoff);
-        Err(backoff)
+        backoff
+    }
+
+    /// Return a reserved token that was never spent on a credential check.
+    fn refund(&mut self, limit: Limit) {
+        self.tokens = (self.tokens + 1.0).min(f64::from(limit.burst));
     }
 
     fn idle(&self, limit: Limit, now: Instant) -> bool {
@@ -150,39 +165,83 @@ impl Throttle {
         let _ = self.with_bucket(scope, Subject::Ip(ip_key(ip)), Limit::PER_IP, Bucket::take);
     }
 
-    /// Whether `account` is in a backoff, without counting an attempt.
-    pub fn check_account(&self, scope: Scope, account: &str) -> Result<(), Duration> {
-        self.check(scope, Subject::Account(account.to_owned()))
-    }
-
     fn check(&self, scope: Scope, subject: Subject) -> Result<(), Duration> {
         let now = Instant::now();
-        let buckets = self
-            .buckets
+        match self
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match buckets.get(&(scope, subject)).and_then(|b| b.blocked(now)) {
+            .get(&(scope, subject))
+            .and_then(|b| b.blocked(now))
+        {
             Some(wait) => Err(wait),
             None => Ok(()),
         }
     }
 
-    /// Count a failed attempt against `account`.
-    pub fn fail_account(&self, scope: Scope, account: &str) {
-        let _ = self.with_bucket(
-            scope,
-            Subject::Account(account.to_owned()),
-            Limit::PER_ACCOUNT,
-            Bucket::take,
-        );
+    /// Reserve one attempt against `account` before its credential is checked; `Err` holds
+    /// the time until the next is accepted. See [`Attempt`].
+    pub fn reserve_account(&self, scope: Scope, account: &str) -> Result<Attempt<'_>, Duration> {
+        self.reserve_accounts(scope, &[account])
     }
 
-    /// Forget the failures of `account` after a success.
-    pub fn succeed_account(&self, scope: Scope, account: &str) {
+    /// Reserve one attempt against every key in `accounts` at once, or none of them.
+    pub fn reserve_accounts(
+        &self,
+        scope: Scope,
+        accounts: &[&str],
+    ) -> Result<Attempt<'_>, Duration> {
+        let limit = Limit::PER_ACCOUNT;
+        let now = Instant::now();
+        let keys: Vec<(Scope, Subject)> = accounts
+            .iter()
+            .map(|account| (scope, Subject::Account((*account).to_owned())))
+            .collect();
+        let mut buckets = self.lock();
+        if buckets.len() >= MAX_KEYS {
+            prune(&mut buckets, now);
+        }
+        let wait = keys
+            .iter()
+            .filter_map(|key| buckets.get(key).and_then(|b| b.blocked(now)))
+            .max();
+        if let Some(wait) = wait {
+            return Err(wait);
+        }
+        let mut empty = Vec::new();
+        for key in &keys {
+            let bucket = buckets
+                .entry(key.clone())
+                .or_insert_with(|| Bucket::full(limit, now));
+            bucket.refill(limit, now);
+            if bucket.tokens < 1.0 {
+                empty.push(key);
+            }
+        }
+        if !empty.is_empty() {
+            let mut backoff = limit.refill;
+            for key in empty {
+                if let Some(bucket) = buckets.get_mut(key) {
+                    backoff = backoff.max(bucket.penalise(limit, now));
+                }
+            }
+            return Err(backoff);
+        }
+        for key in &keys {
+            if let Some(bucket) = buckets.get_mut(key) {
+                bucket.tokens -= 1.0;
+            }
+        }
+        Ok(Attempt {
+            throttle: self,
+            keys,
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Scope, Subject), Bucket>> {
+        // A poisoned lock only means another request panicked mid-update; the map is still
+        // usable, and refusing every sign-in would be worse.
         self.buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&(scope, Subject::Account(account.to_owned())));
     }
 
     fn with_bucket<T>(
@@ -193,12 +252,7 @@ impl Throttle {
         f: impl FnOnce(&mut Bucket, Limit, Instant) -> T,
     ) -> T {
         let now = Instant::now();
-        // A poisoned lock only means another request panicked mid-update; the map is still
-        // usable, and refusing every sign-in would be worse.
-        let mut buckets = self
-            .buckets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut buckets = self.lock();
         if buckets.len() >= MAX_KEYS {
             prune(&mut buckets, now);
         }
@@ -206,6 +260,43 @@ impl Throttle {
             .entry((scope, subject))
             .or_insert_with(|| Bucket::full(limit, now));
         f(bucket, limit, now)
+    }
+}
+
+/// One attempt reserved against account keys while their credential is checked.
+///
+/// It counts as a failure from the moment it is reserved, so the attempts in flight and the
+/// failures together never exceed the account limit. Settle it with [`Self::succeed`],
+/// [`Self::fail`] or [`Self::release`]; dropping it unsettled, for example when the request
+/// is cancelled, keeps it counted as a failure.
+#[derive(Debug)]
+#[must_use = "settle the attempt with `succeed`, `fail` or `release`"]
+pub struct Attempt<'a> {
+    throttle: &'a Throttle,
+    keys: Vec<(Scope, Subject)>,
+}
+
+impl Attempt<'_> {
+    /// The credential was right: forget the failures of every key.
+    pub fn succeed(self) {
+        let mut buckets = self.throttle.lock();
+        for key in &self.keys {
+            buckets.remove(key);
+        }
+    }
+
+    /// The credential was wrong: the attempt stays counted.
+    pub fn fail(self) {}
+
+    /// The credential was never judged, for example after a database error: give the
+    /// attempt back. Never call this after a wrong credential.
+    pub fn release(self) {
+        let mut buckets = self.throttle.lock();
+        for key in &self.keys {
+            if let Some(bucket) = buckets.get_mut(key) {
+                bucket.refund(Limit::PER_ACCOUNT);
+            }
+        }
     }
 }
 
@@ -278,17 +369,78 @@ mod tests {
     }
 
     #[test]
-    fn account_counts_failures_only_and_resets_on_success() {
+    fn account_counts_failures_and_resets_on_success() {
+        let t = Throttle::default();
+        for _ in 0..3 {
+            t.reserve_account(Scope::Login, "alice").unwrap().succeed();
+        }
+        for _ in 0..Limit::PER_ACCOUNT.burst {
+            t.reserve_account(Scope::Login, "alice").unwrap().fail();
+        }
+        let wait = t.reserve_account(Scope::Login, "alice").unwrap_err();
+        assert_eq!(wait, Limit::PER_ACCOUNT.refill);
+        // Other accounts and scopes are independent.
+        t.reserve_account(Scope::Login, "carol").unwrap().fail();
+        t.reserve_account(Scope::Mfa, "alice").unwrap().fail();
+        // A success forgives the failures before it.
+        for _ in 1..Limit::PER_ACCOUNT.burst {
+            t.reserve_account(Scope::Login, "bob").unwrap().fail();
+        }
+        t.reserve_account(Scope::Login, "bob").unwrap().succeed();
+        for _ in 0..Limit::PER_ACCOUNT.burst {
+            t.reserve_account(Scope::Login, "bob").unwrap().fail();
+        }
+        assert!(t.reserve_account(Scope::Login, "bob").is_err());
+    }
+
+    #[test]
+    fn attempts_in_flight_count_against_the_account() {
+        let t = Throttle::default();
+        let held: Vec<_> = (0..Limit::PER_ACCOUNT.burst)
+            .map(|_| t.reserve_account(Scope::Mfa, "alice").unwrap())
+            .collect();
+        // None of the held attempts has failed yet, and still the next one is refused.
+        assert!(t.reserve_account(Scope::Mfa, "alice").is_err());
+        assert!(t.reserve_account(Scope::Mfa, "alice").is_err());
+        drop(held);
+        assert!(t.reserve_account(Scope::Mfa, "alice").is_err());
+    }
+
+    #[test]
+    fn a_released_attempt_is_given_back() {
+        let t = Throttle::default();
+        let mut held: Vec<_> = (0..Limit::PER_ACCOUNT.burst)
+            .map(|_| t.reserve_account(Scope::Login, "alice").unwrap())
+            .collect();
+        held.pop().unwrap().release();
+        t.reserve_account(Scope::Login, "alice").unwrap().fail();
+        for attempt in held {
+            attempt.fail();
+        }
+        assert!(t.reserve_account(Scope::Login, "alice").is_err());
+    }
+
+    #[test]
+    fn reserving_several_keys_is_all_or_nothing() {
         let t = Throttle::default();
         for _ in 0..Limit::PER_ACCOUNT.burst {
-            assert!(t.check_account(Scope::Login, "alice").is_ok());
-            t.fail_account(Scope::Login, "alice");
+            t.reserve_account(Scope::Mfa, "session:1").unwrap().fail();
         }
-        assert!(t.check_account(Scope::Login, "alice").is_ok());
-        t.fail_account(Scope::Login, "alice");
-        assert!(t.check_account(Scope::Login, "alice").is_err());
-        t.succeed_account(Scope::Login, "alice");
-        assert!(t.check_account(Scope::Login, "alice").is_ok());
+        // The exhausted session refuses the pair without spending the account's tokens.
+        for _ in 0..3 {
+            assert!(
+                t.reserve_accounts(Scope::Mfa, &["alice", "session:1"])
+                    .is_err()
+            );
+        }
+        for _ in 0..Limit::PER_ACCOUNT.burst {
+            t.reserve_accounts(Scope::Mfa, &["alice", "session:2"])
+                .unwrap()
+                .fail();
+        }
+        assert!(t.reserve_account(Scope::Mfa, "alice").is_err());
+        assert!(t.reserve_account(Scope::Mfa, "session:2").is_err());
+        assert!(t.reserve_account(Scope::Mfa, "session:3").is_ok());
     }
 
     #[test]

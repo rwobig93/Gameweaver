@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 use super::accounts::actor;
 use super::session::{CurrentSession, IssuedSession, Sessions};
-use super::throttle::Scope;
+use super::throttle::{Attempt, Scope};
 use super::{AuthState, fill_random, now, sha256, timestamp};
 use crate::app::AppState;
 use crate::audit::diff::secret_changed;
@@ -491,42 +491,54 @@ impl<'a> Mfa<'a> {
         })
     }
 
-    /// Count an attempt; refuse while the address, the account or the session is backing off.
-    fn throttle(&self, current: &CurrentSession, ip: IpAddr) -> Result<(), ApiError> {
+    /// Count an attempt from the address and reserve one against the account and the session;
+    /// refuse while any of them is backing off.
+    fn throttle(&self, current: &CurrentSession, ip: IpAddr) -> Result<Attempt<'a>, ApiError> {
         let throttle = &self.auth.throttle;
         let limited = |retry_after: std::time::Duration| ApiError::RateLimited {
             retry_after_secs: Some(retry_after.as_secs().max(1)),
         };
         throttle.hit_ip(Scope::Mfa, ip).map_err(limited)?;
         throttle
-            .check_account(Scope::Mfa, &current.user.id)
-            .map_err(limited)?;
-        throttle
-            .check_account(Scope::Mfa, &session_subject(current))
-            .map_err(limited)?;
-        Ok(())
+            .reserve_accounts(
+                Scope::Mfa,
+                &[current.user.id.as_str(), session_subject(current).as_str()],
+            )
+            .map_err(limited)
     }
 
-    fn failed(&self, current: &CurrentSession) {
-        self.auth
-            .throttle
-            .fail_account(Scope::Mfa, &current.user.id);
-        self.auth
-            .throttle
-            .fail_account(Scope::Mfa, &session_subject(current));
+    /// Check `proof` under `attempt`. An error releases the attempt: `check_proof` only fails
+    /// before a proof is compared or after it matched, never after a wrong one.
+    async fn settle_proof(
+        &self,
+        attempt: Attempt<'a>,
+        current: &CurrentSession,
+        store: &SecretStore,
+        proof: &Proof,
+        action: &'static str,
+        ip: IpAddr,
+    ) -> Result<&'static str, ApiError> {
+        match self.check_proof(current, store, proof).await {
+            Ok(Some(kind)) => {
+                attempt.succeed();
+                Ok(kind)
+            }
+            Ok(None) => Err(self.refused(attempt, current, action, ip)),
+            Err(error) => {
+                attempt.release();
+                Err(error)
+            }
+        }
     }
 
-    fn succeeded(&self, current: &CurrentSession) {
-        self.auth
-            .throttle
-            .succeed_account(Scope::Mfa, &current.user.id);
-        self.auth
-            .throttle
-            .succeed_account(Scope::Mfa, &session_subject(current));
-    }
-
-    fn refused(&self, current: &CurrentSession, action: &'static str, ip: IpAddr) -> ApiError {
-        self.failed(current);
+    fn refused(
+        &self,
+        attempt: Attempt<'a>,
+        current: &CurrentSession,
+        action: &'static str,
+        ip: IpAddr,
+    ) -> ApiError {
+        attempt.fail();
         self.auth.audit(
             Self::event(action, current, ip)
                 .outcome(AuditOutcome::Denied)
@@ -559,22 +571,33 @@ impl<'a> Mfa<'a> {
         code: &str,
         ip: IpAddr,
     ) -> Result<Vec<Zeroizing<String>>, ApiError> {
-        self.throttle(current, ip)?;
+        let attempt = self.throttle(current, ip)?;
         let user = &current.user;
-        let row = match self.repo().get(&user.id).await.map_err(db_error)? {
-            Some(row) if !row.enabled() => row,
-            _ => {
-                return Err(coded(
-                    StatusCode::CONFLICT,
-                    "mfa_not_pending",
-                    "begin the enrolment first",
-                ));
+        let pending = async {
+            let row = match self.repo().get(&user.id).await.map_err(db_error)? {
+                Some(row) if !row.enabled() => row,
+                _ => {
+                    return Err(coded(
+                        StatusCode::CONFLICT,
+                        "mfa_not_pending",
+                        "begin the enrolment first",
+                    ));
+                }
+            };
+            self.load_totp(store, &row, user).await
+        }
+        .await;
+        let totp = match pending {
+            Ok(totp) => totp,
+            Err(error) => {
+                attempt.release();
+                return Err(error);
             }
         };
-        let totp = self.load_totp(store, &row, user).await?;
         let Some(step) = matching_step(&totp, code, unix_now()) else {
-            return Err(self.refused(current, "mfa.enable", ip));
+            return Err(self.refused(attempt, current, "mfa.enable", ip));
         };
+        attempt.succeed();
         let (codes, rows) = recovery_rows(&user.id)?;
         let at = timestamp(now());
         let (repo, sessions) = (self.repo(), SqlSessionRepo::new(self.db.clone()));
@@ -599,7 +622,6 @@ impl<'a> Mfa<'a> {
             })?;
         self.sessions()
             .published_user_revocation(&user.id, Some(current.key));
-        self.succeeded(current);
         self.auth.audit(
             Self::event("mfa.enable", current, ip)
                 .changes(secret_changed("totp_secret"))
@@ -680,11 +702,10 @@ impl<'a> Mfa<'a> {
         proof: &Proof,
         ip: IpAddr,
     ) -> Result<IssuedSession, ApiError> {
-        self.throttle(current, ip)?;
-        let Some(kind) = self.check_proof(current, store, proof).await? else {
-            return Err(self.refused(current, "mfa.verify", ip));
-        };
-        self.succeeded(current);
+        let attempt = self.throttle(current, ip)?;
+        let kind = self
+            .settle_proof(attempt, current, store, proof, "mfa.verify", ip)
+            .await?;
         let issued = self
             .sessions()
             .mark_mfa_verified(current, &timestamp(now()))
@@ -717,11 +738,9 @@ impl<'a> Mfa<'a> {
                 "a role of this account requires two-factor authentication",
             ));
         }
-        self.throttle(current, ip)?;
-        if self.check_proof(current, store, proof).await?.is_none() {
-            return Err(self.refused(current, "mfa.disable", ip));
-        }
-        self.succeeded(current);
+        let attempt = self.throttle(current, ip)?;
+        self.settle_proof(attempt, current, store, proof, "mfa.disable", ip)
+            .await?;
         let (repo, sessions) = (self.repo(), SqlSessionRepo::new(self.db.clone()));
         let (id, key) = (current.user.id.clone(), current.key);
         self.db
@@ -765,12 +784,10 @@ impl<'a> Mfa<'a> {
         code: &str,
         ip: IpAddr,
     ) -> Result<Vec<Zeroizing<String>>, ApiError> {
-        self.throttle(current, ip)?;
+        let attempt = self.throttle(current, ip)?;
         let proof = Proof::Code(Zeroizing::new(code.to_owned()));
-        if self.check_proof(current, store, &proof).await?.is_none() {
-            return Err(self.refused(current, "mfa.recovery_codes", ip));
-        }
-        self.succeeded(current);
+        self.settle_proof(attempt, current, store, &proof, "mfa.recovery_codes", ip)
+            .await?;
         let (codes, rows) = recovery_rows(&current.user.id)?;
         let (repo, id) = (self.repo(), current.user.id.clone());
         self.db

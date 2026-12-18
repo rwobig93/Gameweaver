@@ -141,29 +141,40 @@ impl<'a> Accounts<'a> {
             .hit_ip(Scope::Login, client.ip)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
         let folded = fold_login(login);
-        throttle
-            .check_account(Scope::Login, &folded)
+        let attempt = throttle
+            .reserve_account(Scope::Login, &folded)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
         if password.expose_secret().chars().count() > MAX_PASSWORD_CHARS || folded.len() > MAX_EMAIL
         {
-            throttle.fail_account(Scope::Login, &folded);
+            attempt.fail();
             return Err(AuthError::InvalidCredentials);
         }
 
-        let user = if folded.is_empty() {
-            None
-        } else {
-            self.users().find_by_login(&folded).await?
+        let checked = async {
+            let user = if folded.is_empty() {
+                None
+            } else {
+                self.users().find_by_login(&folded).await?
+            };
+            let stored = user
+                .as_ref()
+                .filter(|u| u.kind == UserKind::User)
+                .and_then(|u| u.password_hash.as_deref());
+            let verified = self.auth.passwords.verify(password, stored).await?;
+            Ok::<_, AuthError>((user, verified))
+        }
+        .await;
+        let (user, verified) = match checked {
+            Ok(checked) => checked,
+            Err(error) => {
+                attempt.release();
+                return Err(error);
+            }
         };
-        let stored = user
-            .as_ref()
-            .filter(|u| u.kind == UserKind::User)
-            .and_then(|u| u.password_hash.as_deref());
-        let verified = self.auth.passwords.verify(password, stored).await?;
         let user = match user {
             Some(user) if verified.ok && !user.disabled => user,
             other => {
-                throttle.fail_account(Scope::Login, &folded);
+                attempt.fail();
                 let mut event = AuditEvent::new("auth.login", AuditActor::Anonymous)
                     .outcome(AuditOutcome::Denied)
                     .ip(client.ip)
@@ -175,7 +186,7 @@ impl<'a> Accounts<'a> {
                 return Err(AuthError::InvalidCredentials);
             }
         };
-        throttle.succeed_account(Scope::Login, &folded);
+        attempt.succeed();
         if verified.needs_rehash {
             self.rehash(&user, password).await;
         }
@@ -226,17 +237,25 @@ impl<'a> Accounts<'a> {
         ip: IpAddr,
     ) -> Result<IssuedSession, AuthError> {
         let user = &current.user;
-        let throttle = &self.auth.throttle;
-        throttle
-            .check_account(Scope::PasswordChange, &user.id)
+        let attempt = self
+            .auth
+            .throttle
+            .reserve_account(Scope::PasswordChange, &user.id)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
-        let verified = self
+        let verified = match self
             .auth
             .passwords
             .verify(current_password, user.password_hash.as_deref())
-            .await?;
+            .await
+        {
+            Ok(verified) => verified,
+            Err(error) => {
+                attempt.release();
+                return Err(error);
+            }
+        };
         if !verified.ok {
-            throttle.fail_account(Scope::PasswordChange, &user.id);
+            attempt.fail();
             self.auth.audit(
                 AuditEvent::new("user.password_change", actor(user))
                     .target("user", &user.id)
@@ -248,7 +267,7 @@ impl<'a> Accounts<'a> {
                 "the current password is incorrect".into(),
             ));
         }
-        throttle.succeed_account(Scope::PasswordChange, &user.id);
+        attempt.succeed();
         check_policy(new_password)?;
         self.store_password(&user.id, new_password, Some(current.key))
             .await?;

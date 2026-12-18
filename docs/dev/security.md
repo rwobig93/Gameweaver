@@ -127,7 +127,7 @@ User-facing behaviour is in [docs/user/security.md](../user/security.md) and [do
 | Lifetimes | Idle 30 min, absolute 7 days, checked by string comparison of fixed-width UTC timestamps; `last_seen_at` is written at most once a minute | No per-request write storm on SQLite |
 | Rotation | `rotate_in` replaces the id hash in place on password change; sign-in always creates a new session and deletes the one presented | Defeats fixation and keeps the absolute expiry |
 | CSRF | `X-GW-CSRF: 1` on `POST`, `PUT`, `PATCH`, `DELETE` under `/api/`; a body must be `application/json`; `Origin`, when sent, must equal `public_url` (or the `Host` when unset); `Sec-Fetch-Site: cross-site` is refused | The custom header forces a CORS preflight the server never answers |
-| Throttle | Per IP (IPv6 by /64): burst 5, one per 12 s. Per account, failures only: burst 10, one per minute. A violation blocks for the refill time doubled per repeat, capped at 15 min | Backoff instead of lockout, so an attacker cannot lock a victim out for long |
+| Throttle | Per IP (IPv6 by /64): burst 5, one per 12 s. Per account, attempts in flight and failures: burst 10, one per minute. A violation blocks for the refill time doubled per repeat, capped at 15 min | Backoff instead of lockout, so an attacker cannot lock a victim out for long |
 | Setup race | `setup_claim` has a singleton primary key inserted in the same transaction as the admin | Of two concurrent setups exactly one commits |
 | Randomness | Tokens and salts come from the OS CSPRNG through `getrandom` | aws-lc's CPU jitter entropy setup can abort the process on Windows when it first runs under CPU load; secret-bearing values use the OS generator |
 
@@ -149,7 +149,7 @@ Anything that changes credentials or disables an account deletes the affected ro
 
 ### Throttle a new route
 
-Call `state.auth.throttle.hit_ip(Scope::..., ip)` for every attempt and `check_account`, `fail_account` and `succeed_account` around credential checks. Take the address from the `ClientIp` extractor only, never from headers.
+Call `state.auth.throttle.hit_ip(Scope::..., ip)` for every attempt, then reserve the account before checking the credential with `reserve_account(Scope::..., account)` (or `reserve_accounts` for several keys, such as account and session, all or nothing). The returned `Attempt` counts as a failure while the check runs: call `succeed()` on a right credential, `fail()` on a wrong one, and `release()` only when the credential was never judged (for example a database error). Dropping it unsettled keeps it counted. Never check the limit and record the failure in separate steps, because concurrent requests from many addresses all pass a read-only check. Take the address from the `ClientIp` extractor only, never from headers.
 
 ### Accept uploads
 

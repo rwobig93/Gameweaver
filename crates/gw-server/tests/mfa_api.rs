@@ -18,13 +18,16 @@ use std::sync::Arc;
 use auth_support::{Call, Reply, TestApp};
 use authz::{Relation, Who, World, authz_cases, case};
 use axum::http::{Method, StatusCode};
+use futures_util::future::join_all;
 use gw_db::Db;
 use gw_db::repo::roles::{OPERATOR_ROLE_ID, RoleRepo, SqlRoleRepo, USER_ROLE_ID};
 use gw_db::repo::secrets::SqlSecretRepo;
 use gw_db::repo::users::UserRow;
 use gw_protocol::browser::close_code;
+use gw_server::audit::AuditOutcome;
 use gw_server::auth::mfa::{IdpMfaPolicy, SignIn};
 use gw_server::auth::session::{ClientInfo, Sessions};
+use gw_server::auth::throttle::Limit;
 use gw_server::auth::{now, timestamp};
 use gw_server::cli_admin::AdminCli;
 use gw_server::client_ip::ClientIp;
@@ -489,6 +492,59 @@ async fn mfa_attempts_are_throttled_per_account() {
         // Even the right code waits out the backoff.
         let (reply, _) = client
             .verify(&pending, json!({ "code": code(&secret, 30) }))
+            .await;
+        assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_wrong_codes_from_many_addresses_stop_at_the_account_limit() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let client = Client::new(&world.app);
+        let bob = world.app.user_with_roles("bob", &[USER_ROLE_ID]).await;
+        let (_, cookie) = client.login(&bob).await;
+        let (secret, _) = client.enrol(&cookie).await;
+        let (_, pending) = client.login(&bob).await;
+        let burst = Limit::PER_ACCOUNT.burst as usize;
+        // Every guess comes from its own address, so only the account and session limits
+        // apply, and all of them are in flight before any code check finishes.
+        let replies = join_all((0..burst * 4).map(|n| {
+            let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, u8::try_from(n + 1).unwrap()));
+            world.app.send(
+                Call::post(VERIFY)
+                    .ip_addr(ip)
+                    .cookie(&pending)
+                    .json(json!({ "code": "999999" }))
+                    .build(),
+            )
+        }))
+        .await;
+        let checked = replies
+            .iter()
+            .filter(|r| code_of(r) == "mfa_invalid_code")
+            .count();
+        let limited = replies
+            .iter()
+            .filter(|r| r.status == StatusCode::TOO_MANY_REQUESTS)
+            .count();
+        assert_eq!(
+            checked, burst,
+            "only the account limit may reach the code check"
+        );
+        assert_eq!(limited, replies.len() - burst);
+        let denied = world
+            .app
+            .audit
+            .events()
+            .into_iter()
+            .filter(|e| e.action == "mfa.verify" && e.outcome == AuditOutcome::Denied)
+            .count();
+        assert_eq!(denied, burst);
+        // The right code waits out the backoff too.
+        let (reply, _) = client
+            .verify(&pending, json!({ "code": code(&secret, 0) }))
             .await;
         assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
     })

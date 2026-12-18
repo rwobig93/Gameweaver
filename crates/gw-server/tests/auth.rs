@@ -10,12 +10,14 @@ use std::time::{Duration, Instant};
 
 use auth_support::{Call, TestApp, all_sessions, password, set_all_sessions};
 use axum::http::{StatusCode, header};
+use futures_util::future::join_all;
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_server::app::{AppState, build_router};
 use gw_server::audit::{AuditActor, AuditOutcome};
 use gw_server::auth::accounts::Accounts;
 use gw_server::auth::session::SessionRevoked;
+use gw_server::auth::throttle::Limit;
 use gw_server::auth::{OpaqueToken, now, timestamp};
 use gw_server::config::ServerConfig;
 use harness::with_each_backend;
@@ -90,6 +92,85 @@ async fn sixth_rapid_attempt_from_one_ip_gets_429_with_retry_after() {
         // Another address is not affected.
         let (reply, _) = app.login(&alice.username, &pw, 8).await;
         assert_eq!(reply.status, StatusCode::OK);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_wrong_passwords_from_many_addresses_stop_at_the_account_limit() {
+    with_each_backend(|db, _| async move {
+        let app = TestApp::new(db);
+        let (alice, pw) = app.user("alice", false).await;
+        let burst = Limit::PER_ACCOUNT.burst as usize;
+        let guesses: Vec<String> = (0..burst * 4).map(|_| password()).collect();
+        // Every guess comes from its own address, so only the per-account limit applies, and
+        // all of them are in flight before any password check finishes.
+        let replies = join_all(guesses.iter().zip(100_u8..).map(|(guess, ip)| {
+            app.send(
+                Call::post("/api/v1/auth/login")
+                    .ip(ip)
+                    .json(json!({ "username": alice.username, "password": guess }))
+                    .build(),
+            )
+        }))
+        .await;
+        let checked = replies
+            .iter()
+            .filter(|r| r.status == StatusCode::UNAUTHORIZED)
+            .count();
+        let limited = replies
+            .iter()
+            .filter(|r| r.status == StatusCode::TOO_MANY_REQUESTS)
+            .count();
+        assert_eq!(
+            checked, burst,
+            "only the account limit may reach the password check"
+        );
+        assert_eq!(limited, replies.len() - burst);
+        let denied = app
+            .audit
+            .events()
+            .into_iter()
+            .filter(|e| e.action == "auth.login" && e.outcome == AuditOutcome::Denied)
+            .count();
+        assert_eq!(denied, burst);
+        // The account backs off for every address, even with the right password.
+        let (reply, _) = app.login(&alice.username, &pw, 99).await;
+        assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_wrong_current_passwords_stop_at_the_account_limit() {
+    with_each_backend(|db, _| async move {
+        let app = TestApp::new(db);
+        let (alice, pw) = app.user("alice", false).await;
+        let (_, cookie) = app.login(&alice.username, &pw, 1).await;
+        let cookie = cookie.unwrap();
+        let burst = Limit::PER_ACCOUNT.burst as usize;
+        let guesses: Vec<String> = (0..burst * 3).map(|_| password()).collect();
+        let replies = join_all(guesses.iter().map(|guess| {
+            app.send(
+                Call::post("/api/v1/me/password")
+                    .cookie(&cookie)
+                    .json(json!({ "current_password": guess, "new_password": password() }))
+                    .build(),
+            )
+        }))
+        .await;
+        let checked = replies
+            .iter()
+            .filter(|r| r.status == StatusCode::BAD_REQUEST)
+            .count();
+        assert_eq!(
+            checked, burst,
+            "only the account limit may reach the password check"
+        );
+        assert!(replies.iter().all(|r| matches!(
+            r.status,
+            StatusCode::BAD_REQUEST | StatusCode::TOO_MANY_REQUESTS
+        )));
     })
     .await;
 }

@@ -167,17 +167,25 @@ impl<'a> EmailVerification<'a> {
         if user.email.as_deref() == Some(new.as_str()) {
             return Err(ApiError::Validation("that is already your address".into()));
         }
-        let throttle = &state.auth.throttle;
-        throttle
-            .check_account(Scope::PasswordChange, &user.id)
+        let attempt = state
+            .auth
+            .throttle
+            .reserve_account(Scope::PasswordChange, &user.id)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
-        let verified = state
+        let verified = match state
             .auth
             .passwords
             .verify(password, user.password_hash.as_deref())
-            .await?;
+            .await
+        {
+            Ok(verified) => verified,
+            Err(error) => {
+                attempt.release();
+                return Err(error.into());
+            }
+        };
         if !verified.ok {
-            throttle.fail_account(Scope::PasswordChange, &user.id);
+            attempt.fail();
             state.auth.audit(
                 AuditEvent::new("user.email_change_request", actor(user))
                     .target("user", &user.id)
@@ -189,7 +197,7 @@ impl<'a> EmailVerification<'a> {
                 "the current password is incorrect".into(),
             ));
         }
-        throttle.succeed_account(Scope::PasswordChange, &user.id);
+        attempt.succeed();
         if let Err(retry_after) = state.auth.mail_limits.change.hit(&user.id) {
             return Err(AuthError::Throttled { retry_after }.into());
         }
