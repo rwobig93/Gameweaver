@@ -1,9 +1,9 @@
 //! Reconciliation: Woven keeps each game server's actual state at its desired state, at start
 //! and every 10 seconds, whether or not the server is reachable.
 //!
-//! - The desired state (`running` or `stopped`) and `auto_start_on_boot` come from the
-//!   server's `desired_state_sync` commands and from user commands (start, restart, stop,
-//!   kill), and are stored in `woven.db`. Reconciliation only acts on servers in that
+//! - The desired state (`running` or `stopped`) comes from the server's `desired_state_sync`
+//!   commands and from user commands (start, restart, stop, kill), and is stored in
+//!   `woven.db`. Reconciliation only acts on servers in that
 //!   validated local state; it never fetches anything.
 //! - At start, [`Reconciler::boot`] re-attaches to running servers first, classifies the ones
 //!   that ended while Woven was down, then runs one pass, all before the server connection.
@@ -13,8 +13,8 @@
 //!   never stopped: Woven restarts never stop game servers.
 //! - A server with a command in progress is skipped. Commands that change a server and the
 //!   reconciler take the same per-server [`ServerGate`].
-//! - A host reboot (a changed boot id) is not a crash: no crash count and no crash event;
-//!   `auto_start_on_boot` decides whether the server comes back.
+//! - A host reboot (a changed boot id) is not a crash: no crash count and no crash event.
+//!   A server that should run is started again, under the same [`RestartPolicy`].
 //! - `server_state` events are sent on transitions only, with the [`Reason`] in `detail`.
 
 use std::collections::{HashMap, HashSet};
@@ -613,7 +613,7 @@ impl Reconciler {
     ) -> Result<(), ReconcileError> {
         let state = &self.inner.state;
         let mut record = state.reconcile.get_or_new(&server.server_id, now).await?;
-        if record.held_since.is_some() || record.gave_up_at.is_some() {
+        if record.gave_up_at.is_some() {
             return Ok(());
         }
         if record.next_start_at.is_some_and(|at| now < at) {
@@ -698,7 +698,6 @@ impl Reconciler {
         now: i64,
         start_reasons: &mut HashMap<Uuid, Reason>,
     ) -> Result<(), StateError> {
-        let state = &self.inner.state;
         let desired_running = server.desired_state == DESIRED_RUNNING;
         if gone.host_rebooted {
             self.report(
@@ -710,28 +709,7 @@ impl Reconciler {
             )
             .await?;
             if desired_running {
-                let auto_start = state
-                    .servers
-                    .auto_start_on_boot(&server.server_id)
-                    .await?
-                    .unwrap_or(true);
-                let mut record = state.reconcile.get_or_new(&server.server_id, now).await?;
-                record.next_start_at = None;
-                record.updated_at = now;
-                if auto_start {
-                    start_reasons.insert(id, Reason::HostReboot);
-                } else {
-                    record.held_since = Some(now);
-                    self.log(
-                        LogLevel::Info,
-                        format!(
-                            "server {id} is not started after the host reboot because auto start on boot is off"
-                        ),
-                        Some(id),
-                    )
-                    .await;
-                }
-                state.reconcile.put(&record).await?;
+                start_reasons.insert(id, Reason::HostReboot);
             }
             return Ok(());
         }
@@ -774,7 +752,7 @@ impl Reconciler {
         }
     }
 
-    /// Store the desired state of the listed servers; a changed desired state lifts a hold or
+    /// Store the desired state of the listed servers; a changed desired state lifts a
     /// crash-loop stop. A sync older than one already applied is ignored.
     pub async fn apply_desired(
         &self,
@@ -801,11 +779,7 @@ impl Reconciler {
             } else {
                 DESIRED_STOPPED
             };
-            match state
-                .servers
-                .set_desired(&id, value, Some(desired.auto_start_on_boot), now)
-                .await?
-            {
+            match state.servers.set_desired(&id, value, now).await? {
                 None => report.unknown += 1,
                 Some(previous) => {
                     report.applied += 1;
@@ -821,7 +795,7 @@ impl Reconciler {
     }
 
     /// Record that a user asked for `server_id` to run or stop: store the desired state and
-    /// lift a hold or crash-loop stop. Returns whether the server is managed.
+    /// lift a crash-loop stop. Returns whether the server is managed.
     pub async fn record_intent(&self, server_id: Uuid, running: bool) -> Result<bool, StateError> {
         let state = &self.inner.state;
         let id = server_id.to_string();
@@ -831,11 +805,7 @@ impl Reconciler {
         } else {
             DESIRED_STOPPED
         };
-        let known = state
-            .servers
-            .set_desired(&id, value, None, now)
-            .await?
-            .is_some();
+        let known = state.servers.set_desired(&id, value, now).await?.is_some();
         if known {
             state.reconcile.release(&id, now).await?;
             locked(&self.inner.user).insert(server_id);

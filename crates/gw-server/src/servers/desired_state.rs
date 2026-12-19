@@ -1,7 +1,6 @@
 //! Desired running state of game servers and its delivery to Woven.
 //!
-//! The server owns whether each game server should run and whether it starts again after a
-//! host reboot (`auto_start_on_boot`). [`DesiredStates`] sends a host the desired state of
+//! The server owns whether each game server should run. [`DesiredStates`] sends a host the desired state of
 //! all its servers as `desired_state_sync` commands when the host connects, and again when a
 //! desired state changes while the host is online. Woven stores it and reconciles on its own,
 //! also while this server is unreachable; changes made while a host is offline reach it with

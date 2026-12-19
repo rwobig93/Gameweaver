@@ -45,7 +45,6 @@ fn desired(n: u128, running: bool) -> DesiredServer {
         server_id: Uuid::from_u128(n),
         running,
         config_revision: 1,
-        auto_start_on_boot: n.is_multiple_of(2),
     }
 }
 

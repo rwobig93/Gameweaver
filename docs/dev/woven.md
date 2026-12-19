@@ -118,7 +118,7 @@ The remaining exposure comes from settings Woven needs: network access, AF_UNIX 
 
 | File | Tables | Update rollback |
 | --- | --- | --- |
-| `woven.db` | `servers` (with `desired_state` and `auto_start_on_boot`), `outbox`, `local_secrets`, `settings` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
+| `woven.db` | `servers` (with `desired_state`), `outbox`, `local_secrets`, `settings` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
 | `runtime.db` | `server_runtime`, `runtime_secrets`, `command_journal`, `host_boot`, `server_reconcile` | never touched: game servers keep running through a rollback |
 
 Both files are created as owner-only before SQLite opens them and the protection is re-checked on every open (the same Unix mode and Windows ACL rules as the identity files); a file that others can read stops Woven. Secrets are sealed with AES-256-GCM, bound to their table and name, under `identity/local.key`. Woven refuses to start when the key is missing but sealed secrets exist, instead of silently making a new key. `runtime.db` follows the additive-only schema contract in [ADR 0003](adr/0003-persistent-game-processes.md#runtime-state-schema-contract); a test lints every migration in `migrations/runtime/`.
@@ -235,7 +235,7 @@ Boot order in `Woven::serve`, before any server connection:
 
 1. `Reconciler::boot` stores the host boot id in `host_boot` (Linux `/proc/sys/kernel/random/boot_id`, elsewhere `boot_time:<secs>` from the boot time, matched within 60 s) and compares it with the previous one
 2. `attach_all` adopts servers that kept running (reported once with reason `reattached`) and reports the ones that ended while Woven was down or whose identity no longer matches (never signalled). `orphans` are logged as host warnings and never killed
-3. A server that ended while Woven was down is a host reboot when the boot id changed (no crash count, no crash event; `auto_start_on_boot` decides the start, and a server it keeps down is held until a user starts it or its desired state changes), otherwise a crash unless the exit followed a stop request
+3. A server that ended while Woven was down is a host reboot when the boot id changed (no crash count, no crash event; a server that should run is started like any other, under the crash-loop policy), otherwise a crash unless the exit followed a stop request
 4. One pass runs, then the loop runs every 10 s and when woken, with or without a connection
 
 Each pass, per server in `woven.db` (servers in `not_installed`, `installing` or `updating` are skipped):
@@ -247,14 +247,14 @@ Each pass, per server in `woven.db` (servers in `not_installed`, `installing` or
 | stopped | running | none; reported once as drift after 30 s |
 | stopped | stopped or crashed | none |
 
-- Crash-loop policy (`RestartPolicy`): 5 restarts per 10-minute window, waiting 5 s, 15 s, 45 s, 2 min and 5 min; the next crash stops restarts until a user start or a changed desired state. A failed start counts like a crash. Counters, the next start time, the reboot hold and the stop live in `runtime.db` `server_reconcile`, kept across launches and Woven restarts
-- `ServerGate` is one lock per server. `Reconciler::install` wraps the handlers of every kind the executor serialises per server so they hold the lock while they run, and the reconciler skips a locked server. The wrappers of `server_start`, `server_restart`, `server_stop` and the unlocked `server_kill` also record the user's intent (desired state and lifting a hold) before the handler runs
-- `desired_state_sync` stores `desired_state` and `auto_start_on_boot` for servers in local state and ignores the rest; a sync older than one already applied (by `generation`, within 10 minutes) is ignored, because two syncs can run at once
+- Crash-loop policy (`RestartPolicy`): 5 restarts per 10-minute window, waiting 5 s, 15 s, 45 s, 2 min and 5 min; the next crash stops restarts, a host reboot does not lift that, and only a user start, restart, stop or kill command or a changed desired state does (it clears the stop and the backoff, not the counters, so a crash right after still counts inside the same window). A failed start counts like a crash. Counters, the next start time and the stop live in `runtime.db` `server_reconcile`, kept across launches and Woven restarts
+- `ServerGate` is one lock per server. `Reconciler::install` wraps the handlers of every kind the executor serialises per server so they hold the lock while they run, and the reconciler skips a locked server. The wrappers of `server_start`, `server_restart`, `server_stop` and the unlocked `server_kill` also record the user's intent (desired state and lifting a crash-loop stop) before the handler runs
+- `desired_state_sync` stores `desired_state` for servers in local state and ignores the rest; a sync older than one already applied (by `generation`, within 10 minutes) is ignored, because two syncs can run at once
 - `server_state` events go out on transitions only (the stored `actual_state` is the baseline) with the reason in `detail`: `user`, `reconcile`, `crash`, `boot`, `host_reboot` or `reattached`. Before the executor starts they are written to the outbox directly; afterwards through `Exec::outbox()`
 
 A restart interrupted by a Woven restart is answered `woven_restarted` by the executor and `server_restart` is not retried, so the reconciler alone brings the game back, once.
 
-`src/reconcile/tests.rs` covers boot without a connection, adoption without a start or stop, crash restarts through the whole policy, failed starts, the gate and a running command, a sync applied within one loop through the executor, stale syncs, the loop while offline, host reboot with and without auto start, a same-boot crash, mismatches and orphans, and the interrupted restart. On the server, `servers/desired_state.rs` (`DesiredStates`, `WovenState::desired_states`) queues `desired_state_sync` commands on connect and on `changed` while the host is online, from a `DesiredStateSource` the game server feature registers; `gw-server/tests/servers_desired_state.rs` drives it with a fake Woven.
+`src/reconcile/tests.rs` covers boot without a connection, adoption without a start or stop, crash restarts through the whole policy, failed starts, the gate and a running command, a sync applied within one loop through the executor, stale syncs, the loop while offline, a host reboot that starts wanted servers, the restart limit holding through a reboot until a user start, a same-boot crash, mismatches and orphans, and the interrupted restart. On the server, `servers/desired_state.rs` (`DesiredStates`, `WovenState::desired_states`) queues `desired_state_sync` commands on connect and on `changed` while the host is online, from a `DesiredStateSource` the game server feature registers; `gw-server/tests/servers_desired_state.rs` drives it with a fake Woven.
 
 ## Tests
 

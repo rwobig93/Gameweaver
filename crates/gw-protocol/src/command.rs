@@ -369,14 +369,6 @@ pub struct DesiredServer {
     pub running: bool,
     /// Revision of the configuration it should have.
     pub config_revision: u64,
-    /// Whether a server that should run is started again after the host reboots. A Woven
-    /// restart never stops a server, whatever this says.
-    #[serde(default = "auto_start_default")]
-    pub auto_start_on_boot: bool,
-}
-
-const fn auto_start_default() -> bool {
-    true
 }
 
 impl Validate for Command {

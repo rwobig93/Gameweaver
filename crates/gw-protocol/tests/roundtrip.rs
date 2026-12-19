@@ -280,12 +280,11 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             .prop_map(|(command_id, code)| CommandKind::SteamGuardCode { command_id, code }),
         (
             proptest::collection::vec(
-                (id, any::<bool>(), any::<u64>(), any::<bool>()).prop_map(
-                    |(server_id, running, config_revision, auto_start_on_boot)| DesiredServer {
+                (id, any::<bool>(), any::<u64>()).prop_map(
+                    |(server_id, running, config_revision)| DesiredServer {
                         server_id,
                         running,
                         config_revision,
-                        auto_start_on_boot,
                     }
                 ),
                 0..4
@@ -716,7 +715,7 @@ fn console_input_is_sensitive_and_keeps_its_wire_shape() {
 }
 
 #[test]
-fn desired_state_sync_defaults_to_auto_start_and_no_order() {
+fn desired_state_sync_defaults_to_no_order() {
     let text = frame(
         r#"{"type":"command","data":{"command_id":"00000000-0000-0000-0000-000000000002","lease_secs":60,"attempt":1,"kind":{"kind":"desired_state_sync","servers":[{"server_id":"00000000-0000-0000-0000-000000000003","running":true,"config_revision":4}]}}}"#,
     );
@@ -730,7 +729,6 @@ fn desired_state_sync_defaults_to_auto_start_and_no_order() {
                 server_id: Uuid::from_u128(3),
                 running: true,
                 config_revision: 4,
-                auto_start_on_boot: true,
             }],
             generation: 0,
         }

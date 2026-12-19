@@ -452,7 +452,6 @@ async fn a_desired_state_change_from_the_server_applies_within_one_loop() {
             server_id: id,
             running: true,
             config_revision: 1,
-            auto_start_on_boot: false,
         }],
         generation: 10,
     });
@@ -460,14 +459,6 @@ async fn a_desired_state_change_from_the_server_applies_within_one_loop() {
     until("the server to start", async || rig.runtime.starts(id) == 1).await;
     let record = rig.record(id).await;
     assert_eq!(record.desired_state, DESIRED_RUNNING);
-    assert_eq!(
-        rig.state
-            .servers
-            .auto_start_on_boot(&id.to_string())
-            .await
-            .unwrap(),
-        Some(false)
-    );
     let results: Vec<Outcome> = rig
         .bodies()
         .await
@@ -493,7 +484,6 @@ async fn an_older_sync_is_ignored_and_unknown_servers_are_skipped() {
         server_id: id,
         running,
         config_revision: 1,
-        auto_start_on_boot: true,
     };
     let stranger = DesiredServer {
         server_id: server_id(9),
@@ -553,72 +543,77 @@ async fn reconciliation_continues_while_the_server_is_unreachable() {
 }
 
 #[tokio::test]
-async fn host_reboot_is_not_a_crash_and_auto_start_decides() {
+async fn a_host_reboot_is_not_a_crash_and_starts_the_servers_that_should_run() {
     let rig = Rig::new().await;
-    let auto = server_id(1);
-    let manual = server_id(2);
-    let stopped = server_id(3);
-    rig.server(auto, DESIRED_RUNNING, "running").await;
-    rig.server(manual, DESIRED_RUNNING, "running").await;
-    rig.server(stopped, DESIRED_STOPPED, "stopped").await;
-    rig.state
-        .servers
-        .set_desired(&manual.to_string(), DESIRED_RUNNING, Some(false), 1)
-        .await
-        .unwrap();
+    let wanted = server_id(1);
+    let unwanted = server_id(2);
+    rig.server(wanted, DESIRED_RUNNING, "running").await;
+    rig.server(unwanted, DESIRED_STOPPED, "stopped").await;
     rig.state.host_boot.record("boot-a", 1).await.unwrap();
-    rig.runtime.exited_while_down(auto, Some(0), true);
-    rig.runtime.exited_while_down(manual, None, false);
+    rig.runtime.exited_while_down(wanted, Some(0), true);
 
     let report = rig.reconciler.boot(Some("boot-b")).await.unwrap();
 
     assert!(report.host_rebooted);
-    assert_eq!(rig.runtime.starts(auto), 1);
-    assert_eq!(rig.runtime.starts(manual), 0);
-    assert_eq!(rig.runtime.starts(stopped), 0);
-    for id in [auto, manual] {
-        assert_eq!(rig.counters(id).await.restart_count, 0);
-        assert!(
-            rig.states(id)
-                .await
-                .iter()
-                .all(|(state, _, _)| *state != ServerRunState::Crashed)
-        );
-    }
+    assert_eq!(rig.runtime.starts(wanted), 1);
+    assert_eq!(rig.runtime.starts(unwanted), 0);
+    assert_eq!(rig.counters(wanted).await.restart_count, 0);
     assert_eq!(
-        rig.states(auto).await,
+        rig.states(wanted).await,
         [
             reason(ServerRunState::Stopped, Reason::HostReboot),
             reason(ServerRunState::Starting, Reason::HostReboot)
         ]
     );
-    assert_eq!(
-        rig.states(manual).await,
-        [reason(ServerRunState::Stopped, Reason::HostReboot)]
-    );
+}
 
-    // The held server stays down through passes, a Woven restart and an unchanged sync...
-    rig.reconciler.pass().await.unwrap();
+#[tokio::test]
+async fn a_host_reboot_does_not_restart_a_server_the_restart_limit_stopped() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_RUNNING, "stopped").await;
+    rig.state.host_boot.record("boot-a", 1).await.unwrap();
+    rig.runtime.fail_starts(id, true);
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    for wait in [5, 15, 45, 120, 300] {
+        rig.advance(wait);
+        rig.reconciler.pass().await.unwrap();
+    }
+    assert_eq!(
+        rig.runtime.starts(id),
+        6,
+        "five retries after the first try"
+    );
+    assert!(rig.counters(id).await.gave_up_at.is_some());
+
+    // The limit holds through a reboot, a Woven restart and a long wait.
+    rig.advance(3600);
+    rig.runtime.exited_while_down(id, None, false);
     let rig = rig.restart_woven().await;
-    rig.reconciler.boot(Some("boot-b")).await.unwrap();
+    let report = rig.reconciler.boot(Some("boot-b")).await.unwrap();
+    assert!(report.host_rebooted);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 6);
+
+    // An unchanged desired state does not reset it; a user start does.
     rig.reconciler
         .apply_desired(
             &[DesiredServer {
-                server_id: manual,
+                server_id: id,
                 running: true,
                 config_revision: 1,
-                auto_start_on_boot: false,
             }],
             0,
         )
         .await
         .unwrap();
     rig.reconciler.pass().await.unwrap();
-    assert_eq!(rig.runtime.starts(manual), 0);
-    // ...until a user starts it.
-    rig.reconciler.record_intent(manual, true).await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 6);
+    rig.runtime.fail_starts(id, false);
+    rig.reconciler.record_intent(id, true).await.unwrap();
     rig.reconciler.pass().await.unwrap();
-    assert_eq!(rig.runtime.starts(manual), 1);
+    assert_eq!(rig.runtime.starts(id), 7);
+    assert_eq!(rig.runtime.state(id), ActualState::Running);
 }
 
 #[tokio::test]

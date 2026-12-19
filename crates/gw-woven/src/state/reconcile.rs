@@ -1,5 +1,5 @@
 //! Reconciliation bookkeeping per server in `runtime.db`: the crash-loop counters, the
-//! earliest next start, the hold after a host reboot and the stop after too many crashes.
+//! earliest next start and the stop after too many crashes.
 //!
 //! Unlike a runtime record, which belongs to one launch and is replaced or cleared with it,
 //! this row is kept across launches, so crash-loop protection survives Woven restarts and the
@@ -21,10 +21,8 @@ pub struct ReconcileRecord {
     pub window_started_at: Option<i64>,
     /// Unix seconds before which the reconciler does not start the server again.
     pub next_start_at: Option<i64>,
-    /// Unix seconds since when the server is held stopped after a host reboot because
-    /// `auto_start_on_boot` is off; cleared by a new desired state or a start command.
-    pub held_since: Option<i64>,
-    /// Unix seconds when the crash-loop limit stopped restarts; cleared like the hold.
+    /// Unix seconds when the crash-loop limit stopped restarts; cleared by a user command or
+    /// a changed desired state.
     pub gave_up_at: Option<i64>,
     /// Unix seconds of the last change.
     pub updated_at: i64,
@@ -38,7 +36,6 @@ impl ReconcileRecord {
             restart_count: 0,
             window_started_at: None,
             next_start_at: None,
-            held_since: None,
             gave_up_at: None,
             updated_at: now,
         }
@@ -50,7 +47,6 @@ impl ReconcileRecord {
             restart_count: row.try_get("restart_count")?,
             window_started_at: row.try_get("window_started_at")?,
             next_start_at: row.try_get("next_start_at")?,
-            held_since: row.try_get("held_since")?,
             gave_up_at: row.try_get("gave_up_at")?,
             updated_at: row.try_get("updated_at")?,
         })
@@ -58,7 +54,7 @@ impl ReconcileRecord {
 }
 
 // Named columns, so a newer runtime schema with extra columns still reads.
-const COLUMNS: &str = "server_id, restart_count, window_started_at, next_start_at, held_since, \
+const COLUMNS: &str = "server_id, restart_count, window_started_at, next_start_at, \
     gave_up_at, updated_at";
 
 /// Reconciliation rows.
@@ -100,18 +96,17 @@ impl ReconcileRepo {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO server_reconcile (server_id, restart_count, window_started_at, \
-             next_start_at, held_since, gave_up_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             next_start_at, gave_up_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              ON CONFLICT(server_id) DO UPDATE SET restart_count = excluded.restart_count, \
              window_started_at = excluded.window_started_at, \
-             next_start_at = excluded.next_start_at, held_since = excluded.held_since, \
+             next_start_at = excluded.next_start_at, \
              gave_up_at = excluded.gave_up_at, updated_at = excluded.updated_at",
         )
         .bind(&record.server_id)
         .bind(record.restart_count)
         .bind(record.window_started_at)
         .bind(record.next_start_at)
-        .bind(record.held_since)
         .bind(record.gave_up_at)
         .bind(record.updated_at)
         .execute(&mut *tx)
@@ -120,12 +115,12 @@ impl ReconcileRepo {
         Ok(())
     }
 
-    /// Lift the hold, the crash-loop stop and the backoff of `server_id` because someone asked
+    /// Lift the crash-loop stop and the backoff of `server_id` because someone asked
     /// for a state again. The crash counters stay, so the crash-loop limit still holds.
     pub async fn release(&self, server_id: &str, now: i64) -> Result<(), StateError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
-            "UPDATE server_reconcile SET held_since = NULL, gave_up_at = NULL, \
+            "UPDATE server_reconcile SET gave_up_at = NULL, \
              next_start_at = NULL, updated_at = ?2 WHERE server_id = ?1",
         )
         .bind(server_id)
