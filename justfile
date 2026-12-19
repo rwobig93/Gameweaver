@@ -65,3 +65,7 @@ check-structure:
 # Build, start a real gw-server on a throwaway data directory and run the Playwright smoke specs against it
 e2e-smoke *args:
     bash scripts/e2e-smoke.sh {{ args }}
+
+# Prove the branch is ready for the pipeline: lint and repeated no-retry tests in the pipeline image on a constrained container (see --help)
+ci-ready *args:
+    bash scripts/ci/ci-ready.sh {{ args }}

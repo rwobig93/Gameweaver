@@ -20,6 +20,7 @@ Record every new or moved path in `.agents/project-map.md` in the same change. T
 - Commits use conventional commits; every commit is linted.
 - Merge fast-forward only; no squash.
 - Update the docs in every merge request that changes behaviour, paths or commands.
+- Run `just ci-ready` before pushing a branch or opening a merge request; it repeats the lint and tests without retries in the pipeline image.
 
 ## Scratch, plans and memories
 

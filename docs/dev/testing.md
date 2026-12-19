@@ -13,6 +13,7 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | `just check-structure` | `scripts/ci/check-structure.sh` (repository layout rules from [conventions](conventions.md)) |
 | `just gen` | `scripts/ci/gen.sh`: regenerates the OpenAPI document and web types; CI checks for drift (see [api](api.md)) |
 | `just verify` | `just lint` then `just test` |
+| `just ci-ready` | `scripts/ci/ci-ready.sh`: the pre-push readiness check (see below) |
 
 ## nextest profiles
 
@@ -22,6 +23,27 @@ Defined in `.config/nextest.toml`.
 | --- | --- | --- |
 | `default` | `cargo nextest run` locally | Stops at the first failure |
 | `ci` | `scripts/ci/test-rust.sh` and the pipeline | One retry per test, runs every test despite failures, writes JUnit to `target/nextest/ci/junit.xml` |
+| `ready` | `scripts/ci/ci-ready.sh` | No retries, runs every test despite failures; no JUnit |
+
+## Check readiness before pushing
+
+Merge request pipelines can pass while the `develop` pipeline fails on timing-sensitive tests: the linux runner is a shared 16 CPU host running several cargo jobs at once, and the `ci` profile retries a failing test once. `just ci-ready` reproduces that locally:
+
+```sh
+just ci-ready [--runs N] [--cpus N] [--memory SIZE] [--filter EXPR] [--skip-lint] [--skip-web] [--codegen] [--windows] [--pull]
+```
+
+It runs `scripts/ci/ci-ready.sh`, which starts the pipeline image (`PIPELINE_IMAGE` in `.gitlab-ci.yml`, pulled when missing) with `--cpus 4 --memory 8g` and the `.rust-test-memory` variables, and runs the existing CI scripts inside it:
+
+1. Rust lint: `check-rust.sh` (fmt, clippy `-D warnings`, cargo-deny) and `check-structure.sh`; `--codegen` adds `check-codegen.sh`
+2. Rust tests: `test-rust.sh` with the `ready` profile (no retries) and nextest `--stress-count N` (default 3), so the whole suite runs N times; doc tests run once when no `--filter` is given
+3. Web tests: `test-web.sh`, once
+
+Every stage prints its duration. Any failing stage or test run fails the check; it lists the failing tests with their run numbers and ends with `ci-ready PASS` or `ci-ready FAIL` (exit code 0 or 1). `--windows` also runs the Rust tests natively on a Windows host with the same profile and repetition.
+
+The repository is mounted into the container, while the cargo target, cargo registry and `web/node_modules` live in docker volumes named `gw-ci-ready-*`, so the host `target/` is untouched and reruns are warm. The first run builds everything from scratch. Remove the cache with `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`.
+
+Quote a filter that contains parentheses so PowerShell passes it on: `just ci-ready --filter "'package(gw-protocol)'"`. A single failure in any repetition is a real flake to fix, not to retry.
 
 ## PostgreSQL tests
 
