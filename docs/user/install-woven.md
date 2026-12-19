@@ -170,6 +170,7 @@ Game servers never run as Woven's account; see [how game servers are isolated](s
 | Woven's grants | member of `gameweaver-game`; a polkit rule allowing start, stop and kill of `gw-game@<server>.service` only | "Replace a process level token" and "Adjust memory quotas for a process"; the game password, encrypted for this computer, in the state folder |
 | Unit and supervisor | `gw-game@.service` in `/etc/systemd/system`, `gw-shim` in `/opt/gameweaver/libexec` | `gw-shim.exe` next to `gw-woven.exe`; Woven copies it into `runtime\shim` |
 | Folders | servers folder owned by Woven, group `gameweaver-game`, mode 2750 | servers, backups and `runtime` folders with their own permissions |
+| SteamCMD | system user `gameweaver-steam` (its unit adds the `gameweaver-game` group), `gw-steam.socket` and `gw-steam@.service`, and `/var/lib/gameweaver-steam` from `gameweaver-steam.conf` in `tmpfiles.d` | local user `gameweaver-steam` with a generated password and "Log on as a batch job"; its folders and an entry on the servers folder (`prepare_steam_layout`) |
 
 Woven runs a game's Java, PowerShell or bash launcher only from an absolute path, never by searching `PATH`. The defaults are `/usr/bin/java`, `/usr/bin/pwsh` and `/usr/bin/bash` on Linux and Windows PowerShell on Windows; set others in `woven.toml`:
 
@@ -190,8 +191,18 @@ sudo install -m 0644 packaging/systemd/gw-game@.service /etc/systemd/system/gw-g
 sudo install -m 0644 packaging/linux/polkit/50-gameweaver-woven.rules /etc/polkit-1/rules.d/50-gameweaver-woven.rules
 sudo install -d -m 0755 /srv/gameweaver-woven
 sudo install -d -o gameweaver-woven -g gameweaver-game -m 2750 /srv/gameweaver-woven/servers
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gameweaver-steam
+sudo install -m 0644 packaging/systemd/gw-steam.socket packaging/systemd/gw-steam@.service /etc/systemd/system/
+sudo install -m 0644 packaging/linux/tmpfiles.d/gameweaver-steam.conf /etc/tmpfiles.d/gameweaver-steam.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/gameweaver-steam.conf
 sudo systemctl daemon-reload
 sudo systemctl restart gameweaver-woven
+```
+
+Then enable the SteamCMD socket, which Woven connects to for every Steam download:
+
+```bash
+sudo systemctl enable --now gw-steam.socket
 ```
 
 `systemctl restart` picks up the new group. Check that the template loads:
@@ -213,7 +224,7 @@ CPUQuota=400%
 TimeoutStopSec=150s
 ```
 
-`TimeoutStopSec` must be at least the longest stop timeout of any server plus 15 s; Woven refuses to start a server that does not fit and names this setting. A servers folder outside `/srv/gameweaver-woven` also needs `ReadWritePaths=` in drop-ins for both `gw-game@.service` and `gameweaver-woven.service`.
+`TimeoutStopSec` must be at least the longest stop timeout of any server plus 15 s; Woven refuses to start a server that does not fit and names this setting. A servers folder outside `/srv/gameweaver-woven` also needs `ReadWritePaths=` in drop-ins for `gw-game@.service`, `gw-steam@.service` and `gameweaver-woven.service`.
 
 ### Set up a Windows host by hand
 

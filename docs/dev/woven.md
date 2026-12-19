@@ -53,9 +53,19 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/runtime/isolation_windows.rs` | Windows side: the suspended shim in its named job, task jobs, the stored game password, `prepare_layout` DACLs, ownership checks and repair |
 | `src/runtime/isolation_windows_ffi.rs` | FFI: Job Objects, `LogonUserW`, privileges, `CreateProcess(AsUser)W` with a handle list, account SIDs, DPAPI, resetting a DACL to inherited |
 | `src/reconcile.rs` | the reconciler: boot re-attach and classification, the 10 s pass, crash-loop policy, host reboot detection, the per-server gate and the `desired_state_sync` handler |
+| `src/console/mod.rs` | `Console`: the console pipeline Woven starts with the runtime (capture task, RCON client, `console_input` and `rcon_command` handlers); see [Console and RCON](#console-and-rcon) |
+| `src/console/capture.rs` | `ConsoleCapture`: cleans, dedupes and batches lines from the supervisor's console feed into `console_mark` and `console_lines` outbox events, bounded, with lost-range marks |
+| `src/console/rcon.rs` | `RconClient` (Source RCON, loopback only, bounded framing), `RconTargets` and `LaunchValueTargets` (port and password from the launch values), the `RconStop` implementation |
+| `src/exec/handlers/console.rs` | the `console_input` and `rcon_command` handlers over the `StdinLink` and `RconClient` seams |
 | `config/woven.example.toml` | annotated config reference |
 | `packaging/systemd/gameweaver-woven.service` | the systemd unit |
 | `packaging/systemd/gw-game@.service`, `packaging/linux/polkit/50-gameweaver-woven.rules` | the game server template unit and the polkit rule that lets Woven start, stop and kill it |
+| `src/steamcmd/mod.rs` | `SteamInstaller`: stop, disk pre-flight, bootstrap, link removal before and after, the run with retries, the build id; see [SteamCMD install](#steamcmd-install) |
+| `src/steamcmd/runner.rs`, `errors.rs`, `manifest.rs` | the private runscript, the run over `run_task(RunAs::Steam)` with the Steam Guard pause, the output parser and error codes, `appmanifest_<id>.acf` |
+| `src/steamcmd/layout.rs`, `bootstrap.rs` | per-host Steam paths and the `TaskSpec`; the pinned SteamCMD archive download, per-login homes, the Linux 32-bit check |
+| `src/steamcmd/relay.rs` | `gw-woven steam-task`, run by `gw-steam@.service` as `gameweaver-steam` (Linux) |
+| `src/exec/handlers/install_steam.rs` | handler for `server_install` and `server_update` of Steam games; fetches the `SteamSource` from the server; other commands go to the handler registered before it |
+| `packaging/systemd/gw-steam.socket`, `gw-steam@.service`, `packaging/linux/tmpfiles.d/gameweaver-steam.conf` | the SteamCMD socket, the per-connection unit that runs SteamCMD as `gameweaver-steam`, and its directories |
 
 `#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`, `runtime/isolation_windows_ffi.rs`, `runtime/net_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
 
@@ -379,7 +389,7 @@ The same binary's `pipe_acl_hold` (Windows) holds a runtime pipe whose DACL name
 2. Before the first install: `prepare_server_dir(&config, server_id)` creates the server directory with the ownership policy
 3. Launch: `launch_server(ServerLaunch { spec, secret, limits }, &runtime_repo)` writes the spec and secret, stores the record with `register_launch`, starts the shim and stores the Linux unit identity. Callers that need the steps apart use `prepare_server` and `PendingLaunch::start`; dropping a `PendingLaunch` undoes it (Linux removes the files, Windows kills the suspended shim)
 4. Stop and kill: Linux `SystemdUnits::stop` and `kill` (`systemctl stop` blocks until the unit stops); Windows `ServerJob::open(server_id)` then `terminate`, after the shim's graceful stop over IPC
-5. Tasks: `run_task(TaskSpec, RunAs::Woven)` for backups and restores; `RunAs::Steam` on Windows; on Linux only `Woven` (and `GameUser` with isolation off) are supported
+5. Tasks: `run_task(TaskSpec, RunAs::Woven)` for backups and restores; `RunAs::Steam` for SteamCMD (Windows: a `gameweaver-steam` token; Linux: a connection to `gw-steam.socket`, which accepts only the `SteamTaskRequest` a SteamCMD `TaskSpec` maps to); `RunAs::GameUser` is supported on Windows and, with isolation off, on Linux
 6. Permissions: the `repair_permissions` handler kind is not wired yet; the function takes a server directory below `servers_root`
 
 The pre-start check on Linux reads `LoadState`, `User`, `TimeoutStopUSec` and `ReadWritePaths` from `systemctl show` and refuses a unit that is missing, runs as the wrong account, stops too early for the server's graceful timeout or cannot write the server directory. Each refusal names the drop-in that fixes it.
@@ -418,14 +428,99 @@ Tests in the four modules cover the template and polkit rule text (the rule is a
 | --- | --- |
 | Start, stop, restart, kill a server | `Runtime::start`, `stop(server, graceful)`, `kill`; or queue the lifecycle commands. `runtime::stop_all(&dyn Runtime, &[ServerRecord], limit)` stops many in parallel |
 | Is it running, ready, stalled | `Runtime::status(server) -> ActualState`, `Runtime::condition(server_id) -> Option<Condition>`; `Runtime::changes()` for a change signal |
-| Placeholder values and ports at start (ports, names, passwords, memory) | implement `launch::LaunchValueSource` and set `NativeParts::values`; `LaunchValues::for_install_dir(dir).with_port(role, port)` |
+| Placeholder values and ports at start (ports, names, passwords, memory) | set by `runtime/boot.rs` from `StoredLaunchValues`; see [Launch values and ports](#launch-values-and-ports); a custom source implements `launch::LaunchValueSource` |
 | Port readiness and checks | `readiness::PortProbe` (`SocketTable` reads the host socket tables) |
-| RCON stop | implement `native::RconStop` and set `NativeParts::rcon` |
+| RCON stop | `console::RconClient` implements `native::RconStop`; `runtime/boot.rs` sets it on `NativeParts::rcon` |
+| Run an RCON command | `console::RconClient::execute(server_id, command)`; the endpoint comes from `RconTargets` (`LaunchValueTargets` on a real host) |
 | Console output and stdin | `Supervisor::console_feed()` (a `broadcast` of `ConsoleFeed::Lines` and `Gap` for every server); stdin and replay through `IpcHandle::send_stdin` and `replay_since`; `Runtime::last_lines` for the last 50 |
 | Short-lived work as another account (SteamCMD, installs) | `IsolationLauncher::run_task(TaskSpec, RunAs)`; stop the server first through the runtime |
 | A server directory | `isolation::prepare_server_dir(&config, server_id)` before the first install; the install dir stored in `woven.db` is the launch's working and server directory |
 
 `src/runtime/native/tests.rs` covers start and ready by console, a failed launch, refused definitions, a stall with a paused clock, graceful, timed-out and service-manager stops, a crash with its tail, a silently dead shim, adoption, a gone server read from `last-exit.json` and a mismatch left alone. `crates/gw-shim/tests/lifecycle.rs` runs the native runtime with the real shim and test game: a server surviving a Woven restart and stopped through its stdin, a game that ignores its stop killed with its child, and a crash with its exit code and console lines.
+
+## Launch values and ports
+
+The server pushes the values a launch needs to Woven; Woven keeps them so restarts by the reconciler work while the server is offline.
+
+- `launch_values_set { server_id, values }` carries `LaunchValue { name, value }` pairs (names from `LAUNCH_VALUE_NAMES`: ports, `server_name`, `password`, `admin_password`, `rcon_password`, `max_players`, `memory_min`, `memory_max`, `eula_accepted`; never `install_dir`). Every value is `Sensitive`, so the command is sealed in the server queue and redacted in logs. The server sends it before a start or restart and after a rename, an EULA acceptance, a password change or a port change. The handler replaces the whole set for the server
+- Woven stores one JSON blob per server in `local_secrets` under `launch/<server_id>` (`runtime/launch_values.rs`: `LaunchValueStore`, `StoredValues`). It is sealed like the other Woven secrets and removed with `ServerRepo::delete`
+- `StoredLaunchValues` implements `LaunchValueSource` and is set on `NativeParts::values` in `runtime/boot.rs`. A value a template needs but the set lacks fails the start naming the value; nothing stored falls back to `LaunchValues::for_install_dir`
+- RCON for the console: `LaunchValueStore::get(server_id)` returns `StoredValues`; `StoredValues::rcon()` is `Option<(u16, &str)>` (port, password). The password can be empty when none is set. Values redact in `Debug` and are zeroized on drop
+- `port_status { server_id }` is read-only and returns `ResultData::PortStatus { ports: Vec<PortState> }`: for each port the stored values name, the role, the port, the transport and whether the host holds it (`SocketTable`)
+- `runtime/port_check.rs` runs once in the native start path before the launch: the port probe first, then a bind on `0.0.0.0` and `::` (`NativeConfig::bind_check`, on by default). A port in use or one the account may not bind fails the start with `port_in_use: ...` and a failed state; the process id of the holder is not reported
+
+## Manual install
+
+`src/install/` installs and updates manual (non-Steam) games; `src/exec/handlers/install_manual.rs` is the command handler.
+
+| Path | What lives there |
+| --- | --- |
+| `install/mod.rs` | `ManualPlan` (artifact, layout, acceptance, discovery, `stop_first`), `InstallError` with stable codes, the `ProgressSink` and `InstallEnv` seams |
+| `install/download.rs` | `Downloader` (resume with `Range`, 3 attempts, size cap), `ServerSource` (mTLS `GET /woven/v1/files/{id}`), `VendorSource` (SSRF-guarded `gw_common::net` client restricted to the plan's hosts, https only) |
+| `install/requirements.rs` | acceptance check, Java major version check against `[runtime.interpreters] java` (`JavaProbe`, `java -version`) |
+| `install/manual.rs` | `ManualInstaller::install`, `rollback`, `discard_previous` |
+| `install/discovery.rs` | first-run discovery over the `Runtime` |
+| `exec/handlers/install_manual.rs` | handler for `server_install` and `server_update`; `PlanSource` supplies the plan and definition; commands without a manual plan go to the handler registered before it |
+
+Flow: validate plan, acceptance, Java, definition; stop a running server through the runtime (`stop_first`, otherwise `server_running`); prepare the server directory (`isolation::prepare_server_dir`) for a first install; download into `<state_dir>/staging/<command id>/artifact` (Woven-only, the game account cannot change it between hash check and use); verify the hash (`hash_mismatch` deletes the staging copy); place through `Confined`; hand ownership to the game account (`repair_permissions`); optional discovery; the result is `ResultData::ManualInstalled` (`build_version`, `artifact_sha256`, `previous_kept`, `discovered_files`).
+
+Placement: a binary is copied with `AtomicFile::create_verified` (hashed again as it is written); an archive goes through `archive::extract` into `.gameweaver/staging/<command id>` (links rejected, `max_extracted_bytes` of the plan, default ten times the download cap, entry and ratio caps from `gw-common`). Top-level entries then move into place: those that already exist go to `.gameweaver/previous/` first and are listed in `manifest.json` together with the entries the install added, so `rollback` restores exactly that and nothing else. A failed swap rolls itself back. `.gameweaver` is reserved: archives cannot write there.
+
+Discovery (`DiscoverySpec`: `enabled`, `delay_secs` 1 to 600, default 20, `stop_after`): list the files, `Runtime::start`, wait until `status` is running (or the server exits, or the delay passes), `Runtime::stop` when `stop_after`, list again. A launch that fails is reported as progress and does not fail the install; a cancelled command does.
+
+`src/install/tests.rs` covers a tampered file (nothing in the install dir, staging deleted), resume and the three-attempt limit, the size cap, zip-slip, absolute and drive entries, symlink entries, a decompression bomb, the plan's extracted-size cap, the reserved directory, update with `.previous` and rollback, a failed update, `stop_first`, acceptance and Java refusals before any work, the discovery delay with a paused clock, `Range` resume over HTTP, a source that ignores the range, and vendor redirects to a host outside the list or to a private address (nothing written).
+
+Open points: the server does not yet send a `ManualPlan` (the `PlanSource` has no implementation and nothing registers `install_manual::register`); the kept previous files are deleted by `discard_previous` or the next update, not yet by the next successful start.
+
+## SteamCMD install
+
+`src/steamcmd/` installs and updates Steam games; `src/exec/handlers/install_steam.rs` is the command handler, registered by `Woven::connect` over the handler before it (the manual installer), so a command for a game that is not a Steam game passes through.
+
+Source: the handler POSTs `{command_id}` to `/woven/v1/steam/source` over mTLS. The server answers only for an active `server_install` or `server_update` of this host, with the app id, the login (anonymous, or a Steam account with username, password and guard mode), the branch, and the resolved definition. It answers 404 `not_steam` for a game that does not install through Steam and 403 `steam_account_forbidden` when the selected account no longer belongs to the server's owner. The password exists only in that response, the runscript and SteamCMD's memory; `SteamLogin` is `Sensitive` and never logged.
+
+`SteamInstaller::install`:
+
+1. Stop the server through the `Runtime` when it is running; the state becomes `installing` or `updating`
+2. Disk pre-flight on the install directory's disk: the size estimate plus 10% on a first install when one is known, otherwise `[steamcmd] min_free_gb` (default 20); `disk_full` before anything runs
+3. Bootstrap: download the SteamCMD archive from Valve's CDN through the `gw_common::net` client (one host allowed, 64 MiB cap), pin its SHA-256 in `woven.db` on first use (`steamcmd.archive_sha256`) and warn when it changes; on Linux check that the 32-bit loader exists and name the distribution's package when it does not
+4. `Confined::remove_planted_links` on the install directory
+5. Run: a runscript (`force_install_dir`, `login`, `app_info_update 1`, `app_update <id> [-beta <branch>] [validate]`, `quit`) written 0640 into the runscripts directory and deleted after the run whatever happens; `run_task(RunAs::Steam)` with `HOME` set to the login's home (`anonymous` or the account id, 0700). Output lines are parsed for progress (`Progress{phase, percent}`), failures and the Steam Guard prompt
+6. Steam Guard: on a code prompt the runner sends `Progress{phase: "awaiting_steam_guard"}` and waits up to 6 minutes for `ctx.steam_guard_code()`, then writes the code to SteamCMD's stdin; a wrong code prompts again up to 3 times (`steam_guard_invalid`); a mobile confirmation needs no code
+7. `steam_update_interrupted` (state `0x602`, timeouts, lost connections) is retried up to twice with a short delay (`retrying` progress); other failures are not
+8. `Confined::remove_planted_links` again: any link found then fails with `steam_link_planted` (SteamCMD does not create links, so one appeared while it ran)
+9. Read the build id from `steamapps/appmanifest_<id>.acf` (`steam_manifest_missing`), store it and the definition, hand ownership back; the result is `ResultData::SteamInstalled { build_version, app_id, removed_links }`
+
+`validate = true` (the update command's repair) adds `validate` to `app_update`.
+
+| Code | Cause |
+| --- | --- |
+| `disk_full` | pre-flight, state `0x202`, or SteamCMD's disk messages |
+| `steam_update_interrupted` | state `0x602` and similar, timeouts; retried |
+| `steam_update_failed` | any other end state |
+| `steam_login_failed`, `steam_rate_limited`, `steam_no_subscription` | login refused, too many attempts, the account does not own the app |
+| `steam_guard_invalid`, `steam_guard_timeout` | wrong codes, no code relayed in time |
+| `steamcmd_missing_libraries` | Linux 32-bit libraries missing |
+| `steamcmd_bootstrap_failed`, `steamcmd_unavailable`, `steamcmd_script_failed`, `steamcmd_failed` | download or unpack, no way to run as `gameweaver-steam`, runscript not loaded, other non-zero exit |
+| `steam_link_planted`, `steam_manifest_missing`, `steam_source_unavailable`, `steam_account_forbidden` | as above |
+
+Tests: `steamcmd/runner/tests.rs` and `steamcmd/tests.rs` run a fake SteamCMD (the test binary re-run with `GW_FAKE_STEAMCMD`) through the real launcher: progress, failure mapping, the runscript deleted on success and failure, the Steam Guard pause, credentials absent from arguments and environment, `HOME`, retries, the disk pre-flight, links before and after, and the archive pin. `steamcmd/relay/tests.rs` and the `isolation` tests cover the socket protocol, closing the connection and the hand-over on Linux. Real downloads and Steam Guard are owner checks.
+
+## Console and RCON
+
+`Console::start` (from `runtime/boot.rs`) subscribes to `Supervisor::console_feed()` before the runtime endpoint serves, so lines replayed after a re-attach are not missed. `Woven::connect` registers the handlers and attaches the outbox writer; until then events are written to the outbox store directly. The capture task stops after the endpoint and flushes what it holds before the state store closes.
+
+Capture (`console/capture.rs`):
+
+- Each line is cleaned with `gw_protocol::console::clean_line`: C0 and C1 controls (tab kept), DEL, bidirectional overrides and isolates (U+202A-U+202E, U+2066-U+2069) and terminal escapes are removed, except SGR colour sequences (`ESC [ ... m`, at most 32 parameter characters), and the line is cut at 4 KiB on a character boundary
+- Per server the task tracks the launch and the last shim sequence number. A new launch, or the first lines after Woven starts, emits `console_mark` with the launch id; lines at or below the last number are dropped (replays); a hole emits `console_mark` with the `lost` range
+- Batches go out every 250 ms or at 256 lines or 256 KiB as `console_lines`, outbox class `metric` (dropped first under the outbox cap, never before state events). The queue in front of the outbox holds at most 5,000 lines or 8 MiB; when full the oldest batch is dropped and reported as a lost range
+- When the feed lags (`broadcast` overflow), the task asks every shim to replay from its last forwarded number (`IpcHandle::replay_since`) and drops the out-of-order lines of the window until the replay arrives (5 s at most)
+
+RCON (`console/rcon.rs`): Source RCON over TCP to `127.0.0.1:<rcon port>`; non-loopback addresses are refused. Packets are capped at 16 KiB (both directions), the reply at 64 KiB (`truncated` beyond), the whole exchange at 10 s. Multi-packet replies end at the reply to an empty sentinel packet, or after 500 ms of silence for games that do not answer it (Minecraft). The port and password come from the launch values the server pushed (`rcon_port`, `rcon_password`); the password is held in `Zeroizing`, redacted in `Debug` and never logged or put in an error. Failure codes: `rcon_not_configured`, `rcon_unreachable`, `rcon_auth_failed`, `rcon_timeout`, `rcon_protocol`, `unknown_server`.
+
+Handlers (`exec/handlers/console.rs`): `console_input` sends one line to the shim's stdin (`server_not_running` when no shim is attached, `console_busy` when its queue is full, `invalid_input` for control or bidi characters); the line is never echoed into logs or errors. `rcon_command` answers with `ResultData::RconReply`. Both are bypass commands (no slot, no journal retry) and stop on cancel.
+
+Tests: `console/capture/tests.rs` (cleaning, dedupe and launch marks, shim gaps, a 10,000-line burst against a blocked outbox staying bounded with complete lost ranges, lag and replay, flush on stop), `console/rcon/tests.rs` (an in-process RCON fixture: login and command, wrong password, multi-packet replies with and without the sentinel, truncation and cleaning, a mute server, oversized packets, closed port, refused remote addresses, launch-value targets), `exec/handlers/console.rs` unit tests.
 
 ## File safety
 

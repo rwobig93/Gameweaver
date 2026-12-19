@@ -41,7 +41,7 @@ The server supports the current protocol and the one before it (N-1) so a fleet 
 | `ack` | Woven to server | Command taken |
 | `progress` | Woven to server | Phase, percent, message |
 | `result` | Woven to server | `succeeded`, `failed{code, message}` or `cancelled`, with optional typed data |
-| `event` | Woven to server | `server_state`, `console_lines`, `host_metrics`, `server_metrics`, `inventory`, `log` |
+| `event` | Woven to server | `server_state`, `console_lines`, `console_mark`, `host_metrics`, `server_metrics`, `inventory`, `log` |
 | `heartbeat` | Woven to server | Commands in progress; the server extends their leases |
 | `busy` | server to Woven | Hold ingest messages (`maintenance`, `db_restored`) and resend after `retry_after_secs` |
 | `receipt` | server to Woven | Envelope ids (1 to 256) of `progress`, `result` and `event` frames the server has handled; Woven deletes them from its outbox |

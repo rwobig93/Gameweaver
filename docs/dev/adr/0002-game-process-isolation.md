@@ -4,7 +4,7 @@ Audience: developers and maintainers
 
 - Status: accepted - the mechanism rests on the ADR 0003 spike evidence and the unit tests below; the rows marked "owner check" are confirmed by the root and Administrator scripts, not by CI
 - Date: 2026-12-18
-- Scope: Woven (`gw-woven`, `src/runtime/isolation*.rs`), `packaging/systemd/gw-game@.service`, `packaging/linux/polkit/50-gameweaver-woven.rules`, the isolation directives of `packaging/systemd/gameweaver-woven.service`, the Linux and Windows installers
+- Scope: Woven (`gw-woven`, `src/runtime/isolation*.rs`), `packaging/systemd/gw-game@.service`, `packaging/linux/polkit/50-gameweaver-woven.rules`, `packaging/systemd/gw-steam.socket` and `gw-steam@.service`, `packaging/linux/tmpfiles.d/gameweaver-steam.conf`, the isolation directives of `packaging/systemd/gameweaver-woven.service`, the Linux and Windows installers
 
 ## Context
 
@@ -45,7 +45,8 @@ Per-server Linux mount namespaces and per-server Windows accounts are the backlo
 | Spec | `/run/gameweaver-woven/<id>/launch.json`, dir 0750 and file 0640, group `gameweaver-game` | `<Woven>\runtime\launch\<id>.json`, game account read only |
 | Record | unit name, then `InvocationID` and `MainPID` after the start | shim pid, creation time, job name |
 | Task as Woven | child in its own process group, killed with the group | child in an unnamed job with `KILL_ON_JOB_CLOSE` |
-| Task as game account or `gameweaver-steam` | not supported yet (see Deviations) | same job, `CreateProcessAsUserW` with that account's token |
+| Task as the game account | not supported (see Deviations) | same job, `CreateProcessAsUserW` with that account's token |
+| Task as `gameweaver-steam` (SteamCMD) | a connection to `gw-steam.socket`; systemd starts one `gw-steam@.service` instance as `gameweaver-steam` (see SteamCMD on Linux) | as the game account task, with a `gameweaver-steam` token |
 
 On Windows a launch as another account sets an empty desktop name (`lpDesktop = ""`). With a null name the child asks for Woven's own window station, which the game account cannot open, and any game that loads `user32.dll` fails to start with `0xC0000142`; with an empty name, and no window station handle in the inherited list, Windows connects the process to the window station of the game's own logon session and creates it on first use. ADR 0003's spike game did not load `user32.dll`; the owner check starts a `powershell.exe` child of the game to cover it.
 
@@ -53,7 +54,7 @@ On Windows a launch as another account sets an empty desktop name (`lpDesktop = 
 
 An unprivileged Woven cannot `chown` to another account, so no file changes owner. Instead, every server directory grants both accounts read and write:
 
-- **Linux**: `servers_root` is owned by `gameweaver-woven`, group `gameweaver-game`, mode 2750, so the game account can enter it but not add, rename or remove server directories. Server directories are owned by `gameweaver-woven`, group `gameweaver-game`, mode 2770 (set-group-id), with the default ACL `u::rwx g::rwx o::---` (plus `u:gameweaver-steam:rwx` on install directories, 6-4) and mask `rwx`. The game unit has `UMask=0007`. Woven holds `gameweaver-game` as a supplementary group, so it reads and writes the game's files through the group, and the game reads and writes Woven's through the group
+- **Linux**: `servers_root` is owned by `gameweaver-woven`, group `gameweaver-game`, mode 2750, so the game account can enter it but not add, rename or remove server directories. Server directories are owned by `gameweaver-woven`, group `gameweaver-game`, mode 2770 (set-group-id), with the default ACL `u::rwx g::rwx o::---` and mask `rwx`; when `gameweaver-steam` exists, the default and access ACLs also hold `u:gameweaver-steam:rwx`, so SteamCMD can write every server directory. The game unit has `UMask=0007`. Woven holds `gameweaver-game` as a supplementary group, so it reads and writes the game's files through the group, and the game reads and writes Woven's through the group
 - **Windows**: `servers_root` has a protected DACL - SYSTEM, Administrators and Woven full control, `gameweaver-game` read and execute on the folder and an inherit-only Modify entry for everything below it. Every server directory and file inherits the game entry, so no change is needed after a write
 
 `GameOwnerHandBack` is the `OwnershipHandBack` of `config_apply`. On Linux it walks the written path without following links and, on entries Woven owns, sets group `gameweaver-game`, group read-write and set-group-id on directories, and clears set-id bits and access for others. On Windows it checks that the file grants the game account write access through the inherited entry and fails with `ownership_failed` (repair permissions) when it does not.
@@ -90,6 +91,31 @@ On Windows the game account reaches `runtime\shim` and `runtime\launch` through 
 
 `[runtime] isolation = "none"` in `woven.toml` runs game processes as Woven's account, still detached. Woven reports it as a host warning on every start. On Linux it also needs a root-owned drop-in that sets `User=gameweaver-woven` and `Group=gameweaver-woven` on `gw-game@.service`; Woven checks the unit's `User` before every start and refuses a mismatch in either direction. The template's other hardening still applies, including `InaccessiblePaths=` on Woven's state.
 
+### SteamCMD on Linux
+
+Woven cannot switch accounts, and a polkit `start` grant gives it no stdin or stdout of the unit it starts, which Steam Guard prompts and progress need. SteamCMD therefore runs through a socket-activated template:
+
+- `gw-steam.socket` listens on `/run/gameweaver-steam/task.sock` (owner `gameweaver-woven`, mode 0600) with `Accept=yes`; systemd starts one `gw-steam@.service` instance per connection, as `gameweaver-steam`, with the connection as the instance's stdin and stdout
+- The instance runs `gw-woven steam-task` (`steamcmd/relay.rs`). It reads one JSON request (`SteamTaskRequest`, at most 4 KiB): the login home name (`anonymous` or a Steam account id), the runscript file name and the install directory. It never takes a program, arguments or environment from Woven; it runs `<home>/steamcmd.sh +runscript <file>` with an empty environment plus `HOME`, `PATH` and `LANG`, in its own process group
+- After the request the connection carries Woven's stdin bytes (Steam Guard codes) one way and frames the other: `[type u8][length u32 BE][payload]`, type 1 output, 2 exit (code and signal), 3 failure text. Frames are at most 64 KiB
+- Closing the connection kills the process group, so SteamCMD never outlives the Woven command; the unit also has `RuntimeMaxSec=6h`
+- Before the exit frame the relay gives the files SteamCMD created in the install directory group read and write (`gameweaver-game`) and clears access for others, without following links and without changing directories (`RestrictSUIDSGID` forbids changing set-group-id directories)
+
+The layout comes from `packaging/linux/tmpfiles.d/gameweaver-steam.conf`:
+
+| Path | Owner | Mode | Purpose |
+| --- | --- | --- | --- |
+| `/var/lib/gameweaver-steam` | `gameweaver-steam` | 0711 | traversable, not listable |
+| `/var/lib/gameweaver-steam/<login>` | `gameweaver-steam` | 0700 | per-login home: SteamCMD, its config and cached Steam login tokens |
+| `/var/lib/gameweaver-steam/runscripts` | `gameweaver-woven:gameweaver-steam` | 2750 | Woven writes each runscript 0640 and deletes it after the run |
+| `/var/lib/gameweaver-steam/steamcmd` | `gameweaver-woven:gameweaver-steam` | 2750 | the SteamCMD archive Woven downloads and pins by SHA-256; the relay unpacks it into a new home |
+
+`gameweaver-woven.service` gains `ReadWritePaths=` for the two Woven-written directories only. Woven's umask is 0077, so it sets 0640 on the runscript and archive explicitly. The runscript holds the Steam password, so the game account has no access to any of these paths, and `gw-steam@.service` makes Woven's state and config inaccessible.
+
+### SteamCMD on Windows
+
+`run_task(spec, RunAs::Steam)` logs on `gameweaver-steam` (`LogonUserW`, batch) whatever the isolation mode and runs SteamCMD in a task job with `KILL_ON_JOB_CLOSE`, with stdin and stdout piped to Woven. `prepare_steam_layout` (run elevated after `prepare_layout`) creates `<Woven>\steam` for the per-login homes (Woven and the Steam account modify), `state\steam-runscripts` (Woven modify, the Steam account read) and `state\steamcmd` (Woven only; Woven unpacks the archive into each home), and adds an inherit-only Modify entry for the Steam account below `servers_root`.
+
 ## Isolation properties and evidence
 
 | Property | Linux | Windows |
@@ -115,7 +141,8 @@ Each is a conscious trade-off; the more recent, tested source wins.
 - **`TimeoutStopSec` is fixed, not rendered per instance**: rendering it would need a per-instance drop-in, which Woven cannot write without a grant ADR 0003 rejected (`set-property` and drop-ins accept `DeviceAllow=` and persistent changes). The template sets 90 s; before each start Woven reads the unit's `TimeoutStopUSec` and refuses a server whose graceful timeout plus 15 s does not fit, naming the drop-in to add. The default graceful timeout (60 s) fits
 - **No per-server limits on Linux yet**: for the same reason, a Linux launch with limits fails with `Unsupported`; limits come from the template and root-written drop-ins. A delegated sub-cgroup inside the unit would need the shim to move the game into it (a shim change)
 - **`systemctl`, not zbus**: Woven runs `systemctl --no-ask-password --quiet` with an explicit argument list (no shell) and an empty environment. It makes the same D-Bus calls under the same polkit rule and adds no dependency; ADR 0003's evidence used both
-- **Linux tasks as the game account or `gameweaver-steam`**: Woven has no capabilities, so it cannot start a process as another account. `run_task` refuses them with `Unsupported`. Extraction into server directories runs inside Woven through `Confined` (6-1), and the directory policy gives the game account access, so no game-account task is needed for it. SteamCMD (6-4) needs a mechanism: a second polkit-granted template (`gw-steam@.service`) is the likely choice
+- **Linux tasks as the game account**: Woven has no capabilities, so it cannot start a process as another account. `run_task` refuses them with `Unsupported`. Extraction into server directories runs inside Woven through `Confined`, and the directory policy gives the game account access, so no game-account task is needed
+- **SteamCMD through a socket-activated unit, not polkit**: the plan suggested a second polkit-granted template. A polkit `start` grant gives Woven no stdin or stdout of the unit, and Steam Guard needs both. `gw-steam.socket` with `Accept=yes` hands the connection to the instance as its stdio, needs no polkit rule and limits Woven to running the one program the unit names
 - **No traverse entry on the Woven root for the game account** (Windows): see Accounts and grants
 
 ## Unit hardening
@@ -127,6 +154,8 @@ Each is a conscious trade-off; the more recent, tested source wins.
 Left out for game compatibility: `MemoryDenyWriteExecute=` (JIT runtimes), `SystemCallArchitectures=native` (32-bit servers), `SystemCallFilter=` and `LockPersonality=` (Wine-based servers), and `RemoveIPC=` (servers share the account). A custom `servers_root` needs a drop-in adding it to `ReadWritePaths=`; Woven checks this before each start.
 
 `gameweaver-woven.service` gains `SupplementaryGroups=gameweaver-game` and `RuntimeDirectory=gameweaver-woven` (0750, preserved across restarts so running shims keep their socket). systemd creates the runtime directory with Woven's own group; `prepare_runtime_dir` sets it to `gameweaver-game` at start, which Woven may do as a member.
+
+`gw-steam@.service` sets the same protections except `ProtectSystem=strict` with `ReadWritePaths=/var/lib/gameweaver-steam -/srv/gameweaver-woven/servers`, `SupplementaryGroups=gameweaver-game` with `UMask=0007` (what SteamCMD writes stays usable by the game and Woven), `MemoryMax=4G`, `TasksMax=512` and `KillMode=control-group`. It leaves out `SystemCallArchitectures=native` (SteamCMD is 32-bit) and `MemoryDenyWriteExecute=`. A custom `servers_root` needs a drop-in for it too.
 
 ## Windows host shutdown
 
@@ -144,5 +173,6 @@ The service account cannot change its own service configuration, so `SERVICE_CON
 
 ## Open checks
 
+- SteamCMD as `gameweaver-steam` through `gw-steam.socket` on Ubuntu 24.04 with a real download, and the game account refused on the Steam paths; on Windows 11, `prepare_steam_layout` and a SteamCMD run as `gameweaver-steam`
 - Root and Administrator checks for each row above, scripted for Ubuntu 24.04 and elevated Windows 11
 - A real Windows host shutdown with a long graceful timeout, once the pre-shutdown hook exists

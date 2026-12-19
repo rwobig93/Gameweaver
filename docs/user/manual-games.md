@@ -144,3 +144,20 @@ The JVM needs to generate code at run time, so a service hardened with `MemoryDe
 ### When Mojang requires a newer Java
 
 The Java major version the definition expects is `requires.java_min_major` in the definition of the built-in game (now 25, the level of the newest releases). Mojang names the major each version needs in `javaVersion.majorVersion` of that version's document. When Mojang raises it, install the new Java on the hosts first; the built-in value changes with a Gameweaver release.
+
+## Install, update and roll back on a host
+
+Woven installs a manual game the same way for a first install and an update.
+
+1. Before anything is downloaded, Woven checks the game's requirements. A game with a licence (the Minecraft EULA) is refused with `acceptance_required` unless the install carries a recorded acceptance (who and when). A game that needs Java is refused with `java_missing` or `java_too_old` when `[runtime.interpreters] java` in `woven.toml` is not set or reports a lower major version than the game's `requires.java_min_major`.
+2. A running server is stopped through Woven first; an install that does not ask for that is refused with `server_running`.
+3. The file is downloaded into a directory only Woven can write, from the server's file store or from a vendor URL. A dropped connection resumes where it stopped, with three attempts. A vendor URL must use `https`, its host (and the host of every redirect) must be in the game's `allowed_download_hosts`, and addresses in private, link-local and metadata ranges are always refused.
+4. The hash is verified before any file is placed. A wrong hash deletes the download and fails with `hash_mismatch`; the server directory is not touched.
+5. A single file is copied into place; an archive (zip, tar, tar.gz) is extracted with limits on entries, size and compression ratio. Entries that leave the server directory, links, devices and anything inside `.gameweaver` fail the install.
+6. Files the new version replaces are kept in `.gameweaver/previous` with a manifest. Files the new version does not contain (worlds, saves, settings) are never touched. The previous files stay until the next update replaces them.
+
+A rollback puts the kept files back, removes the files the update added and restores the previous version number. The server must be stopped.
+
+### First-run discovery
+
+A game can write its default configuration only by running once. When discovery is enabled for the install, Woven starts the server, waits until it is ready or the delay has passed (20 seconds by default, set per profile), stops it gracefully and reports the files that appeared. The server's configuration is applied afterwards on top of those files.

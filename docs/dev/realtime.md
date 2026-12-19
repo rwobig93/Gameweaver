@@ -22,6 +22,7 @@ The server pushes changes to the web UI over one WebSocket per browser tab. Feat
 | --- | --- |
 | `server:{id}` | Whoever can view the server (`server.view` globally, on the server or on its host) |
 | `host:{id}` | Whoever can view the host (`host.view`) |
+| `console:{id}` | Holders of `server.console.read` globally, on the server or on its host; carries `console_lines` and `console_gap` |
 | `jobs` | Holders of `jobs.manage` |
 | `notifications:{user_id}` | Only that account, Admins included |
 | `system` | Any signed-in, enabled account |
