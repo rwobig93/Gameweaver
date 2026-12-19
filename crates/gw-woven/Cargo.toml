@@ -17,6 +17,7 @@ clap = { workspace = true, features = ["derive", "help", "usage", "error-context
 futures-util.workspace = true
 getrandom.workspace = true
 gw-protocol.workspace = true
+gw-query.workspace = true
 rcgen.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

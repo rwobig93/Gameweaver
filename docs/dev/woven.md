@@ -33,6 +33,7 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/inventory.rs` | the host inventory (OS, CPU, memory, disks, interfaces, Woven build and install kind), `inventory_refresh` handler |
 | `src/metrics.rs` | host metric sampling, network rates, 15 s averaging and the reporter that sends inventory on connect and metrics while a session is up |
 | `src/runtime/mod.rs` | the `Runtime` trait (attach, start, stop, kill, status, orphans) and its contract; `runtime/fake.rs` is the test runtime |
+| `src/runtime/probe.rs` | `QueryProbe`: runs the definition's query (A2S or Minecraft) against loopback and returns a `ProbeOutcome` for readiness, health and the player count; see [query-probes](query-probes.md) |
 | `src/reconcile.rs` | the reconciler: boot re-attach and classification, the 10 s pass, crash-loop policy, host reboot detection, the per-server gate and the `desired_state_sync` handler |
 | `config/woven.example.toml` | annotated config reference |
 | `packaging/systemd/gameweaver-woven.service` | the systemd unit |

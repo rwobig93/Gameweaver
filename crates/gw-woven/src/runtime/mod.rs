@@ -21,6 +21,7 @@
 
 #[cfg(test)]
 pub mod fake;
+pub mod probe;
 
 use std::fmt;
 use std::time::Duration;

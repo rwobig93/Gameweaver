@@ -15,6 +15,7 @@ Audience: contributors and maintainers.
 | Documentation style | [style.md](style.md) |
 | Web frontend | [web.md](web.md) |
 | Woven host service | [woven.md](woven.md) |
+| Server query probes (A2S, Minecraft) | [query-probes.md](query-probes.md) |
 | Setup | [setup.md](setup.md) |
 | CI | [ci.md](ci.md) |
 | Release | release (coming soon) |
