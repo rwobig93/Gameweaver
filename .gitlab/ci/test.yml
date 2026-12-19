@@ -1,8 +1,19 @@
 # Test stage. Runs on merge requests, main and develop pushes and web runs. Jobs have
 # `needs: []` so they start immediately and in parallel with the lint stage.
 
+# The linux runner hosts several concurrent jobs on shared memory. Unbounded rustc and linker
+# parallelism with full test-binary debuginfo got both OOM-killed (SIGKILL) once other cargo
+# jobs ran alongside. Bounding build jobs and dropping debuginfo keeps the peak low.
+.rust-test-memory:
+  # Bounded parallelism makes a cold-cache build slower than the 30m default.
+  timeout: 45m
+  variables:
+    CARGO_BUILD_JOBS: "4"
+    CARGO_PROFILE_DEV_DEBUG: "0"
+    CARGO_PROFILE_TEST_DEBUG: "0"
+
 test:rust:
-  extends: [.rust-host-toolchain, .not-schedule, .interruptible]
+  extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
   stage: test
   needs: []
   variables:
@@ -26,7 +37,7 @@ test:rust:
 # Same tests as test:rust against a throwaway PostgreSQL service. The credentials exist
 # only in this job. Shares the test target cache with test:rust and never writes it.
 test:rust-postgres:
-  extends: [.rust-host-toolchain, .not-schedule, .interruptible]
+  extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
   stage: test
   needs: []
   services:
@@ -55,11 +66,13 @@ test:rust-postgres:
       junit: target/nextest/ci/junit.xml
 
 # Coverage on develop only. Refreshes its own target cache.
+# The timeout covers a cold cache: instrumented builds are slower and the cache is empty on
+# the first run per ref.
 test:rust-coverage:
-  extends: [.rust-host-toolchain, .not-schedule, .interruptible]
+  extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
   stage: test
   needs: []
-  timeout: 40m
+  timeout: 60m
   variables:
     PREFLIGHT_TOOLS: "rust cargo cargo-nextest cargo-llvm-cov"
     RUST_COMPONENTS: "rustfmt clippy llvm-tools"

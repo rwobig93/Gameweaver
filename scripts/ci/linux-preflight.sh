@@ -29,6 +29,9 @@ if [[ -z "${GW_PREFLIGHT_STRICT:-}" ]]; then
     if [[ "${CI_COMMIT_BRANCH:-}" == "main" ]]; then GW_PREFLIGHT_STRICT=1; else GW_PREFLIGHT_STRICT=0; fi
 fi
 
+# Memory visible to the job, to size CARGO_BUILD_JOBS from job logs.
+log_info "memory: $(awk '/MemTotal|MemAvailable/ {printf "%s %d MiB; ", $1, $2/1024}' /proc/meminfo 2>/dev/null)cgroup limit $(head -qn 1 /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null | head -n 1), cpus $(nproc 2>/dev/null)"
+
 first_version() { grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true; }
 
 # Sets BIN (command that must exist), PROBE (command printing the version) and

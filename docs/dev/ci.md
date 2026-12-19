@@ -139,6 +139,10 @@ The pipeline image ships rustup with a different stable release than `rust-toolc
 
 Cache policy: merge request jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`) and `lint:web` (pnpm) refresh their cache with `pull-push`.
 
+## Rust test memory
+
+`test:rust`, `test:rust-postgres` and `test:rust-coverage` extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
+
 ## Generated files
 
 `lint:codegen-drift` (`.gitlab/ci/lint.yml`, merge requests and protected branches) runs `scripts/ci/check-codegen.sh`: it regenerates the web bindings with `scripts/ci/gen.sh` (the script behind `just gen`) and fails when `git status` reports any change, untracked or deleted file under `web/src/lib/api/gen` or `web/src/lib/protocol/gen`. The log lists the differing files; run `just gen` locally and commit the result. See [api.md](api.md) for what is generated.
