@@ -984,6 +984,8 @@ mod tests {
                 me,
             ];
             expected.sort();
+            // Under LocalSystem (CI runners) the current user is SYSTEM, which the ACL lists once.
+            expected.dedup();
 
             let (info, sids) = allow_sids(&store.path(IdentityFile::ClientKey));
             assert!(info.protected);
