@@ -343,7 +343,9 @@ proptest! {
             prop_assert_eq!(commands[0].args.len(), 3);
             prop_assert_eq!(&commands[0].args[1], &format!("x{value}"));
         } else {
-            prop_assert!(value.chars().any(|c| c.is_control() && c != '\t'));
+            prop_assert!(value.chars().any(|c| (c.is_control() && c != '\t')
+                || gw_common::text::is_unicode_line_break(c)
+                || gw_common::text::is_format_char(c)));
         }
     }
 }
