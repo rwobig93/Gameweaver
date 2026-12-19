@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 
 use super::RuntimeError;
 use crate::exec::handlers::config_apply::OwnershipHandBack;
-use crate::state::{RuntimeRecord, RuntimeRepo, StateError};
+use crate::state::{RuntimeKind, RuntimeRecord, RuntimeRepo, StateError, StepRef};
 
 #[cfg(unix)]
 use super::isolation_linux as platform;
@@ -73,18 +73,113 @@ pub fn unit_name(server_id: Uuid) -> String {
     format!("gw-game@{}.service", server_id.as_hyphenated())
 }
 
-/// The server id in a `gw-game@<id>.service` name, or `None` for any other name.
+/// The server id in a `gw-game@<id>.service` or `gw-game@<id>-s<n>.service` name, or `None`
+/// for any other name.
 pub fn server_of_unit(unit: &str) -> Option<Uuid> {
-    let id = unit.strip_prefix("gw-game@")?.strip_suffix(".service")?;
-    // Only the canonical lowercase hyphenated form names a server; the polkit rule matches
-    // exactly that form.
-    let parsed = Uuid::parse_str(id).ok()?;
-    (parsed.as_hyphenated().to_string() == id).then_some(parsed)
+    instance_of_unit(unit).map(|i| i.server_id)
+}
+
+/// The instance a game unit name stands for. Only the canonical lowercase hyphenated id,
+/// optionally with `-s1` to `-s3`, names one; the polkit rule matches exactly these forms.
+pub fn instance_of_unit(unit: &str) -> Option<Instance> {
+    let name = unit.strip_prefix("gw-game@")?.strip_suffix(".service")?;
+    let (server_id, step) = gw_shim::spec::parse_instance(name)?;
+    Some(Instance { server_id, step })
 }
 
 /// The named per-server Job Object on Windows: `Global\gameweaver-<id>`.
 pub fn job_name(server_id: Uuid) -> String {
     format!(r"Global\gameweaver-{}", server_id.as_hyphenated())
+}
+
+/// One launch of a server as the OS knows it: the primary launch step, or another step by
+/// its start-order index (1 to 3). Each is its own unit (Linux) or job (Windows), named from
+/// the server id and the index, never from anything a definition chooses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Instance {
+    /// The server.
+    pub server_id: Uuid,
+    /// `None` for the primary step, else the step's index in start order.
+    pub step: Option<u8>,
+}
+
+impl From<Uuid> for Instance {
+    fn from(server_id: Uuid) -> Self {
+        Self::primary(server_id)
+    }
+}
+
+impl Instance {
+    /// The primary launch step of `server_id`.
+    pub const fn primary(server_id: Uuid) -> Self {
+        Self {
+            server_id,
+            step: None,
+        }
+    }
+
+    /// Launch step `index` (1 to 3) of `server_id`.
+    pub const fn step(server_id: Uuid, index: u8) -> Self {
+        Self {
+            server_id,
+            step: Some(index),
+        }
+    }
+
+    /// The instance of a launch spec.
+    pub fn of_spec(spec: &LaunchSpec) -> Self {
+        Self {
+            server_id: spec.server_id,
+            step: spec.step.as_ref().map(|s| s.index),
+        }
+    }
+
+    /// The runtime record of a new launch from `spec`: server, launch and kind, and the
+    /// step reference and console log path. The OS identity fields are left to the caller.
+    pub fn new_record(spec: &LaunchSpec, kind: RuntimeKind) -> RuntimeRecord {
+        let mut record = RuntimeRecord::new(
+            spec.server_id.to_string(),
+            spec.launch_id.to_string(),
+            kind,
+            crate::state::unix_now(),
+        );
+        record.step = spec.step.as_ref().map(|s| StepRef {
+            key: s.key.clone(),
+            index: s.index,
+            channel_id: s.channel_id.to_string(),
+        });
+        record.console_log_path = Some(
+            spec.state_dir()
+                .join("console.log")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        record
+    }
+
+    /// The instance of a runtime record.
+    pub fn of_record(record: &RuntimeRecord) -> Option<Self> {
+        let server_id = Uuid::parse_str(&record.server_id).ok()?;
+        Some(Self {
+            server_id,
+            step: record.step.as_ref().map(|s| s.index),
+        })
+    }
+
+    /// `<id>` or `<id>-s<n>`: the unit instance, the spec directory and secret file names.
+    pub fn name(&self) -> String {
+        gw_shim::spec::instance_name(self.server_id, self.step)
+    }
+
+    /// `gw-game@<id>.service` or `gw-game@<id>-s<n>.service`.
+    pub fn unit_name(&self) -> String {
+        format!("gw-game@{}.service", self.name())
+    }
+
+    /// `Global\gameweaver-<id>` or `Global\gameweaver-<id>-s<n>`.
+    pub fn job_name(&self) -> String {
+        format!(r"Global\gameweaver-{}", self.name())
+    }
 }
 
 /// The stop timeout a unit needs for a graceful stop of `graceful_secs`.
@@ -499,7 +594,7 @@ impl IsolationLauncher {
         repo.register_launch(pending.record(), &secret).await?;
         let record = pending.start().await?;
         if let (Some(invocation), Some(pid)) = (&record.invocation_id, record.main_pid) {
-            repo.set_unit_identity(&record.server_id, invocation, pid)
+            repo.set_unit_identity(record.channel(), invocation, pid)
                 .await?;
         }
         Ok(record)
@@ -681,6 +776,12 @@ impl OwnershipHandBack for GameOwnerHandBack {
 
 pub use platform::GameAccount;
 
+/// The owner of files `SteamCMD` writes into server directories, when the `gameweaver-steam`
+/// account exists on this host.
+pub fn steam_owner() -> Option<gw_common::fs_meta::FileOwner> {
+    platform::account_owner(STEAM_ACCOUNT)
+}
+
 /// One ownership or permission problem found by [`check_drift`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriftFinding {
@@ -785,10 +886,11 @@ pub fn parse_show(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The `systemctl` arguments for `verb` on the game unit of `server_id`. Never interactive,
-/// never through a shell; `kill` sends `SIGKILL` to every process of the unit.
-pub fn systemctl_args(verb: UnitVerb, server_id: Uuid) -> Vec<String> {
-    let unit = unit_name(server_id);
+/// The `systemctl` arguments for `verb` on the game unit of `instance` (a server id names its
+/// primary unit). Never interactive, never through a shell; `kill` sends `SIGKILL` to every
+/// process of the unit.
+pub fn systemctl_args(verb: UnitVerb, instance: impl Into<Instance>) -> Vec<String> {
+    let unit = instance.into().unit_name();
     let mut args = vec!["--no-ask-password".to_owned(), "--quiet".to_owned()];
     match verb {
         UnitVerb::Start => args.extend(["start".to_owned(), unit]),
@@ -819,12 +921,12 @@ pub const LIST_UNITS_ARGS: [&str; 6] = [
     "gw-game@*.service",
 ];
 
-/// The servers of the units in `systemctl list-units --plain --no-legend` output; lines that
-/// are not game units are skipped.
-pub fn parse_unit_list(text: &str) -> Vec<Uuid> {
+/// The instances of the units in `systemctl list-units --plain --no-legend` output; lines
+/// that are not game units are skipped.
+pub fn parse_unit_list(text: &str) -> Vec<Instance> {
     text.lines()
         .filter_map(|line| line.split_whitespace().next())
-        .filter_map(server_of_unit)
+        .filter_map(instance_of_unit)
         .collect()
 }
 
@@ -1342,9 +1444,41 @@ mod tests {
             "gw-game@x.service",
             "gameweaver-woven.service",
             "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097.service.d",
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-s0.service",
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-s4.service",
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-S1.service",
+            "gw-game@4AB0C92F-E353-4D23-9A97-0F2881FF3097-s1.service",
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-s1-s1.service",
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-db.service",
         ] {
             assert_eq!(server_of_unit(other), None, "{other}");
         }
+
+        let step = Instance::step(id, 2);
+        assert_eq!(
+            step.unit_name(),
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-s2.service"
+        );
+        assert_eq!(instance_of_unit(&step.unit_name()), Some(step));
+        assert_eq!(server_of_unit(&step.unit_name()), Some(id));
+        assert_eq!(
+            step.job_name(),
+            r"Global\gameweaver-4ab0c92f-e353-4d23-9a97-0f2881ff3097-s2"
+        );
+        assert_eq!(Instance::from(id).unit_name(), unit_name(id));
+        assert_eq!(Instance::from(id).job_name(), job_name(id));
+        assert_eq!(
+            parse_unit_list(&format!(
+                "{} loaded active running x\n{} loaded active running y\nother.service a b\n",
+                unit_name(id),
+                step.unit_name()
+            )),
+            [Instance::primary(id), step]
+        );
+        assert_eq!(
+            systemctl_args(UnitVerb::Stop, step)[3],
+            "gw-game@4ab0c92f-e353-4d23-9a97-0f2881ff3097-s2.service"
+        );
     }
 
     #[test]
@@ -1456,7 +1590,7 @@ mod tests {
         assert!(POLKIT_RULE.contains(r#"action.id !== "org.freedesktop.systemd1.manage-units""#));
         assert!(POLKIT_RULE.contains(r#"["start", "stop", "kill"]"#));
         assert!(POLKIT_RULE.contains(
-            r"/^gw-game@[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.service$/"
+            r"/^gw-game@[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-s[1-3])?\.service$/"
         ));
         assert!(POLKIT_RULE.contains(r#"message.indexOf("transient") >= 0"#));
         assert!(!POLKIT_RULE.contains("polkit.Result.AUTH"));
@@ -1494,6 +1628,24 @@ mod tests {
                 ["gameweaver-woven", "gw-game@" + id.toUpperCase() + ".service", "start", start, "not_handled"],
                 ["gameweaver-woven", "gw-game@" + id + ".service.d", "start", start, "not_handled"],
                 ["gameweaver-woven", "x" + unit, "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1.service", "start", start, "yes"],
+                ["gameweaver-woven", "gw-game@" + id + "-s2.service", "stop", start, "yes"],
+                ["gameweaver-woven", "gw-game@" + id + "-s3.service", "kill", start, "yes"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1.service", "start", transient, "no"],
+                ["gameweaver-woven", "gw-game@" + id + "-s0.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s4.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s10.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-S1.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id.toUpperCase() + "-s1.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1-s1.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1x.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "s1.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s.service", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1.service\n", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1.service.d", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1.socket", "start", start, "not_handled"],
+                ["gameweaver-woven", "gw-game@" + id + "-s1.service", "restart", start, "not_handled"],
+                ["gameweaver-game", "gw-game@" + id + "-s1.service", "start", start, "not_handled"],
                 ["gameweaver-woven", undefined, "start", start, "not_handled"],
                 ["gameweaver-game", unit, "start", start, "not_handled"],
                 ["root", unit, "start", start, "not_handled"]
@@ -1798,6 +1950,7 @@ mod tests {
                 },
                 log: gw_shim::spec::LogLimits::default(),
                 ipc_endpoint: endpoint.clone(),
+                step: None,
             },
             secret: Zeroizing::new(vec![0; 32]),
             limits: ResourceLimits::default(),

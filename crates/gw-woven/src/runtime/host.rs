@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::attach::Identity;
 use super::isolation::{
-    GameAccount, IsolationError, IsolationLauncher, IsolationMode, ServerLaunch,
+    GameAccount, Instance, IsolationError, IsolationLauncher, IsolationMode, ServerLaunch,
 };
 use super::native::ServerHost;
 use super::{Orphan, RuntimeError};
@@ -61,9 +61,9 @@ fn game_owner() -> Result<FileOwner, IsolationError> {
     GameAccount::lookup()?.owner()
 }
 
-fn server_of(record: &RuntimeRecord) -> Result<Uuid, RuntimeError> {
-    Uuid::parse_str(&record.server_id)
-        .map_err(|_| RuntimeError::Failed("malformed server id in a runtime record".to_owned()))
+fn instance_of(record: &RuntimeRecord) -> Result<Instance, RuntimeError> {
+    Instance::of_record(record)
+        .ok_or_else(|| RuntimeError::Failed("malformed server id in a runtime record".to_owned()))
 }
 
 impl Inner {
@@ -76,19 +76,19 @@ impl Inner {
     ) -> Result<RuntimeRecord, RuntimeError> {
         let secret = launch.secret.clone();
         let pending = self.launcher.prepare_server(launch).await?;
-        let server_id = pending.record().server_id.clone();
+        let channel = pending.record().channel().to_owned();
         repo.register_launch(pending.record(), &secret).await?;
         match pending.start().await {
             Ok(record) => {
                 if let (Some(invocation), Some(pid)) = (&record.invocation_id, record.main_pid) {
-                    repo.set_unit_identity(&record.server_id, invocation, pid)
+                    repo.set_unit_identity(record.channel(), invocation, pid)
                         .await?;
                 }
                 Ok(record)
             }
             Err(error) => {
-                if let Err(clear) = repo.remove(&server_id).await {
-                    tracing::warn!(error = %clear, server = %server_id, "cannot clear the record of a failed launch");
+                if let Err(clear) = repo.remove_channel(&channel).await {
+                    tracing::warn!(error = %clear, channel = %channel, "cannot clear the record of a failed launch");
                 }
                 Err(error.into())
             }
@@ -99,10 +99,11 @@ impl Inner {
 #[cfg(unix)]
 impl Inner {
     async fn identity(&self, record: &RuntimeRecord) -> Identity {
-        let Ok(server_id) = Uuid::parse_str(&record.server_id) else {
+        let Some(instance) = Instance::of_record(record) else {
             return Identity::Different("malformed server id".to_owned());
         };
-        let show = match self.units.show(server_id).await {
+        let server_id = instance.server_id;
+        let show = match self.units.show(instance).await {
             Ok(show) => show,
             Err(error) => return Identity::Unknown(error.to_string()),
         };
@@ -128,7 +129,7 @@ impl Inner {
                 if let Some(pid) = pid
                     && let Err(error) = self
                         .repo
-                        .set_unit_identity(&record.server_id, invocation, pid)
+                        .set_unit_identity(record.channel(), invocation, pid)
                         .await
                 {
                     tracing::warn!(%error, server = %server_id, "cannot store the unit identity");
@@ -149,12 +150,12 @@ impl Inner {
     }
 
     async fn stop(&self, record: &RuntimeRecord) -> Result<bool, RuntimeError> {
-        self.units.stop(server_of(record)?).await?;
+        self.units.stop(instance_of(record)?).await?;
         Ok(true)
     }
 
     async fn kill(&self, record: &RuntimeRecord) -> Result<(), RuntimeError> {
-        Ok(self.units.kill(server_of(record)?).await?)
+        Ok(self.units.kill(instance_of(record)?).await?)
     }
 
     async fn orphans(
@@ -162,19 +163,19 @@ impl Inner {
         records: &[RuntimeRecord],
         _managed: &[Uuid],
     ) -> Result<Vec<Orphan>, RuntimeError> {
-        let known: Vec<&str> = records.iter().map(|r| r.server_id.as_str()).collect();
+        let known: Vec<Instance> = records.iter().filter_map(Instance::of_record).collect();
         Ok(self
             .units
             .list_active()
             .await?
             .into_iter()
-            .filter(|id| !known.contains(&id.to_string().as_str()))
-            .map(|id| Orphan {
-                server_id: Some(id),
+            .filter(|instance| !known.contains(instance))
+            .map(|instance| Orphan {
+                server_id: Some(instance.server_id),
                 pid: None,
                 detail: format!(
                     "{} runs without a runtime record; Woven leaves it alone",
-                    super::isolation::unit_name(id)
+                    instance.unit_name()
                 ),
             })
             .collect())
@@ -183,12 +184,13 @@ impl Inner {
 
 #[cfg(windows)]
 mod windows {
-    use super::{Identity, Orphan, RuntimeError, RuntimeRecord, Uuid, server_of};
-    use crate::runtime::isolation::{self, ServerJob};
+    use super::{Identity, Instance, Orphan, RuntimeError, RuntimeRecord, Uuid, instance_of};
+    use crate::runtime::isolation::ServerJob;
     use crate::runtime::isolation_windows_ffi as ffi;
+    use crate::runtime::launch::MAX_EXTRA_STEPS;
 
     pub fn identity(record: &RuntimeRecord) -> Identity {
-        let Ok(server_id) = Uuid::parse_str(&record.server_id) else {
+        let Some(instance) = Instance::of_record(record) else {
             return Identity::Different("malformed server id".to_owned());
         };
         let Some(pid) = record.shim_pid.and_then(|p| u32::try_from(p).ok()) else {
@@ -218,7 +220,7 @@ mod windows {
                 return Identity::Unknown(format!("cannot read the shim's start time: {error}"));
             }
         }
-        let job = match ServerJob::open(server_id) {
+        let job = match ServerJob::open(instance) {
             Ok(job) => job,
             Err(error) => return Identity::Unknown(format!("cannot open the server job: {error}")),
         };
@@ -232,17 +234,23 @@ mod windows {
     }
 
     pub fn kill(record: &RuntimeRecord) -> Result<(), RuntimeError> {
-        let job = ServerJob::open(server_of(record)?)?;
+        let job = ServerJob::open(instance_of(record)?)?;
         Ok(job.terminate(1)?)
     }
 
     pub fn orphans(records: &[RuntimeRecord], managed: &[Uuid]) -> Vec<Orphan> {
+        let known: Vec<Instance> = records.iter().filter_map(Instance::of_record).collect();
         let mut orphans = Vec::new();
-        for id in managed {
-            if records.iter().any(|r| r.server_id == id.to_string()) {
+        let instances = managed.iter().flat_map(|id| {
+            std::iter::once(Instance::primary(*id))
+                .chain((1..=MAX_EXTRA_STEPS).map(|index| Instance::step(*id, index)))
+        });
+        for instance in instances {
+            if known.contains(&instance) {
                 continue;
             }
-            let Ok(job) = ServerJob::open(*id) else {
+            let id = &instance.server_id;
+            let Ok(job) = ServerJob::open(instance) else {
                 continue;
             };
             let pids = job.pids().unwrap_or_default();
@@ -256,7 +264,7 @@ mod windows {
                         pid: pids.first().copied(),
                         detail: format!(
                             "ended a shim left suspended in {} by an interrupted launch",
-                            isolation::job_name(*id)
+                            instance.job_name()
                         ),
                     }),
                     Err(error) => orphans.push(Orphan {
@@ -273,7 +281,7 @@ mod windows {
                     pid: pids.first().copied(),
                     detail: format!(
                         "{} has {} processes without a runtime record; Woven leaves them alone",
-                        isolation::job_name(*id),
+                        instance.job_name(),
                         pids.len()
                     ),
                 });

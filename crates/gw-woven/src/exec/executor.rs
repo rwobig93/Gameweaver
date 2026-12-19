@@ -65,6 +65,7 @@ impl Schedule {
             | K::ConsoleInput { .. }
             | K::RconCommand { .. } => Self::Bypass,
             K::FileList { .. }
+            | K::BackupRead { .. }
             | K::FileRead { .. }
             | K::LogFetch { .. }
             | K::InventoryRefresh
@@ -84,6 +85,11 @@ impl Schedule {
             | K::BackupDelete { .. }
             | K::FileWrite { .. }
             | K::FileDelete { .. }
+            | K::ModInstall { .. }
+            | K::ModUninstall { .. }
+            | K::FileRename { .. }
+            | K::FileMkdir { .. }
+            | K::RepairPermissions { .. }
             | K::WovenUpdate { .. } => Self::Mutating,
         }
     }

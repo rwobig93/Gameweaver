@@ -725,8 +725,10 @@ async fn authenticate(
         reject(stream, RejectReason::ProtocolError).await;
         return Err(());
     };
+    // `server_id` is the server's id for its primary launch step, or the channel id of one
+    // of its other launch steps.
     let key = server_id.hyphenated().to_string();
-    let record = match shared.runtime.get(&key).await {
+    let record = match shared.runtime.get_channel(&key).await {
         Ok(Some(record)) if record.launch_id == launch_id.hyphenated().to_string() => record,
         Ok(found) => {
             counters.unknown_server.fetch_add(1, Ordering::Relaxed);
@@ -872,7 +874,7 @@ impl Session {
         shared.changed.send_modify(|g| *g += 1);
         let since = u64::try_from(attached.record.console_seq).unwrap_or(0);
         let mut session = Self {
-            key: attached.record.server_id.clone(),
+            key: attached.record.channel().to_owned(),
             shared: Arc::clone(&shared),
             server_id,
             delivered: since,

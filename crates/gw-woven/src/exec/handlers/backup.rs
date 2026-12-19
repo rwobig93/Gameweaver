@@ -1,0 +1,518 @@
+//! `backup_create`, `backup_restore`, `backup_delete` and `backup_read`.
+//!
+//! A create sends the plan's quiesce commands to a running server's console (in order, with
+//! the wait after `before`), writes the archive through the [`BackupWorker`] and always sends
+//! the `after` commands once `before` went out. A restore verifies and unpacks the archive
+//! before anything else, then stops the server, swaps the included paths and hands the files
+//! back to the game account; the reconciler starts the server again when it should run.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use gw_common::paths::Confined;
+use gw_protocol::backup::{BackupPlan, Quiesce};
+use gw_protocol::command::CommandKind;
+use gw_protocol::event::ResultData;
+use uuid::Uuid;
+
+use super::{Handler, HandlerRegistry, HandlerResult};
+use crate::backup::{
+    BackupError, BackupLayout, BackupWorker, ChildTask, CreateRequest, ExtractRequest, OwnerId,
+    restore,
+};
+use crate::console::StdinLink;
+use crate::exec::{CommandContext, CommandError, codes};
+use crate::runtime::isolation::{IsolationConfig, IsolationLauncher};
+use crate::runtime::{Runtime, launch};
+use crate::state::{ServerRecord, StateStore};
+
+/// How often long backup work tells the watchdog it is alive.
+const TOUCH_INTERVAL: Duration = Duration::from_secs(5);
+
+/// What the backup handlers work with.
+pub struct BackupDeps {
+    /// Woven's local state, for server directories.
+    pub state: StateStore,
+    /// The game server runtime; without it servers count as stopped.
+    pub runtime: Option<Arc<dyn Runtime>>,
+    /// Console input of running servers, for quiesce commands.
+    pub stdin: Option<Arc<dyn StdinLink>>,
+    /// Runs the archive and extract work.
+    pub worker: Arc<dyn BackupWorker>,
+    /// Where archives live.
+    pub layout: BackupLayout,
+    /// Accounts whose files a backup reads.
+    pub owners: Vec<OwnerId>,
+    /// Hands restored files to the game account; `None` leaves ownership as it is.
+    pub isolation: Option<IsolationConfig>,
+}
+
+impl std::fmt::Debug for BackupDeps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupDeps")
+            .field("layout", &self.layout)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Registers the four backup kinds over `deps`.
+pub fn register(registry: &mut HandlerRegistry, deps: BackupDeps) {
+    let deps = Arc::new(deps);
+    for (kind, op) in [
+        ("backup_create", Op::Create),
+        ("backup_restore", Op::Restore),
+        ("backup_delete", Op::Delete),
+        ("backup_read", Op::Read),
+    ] {
+        registry.register(
+            kind,
+            Arc::new(Backups {
+                op,
+                deps: Arc::clone(&deps),
+            }),
+        );
+    }
+}
+
+/// Registers the backup handlers of this host: archives under `paths.backups_root`, work in a
+/// `gw-woven backup-task` child as the Woven account, quiesce commands through `stdin`.
+pub fn register_for_host(
+    registry: &mut HandlerRegistry,
+    paths: &crate::paths::WovenPaths,
+    config: &crate::config::WovenConfig,
+    state: &StateStore,
+    runtime: &Arc<dyn Runtime>,
+    stdin: Option<Arc<dyn StdinLink>>,
+) {
+    let isolation = IsolationConfig::from_woven(paths, config);
+    let launcher = match IsolationLauncher::new(isolation.clone()) {
+        Ok(launcher) => Arc::new(launcher),
+        Err(error) => {
+            tracing::warn!(%error, "backups are unavailable: the isolation launcher cannot start");
+            return;
+        }
+    };
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => {
+            tracing::warn!(%error, "backups are unavailable: Woven's own program is unknown");
+            return;
+        }
+    };
+    let game = match isolation.mode {
+        crate::runtime::isolation::IsolationMode::Dedicated => game_owner(),
+        crate::runtime::isolation::IsolationMode::None => None,
+    };
+    let staging_root = paths.state_dir.join("staging").join("backups");
+    let worker = ChildTask::new(launcher, program, paths.state_dir.clone());
+    register(
+        registry,
+        BackupDeps {
+            state: state.clone(),
+            runtime: Some(Arc::clone(runtime)),
+            stdin,
+            worker: Arc::new(worker),
+            layout: BackupLayout {
+                backups_root: config.paths.backups_root.clone(),
+                staging_root,
+            },
+            owners: OwnerId::for_host(game.as_ref()),
+            isolation: Some(isolation),
+        },
+    );
+}
+
+#[cfg(unix)]
+fn game_owner() -> Option<gw_common::fs_meta::FileOwner> {
+    crate::runtime::isolation::GameAccount::lookup()
+        .map(|a| a.owner())
+        .inspect_err(|error| tracing::warn!(%error, "the game account is unknown; backups read Woven's files only"))
+        .ok()
+}
+
+#[cfg(windows)]
+fn game_owner() -> Option<gw_common::fs_meta::FileOwner> {
+    crate::runtime::isolation::GameAccount::lookup()
+        .and_then(|a| a.owner())
+        .inspect_err(|error| tracing::warn!(%error, "the game account is unknown; backups read Woven's files only"))
+        .ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Create,
+    Restore,
+    Delete,
+    Read,
+}
+
+struct Backups {
+    op: Op,
+    deps: Arc<BackupDeps>,
+}
+
+impl Handler for Backups {
+    fn run(&self, ctx: CommandContext, kind: CommandKind) -> BoxFuture<'static, HandlerResult> {
+        let deps = Arc::clone(&self.deps);
+        let op = self.op;
+        Box::pin(async move {
+            match (op, kind) {
+                (
+                    Op::Create,
+                    CommandKind::BackupCreate {
+                        server_id,
+                        backup_id,
+                        plan,
+                    },
+                ) => create(&ctx, &deps, server_id, backup_id, &plan).await,
+                (
+                    Op::Restore,
+                    CommandKind::BackupRestore {
+                        server_id,
+                        backup_id,
+                        source_server_id,
+                        sha256,
+                        include,
+                    },
+                ) => {
+                    let request = RestoreRequest {
+                        server_id,
+                        backup_id,
+                        source: source_server_id.unwrap_or(server_id),
+                        sha256,
+                        include,
+                    };
+                    restore_backup(&ctx, &deps, request).await
+                }
+                (
+                    Op::Delete,
+                    CommandKind::BackupDelete {
+                        server_id,
+                        backup_id,
+                    },
+                ) => {
+                    let layout = deps.layout.clone();
+                    blocking(move || layout.delete(server_id, backup_id)).await?;
+                    Ok(None)
+                }
+                (
+                    Op::Read,
+                    CommandKind::BackupRead {
+                        server_id,
+                        backup_id,
+                        offset,
+                        max_bytes,
+                    },
+                ) => {
+                    let layout = deps.layout.clone();
+                    let (data, eof) = blocking(move || {
+                        layout.read_chunk(server_id, backup_id, offset, max_bytes)
+                    })
+                    .await?;
+                    Ok(Some(ResultData::FileContent {
+                        data_base64: gw_protocol::b64::encode(&data),
+                        eof,
+                    }))
+                }
+                _ => Err(CommandError::new(
+                    codes::UNSUPPORTED_COMMAND,
+                    "not a backup command",
+                )),
+            }
+        })
+    }
+}
+
+fn failed(error: BackupError) -> CommandError {
+    CommandError::new(error.code, error.message)
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
+) -> Result<T, CommandError> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result.map_err(failed),
+        Err(_) => Err(CommandError::new(
+            codes::WOVEN_TASK_CRASHED,
+            "the backup work ended without an outcome",
+        )),
+    }
+}
+
+/// Run `work` while touching the watchdog, and stop waiting when the command is cancelled
+/// (dropping the work kills a backup task child).
+async fn supervised<T>(
+    ctx: &CommandContext,
+    work: impl Future<Output = Result<T, BackupError>>,
+) -> Result<T, CommandError> {
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            result = &mut work => return result.map_err(failed),
+            () = ctx.cancelled() => return Err(CommandError::cancelled()),
+            () = tokio::time::sleep(TOUCH_INTERVAL) => ctx.touch(),
+        }
+    }
+}
+
+async fn server(state: &StateStore, server_id: Uuid) -> Result<ServerRecord, CommandError> {
+    state
+        .servers
+        .get(&server_id.to_string())
+        .await
+        .map_err(|e| CommandError::state(&e))?
+        .ok_or_else(|| {
+            CommandError::new(
+                codes::UNKNOWN_SERVER,
+                format!("server {server_id} is not managed by this host"),
+            )
+        })
+}
+
+async fn is_running(deps: &BackupDeps, record: &ServerRecord) -> Result<bool, CommandError> {
+    let Some(runtime) = &deps.runtime else {
+        return Ok(false);
+    };
+    runtime
+        .status(record)
+        .await
+        .map(crate::runtime::ActualState::is_alive)
+        .map_err(|e| CommandError::new(codes::RUNTIME_FAILED, e.to_string()))
+}
+
+/// Send `commands` to `server_id`'s console in order; a failure is logged and the rest are
+/// still sent. Returns how many went out.
+async fn send_console(
+    stdin: Option<&dyn StdinLink>,
+    server_id: Uuid,
+    commands: &[String],
+) -> usize {
+    let Some(stdin) = stdin else {
+        return 0;
+    };
+    let mut sent = 0;
+    for line in commands {
+        match super::console::send_input(stdin, server_id, line).await {
+            Ok(_) => sent += 1,
+            Err(error) => {
+                tracing::warn!(server = %server_id, code = %error.code, "a quiesce command was not sent");
+            }
+        }
+    }
+    sent
+}
+
+/// Run `work` inside `quiesce`: the `before` commands go to the console in order, then the
+/// wait, then `work`, then the `after` commands, which are sent whenever a `before` command
+/// went out, also when `work` failed or `cancelled` fired during the wait.
+pub async fn run_quiesced<T>(
+    stdin: Option<&dyn StdinLink>,
+    server_id: Uuid,
+    quiesce: Option<&Quiesce>,
+    cancelled: impl Future<Output = ()>,
+    work: impl Future<Output = Result<T, CommandError>>,
+) -> Result<T, CommandError> {
+    let Some(quiesce) = quiesce else {
+        return work.await;
+    };
+    let paused = send_console(stdin, server_id, &quiesce.before).await > 0;
+    if quiesce.wait_secs > 0 {
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_secs(u64::from(quiesce.wait_secs))) => {}
+            () = cancelled => {
+                if paused {
+                    send_console(stdin, server_id, &quiesce.after).await;
+                }
+                return Err(CommandError::cancelled());
+            }
+        }
+    }
+    let result = work.await;
+    if paused {
+        send_console(stdin, server_id, &quiesce.after).await;
+    }
+    result
+}
+
+async fn create(
+    ctx: &CommandContext,
+    deps: &BackupDeps,
+    server_id: Uuid,
+    backup_id: Uuid,
+    plan: &BackupPlan,
+) -> HandlerResult {
+    let record = server(&deps.state, server_id).await?;
+    let quiesce = match &plan.quiesce {
+        Some(q) if is_running(deps, &record).await? => Some(q.clone()),
+        _ => None,
+    };
+    let request = CreateRequest {
+        layout: deps.layout.clone(),
+        server_id,
+        backup_id,
+        server_dir: PathBuf::from(&record.install_dir),
+        include: plan.include.clone(),
+        exclude: plan.exclude.clone(),
+        owners: deps.owners.clone(),
+    };
+    let message = if quiesce.is_some() {
+        "pausing the game's saves and writing the backup archive"
+    } else {
+        "writing the backup archive"
+    };
+    ctx.progress("archiving", None, message).await?;
+    let result = run_quiesced(
+        deps.stdin.as_deref(),
+        server_id,
+        quiesce.as_ref(),
+        ctx.cancelled(),
+        supervised(ctx, deps.worker.create(request)),
+    )
+    .await;
+    if result.is_err() {
+        let layout = deps.layout.clone();
+        let _ = blocking(move || {
+            let root = layout.root()?;
+            let _ = root.remove(&BackupLayout::partial_rel(server_id, backup_id));
+            Ok(())
+        })
+        .await;
+    }
+    let report = result?;
+    Ok(Some(ResultData::Backup {
+        backup_id,
+        size_bytes: report.size_bytes,
+        sha256: report.sha256,
+        files: report.files,
+        skipped: report.skipped,
+        skipped_total: report.skipped_total,
+    }))
+}
+
+struct RestoreRequest {
+    server_id: Uuid,
+    backup_id: Uuid,
+    source: Uuid,
+    sha256: String,
+    include: Vec<String>,
+}
+
+async fn restore_backup(
+    ctx: &CommandContext,
+    deps: &BackupDeps,
+    request: RestoreRequest,
+) -> HandlerResult {
+    let record = server(&deps.state, request.server_id).await?;
+    let server_dir = PathBuf::from(&record.install_dir);
+    ctx.progress("verifying", None, "checking and unpacking the archive")
+        .await?;
+    let extract = ExtractRequest {
+        layout: deps.layout.clone(),
+        source_server_id: request.source,
+        backup_id: request.backup_id,
+        sha256: request.sha256.clone(),
+        server_dir: server_dir.clone(),
+    };
+    let unpacked = supervised(ctx, deps.worker.extract(extract)).await;
+    let clean = |dir: PathBuf, backup_id: Uuid| async move {
+        let _ = blocking(move || {
+            if let Ok(server) = Confined::open_root(&dir) {
+                restore::clean(&server, backup_id);
+            }
+            Ok(())
+        })
+        .await;
+    };
+    let unpacked = match unpacked {
+        Ok(report) => report,
+        Err(error) => {
+            clean(server_dir, request.backup_id).await;
+            return Err(error);
+        }
+    };
+    if let Err(error) = stop(ctx, deps, &record).await {
+        clean(server_dir, request.backup_id).await;
+        return Err(error);
+    }
+    ctx.progress("restoring", None, "replacing the server's files")
+        .await?;
+    let (dir, staging, backup_id, include) = (
+        server_dir.clone(),
+        unpacked.staging.clone(),
+        request.backup_id,
+        request.include.clone(),
+    );
+    let swapped = blocking(move || {
+        let server = Confined::open_root(&dir)
+            .map_err(|e| BackupError::fs("cannot open the server directory", &e))?;
+        let result = restore::swap(&server, &staging, backup_id, &include);
+        if result.is_err() {
+            restore::clean(&server, backup_id);
+        }
+        result
+    })
+    .await;
+    swapped?;
+    if let Some(isolation) = &deps.isolation {
+        let (isolation, dir) = (isolation.clone(), server_dir.clone());
+        let report = tokio::task::spawn_blocking(move || {
+            crate::runtime::isolation::repair_permissions(&isolation, &dir)
+        })
+        .await;
+        match report {
+            Ok(Ok(report)) => {
+                for failure in &report.failed {
+                    tracing::warn!(%failure, "cannot hand a restored file to the game account");
+                }
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "cannot hand restored files to the game account");
+            }
+            Err(_) => tracing::warn!("handing restored files to the game account crashed"),
+        }
+    }
+    Ok(None)
+}
+
+async fn stop(
+    ctx: &CommandContext,
+    deps: &BackupDeps,
+    record: &ServerRecord,
+) -> Result<(), CommandError> {
+    if !is_running(deps, record).await? {
+        return Ok(());
+    }
+    let Some(runtime) = deps.runtime.clone() else {
+        return Ok(());
+    };
+    ctx.progress("stopping", None, "stopping the server")
+        .await?;
+    let (server, graceful) = (record.clone(), launch::graceful_timeout(record));
+    let task = tokio::spawn(async move { runtime.stop(&server, graceful).await });
+    let mut task = std::pin::pin!(task);
+    let outcome = loop {
+        tokio::select! {
+            joined = &mut task => break joined,
+            () = tokio::time::sleep(TOUCH_INTERVAL) => ctx.touch(),
+        }
+    };
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Err(CommandError::new(codes::RUNTIME_FAILED, error.to_string())),
+        Err(_) => {
+            return Err(CommandError::new(
+                codes::WOVEN_TASK_CRASHED,
+                "the stop ended without an outcome",
+            ));
+        }
+    }
+    if is_running(deps, record).await? {
+        return Err(CommandError::new(
+            codes::RUNTIME_FAILED,
+            "the server did not stop; nothing was restored",
+        ));
+    }
+    Ok(())
+}

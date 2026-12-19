@@ -3,6 +3,13 @@
 //! host), talks to the shim over the runtime endpoint ([`ShimLink`]), tracks readiness and
 //! health, and stops servers gracefully before killing them.
 //!
+//! A server whose definition has several launch steps for this OS runs one shim per step.
+//! They start in start order, each after the one before it attached and a short gap; they stop
+//! in reverse order. The primary step is observed under the server id and decides the
+//! server's state; the others are observed under their channel id
+//! ([`gw_protocol::launch::step_channel`]) and only mark the server degraded when they are
+//! down. When the primary exits on its own, the other steps are stopped.
+//!
 //! Crash counting, restart back-off and state reports belong to the reconciler; this module
 //! only says what each server is doing.
 
@@ -16,7 +23,7 @@ use gw_common::fs_meta::FileOwner;
 use gw_gamedef::Os;
 use gw_protocol::event::ConsoleLine;
 use gw_shim::protocol::{StopMode, generate_secret};
-use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION};
+use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION, SpecStep};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
@@ -24,12 +31,15 @@ use uuid::Uuid;
 
 use super::attach::{self, ATTACH_WAIT, Identity};
 use super::ipc_server::IpcHandle;
-use super::isolation::{ResourceLimits, STOP_MARGIN_SECS, ServerLaunch};
-use super::launch::{self, Interpreters, LaunchPlan, LaunchValueSource, RecordValues, build_plan};
+use super::isolation::{Instance, ResourceLimits, STOP_MARGIN_SECS, ServerLaunch};
+use super::launch::{
+    self, Interpreters, LaunchPlan, LaunchSet, LaunchValueSource, RecordValues, StepProcess,
+    build_plan, build_set,
+};
 use super::port_check;
 use super::probe::QueryProbe;
 use super::readiness::{PortProbe, ReadinessWatch, SocketTable};
-use super::state::{Observed, Phase};
+use super::state::{Observed, Phase, StepSlot};
 use super::{ActualState, AttachOutcome, Condition, Orphan, Runtime, RuntimeError};
 use crate::state::{RuntimeRecord, RuntimeRepo, ServerRecord, StateStore};
 
@@ -129,6 +139,8 @@ pub struct NativeConfig {
     pub unresponsive_after: u32,
     /// Also try to bind each port before a start, besides reading the socket tables.
     pub bind_check: bool,
+    /// Pause after a launch step attached before the next step of a server starts.
+    pub step_start_gap: Duration,
 }
 
 impl NativeConfig {
@@ -146,6 +158,7 @@ impl NativeConfig {
             health_interval: Duration::from_secs(10),
             unresponsive_after: 3,
             bind_check: true,
+            step_start_gap: Duration::from_secs(2),
         }
     }
 }
@@ -347,6 +360,9 @@ impl Inner {
     /// After a stop or kill: the launch is over; clear what is left.
     async fn finish_stop(&self, server_id: Uuid, record: &RuntimeRecord) {
         self.parts.observed.end(server_id, None, false);
+        if !self.parts.observed.steps(server_id).is_empty() {
+            self.parts.observed.set_steps(server_id, Vec::new());
+        }
         if let Err(error) = self.parts.state.runtime.remove(&record.server_id).await {
             tracing::warn!(%error, server = %server_id, "cannot clear a runtime record");
         }
@@ -402,7 +418,9 @@ impl Inner {
             if observed.get(server_id) != Some((launch_id, Phase::Ready)) {
                 return;
             }
-            if QueryProbe::new(&spec, port).run().await.is_ready() {
+            let outcome = QueryProbe::new(&spec, port).run().await;
+            observed.set_players(server_id, launch_id, outcome.player_counts());
+            if outcome.is_ready() {
                 failures = 0;
                 observed.set_condition(server_id, launch_id, None);
             } else {
@@ -465,6 +483,87 @@ impl Inner {
         }
     }
 
+    /// Re-attaches a launch step other than the primary after a Woven restart. It joins its
+    /// server's launch set when the primary runs; without a running primary it is stopped,
+    /// but only when its process provably is the recorded one.
+    async fn attach_step(&self, record: RuntimeRecord) {
+        let state = &self.parts.state;
+        let (Some(instance), Ok(channel)) = (
+            Instance::of_record(&record),
+            Uuid::parse_str(record.channel()),
+        ) else {
+            tracing::warn!(server = %record.server_id, "clearing a launch step record with a malformed id");
+            let _ = state.runtime.remove_channel(record.channel()).await;
+            return;
+        };
+        let server_id = instance.server_id;
+        let key = step_key(&record).to_owned();
+        let launch_id = Uuid::parse_str(&record.launch_id).unwrap_or_default();
+        let server = state.servers.get(&record.server_id).await.ok().flatten();
+        let primary = self
+            .parts
+            .observed
+            .get(server_id)
+            .filter(|(_, phase)| phase.is_alive());
+        match self.parts.host.identity(&record).await {
+            Identity::Gone => {
+                let owner = self.parts.host.shim_owner();
+                let report = server.as_ref().and_then(|s| {
+                    attach::read_step_exit(
+                        s.install_dir.as_ref(),
+                        instance.step,
+                        owner.as_ref(),
+                        channel,
+                        launch_id,
+                    )
+                });
+                tracing::info!(server = %server_id, step = %key, code = ?report.as_ref().and_then(|r| r.code), reason = ?report.as_ref().map(|r| r.reason.as_str()), "a launch step ended while Woven was down");
+                let _ = state.runtime.remove_channel(record.channel()).await;
+            }
+            Identity::Different(detail) => {
+                tracing::warn!(server = %server_id, step = %key, %detail, "a launch step's process is no longer the recorded one; leaving it alone");
+                let _ = state.runtime.remove_channel(record.channel()).await;
+            }
+            Identity::Unknown(detail) if primary.is_none() => {
+                tracing::warn!(server = %server_id, step = %key, %detail, "cannot check a launch step left without its primary; leaving it alone");
+            }
+            Identity::Alive | Identity::Unknown(_) => {
+                if primary.is_some() {
+                    self.parts
+                        .observed
+                        .begin(channel, launch_id, Phase::Ready, Vec::new());
+                    self.parts.observed.add_step(
+                        server_id,
+                        StepSlot {
+                            key: key.clone(),
+                            channel,
+                        },
+                    );
+                    if !self
+                        .parts
+                        .link
+                        .wait_attached(channel, self.parts.config.attach_wait)
+                        .await
+                    {
+                        tracing::warn!(server = %server_id, step = %key, "the shim of a running launch step did not dial back");
+                    }
+                    tracing::info!(server = %server_id, step = %key, "re-attached to a running launch step");
+                    return;
+                }
+                tracing::warn!(server = %server_id, step = %key, "a launch step runs without its primary; stopping it");
+                let graceful = server
+                    .as_ref()
+                    .map_or(Duration::from_secs(10), launch::graceful_timeout);
+                self.begin_step_stop(channel, &record);
+                if self.stop_one(channel, &record, graceful, None).await {
+                    self.finish_one(channel, &record).await;
+                } else {
+                    tracing::warn!(server = %server_id, step = %key, "a launch step left without its primary still runs after a kill");
+                }
+            }
+        }
+    }
+
     /// Tracks a launch that kept running while Woven was down. A server last reported
     /// running is ready at once; one still starting watches readiness again.
     fn adopt(
@@ -510,17 +609,33 @@ impl Inner {
                 monitor,
             },
         );
+        if let Some(server) = server
+            && let Some((keys, primary)) = step_layout(server, self.parts.config.os)
+            && keys.len() > 1
+        {
+            let slots = keys
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| *position != primary)
+                .map(|(_, key)| StepSlot {
+                    key: key.clone(),
+                    channel: gw_protocol::launch::step_channel(server_id, key),
+                })
+                .collect();
+            observed.set_steps(server_id, slots);
+            self.spawn_step_guard(server_id, launch_id, launch::graceful_timeout(server));
+        }
         tracing::info!(server = %server_id, unit = ?record.unit_name, job = ?record.job_name, "re-attached to a running server");
     }
 
     async fn start(self: &Arc<Self>, server: &ServerRecord) -> Result<(), RuntimeError> {
         let server_id = server_id(server)?;
-        if self
-            .parts
-            .observed
-            .get(server_id)
-            .is_some_and(|(_, phase)| phase.is_alive())
+        if let Some((launch_id, phase)) = self.parts.observed.get(server_id)
+            && phase.is_alive()
         {
+            if matches!(phase, Phase::Starting | Phase::Ready) {
+                return self.start_missing_steps(server, server_id, launch_id).await;
+            }
             return Ok(());
         }
         if let Some(record) = self.record(server_id).await? {
@@ -535,6 +650,8 @@ impl Inner {
                 }
             }
         }
+        self.stop_leftover_steps(server_id, Some(launch::graceful_timeout(server)))
+            .await?;
         let config = &self.parts.config;
         let definition = launch::definition(server).map_err(failed)?;
         let values = self
@@ -543,14 +660,15 @@ impl Inner {
             .values(server, &definition)
             .await
             .map_err(|e| failed(launch::LaunchPlanError::Values(e)))?;
-        let plan = build_plan(
+        let set = build_set(
             server,
             &definition,
             &values,
             &config.interpreters,
             config.os,
         )
-        .map_err(failed)?;
+        .map_err(|error| failed(unpushed_hint(error, values.pushed)))?;
+        let plan = &set.plan;
         for note in &plan.readiness.unevaluable {
             tracing::warn!(server = %server_id, %note, "a readiness check cannot be evaluated");
         }
@@ -565,28 +683,105 @@ impl Inner {
             return Err(RuntimeError::Failed(conflict.to_string()));
         }
         let launch_id = Uuid::new_v4();
+        let observed = &self.parts.observed;
+        observed.set_steps(server_id, Vec::new());
+        let signal = observed.begin(
+            server_id,
+            launch_id,
+            Phase::Starting,
+            plan.readiness.log_patterns(),
+        );
+        let mut started: Vec<(Uuid, RuntimeRecord)> = Vec::with_capacity(set.steps.len());
+        for (position, step) in set.steps.iter().enumerate() {
+            let launched = self.launch_step(&set, step, server_id, launch_id).await;
+            let channel = match launched {
+                Ok((channel, record)) => {
+                    started.push((channel, record));
+                    channel
+                }
+                Err(error) => {
+                    self.abandon_start(server_id, launch_id, started, server)
+                        .await;
+                    return Err(error);
+                }
+            };
+            if position + 1 < set.steps.len() && !self.settle_step(channel, &started).await {
+                tracing::warn!(server = %server_id, step = %step.key, "a launch step ended while the server started");
+                self.abandon_start(server_id, launch_id, started, server)
+                    .await;
+                return Err(RuntimeError::Failed(format!(
+                    "step_failed: launch step {} ended during the start",
+                    step.key
+                )));
+            }
+        }
+        let watch = ReadinessWatch::new(
+            plan.readiness.clone(),
+            signal,
+            Arc::clone(&self.parts.ports),
+        );
+        let monitor = self.spawn_monitor(server_id, launch_id, plan, watch);
+        self.track(
+            server_id,
+            Launch {
+                id: launch_id,
+                since: Instant::now(),
+                rcon_stop: plan.rcon_stop.clone(),
+                monitor: Some(monitor),
+            },
+        );
+        if set.steps.len() > 1 {
+            self.spawn_step_guard(server_id, launch_id, launch::graceful_timeout(server));
+        }
+        tracing::info!(server = %server_id, launch = %launch_id, steps = set.steps.len(), "game server launched");
+        Ok(())
+    }
+
+    /// Launches one step of `set` as part of launch `launch_id` and starts observing it.
+    /// Returns the id it is observed under and its record.
+    async fn launch_step(
+        &self,
+        set: &LaunchSet,
+        step: &StepProcess,
+        server_id: Uuid,
+        launch_id: Uuid,
+    ) -> Result<(Uuid, RuntimeRecord), RuntimeError> {
+        let config = &self.parts.config;
+        let channel = step.index.map_or(server_id, |_| {
+            gw_protocol::launch::step_channel(server_id, &step.key)
+        });
         let secret = generate_secret()
             .map_err(|_| RuntimeError::Failed("cannot generate the launch secret".to_owned()))?;
         let spec = LaunchSpec {
             version: SPEC_VERSION,
             server_id,
             launch_id,
-            program: plan.program.clone(),
-            args: plan.args.clone(),
-            cwd: plan.install_dir.clone(),
-            server_dir: plan.install_dir.clone(),
-            env: plan.env.clone(),
-            inherit_env: plan.inherit_env.clone(),
-            stop: plan.stop.clone(),
+            program: step.program.clone(),
+            args: step.args.clone(),
+            cwd: set.plan.install_dir.clone(),
+            server_dir: set.plan.install_dir.clone(),
+            env: step.env.clone(),
+            inherit_env: step.inherit_env.clone(),
+            stop: step.stop.clone(),
             log: config.log,
             ipc_endpoint: config.ipc_endpoint.clone(),
+            step: step.index.map(|index| SpecStep {
+                index,
+                key: step.key.clone(),
+                channel_id: channel,
+            }),
         };
-        let signal = self.parts.observed.begin(
-            server_id,
-            launch_id,
-            Phase::Starting,
-            plan.readiness.log_patterns(),
-        );
+        let observed = &self.parts.observed;
+        if step.index.is_some() {
+            observed.begin(channel, launch_id, Phase::Starting, Vec::new());
+            observed.add_step(
+                server_id,
+                StepSlot {
+                    key: step.key.clone(),
+                    channel,
+                },
+            );
+        }
         let launched = self
             .parts
             .host
@@ -599,27 +794,214 @@ impl Inner {
                 &self.parts.state.runtime,
             )
             .await;
-        if let Err(error) = launched {
-            self.parts.observed.forget(server_id, launch_id);
-            return Err(error);
+        match launched {
+            Ok(record) => {
+                if step.index.is_some() {
+                    tracing::info!(server = %server_id, step = %step.key, launch = %launch_id, "launch step started");
+                }
+                Ok((channel, record))
+            }
+            Err(error) => {
+                if step.index.is_some() {
+                    observed.forget(channel, launch_id);
+                }
+                Err(error)
+            }
         }
-        let watch = ReadinessWatch::new(
-            plan.readiness.clone(),
-            signal,
-            Arc::clone(&self.parts.ports),
-        );
-        let monitor = self.spawn_monitor(server_id, launch_id, &plan, watch);
-        self.track(
-            server_id,
-            Launch {
-                id: launch_id,
-                since: Instant::now(),
-                rcon_stop: plan.rcon_stop,
-                monitor: Some(monitor),
-            },
-        );
-        tracing::info!(server = %server_id, launch = %launch_id, "game server launched");
+    }
+
+    /// Lets a step that is not the last one settle before the next starts: waits for its shim
+    /// to dial, then the configured gap. Returns whether it still runs.
+    async fn settle_step(&self, channel: Uuid, started: &[(Uuid, RuntimeRecord)]) -> bool {
+        let config = &self.parts.config;
+        let Some((_, record)) = started.iter().find(|(c, _)| *c == channel) else {
+            return false;
+        };
+        self.parts
+            .link
+            .wait_attached(channel, config.attach_wait)
+            .await;
+        if !config.step_start_gap.is_zero() {
+            let mut changes = self.parts.observed.subscribe();
+            let until = Instant::now() + config.step_start_gap;
+            // An exit during the gap ends it early.
+            while Instant::now() < until && self.step_alive(channel) {
+                tokio::select! {
+                    _ = changes.changed() => {}
+                    () = tokio::time::sleep_until(until) => {}
+                }
+            }
+        }
+        self.step_alive(channel)
+            && !matches!(
+                self.parts.host.identity(record).await,
+                Identity::Gone | Identity::Different(_)
+            )
+    }
+
+    fn step_alive(&self, channel: Uuid) -> bool {
+        self.parts
+            .observed
+            .get(channel)
+            .is_some_and(|(_, phase)| phase.is_alive())
+    }
+
+    /// Undoes a start that failed part way: stops the steps it started in reverse order and
+    /// forgets the launch.
+    async fn abandon_start(
+        &self,
+        server_id: Uuid,
+        launch_id: Uuid,
+        started: Vec<(Uuid, RuntimeRecord)>,
+        server: &ServerRecord,
+    ) {
+        let graceful = launch::graceful_timeout(server);
+        for (channel, record) in started.into_iter().rev() {
+            self.begin_step_stop(channel, &record);
+            if !self.stop_one(channel, &record, graceful, None).await {
+                tracing::warn!(server = %server_id, channel = %channel, "a launch step of a failed start is still running after a kill");
+                continue;
+            }
+            self.finish_one(channel, &record).await;
+        }
+        let observed = &self.parts.observed;
+        for step in observed.steps(server_id) {
+            observed.forget(step.channel, launch_id);
+        }
+        observed.set_steps(server_id, Vec::new());
+        observed.forget(server_id, launch_id);
+    }
+
+    /// Starts the launch steps of the running server `server_id` that are not running (a
+    /// user's start of a degraded server). Values come from the same source as a full start;
+    /// the port check is left to the primary's start.
+    async fn start_missing_steps(
+        &self,
+        server: &ServerRecord,
+        server_id: Uuid,
+        launch_id: Uuid,
+    ) -> Result<(), RuntimeError> {
+        let config = &self.parts.config;
+        let Some((keys, primary)) = step_layout(server, config.os) else {
+            return Ok(());
+        };
+        if keys.len() < 2 {
+            return Ok(());
+        }
+        let missing: Vec<&String> = keys
+            .iter()
+            .enumerate()
+            .filter(|(position, key)| {
+                *position != primary
+                    && !self.step_alive(gw_protocol::launch::step_channel(server_id, key))
+            })
+            .map(|(_, key)| key)
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let definition = launch::definition(server).map_err(failed)?;
+        let values = self
+            .parts
+            .values
+            .values(server, &definition)
+            .await
+            .map_err(|e| failed(launch::LaunchPlanError::Values(e)))?;
+        let set = build_set(
+            server,
+            &definition,
+            &values,
+            &config.interpreters,
+            config.os,
+        )
+        .map_err(|error| failed(unpushed_hint(error, values.pushed)))?;
+        for step in set.others().filter(|s| missing.contains(&&s.key)) {
+            let channel = gw_protocol::launch::step_channel(server_id, &step.key);
+            let repo = &self.parts.state.runtime;
+            if let Some(record) = repo.get_channel(&channel.to_string()).await? {
+                match self.parts.host.identity(&record).await {
+                    Identity::Gone | Identity::Different(_) => {
+                        repo.remove_channel(record.channel()).await?;
+                    }
+                    Identity::Alive | Identity::Unknown(_) => {
+                        return Err(RuntimeError::Failed(format!(
+                            "an earlier launch of step {} still runs",
+                            step.key
+                        )));
+                    }
+                }
+            }
+            self.launch_step(&set, step, server_id, launch_id).await?;
+        }
         Ok(())
+    }
+
+    /// Stops launch steps of `server_id` still recorded while its primary step is not
+    /// running, so a new start begins from nothing: gracefully within `graceful`, or killed
+    /// at once with `None`. A step whose process changed identity is never signalled; its
+    /// record is dropped.
+    async fn stop_leftover_steps(
+        &self,
+        server_id: Uuid,
+        graceful: Option<Duration>,
+    ) -> Result<(), RuntimeError> {
+        let records = self
+            .parts
+            .state
+            .runtime
+            .steps_of(&server_id.to_string())
+            .await?;
+        for record in records.into_iter().rev() {
+            let Ok(channel) = Uuid::parse_str(record.channel()) else {
+                continue;
+            };
+            match self.parts.host.identity(&record).await {
+                Identity::Gone | Identity::Different(_) => {}
+                Identity::Alive | Identity::Unknown(_) => {
+                    self.begin_step_stop(channel, &record);
+                    let ended = match graceful {
+                        Some(graceful) => self.stop_one(channel, &record, graceful, None).await,
+                        None => self.kill_now(channel, &record).await,
+                    };
+                    if !ended {
+                        return Err(RuntimeError::Failed(format!(
+                            "launch step {} of an earlier launch still runs after a kill",
+                            step_key(&record)
+                        )));
+                    }
+                }
+            }
+            self.finish_one(channel, &record).await;
+        }
+        self.parts.observed.set_steps(server_id, Vec::new());
+        Ok(())
+    }
+
+    /// Watches launch `launch_id` of `server_id`: when its primary step ends on its own, the
+    /// other steps are stopped. Ends with the launch.
+    fn spawn_step_guard(self: &Arc<Self>, server_id: Uuid, launch_id: Uuid, graceful: Duration) {
+        let inner = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut changes = inner.parts.observed.subscribe();
+            loop {
+                match inner.parts.observed.get(server_id) {
+                    Some((launch, phase)) if launch == launch_id && phase.is_alive() => {}
+                    Some((launch, Phase::Ended { crashed: true, .. })) if launch == launch_id => {
+                        tracing::warn!(server = %server_id, "the primary launch step ended; stopping the other steps");
+                        if let Err(error) =
+                            inner.stop_leftover_steps(server_id, Some(graceful)).await
+                        {
+                            tracing::warn!(%error, server = %server_id, "cannot stop the other launch steps");
+                        }
+                        return;
+                    }
+                    _ => return,
+                }
+                if changes.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// The record of a server about to be stopped, with its observed launch moved to
@@ -641,34 +1023,60 @@ impl Inner {
         Ok(Some(record))
     }
 
-    async fn stop(&self, server: &ServerRecord, graceful: Duration) -> Result<(), RuntimeError> {
-        let server_id = server_id(server)?;
-        let Some(record) = self.begin_stop(server_id).await? else {
-            return Ok(());
-        };
+    /// Moves a launch step's observed launch to stopping.
+    fn begin_step_stop(&self, channel: Uuid, record: &RuntimeRecord) {
+        let launch_id = Uuid::parse_str(&record.launch_id).unwrap_or_default();
+        let observed = &self.parts.observed;
+        match observed.get(channel) {
+            Some((launch, _)) if launch == launch_id => {}
+            _ => {
+                observed.begin(channel, launch_id, Phase::Stopping, Vec::new());
+            }
+        }
+        observed.set_phase(channel, launch_id, Phase::Stopping);
+    }
+
+    /// After a launch step other than the primary stopped: clear what is left.
+    async fn finish_one(&self, channel: Uuid, record: &RuntimeRecord) {
+        self.parts.observed.end(channel, None, false);
+        if let Err(error) = self
+            .parts
+            .state
+            .runtime
+            .remove_channel(record.channel())
+            .await
+        {
+            tracing::warn!(%error, channel = %channel, "cannot clear a runtime record");
+        }
+    }
+
+    /// Stops the process observed under `id` (the server id for the primary step, a channel
+    /// for the others): the RCON command when given, the shim's graceful stop or the
+    /// service manager's, then a kill. Returns whether it ended.
+    async fn stop_one(
+        &self,
+        id: Uuid,
+        record: &RuntimeRecord,
+        graceful: Duration,
+        rcon_stop: Option<String>,
+    ) -> bool {
         let config = &self.parts.config;
-        let rcon_stop = self.stop_monitor(server_id);
         let limit = graceful + config.stop_margin;
         let mut ended = false;
         if let (Some(command), Some(rcon)) = (rcon_stop, self.parts.rcon.as_ref()) {
-            match rcon.send(server_id, &command).await {
-                Ok(()) => ended = self.wait_ended(server_id, &record, graceful).await,
+            match rcon.send(id, &command).await {
+                Ok(()) => ended = self.wait_ended(id, record, graceful).await,
                 Err(error) => {
-                    tracing::warn!(%error, server = %server_id, "the RCON stop command failed; using the shim's stop");
+                    tracing::warn!(%error, server = %id, "the RCON stop command failed; using the shim's stop");
                 }
             }
         }
         if !ended {
-            let requested = if self.parts.link.is_attached(server_id) {
-                match self
-                    .parts
-                    .link
-                    .request_stop(server_id, StopMode::Graceful)
-                    .await
-                {
+            let requested = if self.parts.link.is_attached(id) {
+                match self.parts.link.request_stop(id, StopMode::Graceful).await {
                     Ok(()) => true,
                     Err(error) => {
-                        tracing::warn!(%error, server = %server_id, "the shim did not take the stop request");
+                        tracing::warn!(%error, server = %id, "the shim did not take the stop request");
                         false
                     }
                 }
@@ -676,42 +1084,136 @@ impl Inner {
                 false
             };
             let requested = requested
-                || match self.parts.host.stop(&record).await {
+                || match self.parts.host.stop(record).await {
                     Ok(stopped) => stopped,
                     Err(error) => {
-                        tracing::warn!(%error, server = %server_id, "the service manager could not stop the server");
+                        tracing::warn!(%error, server = %id, "the service manager could not stop the server");
                         false
                     }
                 };
             if requested {
-                ended = self.wait_ended(server_id, &record, limit).await;
+                ended = self.wait_ended(id, record, limit).await;
             }
         }
         if !ended {
-            tracing::warn!(server = %server_id, "server did not stop in time; killing it");
-            ended = self.kill_now(server_id, &record).await;
+            tracing::warn!(server = %id, "server did not stop in time; killing it");
+            ended = self.kill_now(id, record).await;
         }
-        if !ended {
+        ended
+    }
+
+    /// The other launch steps of `server_id` that are recorded, with the id each is
+    /// observed under and its position in start order, the primary at `primary`.
+    async fn step_records(
+        &self,
+        server_id: Uuid,
+        primary: usize,
+    ) -> Result<Vec<(usize, Uuid, RuntimeRecord)>, RuntimeError> {
+        let records = self
+            .parts
+            .state
+            .runtime
+            .steps_of(&server_id.to_string())
+            .await?;
+        Ok(records
+            .into_iter()
+            .filter_map(|record| {
+                let channel = Uuid::parse_str(record.channel()).ok()?;
+                let index = usize::from(record.step.as_ref()?.index);
+                let position = if index <= primary { index - 1 } else { index };
+                Some((position, channel, record))
+            })
+            .collect())
+    }
+
+    async fn stop(&self, server: &ServerRecord, graceful: Duration) -> Result<(), RuntimeError> {
+        let server_id = server_id(server)?;
+        let primary = step_layout(server, self.parts.config.os).map_or(usize::MAX, |(_, p)| p);
+        let mut steps = self.step_records(server_id, primary).await?;
+        let Some(record) = self.begin_stop(server_id).await? else {
+            if !steps.is_empty() {
+                self.stop_leftover_steps(server_id, Some(graceful)).await?;
+            }
+            return Ok(());
+        };
+        let rcon_stop = self.stop_monitor(server_id);
+        steps.sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
+        let mut still_running = Vec::new();
+        let mut primary_ended = false;
+        let mut primary_done = false;
+        for (position, channel, step) in &steps {
+            if !primary_done && *position < primary {
+                primary_ended = self
+                    .stop_one(server_id, &record, graceful, rcon_stop.clone())
+                    .await;
+                primary_done = true;
+            }
+            self.begin_step_stop(*channel, step);
+            if self.stop_one(*channel, step, graceful, None).await {
+                self.finish_one(*channel, step).await;
+            } else {
+                still_running.push(step_key(step).to_owned());
+            }
+        }
+        if !primary_done {
+            primary_ended = self.stop_one(server_id, &record, graceful, rcon_stop).await;
+        }
+        if !primary_ended {
             return Err(RuntimeError::Failed(
                 "the server is still running after a kill".to_owned(),
             ));
         }
         self.finish_stop(server_id, &record).await;
+        if !still_running.is_empty() {
+            return Err(RuntimeError::Failed(format!(
+                "launch steps still running after a kill: {}",
+                still_running.join(", ")
+            )));
+        }
         Ok(())
     }
 
     async fn kill(&self, server: &ServerRecord) -> Result<(), RuntimeError> {
         let server_id = server_id(server)?;
+        let steps = self.step_records(server_id, usize::MAX).await?;
         let Some(record) = self.begin_stop(server_id).await? else {
+            if !steps.is_empty() {
+                self.stop_leftover_steps(server_id, None).await?;
+            }
             return Ok(());
         };
         self.stop_monitor(server_id);
-        if !self.kill_now(server_id, &record).await {
+        for (_, channel, step) in &steps {
+            self.begin_step_stop(*channel, step);
+        }
+        let (primary_ended, steps_ended) = tokio::join!(
+            self.kill_now(server_id, &record),
+            join_all(
+                steps
+                    .iter()
+                    .map(|(_, channel, step)| self.kill_now(*channel, step))
+            )
+        );
+        let mut still_running = Vec::new();
+        for ((_, channel, step), ended) in steps.iter().zip(steps_ended) {
+            if ended {
+                self.finish_one(*channel, step).await;
+            } else {
+                still_running.push(step_key(step).to_owned());
+            }
+        }
+        if !primary_ended {
             return Err(RuntimeError::Failed(
                 "the server is still running after a kill".to_owned(),
             ));
         }
         self.finish_stop(server_id, &record).await;
+        if !still_running.is_empty() {
+            return Err(RuntimeError::Failed(format!(
+                "launch steps still running after a kill: {}",
+                still_running.join(", ")
+            )));
+        }
         Ok(())
     }
 
@@ -760,7 +1262,8 @@ impl Inner {
 
     async fn orphans(&self) -> Result<Vec<Orphan>, RuntimeError> {
         let state = &self.parts.state;
-        let records = state.runtime.list().await?;
+        let mut records = state.runtime.list().await?;
+        records.extend(state.runtime.list_steps().await?);
         let managed: Vec<Uuid> = state
             .servers
             .list()
@@ -775,11 +1278,22 @@ impl Inner {
 impl Runtime for NativeRuntime {
     fn attach_all(&self) -> BoxFuture<'_, Result<Vec<AttachOutcome>, RuntimeError>> {
         Box::pin(async move {
-            let records = self.inner.parts.state.runtime.list().await?;
+            let repo = &self.inner.parts.state.runtime;
+            let records = repo.list().await?;
+            let steps = repo.list_steps().await?;
             let attaching = records
                 .into_iter()
                 .map(|record| self.inner.attach_one(record));
-            Ok(join_all(attaching).await.into_iter().flatten().collect())
+            let outcomes: Vec<AttachOutcome> =
+                join_all(attaching).await.into_iter().flatten().collect();
+            // After the primaries, so a step joins the launch set its primary re-attached.
+            join_all(
+                steps
+                    .into_iter()
+                    .map(|record| self.inner.attach_step(record)),
+            )
+            .await;
+            Ok(outcomes)
         })
     }
 
@@ -811,7 +1325,17 @@ impl Runtime for NativeRuntime {
     }
 
     fn condition(&self, server_id: Uuid) -> Option<Condition> {
-        self.inner.parts.observed.condition(server_id)
+        let observed = &self.inner.parts.observed;
+        observed.condition(server_id).or_else(|| {
+            let live = observed
+                .get(server_id)
+                .is_some_and(|(_, phase)| matches!(phase, Phase::Starting | Phase::Ready));
+            (live && !observed.degraded(server_id).is_empty()).then_some(Condition::Degraded)
+        })
+    }
+
+    fn degraded_steps(&self, server_id: Uuid) -> Vec<String> {
+        self.inner.parts.observed.degraded(server_id)
     }
 
     fn last_lines(&self, server_id: Uuid) -> Vec<ConsoleLine> {
@@ -828,6 +1352,40 @@ fn server_id(server: &ServerRecord) -> Result<Uuid, RuntimeError> {
         .map_err(|_| RuntimeError::Failed("malformed server id".to_owned()))
 }
 
+/// The keys of `server`'s launch steps for `os` in start order and the primary's position,
+/// from the definition alone (no launch values needed). `None` when the definition does not
+/// parse or has no step for `os`.
+fn step_layout(server: &ServerRecord, os: Os) -> Option<(Vec<String>, usize)> {
+    let definition = launch::definition(server).ok()?;
+    let order = gw_gamedef::launch_order(&definition, os);
+    let primary =
+        gw_gamedef::launch::primary_position(order.iter().map(|s| s.primary == Some(true)))?;
+    Some((order.iter().map(|s| s.key.clone()).collect(), primary))
+}
+
+/// The launch step key of a step record, for logs and errors.
+fn step_key(record: &RuntimeRecord) -> &str {
+    record.step.as_ref().map_or("primary", |s| s.key.as_str())
+}
+
+/// A missing value on a host the server never pushed values to: say where the value comes
+/// from, since the fix is to wait for the server, not to edit the definition.
+fn unpushed_hint(error: launch::LaunchPlanError, pushed: bool) -> launch::LaunchPlanError {
+    let missing = matches!(
+        &error,
+        launch::LaunchPlanError::Launch(gw_gamedef::LaunchError::Render {
+            source: gw_gamedef::RenderError::MissingValue(_),
+            ..
+        })
+    );
+    if pushed || !missing {
+        return error;
+    }
+    launch::LaunchPlanError::Values(format!(
+        "{error}; the server has not pushed its launch values yet (push pending), start again once the server is connected"
+    ))
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn failed(error: launch::LaunchPlanError) -> RuntimeError {
     RuntimeError::Failed(error.to_string())
@@ -836,3 +1394,7 @@ fn failed(error: launch::LaunchPlanError) -> RuntimeError {
 #[cfg(test)]
 #[path = "native/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "native/step_tests.rs"]
+mod step_tests;

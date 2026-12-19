@@ -8,11 +8,15 @@
 //! `cancel` and `steam_guard_code` are handled by the executor itself. A kind without a
 //! handler fails with `unsupported_command`.
 
+pub mod backup;
 pub mod config_apply;
 pub mod console;
+pub mod files;
 pub mod install_manual;
 pub mod install_steam;
 pub mod lifecycle;
+pub mod logs;
+pub mod mods;
 pub mod ports;
 
 use std::collections::HashMap;

@@ -37,6 +37,7 @@ struct Inner {
     orphans: Vec<Orphan>,
     calls: Vec<Call>,
     conditions: HashMap<Uuid, Condition>,
+    degraded: HashMap<Uuid, Vec<String>>,
     tails: HashMap<Uuid, Vec<ConsoleLine>>,
 }
 
@@ -103,6 +104,12 @@ impl FakeRuntime {
             Some(condition) => inner.conditions.insert(server, condition),
             None => inner.conditions.remove(&server),
         };
+    }
+
+    /// Keys of `server`'s launch steps that are down while its primary runs.
+    pub fn set_degraded(&self, server: Uuid, steps: &[&str]) {
+        let steps = steps.iter().map(|s| (*s).to_owned()).collect();
+        self.inner.lock().unwrap().degraded.insert(server, steps);
     }
 
     /// The last console lines of `server`.
@@ -221,6 +228,16 @@ impl Runtime for FakeRuntime {
             .conditions
             .get(&server_id)
             .copied()
+    }
+
+    fn degraded_steps(&self, server_id: Uuid) -> Vec<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .degraded
+            .get(&server_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn last_lines(&self, server_id: Uuid) -> Vec<ConsoleLine> {

@@ -55,15 +55,21 @@ impl Supervisor {
         }
     }
 
+    /// What Woven observes about each launch, shared with the runtime.
+    pub fn observed(&self) -> &Observed {
+        &self.observed
+    }
+
     /// Every server's console output from now on. A receiver that falls more than
     /// `FEED_CAPACITY` batches behind gets `Lagged` and should replay from the shim.
     pub fn console_feed(&self) -> broadcast::Receiver<ConsoleFeed> {
         self.feed.subscribe()
     }
 
+    /// An exit on `server_id`: a server's primary launch step, or a launch step's channel.
     async fn exited(&self, server_id: Uuid, report: gw_shim::protocol::ExitReport) {
         let key = server_id.to_string();
-        let launch = match self.state.runtime.get(&key).await {
+        let launch = match self.state.runtime.get_channel(&key).await {
             Ok(Some(record)) => Uuid::parse_str(&record.launch_id).ok(),
             Ok(None) => None,
             Err(error) => {
@@ -77,6 +83,7 @@ impl Supervisor {
         let crashed = !report.reason.requested();
         tracing::info!(
             server = %server_id,
+            step = ?self.observed.step_of(server_id).map(|(_, key)| key),
             reason = report.reason.as_str(),
             code = ?report.code,
             signal = ?report.signal,
@@ -84,7 +91,7 @@ impl Supervisor {
         );
         self.observed
             .exited(server_id, launch, report.code, crashed);
-        if let Err(error) = self.state.runtime.remove(&key).await {
+        if let Err(error) = self.state.runtime.remove_channel(&key).await {
             tracing::warn!(%error, server = %server_id, "cannot clear the runtime record of an exited server");
         }
     }

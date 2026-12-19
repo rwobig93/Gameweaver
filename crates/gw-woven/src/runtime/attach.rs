@@ -45,8 +45,25 @@ pub fn read_last_exit(
     server_id: Uuid,
     launch_id: Uuid,
 ) -> Option<ExitReport> {
+    read_step_exit(server_dir, None, owner, server_id, launch_id)
+}
+
+/// [`read_last_exit`] for launch step `step` (its start-order index; `None` for the primary),
+/// whose shim records its exit under `ipc_id` (the step's channel id) in its own state
+/// directory.
+pub fn read_step_exit(
+    server_dir: &Path,
+    step: Option<u8>,
+    owner: Option<&FileOwner>,
+    ipc_id: Uuid,
+    launch_id: Uuid,
+) -> Option<ExitReport> {
+    let server_id = ipc_id;
     let root = Confined::open_root(server_dir).ok()?;
-    let rel = format!("{STATE_DIR}/{}", last_exit::FILE_NAME);
+    let rel = match step {
+        None => format!("{STATE_DIR}/{}", last_exit::FILE_NAME),
+        Some(index) => format!("{STATE_DIR}/s{index}/{}", last_exit::FILE_NAME),
+    };
     let file = match owner {
         Some(owner) => root.open_read_untrusted(&rel, owner),
         None => root.open_read(&rel),

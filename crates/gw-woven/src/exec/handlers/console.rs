@@ -1,9 +1,11 @@
 //! `console_input` and `rcon_command`.
 //!
-//! Console input goes to the game's stdin through its shim; RCON commands go to the game's
-//! RCON port on loopback with the password from the server's launch values. Both kinds bypass
-//! the per-server order and the execution slots. Neither the line nor the command is ever
-//! logged or put into an error message: either may hold a password.
+//! Console input goes to the game's stdin through its shim, or to the stdin of the launch step
+//! it names (`step`); a step is reached only when Woven recorded a launch of it for that
+//! server. RCON commands go to the game's RCON port on loopback with the password from the
+//! server's launch values. Both kinds bypass the per-server order and the execution slots.
+//! Neither the line nor the command is ever logged or put into an error message: either may
+//! hold a password.
 
 use std::sync::Arc;
 
@@ -17,9 +19,12 @@ use super::{Handler, HandlerRegistry, HandlerResult};
 use crate::console::rcon::RconClient;
 use crate::console::{StdinError, StdinLink};
 use crate::exec::{CommandContext, CommandError, codes};
+use crate::state::StateStore;
 
 /// The game is not running under Woven, so it has no console to write to.
 pub const SERVER_NOT_RUNNING: &str = "server_not_running";
+/// The launch step named by `step` has no launch Woven recorded for the server.
+pub const STEP_NOT_RUNNING: &str = "step_not_running";
 /// The game does not read its console input.
 pub const CONSOLE_BUSY: &str = "console_busy";
 /// The line or command cannot be sent.
@@ -39,17 +44,54 @@ impl Handler for ConsoleInput {
     fn run(&self, ctx: CommandContext, kind: CommandKind) -> BoxFuture<'static, HandlerResult> {
         let stdin = Arc::clone(&self.stdin);
         Box::pin(async move {
-            let CommandKind::ConsoleInput { server_id, line } = kind else {
+            let CommandKind::ConsoleInput {
+                server_id,
+                line,
+                step,
+            } = kind
+            else {
                 return Err(CommandError::new(
                     codes::UNSUPPORTED_COMMAND,
                     "not a console input",
                 ));
             };
+            let target = match step {
+                None => server_id,
+                Some(key) => step_target(ctx.state(), server_id, &key).await?,
+            };
             tokio::select! {
-                result = send_input(stdin.as_ref(), server_id, line.expose()) => result,
+                result = send_input(stdin.as_ref(), target, line.expose()) => result,
                 () = ctx.cancelled() => Err(CommandError::cancelled()),
             }
         })
+    }
+}
+
+/// The runtime channel of launch step `key` of `server_id`, the identity its shim attaches
+/// with, when Woven recorded a launch of that step for that server. The primary step has no
+/// step record, so naming it fails like any step that is not running.
+pub async fn step_target(
+    state: &StateStore,
+    server_id: Uuid,
+    key: &str,
+) -> Result<Uuid, CommandError> {
+    let channel = gw_protocol::launch::step_channel(server_id, key);
+    let record = state
+        .runtime
+        .get_channel(&channel.to_string())
+        .await
+        .map_err(|e| CommandError::state(&e))?;
+    let server = server_id.to_string();
+    match record {
+        Some(record)
+            if record.server_id == server && record.step.as_ref().is_some_and(|s| s.key == key) =>
+        {
+            Ok(channel)
+        }
+        _ => Err(CommandError::new(
+            STEP_NOT_RUNNING,
+            "the launch step is not running",
+        )),
     }
 }
 
@@ -168,5 +210,72 @@ mod tests {
                 .unwrap_err();
             assert_eq!(error.code, code);
         }
+    }
+
+    #[tokio::test]
+    async fn step_input_reaches_only_a_recorded_step_of_the_named_server() {
+        use crate::keystore::Principal;
+        use crate::state::{RuntimeKind, RuntimeRecord, StepRef};
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateStore::open(dir.path(), Principal::CurrentUser)
+            .await
+            .unwrap();
+        let (server, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let refused = |result: Result<Uuid, CommandError>| {
+            assert_eq!(result.unwrap_err().code, STEP_NOT_RUNNING);
+        };
+        refused(step_target(&state, server, "db").await);
+
+        let channel = gw_protocol::launch::step_channel(server, "db");
+        let mut primary = RuntimeRecord::new(
+            server.to_string(),
+            Uuid::new_v4().to_string(),
+            RuntimeKind::Systemd,
+            1,
+        );
+        state
+            .runtime
+            .register_launch(&primary, b"0123456789abcdef0123456789abcdef")
+            .await
+            .unwrap();
+        primary.step = Some(StepRef {
+            key: "db".to_owned(),
+            index: 1,
+            channel_id: channel.to_string(),
+        });
+        state
+            .runtime
+            .register_launch(&primary, b"fedcba9876543210fedcba9876543210")
+            .await
+            .unwrap();
+
+        assert_eq!(step_target(&state, server, "db").await.unwrap(), channel);
+        // A step the server does not run, the primary (which has no step record) and another
+        // server naming the same key all stay unreachable.
+        refused(step_target(&state, server, "proxy").await);
+        refused(step_target(&state, server, "game").await);
+        refused(step_target(&state, other, "db").await);
+
+        // A record filed under the right channel but for another server or key is not the
+        // step asked for.
+        let stray = Uuid::new_v4();
+        let mut foreign = RuntimeRecord::new(
+            other.to_string(),
+            Uuid::new_v4().to_string(),
+            RuntimeKind::Systemd,
+            1,
+        );
+        foreign.step = Some(StepRef {
+            key: "web".to_owned(),
+            index: 1,
+            channel_id: gw_protocol::launch::step_channel(stray, "proxy").to_string(),
+        });
+        state
+            .runtime
+            .register_launch(&foreign, b"00112233445566778899aabbccddeeff")
+            .await
+            .unwrap();
+        refused(step_target(&state, stray, "proxy").await);
     }
 }

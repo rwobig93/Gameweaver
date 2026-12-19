@@ -145,6 +145,8 @@ pub enum Condition {
     Stalled,
     /// Ready earlier, but its query probe has failed for several health checks in a row.
     Unresponsive,
+    /// The primary launch step runs, another launch step of the server does not.
+    Degraded,
 }
 
 impl Condition {
@@ -153,6 +155,7 @@ impl Condition {
         match self {
             Self::Stalled => "stalled",
             Self::Unresponsive => "unresponsive",
+            Self::Degraded => "degraded",
         }
     }
 }
@@ -212,6 +215,12 @@ pub trait Runtime: fmt::Debug + Send + Sync + 'static {
     /// A condition of the live server `server_id` worth reporting, such as a stall.
     fn condition(&self, _server_id: Uuid) -> Option<Condition> {
         None
+    }
+
+    /// Keys of the launch steps of the live server `server_id` that are not running while its
+    /// primary step runs ([`Condition::Degraded`]), in start order.
+    fn degraded_steps(&self, _server_id: Uuid) -> Vec<String> {
+        Vec::new()
     }
 
     /// The last console lines of the server's most recent launch, oldest first, for a crash

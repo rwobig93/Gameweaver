@@ -390,6 +390,7 @@ impl Woven {
         ConnectionConfig {
             heartbeat: Duration::from_secs(self.config.heartbeat_secs),
             status_file: Some(self.paths.state_dir.join(client::STATUS_FILE_NAME)),
+            capabilities: vec![gw_protocol::envelope::capability::CONSOLE_STEPS.to_owned()],
             ..ConnectionConfig::default()
         }
     }
@@ -476,10 +477,35 @@ impl Woven {
                 runtime,
                 &self.keystore,
             );
+            crate::exec::handlers::mods::register_for_host(
+                &mut registry,
+                &self.paths,
+                &self.config,
+                &state,
+                runtime,
+                &self.keystore,
+            );
         }
+        if let Some(runtime) = &self.runtime {
+            crate::exec::handlers::backup::register_for_host(
+                &mut registry,
+                &self.paths,
+                &self.config,
+                &state,
+                runtime,
+                self.console.as_ref().map(crate::console::Console::stdin),
+            );
+        }
+        crate::exec::handlers::logs::register_for_host(&mut registry, &self.paths, &self.config);
         if let Some(console) = &self.console {
             console.register(&mut registry);
         }
+        crate::exec::handlers::files::register_for_host(
+            &mut registry,
+            &self.paths,
+            &self.config,
+            &self.keystore,
+        );
         if let Some(reconciler) = &self.reconciler {
             reconciler.install(&mut registry);
         }
@@ -506,6 +532,7 @@ impl Woven {
             console.attach_outbox(exec.outbox().clone());
         }
         let reporter_stop = stop.child_token();
+        let server_state = reporter_state.clone();
         let reporter = tokio::spawn(crate::metrics::run(
             exec.outbox().clone(),
             reporter_state,
@@ -514,9 +541,23 @@ impl Woven {
             crate::metrics::Timing::default(),
             reporter_stop.clone(),
         ));
+        let server_reporter = self.supervisor.as_ref().map(|supervisor| {
+            tokio::spawn(crate::metrics_server::run(
+                exec.outbox().clone(),
+                server_state,
+                supervisor.observed().clone(),
+                crate::metrics_server::host_counters(),
+                connection.state.clone(),
+                crate::metrics_server::REPORT_INTERVAL,
+                reporter_stop.clone(),
+            ))
+        });
         exec.run(&mut connection.events, stop).await;
         reporter_stop.cancel();
         let _ = reporter.await;
+        if let Some(server_reporter) = server_reporter {
+            let _ = server_reporter.await;
+        }
         drop(connection.events);
         match connection.task.await {
             Ok(ConnectionEnd::Revoked) => {

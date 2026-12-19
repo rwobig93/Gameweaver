@@ -1,0 +1,384 @@
+//! Backup archives on a host: untrusted reads of the server directory (hard links skipped and
+//! reported), hash, restore into a fresh server, refusal of a corrupted archive before any
+//! file changes, quiesce order, chunked reads, and the `backup-task` child process.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::BoxFuture;
+use gw_common::hash::{HashAlgorithm, digest_reader};
+use gw_common::paths::Confined;
+use gw_protocol::backup::Quiesce;
+use gw_woven::backup::{
+    BackupLayout, BackupWorker, ChildTask, CreateRequest, ExtractRequest, OwnerId, codes, create,
+    restore,
+};
+use gw_woven::console::{StdinError, StdinLink};
+use gw_woven::exec::handlers::backup::run_quiesced;
+use uuid::Uuid;
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    layout: BackupLayout,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let layout = BackupLayout {
+            backups_root: root.join("backups"),
+            staging_root: root.join("state").join("staging"),
+        };
+        fs::create_dir_all(root.join("servers")).unwrap();
+        Self {
+            _dir: dir,
+            root,
+            layout,
+        }
+    }
+
+    fn server(&self, name: &str) -> PathBuf {
+        let dir = self.root.join("servers").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn request(&self, server_id: Uuid, backup_id: Uuid, dir: &Path) -> CreateRequest {
+        CreateRequest {
+            layout: self.layout.clone(),
+            server_id,
+            backup_id,
+            server_dir: dir.to_path_buf(),
+            include: vec![
+                "world".to_owned(),
+                "server.properties".to_owned(),
+                "missing.txt".to_owned(),
+            ],
+            exclude: vec!["session.lock".to_owned()],
+            owners: OwnerId::for_host(None),
+        }
+    }
+
+    fn archive(&self, server_id: Uuid, backup_id: Uuid) -> PathBuf {
+        self.layout
+            .backups_root
+            .join(server_id.to_string())
+            .join(format!("{backup_id}.tar.zst"))
+    }
+}
+
+fn write(path: &Path, content: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+/// A server directory with a world, a config file, an excluded lock file and a file hard
+/// linked to one outside the included paths.
+fn source_server(rig: &Rig) -> PathBuf {
+    let dir = rig.server("source");
+    write(&dir.join("world/level.dat"), b"level");
+    write(&dir.join("world/region/r.0.0.mca"), &vec![7_u8; 300_000]);
+    write(&dir.join("world/session.lock"), b"lock");
+    write(&dir.join("server.properties"), b"motd=backed up\n");
+    write(&dir.join("secret.txt"), b"not for the game");
+    fs::hard_link(dir.join("secret.txt"), dir.join("world/linked.dat")).unwrap();
+    dir
+}
+
+fn extract_request(
+    rig: &Rig,
+    source: Uuid,
+    backup: Uuid,
+    sha256: &str,
+    dir: &Path,
+) -> ExtractRequest {
+    ExtractRequest {
+        layout: rig.layout.clone(),
+        source_server_id: source,
+        backup_id: backup,
+        sha256: sha256.to_owned(),
+        server_dir: dir.to_path_buf(),
+    }
+}
+
+#[test]
+fn archive_skips_hard_links_and_restores_into_a_fresh_server() {
+    let rig = Rig::new();
+    let source_dir = source_server(&rig);
+    let (source, backup) = (Uuid::new_v4(), Uuid::new_v4());
+    let report = create::create(&rig.request(source, backup, &source_dir)).unwrap();
+
+    let archive = rig.archive(source, backup);
+    let bytes = fs::read(&archive).unwrap();
+    assert_eq!(report.size_bytes, bytes.len() as u64);
+    let digest = digest_reader(&bytes[..], HashAlgorithm::Sha256).unwrap();
+    assert_eq!(report.sha256, digest.to_hex());
+    assert_eq!(
+        report.files, 3,
+        "level.dat, the region file and server.properties"
+    );
+    let reason = |path: &str| {
+        report
+            .skipped
+            .iter()
+            .find(|s| s.path == path)
+            .map(|s| s.reason.clone())
+    };
+    assert_eq!(reason("world/linked.dat").as_deref(), Some("hard_linked"));
+    assert_eq!(reason("missing.txt").as_deref(), Some("missing"));
+    assert_eq!(
+        reason("world/session.lock"),
+        None,
+        "excluded entries are not reported"
+    );
+    assert_eq!(report.skipped_total, 2);
+    assert!(
+        !rig.layout
+            .backups_root
+            .join(source.to_string())
+            .join(format!("{backup}.tar.zst.partial"))
+            .exists()
+    );
+
+    let target_dir = rig.server("fresh");
+    write(&target_dir.join("server.properties"), b"motd=old\n");
+    write(&target_dir.join("world/old.dat"), b"old world");
+    write(&target_dir.join("keep.txt"), b"not included");
+    let unpacked = restore::extract(&extract_request(
+        &rig,
+        source,
+        backup,
+        &report.sha256,
+        &target_dir,
+    ))
+    .unwrap();
+    assert_eq!(unpacked.files, 3);
+    let server = Confined::open_root(&target_dir).unwrap();
+    restore::swap(
+        &server,
+        &unpacked.staging,
+        backup,
+        &[
+            "world".to_owned(),
+            "server.properties".to_owned(),
+            "missing.txt".to_owned(),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read(target_dir.join("world/level.dat")).unwrap(),
+        b"level"
+    );
+    assert_eq!(
+        fs::read(target_dir.join("world/region/r.0.0.mca")).unwrap(),
+        vec![7_u8; 300_000]
+    );
+    assert_eq!(
+        fs::read(target_dir.join("server.properties")).unwrap(),
+        b"motd=backed up\n"
+    );
+    assert_eq!(
+        fs::read(target_dir.join("keep.txt")).unwrap(),
+        b"not included"
+    );
+    assert!(!target_dir.join("world/old.dat").exists());
+    assert!(!target_dir.join("world/linked.dat").exists());
+    assert!(!target_dir.join("world/session.lock").exists());
+    let leftovers: Vec<_> = fs::read_dir(target_dir.join(".gameweaver")).map_or_else(
+        |_| Vec::new(),
+        |d| d.flatten().map(|e| e.file_name()).collect(),
+    );
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn a_corrupted_archive_fails_before_touching_files() {
+    let rig = Rig::new();
+    let source_dir = source_server(&rig);
+    let (source, backup) = (Uuid::new_v4(), Uuid::new_v4());
+    let report = create::create(&rig.request(source, backup, &source_dir)).unwrap();
+    let archive = rig.archive(source, backup);
+    let mut bytes = fs::read(&archive).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(&archive, &bytes).unwrap();
+
+    let target_dir = rig.server("target");
+    write(&target_dir.join("world/level.dat"), b"current");
+    let error = restore::extract(&extract_request(
+        &rig,
+        source,
+        backup,
+        &report.sha256,
+        &target_dir,
+    ))
+    .unwrap_err();
+    assert_eq!(error.code, codes::BACKUP_CORRUPT);
+    assert_eq!(
+        fs::read(target_dir.join("world/level.dat")).unwrap(),
+        b"current"
+    );
+    assert!(!target_dir.join(".gameweaver").exists());
+
+    let missing = restore::extract(&extract_request(
+        &rig,
+        source,
+        Uuid::new_v4(),
+        &report.sha256,
+        &target_dir,
+    ))
+    .unwrap_err();
+    assert_eq!(missing.code, codes::BACKUP_NOT_FOUND);
+}
+
+#[test]
+fn chunks_cover_the_archive_and_delete_is_idempotent() {
+    let rig = Rig::new();
+    let source_dir = source_server(&rig);
+    let (source, backup) = (Uuid::new_v4(), Uuid::new_v4());
+    let report = create::create(&rig.request(source, backup, &source_dir)).unwrap();
+    let mut whole = Vec::new();
+    let mut offset = 0;
+    loop {
+        let (chunk, eof) = rig.layout.read_chunk(source, backup, offset, 1000).unwrap();
+        offset += chunk.len() as u64;
+        whole.extend(chunk);
+        if eof {
+            break;
+        }
+    }
+    assert_eq!(whole.len() as u64, report.size_bytes);
+    assert_eq!(whole, fs::read(rig.archive(source, backup)).unwrap());
+    assert!(rig.layout.delete(source, backup).unwrap());
+    assert!(!rig.layout.delete(source, backup).unwrap());
+    assert_eq!(
+        rig.layout
+            .read_chunk(source, backup, 0, 10)
+            .unwrap_err()
+            .code,
+        codes::BACKUP_NOT_FOUND
+    );
+}
+
+/// Records console lines, and the archive step, in one log.
+#[derive(Debug, Default)]
+struct Recorder(Mutex<Vec<String>>);
+
+impl StdinLink for Recorder {
+    fn send_stdin<'a>(
+        &'a self,
+        _server_id: Uuid,
+        line: &'a str,
+    ) -> BoxFuture<'a, Result<(), StdinError>> {
+        self.0.lock().unwrap().push(line.to_owned());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn quiesce_commands_are_sent_in_order() {
+    let recorder = Arc::new(Recorder::default());
+    let quiesce = Quiesce {
+        before: vec!["save-off".to_owned(), "save-all flush".to_owned()],
+        after: vec!["save-on".to_owned()],
+        wait_secs: 0,
+    };
+    let log = Arc::clone(&recorder);
+    let result = run_quiesced(
+        Some(recorder.as_ref() as &dyn StdinLink),
+        Uuid::new_v4(),
+        Some(&quiesce),
+        std::future::pending(),
+        async move {
+            log.0.lock().unwrap().push("ARCHIVE".to_owned());
+            Ok(())
+        },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(
+        *recorder.0.lock().unwrap(),
+        ["save-off", "save-all flush", "ARCHIVE", "save-on"]
+    );
+
+    let failing = Arc::new(Recorder::default());
+    let result: Result<(), _> = run_quiesced(
+        Some(failing.as_ref() as &dyn StdinLink),
+        Uuid::new_v4(),
+        Some(&quiesce),
+        std::future::pending(),
+        async {
+            Err(gw_woven::exec::CommandError::new(
+                "backup_failed",
+                "disk full",
+            ))
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(
+        *failing.0.lock().unwrap(),
+        ["save-off", "save-all flush", "save-on"],
+        "the game's saves are resumed after a failed archive"
+    );
+}
+
+#[tokio::test]
+async fn the_backup_task_child_writes_and_unpacks_archives() {
+    use gw_woven::runtime::isolation::{IsolationConfig, IsolationLauncher, IsolationMode};
+
+    let rig = Rig::new();
+    let source_dir = source_server(&rig);
+    let state_dir = rig.root.join("state");
+    fs::create_dir_all(&state_dir).unwrap();
+    let isolation = IsolationConfig {
+        mode: IsolationMode::None,
+        servers_root: rig.root.join("servers"),
+        backups_root: rig.layout.backups_root.clone(),
+        state_dir: state_dir.clone(),
+        runtime_dir: rig.root.join("run"),
+        secret_dir: rig.root.join("secret"),
+        woven_root: rig.root.clone(),
+        shim_source: PathBuf::new(),
+    };
+    let launcher = Arc::new(IsolationLauncher::new(isolation).unwrap());
+    let worker = ChildTask::new(
+        launcher,
+        PathBuf::from(env!("CARGO_BIN_EXE_gw-woven")),
+        state_dir,
+    );
+    let (source, backup) = (Uuid::new_v4(), Uuid::new_v4());
+    let report = worker
+        .create(rig.request(source, backup, &source_dir))
+        .await
+        .unwrap();
+    assert_eq!(report.files, 3);
+    let target_dir = rig.server("child-target");
+    let unpacked = worker
+        .extract(extract_request(
+            &rig,
+            source,
+            backup,
+            &report.sha256,
+            &target_dir,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unpacked.files, 3);
+    let wrong = worker
+        .extract(extract_request(
+            &rig,
+            source,
+            backup,
+            &"0".repeat(64),
+            &target_dir,
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(wrong.code, codes::BACKUP_CORRUPT);
+}

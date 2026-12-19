@@ -122,6 +122,11 @@ impl Console {
         }
     }
 
+    /// Console input of running servers, for features that send their own commands.
+    pub fn stdin(&self) -> Arc<dyn StdinLink> {
+        Arc::clone(&self.stdin)
+    }
+
     /// Registers `console_input` and `rcon_command`.
     pub fn register(&self, registry: &mut HandlerRegistry) {
         crate::exec::handlers::console::register(

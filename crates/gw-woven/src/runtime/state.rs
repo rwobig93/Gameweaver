@@ -57,15 +57,35 @@ struct Slot {
     launch_id: Uuid,
     phase: Phase,
     condition: Option<Condition>,
+    players: Option<(u32, u32)>,
     tail: VecDeque<ConsoleLine>,
     patterns: Vec<LogPattern>,
     signal: Arc<ReadySignal>,
+}
+
+/// One launch step besides the primary: its key and the channel its launch is observed
+/// under (slots are keyed by the server id for the primary and by the channel for others).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepSlot {
+    /// Launch step key.
+    pub key: String,
+    /// The step's runtime channel ([`gw_protocol::launch::step_channel`]).
+    pub channel: Uuid,
+}
+
+#[derive(Debug, Default)]
+struct Steps {
+    /// Non-primary steps of each server's current launch set, in start order.
+    sets: HashMap<Uuid, Vec<StepSlot>>,
+    /// Channel to server and step key.
+    channels: HashMap<Uuid, (Uuid, String)>,
 }
 
 /// Every server's observed launch. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Observed {
     slots: Arc<Mutex<HashMap<Uuid, Slot>>>,
+    steps: Arc<Mutex<Steps>>,
     changes: Arc<watch::Sender<u64>>,
 }
 
@@ -73,6 +93,7 @@ impl Default for Observed {
     fn default() -> Self {
         Self {
             slots: Arc::default(),
+            steps: Arc::default(),
             changes: Arc::new(watch::channel(0).0),
         }
     }
@@ -81,6 +102,76 @@ impl Default for Observed {
 impl Observed {
     fn slots(&self) -> MutexGuard<'_, HashMap<Uuid, Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn step_table(&self) -> MutexGuard<'_, Steps> {
+        self.steps.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records the non-primary steps of `server_id`'s launch set, replacing earlier ones. An
+    /// empty list is a single-step server.
+    pub fn set_steps(&self, server_id: Uuid, steps: Vec<StepSlot>) {
+        let mut table = self.step_table();
+        if let Some(old) = table.sets.remove(&server_id) {
+            for step in old {
+                table.channels.remove(&step.channel);
+            }
+        }
+        for step in &steps {
+            table
+                .channels
+                .insert(step.channel, (server_id, step.key.clone()));
+        }
+        if !steps.is_empty() {
+            table.sets.insert(server_id, steps);
+        }
+        drop(table);
+        self.changed();
+    }
+
+    /// Adds one step to `server_id`'s set when it is not there yet (a step re-attached on
+    /// its own).
+    pub fn add_step(&self, server_id: Uuid, step: StepSlot) {
+        let mut table = self.step_table();
+        table
+            .channels
+            .insert(step.channel, (server_id, step.key.clone()));
+        let set = table.sets.entry(server_id).or_default();
+        if !set.iter().any(|s| s.channel == step.channel) {
+            set.push(step);
+        }
+    }
+
+    /// The non-primary steps of `server_id`'s launch set, in start order.
+    pub fn steps(&self, server_id: Uuid) -> Vec<StepSlot> {
+        self.step_table()
+            .sets
+            .get(&server_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The server and step key of a launch step's channel.
+    pub fn step_of(&self, channel: Uuid) -> Option<(Uuid, String)> {
+        self.step_table().channels.get(&channel).cloned()
+    }
+
+    /// Keys of `server_id`'s non-primary steps that are not running, in start order.
+    pub fn degraded(&self, server_id: Uuid) -> Vec<String> {
+        let steps = self.steps(server_id);
+        if steps.is_empty() {
+            return Vec::new();
+        }
+        let slots = self.slots();
+        steps
+            .into_iter()
+            .filter(|s| {
+                !slots
+                    .get(&s.channel)
+                    .is_some_and(|slot| slot.phase.is_alive())
+            })
+            .map(|s| s.key)
+            .collect()
     }
 
     fn changed(&self) {
@@ -108,6 +199,7 @@ impl Observed {
                 launch_id,
                 phase,
                 condition: None,
+                players: None,
                 tail: VecDeque::new(),
                 patterns,
                 signal: Arc::clone(&signal),
@@ -256,6 +348,26 @@ impl Observed {
     /// The condition of `server_id`, if any.
     pub fn condition(&self, server_id: Uuid) -> Option<Condition> {
         self.slots().get(&server_id).and_then(|slot| slot.condition)
+    }
+
+    /// Records the player count and capacity a query probe found for a live launch; `None`
+    /// when the probe got no answer. Ignored for another launch or one that ended.
+    pub fn set_players(&self, server_id: Uuid, launch_id: Uuid, players: Option<(u32, u32)>) {
+        let mut slots = self.slots();
+        if let Some(slot) = slots.get_mut(&server_id)
+            && slot.launch_id == launch_id
+            && slot.phase.is_alive()
+        {
+            slot.players = players;
+        }
+    }
+
+    /// The last player count and capacity a probe found for the live launch of `server_id`.
+    pub fn players(&self, server_id: Uuid) -> Option<(u32, u32)> {
+        self.slots()
+            .get(&server_id)
+            .filter(|slot| slot.phase.is_alive())
+            .and_then(|slot| slot.players)
     }
 
     /// Records console lines of `server_id`: keeps the last [`MAX_CRASH_TAIL_LINES`] and sets

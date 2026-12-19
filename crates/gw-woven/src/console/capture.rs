@@ -77,13 +77,23 @@ impl Default for CaptureConfig {
 
 /// The launch a server's shim runs now, as the runtime observes it.
 pub trait LaunchLookup: fmt::Debug + Send + Sync + 'static {
-    /// The current launch of `server_id`.
+    /// The current launch of `server_id` (a server id or a launch step's channel).
     fn launch_of(&self, server_id: Uuid) -> Option<Uuid>;
+
+    /// The server and step key a launch step's channel belongs to; `None` for a server id
+    /// (the primary step).
+    fn step_of(&self, _channel: Uuid) -> Option<(Uuid, String)> {
+        None
+    }
 }
 
 impl LaunchLookup for Observed {
     fn launch_of(&self, server_id: Uuid) -> Option<Uuid> {
         self.get(server_id).map(|(launch, _)| launch)
+    }
+
+    fn step_of(&self, channel: Uuid) -> Option<(Uuid, String)> {
+        Observed::step_of(self, channel)
     }
 }
 
@@ -190,27 +200,40 @@ enum Item {
 }
 
 impl Item {
-    fn into_event(self) -> Event {
+    /// The event for the server; output of a launch step's channel names its server and step.
+    fn into_event(self, launches: &dyn LaunchLookup) -> Event {
+        let target = |channel: Uuid| match launches.step_of(channel) {
+            Some((server_id, step)) => (server_id, Some(step)),
+            None => (channel, None),
+        };
         match self {
             Self::Mark {
                 server_id,
                 launch_id,
                 lost,
-            } => Event::ConsoleMark {
-                server_id,
-                launch_id,
-                lost,
-            },
+            } => {
+                let (server_id, step) = target(server_id);
+                Event::ConsoleMark {
+                    server_id,
+                    launch_id,
+                    lost,
+                    step,
+                }
+            }
             Self::Lines {
                 server_id,
                 from_seq,
                 lines,
                 ..
-            } => Event::ConsoleLines {
-                server_id,
-                from_seq,
-                lines,
-            },
+            } => {
+                let (server_id, step) = target(server_id);
+                Event::ConsoleLines {
+                    server_id,
+                    from_seq,
+                    lines,
+                    step,
+                }
+            }
         }
     }
 }
@@ -660,7 +683,7 @@ async fn write_loop(inner: Arc<Inner>) {
             inner.queued.notified().await;
             continue;
         };
-        let event = item.into_event();
+        let event = item.into_event(inner.launches.as_ref());
         if let Err(error) = event.validate() {
             tracing::warn!(%error, "dropping an invalid console event");
             continue;

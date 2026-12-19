@@ -68,13 +68,13 @@ pub fn build_id(text: &str) -> Option<String> {
 }
 
 #[derive(Debug, PartialEq)]
-enum Token<'a> {
+pub(crate) enum Token<'a> {
     Open,
     Close,
     Text(&'a str),
 }
 
-fn tokenize(text: &str) -> Option<Vec<Token<'_>>> {
+pub(crate) fn tokenize(text: &str) -> Option<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut rest = text;
     loop {

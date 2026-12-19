@@ -47,6 +47,10 @@ pub enum Command {
     /// (Linux), never run by hand.
     #[command(hide = true)]
     SteamTask,
+    /// Write or unpack one backup archive for Woven, request on stdin and answer on stdout;
+    /// started by Woven, never run by hand.
+    #[command(hide = true)]
+    BackupTask,
 }
 
 /// Arguments of `enroll`.
@@ -138,6 +142,7 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
         Command::SteamTask => crate::steamcmd::relay::main(),
         #[cfg(not(unix))]
         Command::SteamTask => anyhow::bail!("steam-task runs only in gw-steam@.service on Linux"),
+        Command::BackupTask => crate::backup::task_main(),
     }
 }
 

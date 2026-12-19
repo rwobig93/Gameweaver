@@ -58,6 +58,18 @@ impl ProbeOutcome {
         }
     }
 
+    /// Players online and player slots, when the server answered.
+    pub const fn player_counts(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Responding {
+                players,
+                max_players,
+                ..
+            } => Some((*players, *max_players)),
+            _ => None,
+        }
+    }
+
     /// Whether the probe positively failed to get an answer.
     pub const fn is_silent(&self) -> bool {
         matches!(self, Self::Silent { .. })

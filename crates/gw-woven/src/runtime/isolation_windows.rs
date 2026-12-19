@@ -26,15 +26,15 @@ use windows_sys::Win32::System::Threading::{
 use zeroize::Zeroizing;
 
 use super::isolation::{
-    DriftFinding, GAME_ACCOUNT, IsolationConfig, IsolationError, IsolationMode, PendingLaunch,
-    RepairReport, ResourceLimits, RunAs, STEAM_ACCOUNT, ServerLaunch, TaskChild, TaskExit,
-    TaskReader, TaskSpec, TaskWriter, job_name, windows_command_line, windows_env_block,
+    DriftFinding, GAME_ACCOUNT, Instance, IsolationConfig, IsolationError, IsolationMode,
+    PendingLaunch, RepairReport, ResourceLimits, RunAs, STEAM_ACCOUNT, ServerLaunch, TaskChild,
+    TaskExit, TaskReader, TaskSpec, TaskWriter, windows_command_line, windows_env_block,
     windows_shim_env,
 };
 use super::isolation_windows_ffi::{self as ffi, JobLimits, JobReadback, SpawnRequest};
 use crate::keystore::windows_acl::{self, SecurityAccess};
 use crate::keystore_windows_ffi::{self, AceKind};
-use crate::state::{RuntimeKind, RuntimeRecord, unix_now};
+use crate::state::{RuntimeKind, RuntimeRecord};
 
 /// `Modify`: read, write, execute and delete, without changing permissions or owner.
 pub const MODIFY: u32 = 0x0013_01bf;
@@ -91,6 +91,12 @@ impl WindowsAccounts {
             )
         })
     }
+}
+
+/// The owner of files local account `name` creates, when the account exists.
+pub(super) fn account_owner(name: &str) -> Option<FileOwner> {
+    let sid = WindowsAccounts::sid(name).ok()?;
+    FileOwner::from_sid(&sid).ok()
 }
 
 /// The DPAPI-protected password of a local account Woven logs on as.
@@ -163,9 +169,10 @@ pub struct ServerJob {
 }
 
 impl ServerJob {
-    /// Opens `Global\gameweaver-<id>` for query and terminate.
-    pub fn open(server_id: Uuid) -> Result<Self, IsolationError> {
-        let name = job_name(server_id);
+    /// Opens the job of `instance` (`Global\gameweaver-<id>` for a server's primary step,
+    /// `Global\gameweaver-<id>-s<n>` for its other launch steps) for query and terminate.
+    pub fn open(instance: impl Into<Instance>) -> Result<Self, IsolationError> {
+        let name = instance.into().job_name();
         ffi::open_job(&name, JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE)
             .map(|handle| Self { handle })
             .map_err(|e| {
@@ -442,14 +449,15 @@ fn prepare_blocking(
     launch: &ServerLaunch,
 ) -> Result<PendingLaunch, IsolationError> {
     let server_id = launch.spec.server_id;
-    let id = server_id.as_hyphenated().to_string();
+    let instance = Instance::of_spec(&launch.spec);
+    let id = instance.name();
     let shim = shims
         .ensure(&config.shim_source, gw_shim::SHIM_VERSION)
         .map_err(|e| IsolationError::io("place the shim", e))?;
     let spec_path = config.windows_launch_dir().join(format!("{id}.json"));
     write_spec(&spec_path, &launch.spec)?;
 
-    let job_name = job_name(server_id);
+    let job_name = instance.job_name();
     let job = ffi::create_job(Some(&job_name), &job_limits(&launch.limits, false)?)
         .map_err(|e| win32(&job_name, None, &e))?;
     let job_for_shim = ffi::duplicate_inheritable(&job, Some(JOB_OBJECT_QUERY))
@@ -520,24 +528,10 @@ fn prepare_blocking(
     let created = ffi::created_at(&pending.spawned.process)
         .map_err(|e| IsolationError::io("shim creation time", e))?;
 
-    let mut record = RuntimeRecord::new(
-        id,
-        launch.spec.launch_id.to_string(),
-        RuntimeKind::WindowsJob,
-        unix_now(),
-    );
+    let mut record = Instance::new_record(&launch.spec, RuntimeKind::WindowsJob);
     record.shim_pid = Some(i64::from(pending.spawned.pid));
     record.shim_created_at = Some(created);
     record.job_name = Some(job_name);
-    record.console_log_path = Some(
-        launch
-            .spec
-            .server_dir
-            .join(gw_shim::spec::STATE_DIR)
-            .join("console.log")
-            .to_string_lossy()
-            .into_owned(),
-    );
     Ok(PendingLaunch::new(record, pending))
 }
 
@@ -1302,6 +1296,7 @@ mod tests {
                     },
                     log: gw_shim::spec::LogLimits::default(),
                     ipc_endpoint: crate::runtime::ipc_server::WINDOWS_ENDPOINT.to_owned(),
+                    step: None,
                 };
                 let mut secret = Zeroizing::new(vec![0; 32]);
                 getrandom::fill(&mut secret).unwrap();
@@ -1388,7 +1383,9 @@ mod tests {
         let inside = std::env::current_dir().unwrap().join("own.txt");
         let result = std::fs::write(&inside, b"x").map_or("DENIED", |()| "WROTE");
         lines.push(format!("{result} {}", inside.display()));
-        let job = Uuid::parse_str(&server).map(job_name).unwrap();
+        let job = Uuid::parse_str(&server)
+            .map(super::super::isolation::job_name)
+            .unwrap();
         let result = ffi::open_job(&job, JOB_OBJECT_TERMINATE).map_or("DENIED", |_| "OPENED");
         lines.push(format!("{result} job {job}"));
         // Windows PowerShell loads user32, which fails to initialise (0xC0000142) when the

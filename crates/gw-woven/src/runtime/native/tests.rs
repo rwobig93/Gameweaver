@@ -19,11 +19,16 @@ struct FakeHost {
     identities: Mutex<HashMap<String, Identity>>,
     fail_launch: AtomicBool,
     service_stop: AtomicBool,
+    argv: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeHost {
     fn calls(&self) -> Vec<&'static str> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn launched_args(&self) -> Vec<Vec<String>> {
+        self.argv.lock().unwrap().clone()
     }
 
     fn call(&self, name: &'static str) {
@@ -46,6 +51,7 @@ impl ServerHost for FakeHost {
     ) -> BoxFuture<'a, Result<RuntimeRecord, RuntimeError>> {
         Box::pin(async move {
             self.call("launch");
+            self.argv.lock().unwrap().push(launch.spec.args.clone());
             if self.fail_launch.load(Ordering::SeqCst) {
                 return Err(RuntimeError::Failed("launch refused".to_owned()));
             }
@@ -315,19 +321,22 @@ async fn a_failed_launch_leaves_the_server_stopped() {
 }
 
 #[tokio::test]
-async fn an_invalid_definition_or_two_launch_steps_never_launch() {
+async fn an_invalid_definition_or_five_launch_steps_never_launch() {
     let rig = Rig::new().await;
     let server = rig
         .server(
             serde_json::json!({"launch": [
                 {"key": "a", "executable": "a"},
                 {"key": "b", "executable": "b", "priority": 1},
+                {"key": "c", "executable": "c", "priority": 2},
+                {"key": "d", "executable": "d", "priority": 3},
+                {"key": "e", "executable": "e", "priority": 4},
             ]}),
             "stopped",
         )
         .await;
     let err = rig.runtime.start(&server).await.unwrap_err();
-    assert!(err.to_string().contains("exactly one"), "{err}");
+    assert!(err.to_string().contains("at most 4"), "{err}");
     let mut broken = server.clone();
     broken.definition_json = r#"{"schema_version": 1, "launch": "nope"}"#.to_owned();
     assert!(rig.runtime.start(&broken).await.is_err());
@@ -734,6 +743,7 @@ async fn owner_inert(
         },
         log: LogLimits::default(),
         ipc_endpoint: crate::runtime::ipc_server::IpcServerConfig::platform_default().endpoint,
+        step: None,
     };
     let pending = launcher
         .prepare_server(ServerLaunch {
@@ -807,7 +817,66 @@ mod stored_values {
         let (rig, runtime, server) = rig_with_stored_values().await;
         let err = runtime.start(&server).await.unwrap_err();
         assert!(err.to_string().contains("game_port"), "{err}");
+        assert!(err.to_string().contains("push pending"), "{err}");
         assert_eq!(rig.host.calls(), Vec::<&str>::new());
+    }
+
+    #[tokio::test]
+    async fn a_start_with_a_pushed_set_that_lacks_a_value_does_not_claim_a_pending_push() {
+        let (rig, runtime, server) = rig_with_stored_values().await;
+        let values = StoredValues::from_wire(&[LaunchValue::new("server_name", "Home")]);
+        LaunchValueStore::new(&rig.state)
+            .put(SERVER, &values)
+            .await
+            .unwrap();
+        let err = runtime.start(&server).await.unwrap_err();
+        assert!(err.to_string().contains("game_port"), "{err}");
+        assert!(!err.to_string().contains("push pending"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn limits_render_into_the_argv_after_a_restart_with_the_server_offline() {
+        let rig = Rig::new().await;
+        let server = rig
+            .server(
+                serde_json::json!({
+                    "launch": [{
+                        "key": "server",
+                        "executable": "java",
+                        "args": [
+                            "-Xms{{gw.memory_min}}", "-Xmx{{gw.memory_max}}",
+                            "--players", "{{gw.max_players}}",
+                        ],
+                    }],
+                }),
+                "stopped",
+            )
+            .await;
+        let values = StoredValues::from_wire(&[
+            LaunchValue::new("max_players", "20"),
+            LaunchValue::new("memory_min", "1024M"),
+            LaunchValue::new("memory_max", "2048M"),
+        ]);
+        LaunchValueStore::new(&rig.state)
+            .put(SERVER, &values)
+            .await
+            .unwrap();
+        // A runtime built after the push has no connection to the server, as after a restart.
+        let mut config = NativeConfig::new("endpoint", Interpreters::default());
+        config.os = Os::Linux;
+        let mut parts = NativeParts::new(
+            rig.state.clone(),
+            Arc::clone(&rig.host) as Arc<dyn ServerHost>,
+            Arc::clone(&rig.link) as Arc<dyn ShimLink>,
+            Observed::default(),
+            config,
+        );
+        parts.values = Arc::new(StoredLaunchValues::new(&rig.state));
+        NativeRuntime::new(parts).start(&server).await.unwrap();
+        assert_eq!(
+            rig.host.launched_args(),
+            [["-Xms1024M", "-Xmx2048M", "--players", "20"]]
+        );
     }
 
     #[tokio::test]

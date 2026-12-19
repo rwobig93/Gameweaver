@@ -14,7 +14,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use gw_gamedef::{
     Definition, Interpreter, Os, PlaceholderValues, PortRole, Program, QueryProtocol, QuerySpec,
-    ReadinessCheck, StopMethod, build_launch,
+    ReadinessCheck, StopMethod, build_launch, primary_index,
 };
 use gw_shim::spec::{StopMethod as ShimStopMethod, StopSpec as ShimStopSpec};
 
@@ -99,6 +99,9 @@ pub struct LaunchValues {
     pub placeholders: PlaceholderValues,
     /// Port of each role, for readiness and query probes.
     pub ports: BTreeMap<PortRole, u16>,
+    /// The server pushed a set of values for this server; false when only the install
+    /// directory is known.
+    pub pushed: bool,
 }
 
 impl LaunchValues {
@@ -107,6 +110,7 @@ impl LaunchValues {
         Self {
             placeholders: PlaceholderValues::default().with_install_dir(install_dir),
             ports: BTreeMap::new(),
+            pushed: false,
         }
     }
 
@@ -197,9 +201,10 @@ pub enum LaunchPlanError {
     /// No launch step applies to this OS.
     #[error("the game definition has no launch step for {0:?}")]
     NoLaunchStep(Os),
-    /// More than one launch step applies; the shim supervises one program per server.
+    /// More launch steps apply than Woven runs per server.
     #[error(
-        "the game definition has {0} launch steps for this OS; Woven runs exactly one per server"
+        "the game definition has {0} launch steps for this OS; Woven runs at most {max} per server",
+        max = MAX_EXTRA_STEPS + 1
     )]
     MultipleSteps(usize),
     /// A named interpreter is not configured.
@@ -226,10 +231,66 @@ pub fn graceful_timeout(server: &ServerRecord) -> Duration {
     Duration::from_secs(u64::from(secs))
 }
 
-/// Builds the launch plan of `server` for `os`.
-///
-/// Fails when the definition is invalid, a template needs a value `values` lacks, no or more
-/// than one launch step applies, or a needed interpreter is not configured.
+/// Launch steps a server runs besides its primary step, at most.
+pub const MAX_EXTRA_STEPS: u8 = gw_shim::spec::MAX_STEP_INDEX;
+
+/// One launch step's process: what its shim runs.
+#[derive(Clone)]
+pub struct StepProcess {
+    /// Launch step key.
+    pub key: String,
+    /// `None` for the primary step; otherwise the step's position among the other steps in
+    /// start order, 1 to [`MAX_EXTRA_STEPS`]. It names the unit or job.
+    pub index: Option<u8>,
+    /// Absolute program.
+    pub program: PathBuf,
+    /// Arguments, one per entry.
+    pub args: Vec<String>,
+    /// Game environment, as in [`LaunchPlan::env`].
+    pub env: BTreeMap<String, String>,
+    /// Names the shim copies from its own environment.
+    pub inherit_env: Vec<String>,
+    /// The shim's stop spec: the profile's for the primary, a signal stop with the profile's
+    /// graceful timeout for the others.
+    pub stop: ShimStopSpec,
+}
+
+impl fmt::Debug for StepProcess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StepProcess")
+            .field("key", &self.key)
+            .field("index", &self.index)
+            .field("program", &self.program)
+            .field("args", &format_args!("<{} redacted>", self.args.len()))
+            .field("env", &self.env.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Every launch step of one start, from one set of launch values.
+#[derive(Debug, Clone)]
+pub struct LaunchSet {
+    /// The steps in start order (ascending priority, ties in declaration order).
+    pub steps: Vec<StepProcess>,
+    /// Position of the primary step in `steps`.
+    pub primary: usize,
+    /// The primary step's plan: its process, stop, readiness and query probe.
+    pub plan: LaunchPlan,
+}
+
+impl LaunchSet {
+    /// The primary step's key.
+    pub fn primary_key(&self) -> &str {
+        &self.steps[self.primary].key
+    }
+
+    /// The steps besides the primary, in start order.
+    pub fn others(&self) -> impl Iterator<Item = &StepProcess> {
+        self.steps.iter().filter(|s| s.index.is_some())
+    }
+}
+
+/// Builds the launch plan of `server`'s primary launch step for `os`; see [`build_set`].
 pub fn build_plan(
     server: &ServerRecord,
     definition: &Definition,
@@ -237,6 +298,20 @@ pub fn build_plan(
     interpreters: &Interpreters,
     os: Os,
 ) -> Result<LaunchPlan, LaunchPlanError> {
+    build_set(server, definition, values, interpreters, os).map(|set| set.plan)
+}
+
+/// Builds every launch step of `server` for `os` from one set of `values`.
+///
+/// Fails when the definition is invalid, a template needs a value `values` lacks, no or more
+/// than [`MAX_EXTRA_STEPS`] + 1 launch steps apply, or a needed interpreter is not configured.
+pub fn build_set(
+    server: &ServerRecord,
+    definition: &Definition,
+    values: &LaunchValues,
+    interpreters: &Interpreters,
+    os: Os,
+) -> Result<LaunchSet, LaunchPlanError> {
     let install_dir = PathBuf::from(&server.install_dir);
     if !plain_absolute(&install_dir) {
         return Err(LaunchPlanError::InstallDir);
@@ -245,22 +320,67 @@ pub fn build_plan(
         .placeholders
         .clone()
         .with_install_dir(server.install_dir.clone());
-    let mut commands = build_launch(definition, os, &placeholders)?;
-    let command = match commands.len() {
+    let commands = build_launch(definition, os, &placeholders)?;
+    let primary = match commands.len() {
         0 => return Err(LaunchPlanError::NoLaunchStep(os)),
-        1 => commands.remove(0),
-        n => return Err(LaunchPlanError::MultipleSteps(n)),
+        n if n > usize::from(MAX_EXTRA_STEPS) + 1 => {
+            return Err(LaunchPlanError::MultipleSteps(n));
+        }
+        _ => primary_index(&commands).unwrap_or(0),
     };
-    let program = match command.program {
-        Program::InstallDir(_) => command
-            .program
-            .install_path(&install_dir)
-            .ok_or(LaunchPlanError::InstallDir)?,
-        Program::Interpreter(interpreter) => interpreters.path(interpreter)?.to_path_buf(),
-    };
+    let graceful_timeout_secs = definition.stop.graceful_timeout_secs;
+    let mut steps = Vec::with_capacity(commands.len());
+    let mut next_index = 1_u8;
+    for (position, command) in commands.into_iter().enumerate() {
+        let index = if position == primary {
+            None
+        } else {
+            let index = next_index;
+            next_index += 1;
+            Some(index)
+        };
+        let program = match command.program {
+            Program::InstallDir(_) => command
+                .program
+                .install_path(&install_dir)
+                .ok_or(LaunchPlanError::InstallDir)?,
+            Program::Interpreter(interpreter) => interpreters.path(interpreter)?.to_path_buf(),
+        };
+        let (mut env, inherit_env) = base_env(&install_dir, os);
+        env.extend(command.env);
+        steps.push(StepProcess {
+            key: command.key,
+            index,
+            program,
+            args: command.args,
+            env,
+            inherit_env,
+            stop: ShimStopSpec {
+                method: ShimStopMethod::Signal,
+                command: None,
+                graceful_timeout_secs,
+            },
+        });
+    }
+    let plan = primary_plan(definition, values, &install_dir, &steps[primary])?;
+    steps[primary].stop = plan.stop.clone();
+    Ok(LaunchSet {
+        steps,
+        primary,
+        plan,
+    })
+}
 
-    let (mut env, inherit_env) = base_env(&install_dir, os);
-    env.extend(command.env);
+fn primary_plan(
+    definition: &Definition,
+    values: &LaunchValues,
+    install_dir: &Path,
+    process: &StepProcess,
+) -> Result<LaunchPlan, LaunchPlanError> {
+    let program = process.program.clone();
+    let env = process.env.clone();
+    let inherit_env = process.inherit_env.clone();
+    let install_dir = install_dir.to_path_buf();
 
     let (method, stop_command, rcon_stop) = match definition.stop.method {
         StopMethod::Signal => (ShimStopMethod::Signal, None, None),
@@ -286,7 +406,7 @@ pub fn build_plan(
 
     Ok(LaunchPlan {
         program,
-        args: command.args,
+        args: process.args.clone(),
         install_dir,
         env,
         inherit_env,
@@ -490,18 +610,69 @@ mod tests {
         assert!(matches!(err, LaunchPlanError::Interpreter("bash")), "{err}");
     }
 
+    fn plan_set(def: &serde_json::Value) -> LaunchSet {
+        let server = server(def);
+        let parsed = super::definition(&server).unwrap();
+        build_set(
+            &server,
+            &parsed,
+            &LaunchValues::for_install_dir(install_dir()),
+            &Interpreters::default(),
+            Os::Linux,
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn more_than_one_step_is_refused_and_a_missing_value_is_named() {
+    fn several_steps_plan_in_start_order_with_the_primary_last_or_marked() {
         let def = definition(
             serde_json::json!([
-                {"key": "a", "executable": "a", "priority": 2},
-                {"key": "b", "executable": "b", "priority": 1},
+                {"key": "game", "executable": "game", "priority": 9},
+                {"key": "db", "executable": "db", "priority": 1},
+                {"key": "proxy", "executable": "proxy", "priority": 1},
+            ]),
+            serde_json::json!({"stop": {"method": "stdin", "command": "quit", "graceful_timeout_secs": 20}}),
+        );
+        let set = plan_set(&def);
+        let keys: Vec<(&str, Option<u8>)> = set
+            .steps
+            .iter()
+            .map(|s| (s.key.as_str(), s.index))
+            .collect();
+        assert_eq!(keys, [("db", Some(1)), ("proxy", Some(2)), ("game", None)]);
+        assert_eq!(set.primary_key(), "game");
+        assert_eq!(set.plan.program, Path::new(install_dir()).join("game"));
+        // Only the primary gets the profile's stop; the others a signal stop with its timeout.
+        assert_eq!(set.steps[2].stop.method, ShimStopMethod::Stdin);
+        assert_eq!(set.steps[0].stop.method, ShimStopMethod::Signal);
+        assert_eq!(set.steps[0].stop.command, None);
+        assert_eq!(set.steps[0].stop.graceful_timeout_secs, 20);
+        assert_eq!(set.others().count(), 2);
+
+        let marked = definition(
+            serde_json::json!([
+                {"key": "game", "executable": "game", "priority": 1, "primary": true},
+                {"key": "tail", "executable": "tail", "priority": 2},
             ]),
             serde_json::json!({}),
         );
-        let err = planned(&def, &LaunchValues::for_install_dir(install_dir())).unwrap_err();
-        assert!(matches!(err, LaunchPlanError::MultipleSteps(2)), "{err}");
+        let set = plan_set(&marked);
+        assert_eq!(set.primary, 0);
+        assert_eq!(set.steps[1].index, Some(1));
 
+        let single = definition(
+            serde_json::json!([{"key": "server", "executable": "server"}]),
+            serde_json::json!({}),
+        );
+        let set = plan_set(&single);
+        assert_eq!(
+            (set.steps.len(), set.primary, set.steps[0].index),
+            (1, 0, None)
+        );
+    }
+
+    #[test]
+    fn a_missing_value_is_named() {
         let def = definition(
             serde_json::json!([{
                 "key": "server",

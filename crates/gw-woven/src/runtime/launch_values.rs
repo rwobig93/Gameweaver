@@ -13,7 +13,7 @@ use std::fmt;
 
 use futures_util::future::BoxFuture;
 use gw_gamedef::{Definition, PlaceholderValues, PortRole};
-use gw_protocol::launch::{LAUNCH_VALUE_NAMES, LaunchValue};
+use gw_protocol::launch::{LAUNCH_VALUE_NAMES, LaunchValue, launch_values_hash};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::launch::{LaunchValueSource, LaunchValues};
@@ -113,7 +113,15 @@ impl StoredValues {
         Ok(LaunchValues {
             placeholders: placeholders.with_install_dir(install_dir),
             ports,
+            pushed: true,
         })
+    }
+
+    /// The hash of the set the server compares with its own (see
+    /// [`gw_protocol::launch::launch_values_hash`]); it is derived from secrets and is only
+    /// reported to the server.
+    pub fn hash(&self) -> String {
+        launch_values_hash(self.values.iter().map(|(n, v)| (n.as_str(), v.as_str())))
     }
 
     fn to_json(&self) -> Result<Zeroizing<Vec<u8>>, StateError> {
@@ -246,6 +254,32 @@ mod tests {
         let error = stored.launch_values("/srv/one").unwrap_err();
         assert!(error.contains("game_port"), "{error}");
         assert!(!error.contains("70000x"), "{error}");
+    }
+
+    #[test]
+    fn the_hash_is_the_one_the_server_computes_and_follows_the_set() {
+        let stored = StoredValues::from_wire(&wire());
+        let expected = launch_values_hash(
+            wire()
+                .iter()
+                .map(|v| (v.name.as_str(), v.value.expose().as_str())),
+        );
+        assert_eq!(stored.hash(), expected);
+        let mut other = wire();
+        other.pop();
+        assert_ne!(StoredValues::from_wire(&other).hash(), expected);
+        assert!(!format!("{stored:?}").contains(&expected));
+    }
+
+    #[test]
+    fn a_pushed_set_is_told_from_an_install_directory_only() {
+        assert!(
+            StoredValues::from_wire(&[])
+                .launch_values("/srv/one")
+                .unwrap()
+                .pushed
+        );
+        assert!(!LaunchValues::for_install_dir("/srv/one").pushed);
     }
 
     #[test]

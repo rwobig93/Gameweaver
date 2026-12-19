@@ -21,14 +21,15 @@ use rustix::fs::{FileType, Gid, Mode, OFlags, XattrFlags};
 use rustix::io::Errno;
 use uuid::Uuid;
 
+use super::isolation::Instance;
 use super::isolation::{
     AclTag, DriftFinding, GAME_ACCOUNT, IsolationConfig, IsolationError, IsolationMode,
     LINUX_STEAM_ROOT, MAX_STEAM_FRAME, RepairReport, RunAs, STEAM_ACCOUNT, STEAM_TASK_SOCKET,
     ServerLaunch, SteamFrame, SteamFrameDecoder, SteamTaskRequest, TaskChild, TaskExit, TaskReader,
     TaskSpec, TaskWriter, UnitVerb, check_unit_before_start, encode_posix_acl, parse_show,
-    server_dir_default_acl, systemctl_args, unit_name,
+    server_dir_default_acl, systemctl_args,
 };
-use crate::state::{RuntimeKind, RuntimeRecord, unix_now};
+use crate::state::{RuntimeKind, RuntimeRecord};
 
 /// Extended attribute holding a directory's default ACL.
 const DEFAULT_ACL_XATTR: &str = "system.posix_acl_default";
@@ -46,6 +47,14 @@ fn steam_users() -> &'static [u32] {
             .into_iter()
             .collect()
     })
+}
+
+/// The owner of files local account `name` creates, when the account exists.
+pub(super) fn account_owner(name: &str) -> Option<FileOwner> {
+    LinuxAccounts::read()
+        .ok()?
+        .uid(name)
+        .map(FileOwner::from_uid)
 }
 /// Entries [`repair_permissions`] visits at most, so a hostile tree cannot keep it busy.
 const MAX_REPAIR_ENTRIES: usize = 500_000;
@@ -151,9 +160,15 @@ impl SystemdUnits {
         }
     }
 
-    /// Runs `verb` on the unit of `server_id` and returns its standard output.
-    pub async fn run(&self, verb: UnitVerb, server_id: Uuid) -> Result<String, IsolationError> {
-        let args = systemctl_args(verb, server_id);
+    /// Runs `verb` on the unit of `instance` (a server id names its primary unit) and returns
+    /// its standard output.
+    pub async fn run(
+        &self,
+        verb: UnitVerb,
+        instance: impl Into<Instance>,
+    ) -> Result<String, IsolationError> {
+        let instance = instance.into();
+        let args = systemctl_args(verb, instance);
         let output = tokio::process::Command::new(&self.program)
             .args(&args)
             .env_clear()
@@ -167,7 +182,7 @@ impl SystemdUnits {
         if !output.status.success() {
             return Err(IsolationError::Systemd {
                 verb: format!("{verb:?}").to_lowercase(),
-                unit: unit_name(server_id),
+                unit: instance.unit_name(),
                 detail: String::from_utf8_lossy(&output.stderr)
                     .trim()
                     .chars()
@@ -179,23 +194,27 @@ impl SystemdUnits {
     }
 
     /// The unit's properties ([`super::isolation::SHOW_PROPERTIES`]).
-    pub async fn show(&self, server_id: Uuid) -> Result<BTreeMap<String, String>, IsolationError> {
-        Ok(parse_show(&self.run(UnitVerb::Show, server_id).await?))
+    pub async fn show(
+        &self,
+        instance: impl Into<Instance>,
+    ) -> Result<BTreeMap<String, String>, IsolationError> {
+        Ok(parse_show(&self.run(UnitVerb::Show, instance).await?))
     }
 
     /// `StopUnit`: the shim gets `SIGTERM` and runs the stop spec; systemd kills the rest
     /// after `TimeoutStopSec`.
-    pub async fn stop(&self, server_id: Uuid) -> Result<(), IsolationError> {
-        self.run(UnitVerb::Stop, server_id).await.map(drop)
+    pub async fn stop(&self, instance: impl Into<Instance>) -> Result<(), IsolationError> {
+        self.run(UnitVerb::Stop, instance).await.map(drop)
     }
 
     /// `KillUnit` with `SIGKILL` for every process of the unit.
-    pub async fn kill(&self, server_id: Uuid) -> Result<(), IsolationError> {
-        self.run(UnitVerb::Kill, server_id).await.map(drop)
+    pub async fn kill(&self, instance: impl Into<Instance>) -> Result<(), IsolationError> {
+        self.run(UnitVerb::Kill, instance).await.map(drop)
     }
 
-    /// The servers whose game unit is active, activating or deactivating.
-    pub async fn list_active(&self) -> Result<Vec<Uuid>, IsolationError> {
+    /// The game units (primary and other launch steps) that are active, activating or
+    /// deactivating.
+    pub async fn list_active(&self) -> Result<Vec<Instance>, IsolationError> {
         let output = tokio::process::Command::new(&self.program)
             .args(super::isolation::LIST_UNITS_ARGS)
             .env_clear()
@@ -266,13 +285,13 @@ impl Launcher {
                 "per-server limits on Linux come from drop-ins for gw-game@<id>.service, not from Woven".to_owned(),
             ));
         }
-        let server_id = launch.spec.server_id;
-        let props = self.units.show(server_id).await?;
+        let instance = Instance::of_spec(&launch.spec);
+        let props = self.units.show(instance).await?;
         if matches!(
             props.get("ActiveState").map(String::as_str),
             Some("active" | "activating" | "deactivating" | "reloading")
         ) {
-            return Err(IsolationError::AlreadyExists(unit_name(server_id)));
+            return Err(IsolationError::AlreadyExists(instance.unit_name()));
         }
         check_unit_before_start(
             &props,
@@ -284,13 +303,13 @@ impl Launcher {
             .spec
             .to_json()
             .map_err(|e| IsolationError::Invalid(e.to_string()))?;
-        let id = server_id.as_hyphenated().to_string();
+        let id = instance.name();
         let spec_dir = self.config.runtime_dir.join(&id);
         let secret_path = self.config.secret_dir.join(format!("{id}.secret"));
         // Armed from here: an error below or a dropped launch removes what was written.
         let pending = Pending {
             units: self.units.clone(),
-            server_id,
+            instance,
             secret_path: secret_path.clone(),
             spec_dir: spec_dir.clone(),
             armed: true,
@@ -305,22 +324,8 @@ impl Launcher {
             Some(self.spec_gid),
         )?;
 
-        let mut record = RuntimeRecord::new(
-            server_id.to_string(),
-            launch.spec.launch_id.to_string(),
-            RuntimeKind::Systemd,
-            unix_now(),
-        );
-        record.unit_name = Some(unit_name(server_id));
-        record.console_log_path = Some(
-            launch
-                .spec
-                .server_dir
-                .join(gw_shim::spec::STATE_DIR)
-                .join("console.log")
-                .to_string_lossy()
-                .into_owned(),
-        );
+        let mut record = Instance::new_record(&launch.spec, RuntimeKind::Systemd);
+        record.unit_name = Some(instance.unit_name());
         Ok(super::isolation::PendingLaunch::new(record, pending))
     }
 
@@ -471,7 +476,7 @@ impl SteamTask {
 #[derive(Debug)]
 pub(super) struct Pending {
     units: SystemdUnits,
-    server_id: Uuid,
+    instance: Instance,
     secret_path: PathBuf,
     spec_dir: PathBuf,
     armed: bool,
@@ -482,12 +487,12 @@ impl Pending {
         mut self,
         mut record: RuntimeRecord,
     ) -> Result<RuntimeRecord, IsolationError> {
-        self.units.run(UnitVerb::Start, self.server_id).await?;
+        self.units.run(UnitVerb::Start, self.instance).await?;
         // The unit runs: the shim may still be reading its spec, so nothing is undone from
         // here. systemd copied the credential into the unit's credentials directory at start.
         self.armed = false;
         let _ = std::fs::remove_file(&self.secret_path);
-        let props = self.units.show(self.server_id).await?;
+        let props = self.units.show(self.instance).await?;
         let main_pid: i64 = props
             .get("MainPID")
             .and_then(|p| p.parse().ok())
@@ -496,7 +501,7 @@ impl Pending {
         if main_pid <= 0 || invocation.is_empty() {
             return Err(IsolationError::Systemd {
                 verb: "start".to_owned(),
-                unit: unit_name(self.server_id),
+                unit: self.instance.unit_name(),
                 detail: format!(
                     "the shim is not running (ActiveState={}, Result={})",
                     props.get("ActiveState").map_or("", String::as_str),
@@ -1639,6 +1644,7 @@ mod tests {
             },
             log: gw_shim::spec::LogLimits::default(),
             ipc_endpoint: crate::runtime::ipc_server::LINUX_ENDPOINT.to_owned(),
+            step: None,
         };
         let launch = ServerLaunch {
             spec,

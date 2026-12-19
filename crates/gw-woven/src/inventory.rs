@@ -21,6 +21,7 @@ use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, System};
 use uuid::Uuid;
 
 use crate::exec::{CommandContext, CommandError, Handler, HandlerResult, OutboxWriter, codes};
+use crate::runtime::launch_values::LaunchValueStore;
 use crate::state::{OutboxClass, StateError, StateStore};
 
 /// Disks reported at most; a host with more lists the first ones.
@@ -260,20 +261,28 @@ fn nics(networks: &Networks) -> Vec<Nic> {
 
 /// The game servers Woven manages, as the inventory lists them. Sizes are not measured.
 async fn installed_servers(state: &StateStore) -> Result<Vec<InstalledServer>, StateError> {
-    Ok(state
-        .servers
-        .list()
-        .await?
-        .into_iter()
-        .filter_map(|record| {
-            Some(InstalledServer {
-                server_id: Uuid::parse_str(&record.server_id).ok()?,
-                game_id: record.game_id,
-                version: record.build_version.filter(|v| !v.is_empty()),
-                size_bytes: 0,
-            })
-        })
-        .collect())
+    let values = LaunchValueStore::new(state);
+    let mut out = Vec::new();
+    for record in state.servers.list().await? {
+        let Ok(server_id) = Uuid::parse_str(&record.server_id) else {
+            continue;
+        };
+        // Values that cannot be read count as none: the server then pushes them again.
+        let launch_values_hash = values
+            .get(&record.server_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|stored| stored.hash());
+        out.push(InstalledServer {
+            server_id,
+            game_id: record.game_id,
+            version: record.build_version.filter(|v| !v.is_empty()),
+            size_bytes: 0,
+            launch_values_hash,
+        });
+    }
+    Ok(out)
 }
 
 /// Why an inventory was not queued.

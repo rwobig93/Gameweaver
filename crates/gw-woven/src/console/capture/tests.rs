@@ -128,6 +128,7 @@ fn forwarded(events: &[Event], server: Uuid) -> Vec<(u64, String)> {
             server_id,
             from_seq,
             lines,
+            ..
         } = event
             && *server_id == server
         {

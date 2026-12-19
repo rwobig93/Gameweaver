@@ -1,4 +1,5 @@
-# Gameweaver game server instance %i (the server UUID).
+# Gameweaver game server instance %i: the server UUID for a server's primary launch step, or
+# <uuid>-s<n> (n = 1 to 3) for its other launch steps, each in its own instance.
 #
 # Woven starts, stops and kills instances through polkit (50-gameweaver-woven.rules); systemd
 # never starts them on its own, so there is no install section. Instances are outside
@@ -16,8 +17,10 @@
 #
 # Change limits or paths with a root-owned drop-in, never by editing this file:
 #   /etc/systemd/system/gw-game@.service.d/override.conf        every server
-#   /etc/systemd/system/gw-game@<uuid>.service.d/override.conf  one server
-# then run `systemctl daemon-reload`.
+#   /etc/systemd/system/gw-game@<uuid>.service.d/override.conf  one server (its primary step)
+#   /etc/systemd/system/gw-game@<uuid>-s<n>.service.d/override.conf  one other launch step
+# then run `systemctl daemon-reload`. Limits such as MemoryMax= apply per instance, so each
+# launch step of a server gets its own.
 
 [Unit]
 Description=Gameweaver game server %i

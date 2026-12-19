@@ -229,20 +229,34 @@ impl Runner {
         events: &dyn RunEvents,
     ) -> Result<RunReport, SteamError> {
         let body = render_runscript(spec)?;
+        self.run_script(body, &spec.login, spec.app_id, &spec.install_dir, events)
+            .await
+    }
+
+    /// Runs `SteamCMD` with the already rendered runscript `body` for `login`, with
+    /// `install_dir` as its install directory, and waits for it. `app_id` names the app in
+    /// messages. The runscript is removed before this returns. The caller renders `body` with
+    /// the same care as [`render_runscript`]: no value may end its line or quoted argument.
+    pub async fn run_script(
+        &self,
+        body: Zeroizing<String>,
+        login: &SteamLogin,
+        app_id: u32,
+        install_dir: &Path,
+        events: &dyn RunEvents,
+    ) -> Result<RunReport, SteamError> {
         let name = format!("{}.txt", Uuid::new_v4().as_hyphenated());
         let script = Runscript::write(&self.layout.runscripts, &name, &body)?;
         drop(body);
-        let home = spec.login.home_name();
-        let task = self
-            .layout
-            .task_spec(&home, script.path(), &spec.install_dir);
+        let home = login.home_name();
+        let task = self.layout.task_spec(&home, script.path(), install_dir);
         let child = self.launcher.spawn(task).await.map_err(|e| match e {
             IsolationError::Unsupported(m) | IsolationError::AccountMissing { detail: m, .. } => {
                 SteamError::Unavailable(m)
             }
             other => SteamError::Unavailable(other.to_string()),
         })?;
-        let outcome = self.supervise(child, spec, events).await;
+        let outcome = self.supervise(child, app_id, login, events).await;
         drop(script);
         outcome
     }
@@ -250,7 +264,8 @@ impl Runner {
     async fn supervise(
         &self,
         mut child: TaskChild,
-        spec: &RunSpec,
+        app_id: u32,
+        login: &SteamLogin,
         events: &dyn RunEvents,
     ) -> Result<RunReport, SteamError> {
         let (tx, mut rx) = mpsc::channel::<(usize, Vec<u8>)>(16);
@@ -294,7 +309,7 @@ impl Runner {
                 continue;
             };
             for line in buffer.push(&bytes) {
-                state.line(&line, spec.app_id, events).await;
+                state.line(&line, app_id, events).await;
             }
             if index != 0 {
                 continue;
@@ -303,7 +318,7 @@ impl Runner {
             if is_guard_prompt(&partial) {
                 buffer.clear_partial();
                 if let Err(error) = self
-                    .answer_guard(&mut state, stdin.as_mut(), &spec.login, events)
+                    .answer_guard(&mut state, stdin.as_mut(), login, events)
                     .await
                 {
                     break Err(error);
@@ -330,7 +345,7 @@ impl Runner {
             .await
             .map_err(|e| SteamError::Io(format!("wait for SteamCMD: {e}")))?;
         for line in buffers.iter_mut().filter_map(LineBuffer::finish) {
-            state.line(&line, spec.app_id, events).await;
+            state.line(&line, app_id, events).await;
         }
         if let Some(failure) = state.failure {
             return Err(failure);

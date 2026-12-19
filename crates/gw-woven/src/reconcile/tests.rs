@@ -414,6 +414,53 @@ async fn a_condition_is_reported_once_when_it_appears_and_when_it_clears() {
 }
 
 #[tokio::test]
+async fn degraded_steps_travel_as_a_list_and_a_new_set_is_reported_again() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_RUNNING, "stopped").await;
+    rig.runtime.already_running(id);
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    let degraded = |rig_bodies: Vec<Body>| -> Vec<(Option<String>, Vec<String>)> {
+        rig_bodies
+            .into_iter()
+            .filter_map(|body| match body {
+                Body::Event(Event::ServerState {
+                    server_id,
+                    detail,
+                    degraded_steps,
+                    ..
+                }) if server_id == id => Some((detail, degraded_steps)),
+                _ => None,
+            })
+            .collect()
+    };
+    let before = degraded(rig.bodies().await).len();
+
+    rig.runtime.set_condition(id, Some(Condition::Degraded));
+    rig.runtime.set_degraded(id, &["db"]);
+    rig.reconciler.pass().await.unwrap();
+    rig.reconciler.pass().await.unwrap();
+    rig.runtime.set_degraded(id, &["db", "proxy"]);
+    rig.reconciler.pass().await.unwrap();
+    rig.runtime.set_condition(id, None);
+    rig.runtime.set_degraded(id, &[]);
+    rig.reconciler.pass().await.unwrap();
+
+    let reports = degraded(rig.bodies().await);
+    assert_eq!(
+        reports[before..],
+        [
+            (Some("degraded: db".to_owned()), vec!["db".to_owned()]),
+            (
+                Some("degraded: db, proxy".to_owned()),
+                vec!["db".to_owned(), "proxy".to_owned()]
+            ),
+            (Some("reconcile".to_owned()), Vec::new()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_failed_start_backs_off_like_a_crash() {
     let rig = Rig::new().await;
     let id = server_id(1);
@@ -529,16 +576,21 @@ async fn a_desired_state_change_from_the_server_applies_within_one_loop() {
     until("the server to start", async || rig.runtime.starts(id) == 1).await;
     let record = rig.record(id).await;
     assert_eq!(record.desired_state, DESIRED_RUNNING);
-    let results: Vec<Outcome> = rig
-        .bodies()
-        .await
-        .into_iter()
-        .filter_map(|b| match b {
-            Body::Result(r) if r.command_id == sync_id => Some(r.outcome),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(results, [Outcome::Succeeded]);
+    let results = async || -> Vec<Outcome> {
+        rig.bodies()
+            .await
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::Result(r) if r.command_id == sync_id => Some(r.outcome),
+                _ => None,
+            })
+            .collect()
+    };
+    // The sync wakes the loop before its handler returns, so the start can come before the
+    // executor records the result.
+    until("the sync result", async || !results().await.is_empty()).await;
+    assert_eq!(results().await, [Outcome::Succeeded]);
+    assert_eq!(rig.runtime.starts(id), 1);
 
     stop.cancel();
     reconcile.await.unwrap();
@@ -894,6 +946,7 @@ fn every_kind() -> Vec<CommandKind> {
         CommandKind::ConsoleInput {
             server_id: s,
             line: "x".into(),
+            step: None,
         },
         CommandKind::RconCommand {
             server_id: s,
@@ -902,14 +955,24 @@ fn every_kind() -> Vec<CommandKind> {
         CommandKind::BackupCreate {
             server_id: s,
             backup_id: s,
+            plan: Box::default(),
         },
         CommandKind::BackupRestore {
             server_id: s,
             backup_id: s,
+            source_server_id: None,
+            sha256: String::new(),
+            include: Vec::new(),
         },
         CommandKind::BackupDelete {
             server_id: s,
             backup_id: s,
+        },
+        CommandKind::BackupRead {
+            server_id: s,
+            backup_id: s,
+            offset: 0,
+            max_bytes: 1,
         },
         CommandKind::FileList {
             server_id: s,
@@ -918,16 +981,28 @@ fn every_kind() -> Vec<CommandKind> {
         CommandKind::FileRead {
             server_id: s,
             path: "x".into(),
-            offset: 0,
+            transfer_id: s,
             max_bytes: 1,
         },
         CommandKind::FileWrite {
             server_id: s,
             path: "x".into(),
-            offset: 0,
-            data_base64: String::new(),
-            truncate: false,
+            transfer_id: s,
+            size_bytes: 0,
+            sha256: "0".repeat(64),
+            expected_modified_at: None,
+            overwrite: false,
         },
+        CommandKind::FileRename {
+            server_id: s,
+            from: "x".into(),
+            to: "y".into(),
+        },
+        CommandKind::FileMkdir {
+            server_id: s,
+            path: "x".into(),
+        },
+        CommandKind::RepairPermissions { server_id: s },
         CommandKind::FileDelete {
             server_id: s,
             path: "x".into(),
@@ -958,6 +1033,23 @@ fn every_kind() -> Vec<CommandKind> {
         },
         CommandKind::PortStatus { server_id: s },
         CommandKind::ServerRollback { server_id: s },
+        CommandKind::ModInstall {
+            server_id: s,
+            plan: Box::new(gw_protocol::mods::ModInstallPlan {
+                mod_id: s,
+                source: gw_protocol::mods::ModSource::Workshop {
+                    app_id: 1,
+                    item_id: 1,
+                },
+                target_dir: "mods".into(),
+                stop_first: true,
+            }),
+        },
+        CommandKind::ModUninstall {
+            server_id: s,
+            mod_id: s,
+            stop_first: true,
+        },
     ];
     for kind in &all {
         match kind {
@@ -974,6 +1066,7 @@ fn every_kind() -> Vec<CommandKind> {
             | CommandKind::BackupCreate { .. }
             | CommandKind::BackupRestore { .. }
             | CommandKind::BackupDelete { .. }
+            | CommandKind::BackupRead { .. }
             | CommandKind::FileList { .. }
             | CommandKind::FileRead { .. }
             | CommandKind::FileWrite { .. }
@@ -986,7 +1079,12 @@ fn every_kind() -> Vec<CommandKind> {
             | CommandKind::Cancel { .. }
             | CommandKind::LaunchValuesSet { .. }
             | CommandKind::PortStatus { .. }
-            | CommandKind::ServerRollback { .. } => {}
+            | CommandKind::ServerRollback { .. }
+            | CommandKind::ModInstall { .. }
+            | CommandKind::ModUninstall { .. }
+            | CommandKind::FileRename { .. }
+            | CommandKind::FileMkdir { .. }
+            | CommandKind::RepairPermissions { .. } => {}
         }
     }
     all

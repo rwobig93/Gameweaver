@@ -56,7 +56,7 @@ const BOOT_TIME_TOLERANCE_SECS: i64 = 60;
 const STALE_SYNC_WINDOW_MS: u64 = 10 * 60 * 1000;
 /// Kinds that change a server and therefore exclude the reconciler while they run. They are
 /// the kinds the executor serialises per server.
-const EXCLUSIVE_KINDS: [&str; 14] = [
+const EXCLUSIVE_KINDS: [&str; 19] = [
     "server_install",
     "server_update",
     "server_uninstall",
@@ -71,6 +71,11 @@ const EXCLUSIVE_KINDS: [&str; 14] = [
     "backup_delete",
     "file_write",
     "file_delete",
+    "mod_install",
+    "mod_uninstall",
+    "file_rename",
+    "file_mkdir",
+    "repair_permissions",
 ];
 /// Actual states set by install and update work, which the reconciler leaves alone.
 const BUSY_STATES: [&str; 3] = ["not_installed", "installing", "updating"];
@@ -287,9 +292,12 @@ struct Inner {
     wake: Notify,
     drift: Mutex<HashMap<Uuid, Drift>>,
     user: Mutex<HashSet<Uuid>>,
-    conditions: Mutex<HashMap<Uuid, Condition>>,
+    conditions: Mutex<HashMap<Uuid, Seen>>,
     newest_sync: tokio::sync::Mutex<u64>,
 }
+
+/// The last reported condition and degraded launch steps of a live server.
+type Seen = (Option<Condition>, Vec<String>);
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -570,15 +578,23 @@ impl Reconciler {
         let observed = if by_user { Reason::User } else { start_reason };
         if actual.is_alive() {
             let condition = self.inner.runtime.condition(id);
+            let degraded = self.inner.runtime.degraded_steps(id);
             let changed = {
                 let mut conditions = locked(&self.inner.conditions);
-                let previous = match condition {
-                    Some(condition) => conditions.insert(id, condition),
-                    None => conditions.remove(&id),
+                let seen = (condition, degraded.clone());
+                let previous = if condition.is_none() && degraded.is_empty() {
+                    conditions.remove(&id)
+                } else {
+                    conditions.insert(id, seen.clone())
                 };
-                previous != condition
+                previous.unwrap_or_default() != seen
             };
             match condition {
+                Some(Condition::Degraded) if changed => {
+                    let detail = format!("degraded: {}", degraded.join(", "));
+                    self.report_detail(server, actual.run_state(), &detail, None, true)
+                        .await?;
+                }
                 Some(condition) if changed => {
                     self.report_detail(server, actual.run_state(), condition.as_str(), None, true)
                         .await?;
@@ -885,6 +901,14 @@ impl Reconciler {
         };
         let config_hash = Some(current.config_hash)
             .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let degraded_steps = if matches!(
+            run_state,
+            ServerRunState::Starting | ServerRunState::Running
+        ) {
+            self.inner.runtime.degraded_steps(server_id)
+        } else {
+            Vec::new()
+        };
         self.emit(Event::ServerState {
             server_id,
             state: run_state,
@@ -892,6 +916,7 @@ impl Reconciler {
             exit_code,
             config_hash,
             console_tail,
+            degraded_steps,
         })
         .await;
         Ok(())

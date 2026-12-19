@@ -32,7 +32,7 @@ use crate::keystore::{IdentityFile, Keystore, KeystoreError, Principal};
 pub use journal::{CommandJournal, JournalEntry, JournalStatus, Received};
 pub use outbox::{Outbox, OutboxClass, OutboxRow};
 pub use reconcile::{ReconcileRecord, ReconcileRepo};
-pub use runtime::{RuntimeKind, RuntimeRecord, RuntimeRepo};
+pub use runtime::{RuntimeKind, RuntimeRecord, RuntimeRepo, StepRef};
 pub use runtime_db::{HostBoot, HostBootRecord};
 pub use secrets::{Sealer, SecretsRepo};
 pub use servers::{ServerRecord, ServerRepo, SettingsRepo};
@@ -119,6 +119,8 @@ pub struct StateStore {
     pub host_boot: HostBoot,
     /// Crash-loop counters and holds of the reconciler.
     pub reconcile: ReconcileRepo,
+    /// Files Woven placed for each installed mod.
+    pub mods: crate::mods::ModRecords,
     woven_pool: SqlitePool,
     runtime_pool: SqlitePool,
 }
@@ -161,6 +163,7 @@ impl StateStore {
             journal: CommandJournal::new(runtime_pool.clone()),
             host_boot: HostBoot::new(runtime_pool.clone()),
             reconcile: ReconcileRepo::new(runtime_pool.clone()),
+            mods: crate::mods::ModRecords::new(woven_pool.clone()),
             woven_pool,
             runtime_pool,
         })
