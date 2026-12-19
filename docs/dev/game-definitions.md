@@ -9,6 +9,7 @@ A game definition is data that tells Woven how to run one game: which files it m
 | `src/model.rs` | `Definition`, `Resource`, `ConfigItem`, `LaunchStep`, stop, readiness, query and port specs, `ProfileOverlay` and its patches, `from_json` |
 | `src/resolve.rs` | `resolve()`: game default, then shared profile, then server override, with provenance |
 | `src/placeholders.rs` | `Placeholder`, `Template`, `PlaceholderValues`, `Escape` contexts and `render_resource` |
+| `src/formats/` | The config merge engine: `Format::apply`, `Mode`, and `ini.rs`, `xml.rs`, `json.rs`, `raw.rs`; golden tests in `tests/formats/` |
 | `src/launch.rs` | `build_launch()`: argv arrays per launch step |
 | `src/validate.rs` | `validate_definition`, `validate_overlay`, `validate_relative_path` and the admin-only flags |
 | `src/lib.rs` | re-exports and the JSON Schema export (`definition_schema`, `overlay_schema`) |
@@ -27,6 +28,7 @@ A definition has:
 - `readiness` - `checks` (any of `port` with a role, `query`, `log_regex` with a Rust `regex` pattern) and `stall_timeout_secs` (default 900, 10 to 86400).
 - `query` - `protocol` (`a2s`, `minecraft`, `none`) and `port_role`.
 - `ports` - one entry per role (`game`, `peer`, `query`, `rcon`) with `protocol` (`tcp`, `udp`, `both`) and an optional `offset_from` such as query = game + 1.
+- `requires` - optional host prerequisites. `java_min_major` (1 to 99) is the lowest Java major version the game runs on. The definition only carries it: Woven enforces it. Overlays cannot change it.
 
 Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key` and `friendly_name`. Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
 
@@ -76,6 +78,8 @@ Templates use `{{gw.<name>}}`:
 | `password`, `admin_password`, `rcon_password` | secret |
 | `game_port`, `peer_port`, `query_port`, `rcon_port`, `max_players` | number |
 | `install_dir` | absolute host path |
+| `memory_min`, `memory_max` | text (JVM heap such as `1024M`) |
+| `eula_accepted` | text (`true` or `false`) |
 
 Unknown names are rejected when the template is parsed. Text such as `{{ other }}` stays literal. `Template::from_legacy` converts the original `%%%SERVER_NAME%%%`, `%%%PASSWORD%%%`, `%%%PASSWORD_ADMIN%%%`, `%%%PASSWORD_RCON%%%`, `%%%GAME_PORT%%%`, `%%%GAME_PORT_PEER%%%` and `%%%QUERY_PORT%%%` tokens (and upper-case forms of the names above) on import; unknown upper-case tokens are an error.
 
@@ -107,7 +111,7 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 
 - Woven maps `Program::Interpreter` to a configured absolute path and joins `Program::InstallDir` to the install dir through the confined path helpers, never passing a bare name that would search `PATH`. The working directory is the install dir.
 - For `cmd`, the spawner's own batch-file argument escaping applies; `cmd /c` is never built by hand.
-- `interpreter_args` are for `java` only and must start with an allowed JVM option (`-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, `-XX:`, `-D`, `-server`, `-ea`, `-da`, `--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`). `-XX:OnError` and `-XX:OnOutOfMemoryError` are rejected.
+- `interpreter_args` are for `java` only and must be an allowed JVM option: `-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, the module options (`--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`), `-server`, `-ea`, `-da`, a list of GC selection switches (`-XX:+UseG1GC`, `-XX:+UseZGC` and similar), `-XX:` tuning options by name (`-XX:MaxRAMPercentage=`, `-XX:MaxGCPauseMillis=` and similar) and `-D` properties for encoding, locale and logging (`-Dfile.encoding=`, `-Dlog4j2.formatMsgNoLookups=` and similar). Every other option is rejected, among them `-XX:Flags=`, `-XX:VMOptionsFile=`, `-XX:+Unlock...`, `-XX:OnError=` and `-D` properties that load classes, libraries or policies.
 - Arguments come from the definition: `args`, then each enabled option's args (the per-game allowlist profiles may toggle), then `extra_args`.
 - Free-form `extra_args` require an admin. Validation reports them in `Validated::requires_admin` (`extra_args`), as it does for overlay resources created with `define` (`new_resource`). The server checks the writer's rights against these reasons.
 - Environment names are letters, digits and `_`. `LD_PRELOAD`, `LD_AUDIT`, `DYLD_*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `PATH`, `PATHEXT`, `COMSPEC`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NODE_OPTIONS`, `PERL5OPT`, `PYTHONSTARTUP`, `PYTHONPATH`, `PSMODULEPATH` and `GW_*` are rejected.
@@ -116,6 +120,58 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 
 `validate_definition` and `validate_overlay` collect every issue with a location and a code instead of stopping at the first. Validation runs on every write on the server and again on Woven before every config apply and start. Writers validate the overlay and the resolved definition, because item formats come from the inherited resource.
 
-Paths (`validate_relative_path`) must be relative and are normalised to `/`. They reject empty paths, absolute, drive (`C:`, `c:x`), UNC and `\\?\` prefixes, `..`, `.` and empty components, `:` anywhere (alternate data streams), control characters and `< > " | ? *`, Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9` and their superscript forms, with any extension), trailing dots or spaces, paths over 1024 bytes and more than 64 components. The same rules move to `gw-common` with the safe filesystem primitives; this crate then calls them.
+Paths (`validate_relative_path`) must be relative and are normalised to `/`. They reject empty paths, absolute, drive (`C:`, `c:x`), UNC and `\\?\` prefixes, `..`, `.` and empty components, `:` anywhere (alternate data streams), control characters and `< > " | ? *`, Windows reserved names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `CLOCK$`, `COM0`-`COM9`, `LPT0`-`LPT9` and their superscript forms, with any extension), trailing dots or spaces, paths over 1024 bytes and more than 64 components. The rules live in `gw_common::paths::validate_relative`, which Woven's confined file access and archive extraction also use; see [File safety](woven.md#file-safety).
 
-Other checks include unique keys, item identities (repeats need `duplicate_key` on every entry), INI key and section characters, template contexts per format, items only on item formats, writing resources that would overwrite a launch executable, interpreter file types and OS, stop, readiness and port consistency, readiness regex syntax, and count limits (512 resources, 4096 items per resource, 16 launch steps, 256 arguments per list, 64 options, 64 environment variables).
+Other checks include unique keys, item identities (repeats need `duplicate_key` on every entry), INI key and section characters, template contexts per format, items only on item formats, writing resources that would overwrite a launch executable, interpreter file types and OS, stop, readiness and port consistency, readiness regex syntax and compiled size (1 MiB), and count limits (512 resources, 4096 items per resource, 16 launch steps, 256 arguments per list, 64 options, 64 environment variables).
+
+## Config file formats
+
+`formats::apply(content, existing, items, mode)` (or `format_for(content)` and `Format::apply`) turns the rendered items of a resource into the new file text. It is pure: the server can preview a diff with it and Woven writes the result. `Mode::Merge` sets the items inside the existing file; `Mode::Overwrite` (a resource with `load_existing: false`) ignores the existing file. Applying the same items twice gives the same text. Everything the items do not name stays: comments, order, unknown keys, line endings, a byte order mark. Item values are the fragments `render_resource` produces and are never escaped again. Error messages never contain item values. The input is capped at 4 MiB and 4096 items.
+
+| Format | Locator (item `path`, `category`, `key`) | Behaviour |
+| --- | --- | --- |
+| INI | `category` is the section (empty for keys before the first section), `key` the key, `path` an optional sub-key inside a tuple value | Section and key names match without regard to case and keep the casing of the file. A missing key is appended to its section, a missing section to the file. A non-duplicate item sets every existing line of its key. Items with `duplicate_key` are the complete list of that key in the section: existing lines are reused in order, extra lines removed, more values added after the last. A value `(k=v,...)` merges into an existing Unreal tuple per sub-key and keeps the sub-keys it does not name; an item with a `path` sets one sub-key (conflict if the value is not a tuple) |
+| XML | `path` and `key` are joined with `/`: `a/b/c` is the text of `c`, `a/b[@attr]` and `a/b/@attr` an attribute | The first step is the root element. Missing elements and attributes are created; an empty document gets a declaration and a root. Edits splice by byte range, so the declaration, comments, CDATA, attribute order and quoting stay. An element with child elements takes no text (conflict) |
+| JSON | `path` is an RFC 6901 pointer (`""` is the whole document), a non-empty `key` is appended as one more escaped member name | Missing objects are created. In arrays an index equal to the length appends; `-` appends on every apply and so is not idempotent. A scalar in the way is a conflict, a `null` becomes an object. Member order and number text are kept; output is pretty-printed with 2 spaces and a final newline |
+| Raw | `path` is `line:N`, `insert:N`, `delete:N` or `content` | `line:N` sets line N (N one past the end appends). `insert:N` adds the line before line N unless an equal line exists. `delete:N` removes line N when it equals the value. `content` replaces the whole file. Line numbers refer to the file before the edits; `line:N` edits are not idempotent together with inserts or deletes that shift lines |
+
+`ContentType::Deleted` resources are not edited: Woven removes the file. Raw values are one line because the `Raw` escape context rejects line breaks, so `content` can only carry one line until a multi-line context is added.
+
+XML safety: the engine refuses any document with a DTD (so no entity is declared or expanded), validates values as escaped character data (no markup, only the five predefined entities and character references), and limits depth (128) and element count. JSON depth is limited to 128. XML uses `quick-xml` 0.42 (MIT, past the fixes of RUSTSEC-2026-0194 and RUSTSEC-2026-0195) with default features off; the INI, JSON and raw engines are written for this crate to keep duplicates, comments and member order.
+
+On Woven, `config_apply` (`src/exec/handlers/config_apply.rs`) applies each file of the command inside the server's install directory through `Confined` and `atomic::write`; see [Woven](woven.md#config-apply).
+
+## Storage and API
+
+Profiles live in the `profiles` table: one `default` row per game (partial unique index; `games.default_profile_id` follows it), `shared` overlays and `server` overlays. `definition_json` holds a `Definition` for the default and a `ProfileOverlay` for the others. `crates/gw-server/src/catalogue/profiles.rs` holds the write rules (`ProfileRules`: size limit, parse, `validate_overlay`, `validate_definition` of the resolved result), `EffectiveConfig` and `ProfileLayers` for the preview, the `ProfileUsages` registry that servers fill so used profiles are never deleted or cleaned up, and the `profiles.cleanup` job. The routes are in `crates/gw-server/src/api/profiles.rs`; the user view is in [profiles](../user/profiles.md).
+
+## Built-in games
+
+`crates/gw-server/catalogue/builtin/*.json` are compiled in and loaded by `crates/gw-server/src/catalogue/builtin.rs` (`Builtins::load`). Each document holds `game` metadata, a `definition` (the default profile), a `version_check` (manual game source) and `eula` (the licence a user must accept; never accepted automatically). `Builtins::add` writes the game, its default profile and an enabled version check with auto fetch in one transaction, using the same `ProfileRules` and `CheckSetup` validation as the routes. Nothing is created at startup.
+
+`minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the built-in document only.
+
+The routes are in `crates/gw-server/src/api/builtins.rs`: `GET /api/v1/catalogue/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the licence URL; `POST /api/v1/catalogue/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/builtins_api.rs`.
+
+Manual end-to-end check (needs the required Java on the host): add the built-in, let the version check store the current `server.jar` (SHA-1 verified), create a server with the licence accepted, install, start until the log shows `Done (`, then stop and look for `Saving worlds` in the log.
+
+## Catalogue bundles
+
+`crates/gw-server/src/catalogue/export.rs` defines the bundle that instances exchange (`gameweaver-catalogue`, `schema_version` 1): `Bundle` and `BundleGame` for export, `RawBundle` for import (size cap after gzip decompression, format and version check, games kept as raw JSON), `Exporter` for the `changes` and `export` routes and `Importer` for the import route and the upstream job. The importer parses and validates each game on its own, matches on slug or Steam ids, writes the accepted games in one transaction and strips `extra_args` from launch steps unless the caller may manage settings (`ProfileRules::check_default` still validates the rest). `catalogue/upstream_job.rs` holds the `catalogue.upstream` job, the guarded fetch and the minisign verification through the `minisign-verify` crate (legacy `Ed`, prehashed `ED` and SLH-DSA signatures, always including the trusted comment; the key kind must match the signature kind, and the signature file is read up to 16 KiB because an SLH-DSA signature is about 10.6 KB). Its tests use the crate's public test vectors, one fixture is kept in `crates/gw-server/tests/support/slh-dsa-sha2-128s.minisig`; the routes are in `crates/gw-server/src/api/catalogue_export.rs`. The user view is in [games](../user/games.md#sharing-catalogues).
+
+## Portable documents
+
+`crates/gw-server/src/catalogue/portable.rs` holds the single-item documents (`gameweaver-profile` and `gameweaver-game`, `schema_version` 1), `PortableDoc::parse` (size cap after gzip decompression, strict parsing, kind detection), `Portable` (export, import, diff and the games CSV) and `csv_cell` (formula prefixing). Games, default profiles and legacy exports go through the catalogue `Importer`, so they get the same per-game validation, extra argument stripping and single transaction; shared profiles go through `ProfileRules::check_overlay` and insert with an owner grant. `catalogue/legacy_import.rs` converts the original GameWeaver `GameExport` (keys read without regard to case, enums as numbers or names) into a `BundleGame`, validating each resource and launch step on its own so one bad piece is dropped and reported instead of failing the file; its fixture is `crates/gw-server/tests/fixtures/legacy_game_export.json`. The routes are in `crates/gw-server/src/api/portable.rs`; the user view is in [profiles](../user/profiles.md#import-and-export).
+
+## Config push
+
+`crates/gw-server/src/servers/config.rs` (`ConfigBuilder`) turns a server's effective configuration (`ProfileLayers::parse(default, shared).effective(&override)`) into the `files` of a `config_apply` command: one `ConfigFile` with a `ConfigEdit` per resource that has a path for the host OS and items to write (`deleted` resources become a delete edit; other content types are skipped). Items are rendered with `gw_gamedef::render_resource`, so values are escaped for the file format on the server. `mode` is `merge` when the resource has `load_existing`, `max_bytes` is `profiles.max_file_bytes` and `restart_required` and `resource` come from the resource.
+
+The values come from what the server holds: the name, the four ports, whether the licence was accepted, and the three passwords opened from their sealed rows (an unset password renders empty). There is no stored value for `max_players`, `memory_min`, `memory_max` or `install_dir`, and ports stay unset until port allocation exists. An item whose placeholder has no value is left out of the command and logged by resource, item and placeholder name (never a value); a resource that ends up with no item is not sent, so an overwrite never empties a file, and an overwrite resource (`load_existing: false`) with any item left out is not sent at all, so a partial file is never written (merge resources send the items that have a value). A value that a format rejects (for example a line break in an INI value) fails the build with `409 config_value_rejected` naming the placeholder only.
+
+`ServerService` queues the command (scope `full`, `revision` is the server's `config_revision`) in the same transaction as, and just before:
+
+- a start or restart of a server that has files on the host (anything but `not_installed` and `installing`); the per-server queue runs it before the start command,
+- the save of a PATCH that changes the override or the shared profile of such a server (the revision is the bumped one). A configuration that cannot be built does not stop the save; it is logged and the next start reports it.
+
+Nothing is pushed on create: the install has not run yet and ports are not allocated, so the first start applies the configuration. Tests: `tests/servers_config.rs` (own binary because it captures the log) and the unit tests in `config.rs`.

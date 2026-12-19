@@ -1,0 +1,1015 @@
+//! Sharing the catalogue between instances: the versioned bundle format, the exporter behind
+//! the `changes` and `export` routes, and the importer that the import route and the upstream
+//! job share.
+//!
+//! A bundle is JSON (`format` `gameweaver-catalogue`, `schema_version` 1) with one entry per
+//! game: identity, Steam ids, metadata and the default profile (a `gw-gamedef` definition).
+//! It holds no secrets: definitions carry placeholder templates, never values, and servers,
+//! hosts, files and version history are not part of it.
+//!
+//! Bundles are untrusted input. The importer judges every game on its own, so one invalid
+//! game never blocks the others, and runs the same checks as the games and profiles APIs.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Read;
+
+use gw_db::Db;
+use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
+use gw_db::repo::profiles::{
+    KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
+
+use super::games::{
+    ImagePolicy, Slug, clean_description, clean_name, list_from_json, list_json, store_url,
+};
+use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
+use super::source::GameSource;
+use super::{DEFAULT_IMAGE_HOSTS, IMAGE_HOSTS_SETTING};
+use crate::auth::{now, timestamp};
+use crate::error::ApiError;
+use crate::settings::{SettingDef, Settings, SettingsRegistry};
+
+/// Value of the `format` field of every bundle.
+pub const FORMAT: &str = "gameweaver-catalogue";
+/// The only bundle schema version this server reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+/// How far back `changes` looks without a `since`.
+pub const DEFAULT_WINDOW_HOURS: i64 = 26;
+/// Most games a bundle may hold.
+pub const MAX_BUNDLE_GAMES: usize = 10_000;
+/// Setting that lets anonymous callers read `changes` and `export`.
+pub const PUBLIC_EXPORT_SETTING: &str = "catalogue.public_export";
+/// Setting capping the size of an import bundle after decompression.
+pub const MAX_IMPORT_SETTING: &str = "catalogue.max_import_bytes";
+/// Default of [`MAX_IMPORT_SETTING`].
+pub const DEFAULT_MAX_IMPORT_BYTES: i64 = 16 * 1024 * 1024;
+/// Most slugs `export` accepts in one request.
+pub const MAX_EXPORT_SLUGS: usize = 200;
+const PAGE: u64 = 500;
+const MAX_REASON_ITEMS: usize = 20;
+const SLUG_ECHO: usize = 80;
+
+/// Register the settings of the sharing routes.
+pub fn register_settings(registry: &mut SettingsRegistry) {
+    registry.add(
+        SettingDef::boolean(
+            PUBLIC_EXPORT_SETTING,
+            false,
+            "Let anyone without an account read the catalogue changes and export routes",
+        )
+        .admin_only(),
+    );
+    registry.add(SettingDef::new(
+        MAX_IMPORT_SETTING,
+        crate::settings::SettingKind::Int {
+            min: 1024,
+            max: 256 * 1024 * 1024,
+        },
+        serde_json::json!(DEFAULT_MAX_IMPORT_BYTES),
+        "Largest catalogue import bundle in bytes, measured after decompression; also the largest upload body, compressed or not",
+    ));
+}
+
+/// A catalogue bundle.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Bundle {
+    /// Always `gameweaver-catalogue`.
+    pub format: &'static str,
+    /// Always 1.
+    pub schema_version: u32,
+    /// When the bundle was made.
+    pub generated_at: String,
+    /// Which program produced it.
+    pub source_instance: String,
+    /// The games.
+    pub games: Vec<BundleGame>,
+}
+
+/// One game of a bundle.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BundleGame {
+    /// Unique URL-safe name; the primary match key.
+    pub slug: String,
+    /// Name shown in the UI.
+    pub name: String,
+    /// `steam` or `manual`.
+    pub source_kind: String,
+    /// Steam app id of the game.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub steam_app_id: Option<i64>,
+    /// Steam app id of the dedicated server; required for Steam games.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub steam_server_app_id: Option<i64>,
+    /// Descriptive data.
+    #[serde(default)]
+    pub metadata: BundleMetadata,
+    /// The game's default profile, a game definition (`schema_version` 1); null when the
+    /// game has none.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>, required = true)]
+    pub default_profile: Option<Value>,
+    /// When the game last changed on the producing instance; informational on import.
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// Descriptive data of a bundled game.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BundleMetadata {
+    /// Free text.
+    #[serde(default)]
+    pub description: String,
+    /// A Windows build exists.
+    #[serde(default)]
+    pub supports_windows: bool,
+    /// A Linux build exists.
+    #[serde(default)]
+    pub supports_linux: bool,
+    /// Cover image URL; empty when none.
+    #[serde(default)]
+    pub cover_image_url: String,
+    /// Header image URL; empty when none.
+    #[serde(default)]
+    pub header_image_url: String,
+    /// Store page URL; empty when none.
+    #[serde(default)]
+    pub store_url: String,
+    /// Developers.
+    #[serde(default)]
+    pub developers: Vec<String>,
+    /// Publishers.
+    #[serde(default)]
+    pub publishers: Vec<String>,
+    /// Genres.
+    #[serde(default)]
+    pub genres: Vec<String>,
+}
+
+/// A parsed bundle whose games are not yet judged.
+#[derive(Debug)]
+pub struct RawBundle {
+    /// When the sender made the bundle.
+    pub generated_at: String,
+    /// Which program produced it.
+    pub source_instance: String,
+    /// The games, each checked on its own.
+    pub games: Vec<Value>,
+}
+
+/// Why a bundle could not be read at all.
+#[derive(Debug, thiserror::Error)]
+pub enum BundleError {
+    /// The bundle is larger than the cap, compressed or not.
+    #[error("the bundle is larger than {0} bytes")]
+    TooLarge(u64),
+    /// The bundle is not a readable catalogue bundle.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+impl From<BundleError> for ApiError {
+    fn from(error: BundleError) -> Self {
+        match error {
+            BundleError::TooLarge(_) => Self::Coded {
+                status: axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                code: "payload_too_large",
+                message: error.to_string(),
+            },
+            BundleError::Invalid(message) => Self::Validation(message),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BundleHead {
+    format: String,
+    schema_version: u32,
+    #[serde(default)]
+    generated_at: String,
+    #[serde(default)]
+    source_instance: String,
+    games: Vec<Value>,
+}
+
+impl RawBundle {
+    /// Read a bundle from JSON, plain or gzip (detected by its magic bytes). `cap` limits
+    /// the size after decompression.
+    pub fn parse(bytes: &[u8], cap: u64) -> Result<Self, BundleError> {
+        let text = if bytes.starts_with(&[0x1f, 0x8b]) {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(bytes)
+                .take(cap.saturating_add(1))
+                .read_to_end(&mut out)
+                .map_err(|_| BundleError::Invalid("the gzip data is not valid".into()))?;
+            out
+        } else {
+            bytes.to_vec()
+        };
+        if text.len() as u64 > cap {
+            return Err(BundleError::TooLarge(cap));
+        }
+        let head: BundleHead = serde_json::from_slice(&text)
+            .map_err(|e| BundleError::Invalid(format!("not a catalogue bundle: {e}")))?;
+        if head.format != FORMAT {
+            return Err(BundleError::Invalid(format!("format: must be {FORMAT}")));
+        }
+        if head.schema_version != SCHEMA_VERSION {
+            return Err(BundleError::Invalid(format!(
+                "schema_version: only {SCHEMA_VERSION} is supported"
+            )));
+        }
+        if head.games.len() > MAX_BUNDLE_GAMES {
+            return Err(BundleError::Invalid(format!(
+                "games: at most {MAX_BUNDLE_GAMES} games per bundle"
+            )));
+        }
+        Ok(Self {
+            generated_at: head.generated_at,
+            source_instance: head.source_instance,
+            games: head.games,
+        })
+    }
+}
+
+/// The start of the `changes` window as stored timestamp text. `None` means the default
+/// window; anything else must be RFC 3339.
+pub fn parse_since(raw: Option<&str>) -> Result<String, ApiError> {
+    let Some(raw) = raw else {
+        return Ok(timestamp(
+            now() - time::Duration::hours(DEFAULT_WINDOW_HOURS),
+        ));
+    };
+    let parsed: jiff::Timestamp = raw
+        .parse()
+        .map_err(|_| ApiError::Validation("since: must be an RFC 3339 timestamp".into()))?;
+    let at = time::OffsetDateTime::from_unix_timestamp_nanos(parsed.as_nanosecond())
+        .map_err(|_| ApiError::Validation("since: out of range".into()))?;
+    Ok(timestamp(at))
+}
+
+fn clip(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+async fn all_games(db: &Db) -> Result<Vec<GameRow>, ApiError> {
+    let repo = SqlGameRepo::new(db.clone());
+    let mut rows = Vec::new();
+    loop {
+        let (page, total) = repo
+            .list(&GameQuery {
+                q: None,
+                source_kind: None,
+                windows: false,
+                linux: false,
+                ids: None,
+                sort: GameSort::CreatedAt,
+                descending: false,
+                offset: rows.len() as u64,
+                limit: PAGE,
+            })
+            .await
+            .map_err(ApiError::internal)?;
+        let empty = page.is_empty();
+        rows.extend(page);
+        if empty || rows.len() as u64 >= total {
+            return Ok(rows);
+        }
+    }
+}
+
+/// Reads games out of the catalogue into bundles.
+#[derive(Debug, Clone)]
+pub struct Exporter {
+    db: Db,
+}
+
+impl Exporter {
+    /// An exporter over `db`.
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+
+    /// Games created or changed at or after `since` (stored timestamp text), including games
+    /// whose default profile changed.
+    pub async fn changes(&self, since: &str) -> Result<Bundle, ApiError> {
+        let profiles = SqlProfileRepo::new(self.db.clone())
+            .list(&ProfileQuery {
+                q: None,
+                game_id: None,
+                kind: Some(KIND_DEFAULT.to_owned()),
+                sort: ProfileSort::UpdatedAt,
+                descending: true,
+            })
+            .await
+            .map_err(ApiError::internal)?;
+        let profile_changed: BTreeSet<String> = profiles
+            .into_iter()
+            .filter(|p| p.updated_at.as_str() >= since)
+            .map(|p| p.game_id)
+            .collect();
+        let rows = all_games(&self.db)
+            .await?
+            .into_iter()
+            .filter(|g| g.updated_at.as_str() >= since || profile_changed.contains(&g.id))
+            .collect();
+        self.bundle(rows).await
+    }
+
+    /// Every game, or only those whose slug is in `slugs`.
+    pub async fn export(&self, slugs: Option<&BTreeSet<String>>) -> Result<Bundle, ApiError> {
+        let rows = all_games(&self.db)
+            .await?
+            .into_iter()
+            .filter(|g| slugs.is_none_or(|wanted| wanted.contains(&g.slug)))
+            .collect();
+        self.bundle(rows).await
+    }
+
+    async fn bundle(&self, mut rows: Vec<GameRow>) -> Result<Bundle, ApiError> {
+        rows.sort_by(|a, b| a.slug.cmp(&b.slug));
+        let profiles = SqlProfileRepo::new(self.db.clone());
+        let mut games = Vec::with_capacity(rows.len());
+        for row in rows {
+            let default = profiles
+                .default_for_game(&row.id)
+                .await
+                .map_err(ApiError::internal)?;
+            let default_profile =
+                default.and_then(|p| serde_json::from_str::<Value>(&p.definition_json).ok());
+            games.push(BundleGame {
+                slug: row.slug,
+                name: row.name,
+                source_kind: row.source_kind,
+                steam_app_id: row.steam_app_id,
+                steam_server_app_id: row.steam_server_app_id,
+                metadata: BundleMetadata {
+                    description: row.description,
+                    supports_windows: row.supports_windows,
+                    supports_linux: row.supports_linux,
+                    cover_image_url: row.cover_image_url,
+                    header_image_url: row.header_image_url,
+                    store_url: row.store_url,
+                    developers: list_from_json(&row.developers),
+                    publishers: list_from_json(&row.publishers),
+                    genres: list_from_json(&row.genres),
+                },
+                default_profile,
+                updated_at: row.updated_at,
+            });
+        }
+        Ok(Bundle {
+            format: FORMAT,
+            schema_version: SCHEMA_VERSION,
+            generated_at: timestamp(now()),
+            source_instance: concat!("gameweaver ", env!("CARGO_PKG_VERSION")).to_owned(),
+            games,
+        })
+    }
+}
+
+/// One game the import accepted.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ImportEntry {
+    /// The game's slug in this catalogue.
+    pub slug: String,
+    /// The game's name.
+    pub name: String,
+    /// Fields that change (`default_profile` for the profile); empty for new and unchanged
+    /// games.
+    pub changed: Vec<String>,
+    /// Things the importer adjusted, such as stripped extra arguments.
+    pub warnings: Vec<String>,
+}
+
+/// One game the import turned down.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ImportRejection {
+    /// The slug the bundle gave it; may be empty or shortened.
+    pub slug: String,
+    /// Every problem found.
+    pub reasons: Vec<String>,
+}
+
+/// What an import did, or with `dry_run` would do.
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct ImportReport {
+    /// Nothing was written.
+    pub dry_run: bool,
+    /// Games added.
+    pub new: Vec<ImportEntry>,
+    /// Games that change.
+    pub updated: Vec<ImportEntry>,
+    /// Games that already match.
+    pub unchanged: Vec<ImportEntry>,
+    /// Games turned down with the reasons.
+    pub rejected: Vec<ImportRejection>,
+}
+
+impl ImportReport {
+    /// One line for logs and job reports.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} new, {} updated, {} unchanged, {} rejected{}",
+            self.new.len(),
+            self.updated.len(),
+            self.unchanged.len(),
+            self.rejected.len(),
+            if self.dry_run { " (dry run)" } else { "" }
+        )
+    }
+}
+
+enum ProfileWrite {
+    Create(ProfileRow),
+    Update(ProfileRow, i64),
+}
+
+enum Plan {
+    New(GameRow, Option<ProfileWrite>),
+    Update(GameRow, Option<ProfileWrite>),
+}
+
+/// Existing games with lookups for the match keys.
+struct Index {
+    rows: Vec<GameRow>,
+    by_slug: HashMap<String, usize>,
+    by_server: HashMap<i64, Vec<usize>>,
+    by_app: HashMap<i64, Vec<usize>>,
+}
+
+impl Index {
+    fn new(rows: Vec<GameRow>) -> Self {
+        let mut index = Self {
+            rows: Vec::new(),
+            by_slug: HashMap::new(),
+            by_server: HashMap::new(),
+            by_app: HashMap::new(),
+        };
+        for row in rows {
+            index.push(row);
+        }
+        index
+    }
+
+    fn link(&mut self, at: usize) {
+        let row = &self.rows[at];
+        let (slug, server, app) = (row.slug.clone(), row.steam_server_app_id, row.steam_app_id);
+        self.by_slug.insert(slug, at);
+        if let Some(id) = server {
+            self.by_server.entry(id).or_default().push(at);
+        }
+        if let Some(id) = app {
+            self.by_app.entry(id).or_default().push(at);
+        }
+    }
+
+    fn push(&mut self, row: GameRow) {
+        self.rows.push(row);
+        self.link(self.rows.len() - 1);
+    }
+
+    fn replace(&mut self, at: usize, row: GameRow) {
+        for list in self.by_server.values_mut().chain(self.by_app.values_mut()) {
+            list.retain(|i| *i != at);
+        }
+        self.rows[at] = row;
+        self.link(at);
+    }
+
+    /// Existing games the bundle game may be: same slug, same dedicated server app, or, for
+    /// a game without a server app, the same base app among games without one.
+    fn candidates(&self, game: &BundleGame) -> BTreeSet<usize> {
+        let mut found = BTreeSet::new();
+        if let Some(at) = self.by_slug.get(&game.slug) {
+            found.insert(*at);
+        }
+        if let Some(id) = game.steam_server_app_id {
+            found.extend(self.by_server.get(&id).into_iter().flatten());
+        } else if let Some(id) = game.steam_app_id {
+            found.extend(
+                self.by_app
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .filter(|i| self.rows[**i].steam_server_app_id.is_none()),
+            );
+        }
+        found
+    }
+}
+
+/// Writes bundle games into the catalogue.
+pub struct Importer {
+    db: Db,
+    images: ImagePolicy,
+    rules: ProfileRules,
+    allow_extra_args: bool,
+    legacy: bool,
+}
+
+impl Importer {
+    /// An importer with explicit rules. `allow_extra_args` keeps free-form launch arguments
+    /// of imported definitions; without it they are removed.
+    pub fn new(db: Db, images: ImagePolicy, rules: ProfileRules, allow_extra_args: bool) -> Self {
+        Self {
+            db,
+            images,
+            rules,
+            allow_extra_args,
+            legacy: false,
+        }
+    }
+
+    /// Mark the default profiles this importer writes as converted from an original export,
+    /// which need a review.
+    #[must_use]
+    pub fn legacy(mut self, legacy: bool) -> Self {
+        self.legacy = legacy;
+        self
+    }
+
+    fn origin(&self) -> &'static str {
+        if self.legacy {
+            gw_db::repo::profiles::ORIGIN_LEGACY
+        } else {
+            gw_db::repo::profiles::ORIGIN_NATIVE
+        }
+    }
+
+    /// An importer with the image hosts and size limit from the settings.
+    pub fn from_settings(db: Db, settings: Option<&Settings>, allow_extra_args: bool) -> Self {
+        let hosts = settings
+            .and_then(|s| s.get::<Vec<String>>(IMAGE_HOSTS_SETTING).ok())
+            .unwrap_or_else(|| {
+                DEFAULT_IMAGE_HOSTS
+                    .iter()
+                    .map(|h| (*h).to_owned())
+                    .collect()
+            });
+        let limit = settings
+            .and_then(|s| s.get::<i64>(MAX_FILE_BYTES_SETTING).ok())
+            .unwrap_or(DEFAULT_MAX_FILE_BYTES);
+        Self::new(
+            db,
+            ImagePolicy::new(hosts),
+            ProfileRules::with_limit(limit),
+            allow_extra_args,
+        )
+    }
+
+    /// Judge every game of `bundle` and, unless `dry_run`, write the accepted ones in one
+    /// transaction.
+    pub async fn import(&self, bundle: RawBundle, dry_run: bool) -> Result<ImportReport, ApiError> {
+        let mut index = Index::new(all_games(&self.db).await?);
+        let mut report = ImportReport {
+            dry_run,
+            ..ImportReport::default()
+        };
+        let mut plans = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for raw in bundle.games {
+            let hint = raw
+                .get("slug")
+                .and_then(Value::as_str)
+                .map_or_else(String::new, |s| clip(s, SLUG_ECHO));
+            let game: BundleGame = match serde_json::from_value(raw) {
+                Ok(game) => game,
+                Err(error) => {
+                    report.rejected.push(ImportRejection {
+                        slug: hint,
+                        reasons: vec![clip(&error.to_string(), 300)],
+                    });
+                    continue;
+                }
+            };
+            let keys = [
+                Some(format!("slug:{}", game.slug)),
+                game.steam_server_app_id.map(|id| format!("server:{id}")),
+            ];
+            if keys.iter().flatten().any(|key| seen.contains(key)) {
+                report.rejected.push(ImportRejection {
+                    slug: hint,
+                    reasons: vec!["the bundle holds this game twice".into()],
+                });
+                continue;
+            }
+            seen.extend(keys.into_iter().flatten());
+            match self.plan(&game, &mut index).await {
+                Ok((plan, mut entry)) => {
+                    entry.slug.clone_from(&plan_game(&plan).slug);
+                    entry.name.clone_from(&plan_game(&plan).name);
+                    match (&plan, entry.changed.is_empty()) {
+                        (Plan::New(..), _) => report.new.push(entry),
+                        (Plan::Update(..), false) => report.updated.push(entry),
+                        (Plan::Update(..), true) => {
+                            report.unchanged.push(entry);
+                            continue;
+                        }
+                    }
+                    plans.push(plan);
+                }
+                Err(reasons) => report.rejected.push(ImportRejection {
+                    slug: hint,
+                    reasons: reasons
+                        .into_iter()
+                        .take(MAX_REASON_ITEMS)
+                        .map(|r| clip(&r, 300))
+                        .collect(),
+                }),
+            }
+        }
+        if !dry_run && !plans.is_empty() {
+            self.apply(plans).await?;
+        }
+        Ok(report)
+    }
+
+    async fn apply(&self, plans: Vec<Plan>) -> Result<(), ApiError> {
+        let (games, profiles) = (
+            SqlGameRepo::new(self.db.clone()),
+            SqlProfileRepo::new(self.db.clone()),
+        );
+        self.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    for plan in &plans {
+                        let (row, profile, is_new) = match plan {
+                            Plan::New(row, profile) => (row, profile, true),
+                            Plan::Update(row, profile) => (row, profile, false),
+                        };
+                        if is_new {
+                            games.create_in(tx, row).await?;
+                        } else {
+                            games.update_in(tx, row).await?;
+                        }
+                        match profile {
+                            Some(ProfileWrite::Create(p)) => profiles.create_in(tx, p).await?,
+                            Some(ProfileWrite::Update(p, version)) => {
+                                profiles.update_in(tx, p, *version).await?;
+                            }
+                            None => {}
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(|e| match e {
+                gw_db::DbError::Conflict | gw_db::DbError::VersionConflict => {
+                    ApiError::Conflict("the catalogue changed during the import; try again".into())
+                }
+                other => ApiError::internal(other),
+            })
+    }
+
+    /// Validate one game and decide what happens to it; the index follows the decision so
+    /// later games of the same bundle see it.
+    async fn plan(
+        &self,
+        game: &BundleGame,
+        index: &mut Index,
+    ) -> Result<(Plan, ImportEntry), Vec<String>> {
+        let mut problems = Vec::new();
+        let mut note = |result: Result<String, String>| match result {
+            Ok(value) => value,
+            Err(reason) => {
+                problems.push(reason);
+                String::new()
+            }
+        };
+        let name = note(clean_name(&game.name));
+        let slug = note(Slug::check(&game.slug));
+        let description = note(clean_description(&game.metadata.description));
+        let cover = note(
+            self.images
+                .image("cover_image_url", &game.metadata.cover_image_url),
+        );
+        let header = note(
+            self.images
+                .image("header_image_url", &game.metadata.header_image_url),
+        );
+        let store = note(store_url(&game.metadata.store_url));
+        let developers = note(list_json("developers", &game.metadata.developers));
+        let publishers = note(list_json("publishers", &game.metadata.publishers));
+        let genres = note(list_json("genres", &game.metadata.genres));
+        let source = GameSource::parse(&game.source_kind);
+        if source.is_none() {
+            problems.push("source_kind: must be steam or manual".into());
+        }
+        for (what, id) in [
+            ("steam_app_id", game.steam_app_id),
+            ("steam_server_app_id", game.steam_server_app_id),
+        ] {
+            if id.is_some_and(|id| id < 1) {
+                problems.push(format!("{what}: must be a positive number"));
+            }
+        }
+        if source == Some(GameSource::Steam) && game.steam_server_app_id.is_none() {
+            problems.push("steam_server_app_id: required for a Steam game".into());
+        }
+
+        let mut warnings = Vec::new();
+        let mut definition = game.default_profile.clone();
+        if let Some(document) = definition.as_mut()
+            && !self.allow_extra_args
+            && strip_extra_args(document)
+        {
+            warnings.push("free-form extra arguments were removed".to_owned());
+        }
+        let candidates = index.candidates(game);
+        let existing_at = match candidates.len() {
+            0 => None,
+            1 => candidates.first().copied(),
+            _ => {
+                problems.push("matches several games in the catalogue".into());
+                None
+            }
+        };
+        let existing = existing_at.map(|at| index.rows[at].clone());
+        if let Some(existing) = &existing
+            && Some(existing.source_kind.as_str()) != source.map(GameSource::as_str)
+        {
+            problems.push(format!(
+                "source_kind: the catalogue's {} game cannot change source",
+                existing.slug
+            ));
+        }
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+
+        let current = match &existing {
+            Some(existing) => SqlProfileRepo::new(self.db.clone())
+                .default_for_game(&existing.id)
+                .await
+                .map_err(|e| vec![format!("the catalogue cannot be read: {e}")])?,
+            None => None,
+        };
+        if let (Some(document), Some(current), false) =
+            (definition.as_mut(), &current, self.allow_extra_args)
+        {
+            keep_extra_args(document, &current.definition_json);
+        }
+        let checked = match &definition {
+            Some(document) => Some(
+                self.rules
+                    .check_default(document)
+                    .map_err(|e| vec![format!("default_profile: {e}")])?,
+            ),
+            None => None,
+        };
+
+        let at = timestamp(now());
+        let mut changed = Vec::new();
+        let source = source.map_or("manual", GameSource::as_str);
+        let (row, is_new) = match existing {
+            None => (
+                GameRow {
+                    id: gw_db::new_id(),
+                    name,
+                    slug,
+                    description,
+                    source_kind: source.to_owned(),
+                    steam_app_id: game.steam_app_id,
+                    steam_server_app_id: game.steam_server_app_id,
+                    supports_windows: game.metadata.supports_windows,
+                    supports_linux: game.metadata.supports_linux,
+                    latest_version: String::new(),
+                    latest_version_checked_at: None,
+                    default_profile_id: None,
+                    cover_image_url: cover,
+                    header_image_url: header,
+                    store_url: store,
+                    created_at: at.clone(),
+                    updated_at: at.clone(),
+                    developers,
+                    publishers,
+                    genres,
+                },
+                true,
+            ),
+            Some(mut row) => {
+                // The local slug stays when the game was matched by its Steam ids.
+                let mut set = |field: &'static str, differs: bool| {
+                    if differs {
+                        changed.push(field.to_owned());
+                    }
+                };
+                set("name", row.name != name);
+                set("description", row.description != description);
+                set(
+                    "steam_app_id",
+                    game.steam_app_id.is_some() && row.steam_app_id != game.steam_app_id,
+                );
+                set(
+                    "steam_server_app_id",
+                    game.steam_server_app_id.is_some()
+                        && row.steam_server_app_id != game.steam_server_app_id,
+                );
+                set(
+                    "supports_windows",
+                    row.supports_windows != game.metadata.supports_windows,
+                );
+                set(
+                    "supports_linux",
+                    row.supports_linux != game.metadata.supports_linux,
+                );
+                set("cover_image_url", row.cover_image_url != cover);
+                set("header_image_url", row.header_image_url != header);
+                set("store_url", row.store_url != store);
+                set("developers", row.developers != developers);
+                set("publishers", row.publishers != publishers);
+                set("genres", row.genres != genres);
+                row.name = name;
+                row.description = description;
+                row.steam_app_id = game.steam_app_id.or(row.steam_app_id);
+                row.steam_server_app_id = game.steam_server_app_id.or(row.steam_server_app_id);
+                row.supports_windows = game.metadata.supports_windows;
+                row.supports_linux = game.metadata.supports_linux;
+                row.cover_image_url = cover;
+                row.header_image_url = header;
+                row.store_url = store;
+                row.developers = developers;
+                row.publishers = publishers;
+                row.genres = genres;
+                (row, false)
+            }
+        };
+
+        let profile = match (checked, current) {
+            (Some(checked), None) => {
+                changed.push("default_profile".to_owned());
+                Some(ProfileWrite::Create(ProfileRow {
+                    id: gw_db::new_id(),
+                    game_id: row.id.clone(),
+                    kind: KIND_DEFAULT.to_owned(),
+                    name: row.name.clone(),
+                    owner_id: None,
+                    allow_auto_delete: false,
+                    origin: self.origin().to_owned(),
+                    review_required: self.legacy,
+                    definition_json: checked.json,
+                    schema_version: checked.schema_version,
+                    version: 1,
+                    created_at: at.clone(),
+                    updated_at: at.clone(),
+                }))
+            }
+            (Some(checked), Some(current)) if current.definition_json != checked.json => {
+                changed.push("default_profile".to_owned());
+                let version = current.version;
+                Some(ProfileWrite::Update(
+                    ProfileRow {
+                        origin: if self.legacy {
+                            self.origin().to_owned()
+                        } else {
+                            current.origin.clone()
+                        },
+                        review_required: self.legacy || current.review_required,
+                        definition_json: checked.json,
+                        schema_version: checked.schema_version,
+                        updated_at: at.clone(),
+                        ..current
+                    },
+                    version,
+                ))
+            }
+            _ => None,
+        };
+        let mut row = row;
+        if !is_new && !changed.is_empty() {
+            row.updated_at = at;
+        }
+        let entry = ImportEntry {
+            slug: String::new(),
+            name: String::new(),
+            changed: if is_new { Vec::new() } else { changed },
+            warnings,
+        };
+        match existing_at {
+            Some(at) => index.replace(at, row.clone()),
+            None => index.push(row.clone()),
+        }
+        Ok((
+            if is_new {
+                Plan::New(row, profile)
+            } else {
+                Plan::Update(row, profile)
+            },
+            entry,
+        ))
+    }
+}
+
+fn plan_game(plan: &Plan) -> &GameRow {
+    match plan {
+        Plan::New(row, _) | Plan::Update(row, _) => row,
+    }
+}
+
+/// Remove `extra_args` from every launch step of a definition document; whether any step had
+/// some.
+fn strip_extra_args(document: &mut Value) -> bool {
+    let mut removed = false;
+    if let Some(steps) = document.get_mut("launch").and_then(Value::as_array_mut) {
+        for step in steps {
+            if let Some(map) = step.as_object_mut()
+                && let Some(Value::Array(args)) = map.remove("extra_args")
+            {
+                removed |= !args.is_empty();
+            }
+        }
+    }
+    removed
+}
+
+/// Give the launch steps of `document` the extra arguments the stored definition has for the
+/// same step key, so an import without the right to set them never wipes local ones.
+fn keep_extra_args(document: &mut Value, stored: &str) {
+    let Ok(stored) = serde_json::from_str::<Value>(stored) else {
+        return;
+    };
+    let local: BTreeMap<String, Value> = stored
+        .get("launch")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|step| {
+            let key = step.get("key")?.as_str()?.to_owned();
+            let args = step.get("extra_args")?.clone();
+            args.as_array()
+                .is_some_and(|a| !a.is_empty())
+                .then_some((key, args))
+        })
+        .collect();
+    if let Some(steps) = document.get_mut("launch").and_then(Value::as_array_mut) {
+        for step in steps {
+            let Some(key) = step.get("key").and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
+            if let (Some(args), Some(map)) = (local.get(&key), step.as_object_mut()) {
+                map.insert("extra_args".to_owned(), args.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn extra_args_are_stripped_and_kept_per_step() {
+        let mut document = json!({"launch": [
+            {"key": "a", "extra_args": ["-x"]},
+            {"key": "b", "extra_args": []},
+            {"key": "c"},
+        ]});
+        assert!(strip_extra_args(&mut document));
+        assert!(!strip_extra_args(&mut document));
+        let stored = json!({"launch": [{"key": "a", "extra_args": ["-local"]}]}).to_string();
+        keep_extra_args(&mut document, &stored);
+        assert_eq!(document["launch"][0]["extra_args"], json!(["-local"]));
+        assert!(document["launch"][1].get("extra_args").is_none());
+    }
+
+    #[test]
+    fn since_defaults_to_the_last_26_hours_and_rejects_text() {
+        let default = parse_since(None).unwrap();
+        let cutoff = timestamp(now() - time::Duration::hours(25));
+        assert!(default < cutoff, "{default} < {cutoff}");
+        assert_eq!(
+            parse_since(Some("2026-01-02T03:04:05+02:00")).unwrap(),
+            "2026-01-02T01:04:05.000Z"
+        );
+        assert!(parse_since(Some("yesterday")).is_err());
+    }
+
+    #[test]
+    fn bundles_are_checked_before_games_are_read() {
+        let ok = json!({"format": FORMAT, "schema_version": 1, "games": [{"slug": 1}]});
+        let bundle = RawBundle::parse(ok.to_string().as_bytes(), 1 << 20).unwrap();
+        assert_eq!(bundle.games.len(), 1);
+        for bad in [
+            json!({"format": "other", "schema_version": 1, "games": []}),
+            json!({"format": FORMAT, "schema_version": 2, "games": []}),
+            json!({"format": FORMAT, "schema_version": 1, "games": [], "extra": 1}),
+        ] {
+            assert!(RawBundle::parse(bad.to_string().as_bytes(), 1 << 20).is_err());
+        }
+        assert!(matches!(
+            RawBundle::parse(ok.to_string().as_bytes(), 10),
+            Err(BundleError::TooLarge(10))
+        ));
+    }
+}

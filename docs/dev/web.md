@@ -126,7 +126,7 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 
 Inline `style` attributes are not an issue: React and Radix set styles through the CSSOM, which CSP allows.
 
-xterm.js has no nonce hook, so a per-response nonce does not fix it. The server CSP therefore keeps `style-src 'self'` and adds `style-src-elem 'self' 'unsafe-inline'` and `style-src-attr 'none'` (applied in `headers.rs`). Risk: injected markup could add `<style>` rules, but `default-src 'none'` with `img-src 'self' data:` and `font-src 'self'` stops CSS from requesting anything off-site, and scripts and inline style attributes stay blocked. The spec asserts zero violations from the components under this policy and that an inline `style` attribute is still refused. The alternative is patching xterm.js to take a nonce, at the cost of maintaining a patch.
+xterm.js has no nonce hook, so a per-response nonce does not fix it. The server CSP therefore keeps `style-src 'self'` and adds `style-src-elem 'self' 'unsafe-inline'` and `style-src-attr 'none'` (applied in `headers.rs`). Risk: injected markup could add `<style>` rules, but `default-src 'none'` with `img-src` limited to `'self'`, `data:` and the allowed image hosts, and `font-src 'self'` stops CSS from requesting anything off-site, and scripts and inline style attributes stay blocked. The spec asserts zero violations from the components under this policy and that an inline `style` attribute is still refused. The alternative is patching xterm.js to take a nonce, at the cost of maintaining a patch.
 
 ## Routing and shell
 

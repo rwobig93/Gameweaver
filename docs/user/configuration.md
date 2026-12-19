@@ -30,7 +30,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `http.bind` | `127.0.0.1:8080` | Listener for the web UI and API |
 | `http.public_url` | unset | External URL, `http://` or `https://` |
 | `http.trusted_proxies` | `[]` | Proxy addresses or CIDR ranges whose `X-Forwarded-For` and `Forwarded` headers are trusted |
-| `http.body_limit_bytes` | `2097152` | Largest accepted request body |
+| `http.body_limit_bytes` | `2097152` | Largest accepted request body; profile create, update and preview requests use `profiles.max_file_bytes` and catalogue and portable imports use `catalogue.max_import_bytes` instead when those are larger, and game file uploads use `files.max_upload_bytes` |
 | `http.request_timeout_secs` | `30` | Per-request timeout |
 | `http.csp_report_only` | `false` | Send the Content-Security-Policy as report-only while testing a change |
 | `http.web_dir` | unset | Serve the web UI from this directory instead of the embedded build; `GW_WEB_DIR` sets it from the environment |
@@ -81,6 +81,11 @@ The config file holds what the server needs before it can start: addresses, the 
 | `net.allowed_private_hosts` | `[]` | Private or loopback hosts the server may contact on behalf of users |
 | `metrics.host_retention_days` | `14` | Days to keep one-minute host metric history, 1 to 365; see [hosts](hosts.md#live-metrics) |
 | `commands.retention_days` | `30` | Days to keep finished activities (succeeded, failed, cancelled or expired) before the daily `commands.retention` job deletes them, 1 to 365; only an Admin can change it; see [activity](activity.md#history) |
+| `files.max_upload_bytes` | `2147483648` | Largest game file in bytes that can be uploaded or fetched by a version check, 1 MiB to 64 GiB; only an Admin can change it; see [manual games](manual-games.md#add-a-game-and-upload-a-file) |
+| `catalogue.public_export` | `false` | Let anyone without an account read the catalogue `changes` and `export` routes; only an Admin can change it; see [sharing catalogues](games.md#sharing-catalogues) |
+| `catalogue.upstream_url` | empty | Base URL (https) of an upstream catalogue imported once a day; only an Admin can change it; see [sharing catalogues](games.md#follow-an-upstream-catalogue) |
+| `catalogue.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
+| `catalogue.max_import_bytes` | `16777216` | Largest catalogue import bundle in bytes after decompression, 1 KiB to 256 MiB |
 | `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |
 | `smtp.host`, `smtp.port`, `smtp.tls_mode`, `smtp.username`, `smtp.password`, `smtp.from_address`, `smtp.from_name`, `smtp.timeout_secs`, `smtp.max_per_minute` | see [email](email.md) | Outbound email; only an Admin can change them, and changing them notifies every Admin |
 

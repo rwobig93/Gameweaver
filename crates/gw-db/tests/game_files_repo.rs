@@ -1,0 +1,230 @@
+//! `GameFileRepo` conformance on every available backend.
+#![allow(clippy::expect_used)]
+
+#[path = "harness.rs"]
+mod harness;
+
+use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo, VersionCheckRow};
+use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::{Db, DbError, new_id};
+use harness::with_each_backend;
+
+const T0: &str = "2026-01-01T00:00:00.000Z";
+const T1: &str = "2026-01-02T00:00:00.000Z";
+
+async fn add_game(db: &Db, slug: &str) -> String {
+    let id = new_id();
+    let row = GameRow {
+        id: id.clone(),
+        name: slug.to_uppercase(),
+        slug: slug.to_owned(),
+        description: String::new(),
+        source_kind: "manual".into(),
+        steam_app_id: None,
+        steam_server_app_id: None,
+        supports_windows: false,
+        supports_linux: true,
+        latest_version: String::new(),
+        latest_version_checked_at: None,
+        default_profile_id: None,
+        cover_image_url: String::new(),
+        header_image_url: String::new(),
+        store_url: String::new(),
+        created_at: T0.into(),
+        updated_at: T0.into(),
+        developers: "[]".into(),
+        publishers: "[]".into(),
+        genres: "[]".into(),
+    };
+    let repo = SqlGameRepo::new(db.clone());
+    db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &row).await }))
+        .await
+        .expect("game");
+    id
+}
+
+fn file(game_id: &str, version: &str, at: &str, current: bool) -> GameFileRow {
+    let id = new_id();
+    GameFileRow {
+        storage_path: format!("files/{game_id}/{id}"),
+        id,
+        game_id: game_id.to_owned(),
+        version: version.to_owned(),
+        filename: "server.zip".into(),
+        format: "zip".into(),
+        size: 12,
+        sha256: "ab".repeat(32),
+        uploaded_by: None,
+        created_at: at.to_owned(),
+        is_current: current,
+        notes: String::new(),
+    }
+}
+
+async fn add(db: &Db, row: &GameFileRow) -> Result<(), DbError> {
+    let (repo, row) = (SqlGameFileRepo::new(db.clone()), row.clone());
+    db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &row).await }))
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_round_trip_and_list_newest_first() {
+    with_each_backend(|db, _| async move {
+        let game = add_game(&db, "alpha").await;
+        let repo = SqlGameFileRepo::new(db.clone());
+        let (old, new) = (file(&game, "1.0", T0, false), file(&game, "1.1", T1, false));
+        add(&db, &old).await.expect("add");
+        add(&db, &new).await.expect("add");
+        assert_eq!(repo.get(&game, &old.id).await.expect("get"), old);
+        assert_eq!(repo.get_any(&new.id).await.expect("get"), new);
+        assert!(matches!(
+            repo.get("other", &old.id).await,
+            Err(DbError::NotFound)
+        ));
+        let listed = repo.list(&game).await.expect("list");
+        assert_eq!(
+            listed
+                .iter()
+                .map(|f| f.version.as_str())
+                .collect::<Vec<_>>(),
+            ["1.1", "1.0"]
+        );
+        let (write, id, game_id) = (repo.clone(), old.id.clone(), game.clone());
+        db.tx(move |tx| {
+            Box::pin(async move { write.update_in(tx, &game_id, &id, "1.0.1", "fixed").await })
+        })
+        .await
+        .expect("update");
+        let changed = repo.get(&game, &old.id).await.expect("get");
+        assert_eq!(
+            (changed.version.as_str(), changed.notes.as_str()),
+            ("1.0.1", "fixed")
+        );
+        let (write, id, game_id) = (repo.clone(), old.id.clone(), game.clone());
+        db.tx(move |tx| Box::pin(async move { write.delete_in(tx, &game_id, &id).await }))
+            .await
+            .expect("delete");
+        assert!(matches!(
+            repo.get_any(&old.id).await,
+            Err(DbError::NotFound)
+        ));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_file_per_game_is_current() {
+    with_each_backend(|db, _| async move {
+        let game = add_game(&db, "alpha").await;
+        let other = add_game(&db, "bravo").await;
+        let repo = SqlGameFileRepo::new(db.clone());
+        let (a, b) = (file(&game, "1", T0, true), file(&game, "2", T1, false));
+        let elsewhere = file(&other, "1", T0, true);
+        for row in [&a, &b, &elsewhere] {
+            add(&db, row).await.expect("add");
+        }
+        assert!(matches!(
+            add(&db, &file(&game, "3", T1, true)).await,
+            Err(DbError::Conflict)
+        ));
+        let (write, id, game_id) = (repo.clone(), b.id.clone(), game.clone());
+        db.tx(move |tx| Box::pin(async move { write.set_current_in(tx, &game_id, &id).await }))
+            .await
+            .expect("set current");
+        let current: Vec<_> = repo
+            .list(&game)
+            .await
+            .expect("list")
+            .into_iter()
+            .filter(|f| f.is_current)
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(current, std::slice::from_ref(&b.id));
+        assert!(
+            repo.get(&other, &elsewhere.id)
+                .await
+                .expect("get")
+                .is_current
+        );
+        let (write, game_id) = (repo.clone(), game.clone());
+        let missing = db
+            .tx(move |tx| {
+                Box::pin(async move { write.set_current_in(tx, &game_id, "missing").await })
+            })
+            .await;
+        assert!(matches!(missing, Err(DbError::NotFound)));
+        assert!(
+            repo.get(&game, &b.id).await.expect("get").is_current,
+            "a failed flip keeps the current file"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_checks_store_config_and_outcome() {
+    with_each_backend(|db, _| async move {
+        let game = add_game(&db, "alpha").await;
+        let repo = SqlGameFileRepo::new(db.clone());
+        assert_eq!(repo.check(&game).await.expect("check"), None);
+        let mut row = VersionCheckRow {
+            game_id: game.clone(),
+            enabled: true,
+            auto_fetch: false,
+            config_json: r#"{"url":"https://example.com/v"}"#.into(),
+            allowed_download_hosts: r#"["example.com"]"#.into(),
+            configured_by: None,
+            updated_at: T0.into(),
+            last_checked_at: None,
+            last_error: String::new(),
+        };
+        let (write, put) = (repo.clone(), row.clone());
+        db.tx(move |tx| Box::pin(async move { write.put_check_in(tx, &put).await }))
+            .await
+            .expect("put");
+        assert_eq!(repo.check(&game).await.expect("check"), Some(row.clone()));
+        let (write, id) = (repo.clone(), game.clone());
+        db.tx(move |tx| {
+            Box::pin(async move { write.record_check_in(tx, &id, T1, "no answer").await })
+        })
+        .await
+        .expect("record");
+        row.last_checked_at = Some(T1.into());
+        row.last_error = "no answer".into();
+        assert_eq!(repo.check(&game).await.expect("check"), Some(row.clone()));
+        row.auto_fetch = true;
+        row.enabled = false;
+        let (write, put) = (repo.clone(), row.clone());
+        db.tx(move |tx| Box::pin(async move { write.put_check_in(tx, &put).await }))
+            .await
+            .expect("replace");
+        let stored = repo.check(&game).await.expect("check").expect("row");
+        assert!(stored.auto_fetch && !stored.enabled);
+        assert_eq!(
+            stored.last_error, "no answer",
+            "the outcome survives a replace"
+        );
+        assert_eq!(repo.enabled_checks().await.expect("enabled").len(), 0);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_game_removes_its_files_and_check() {
+    with_each_backend(|db, _| async move {
+        let game = add_game(&db, "alpha").await;
+        let repo = SqlGameFileRepo::new(db.clone());
+        let row = file(&game, "1", T0, false);
+        add(&db, &row).await.expect("add");
+        let games = SqlGameRepo::new(db.clone());
+        let id = game.clone();
+        db.tx(move |tx| Box::pin(async move { games.delete_in(tx, &id).await }))
+            .await
+            .expect("delete game");
+        assert!(matches!(
+            repo.get_any(&row.id).await,
+            Err(DbError::NotFound)
+        ));
+    })
+    .await;
+}

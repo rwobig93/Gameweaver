@@ -157,6 +157,14 @@ pub trait GameRepo: Send + Sync {
         tx: &mut Tx,
         version: &GameVersionRow,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set only the time of the game's last successful version check;
+    /// [`DbError::NotFound`] when the game is unknown.
+    fn mark_checked_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
 }
 
 /// [`GameRepo`] on the configured SQLite or PostgreSQL database.
@@ -212,6 +220,7 @@ mod sql {
         build_id, detected_at, source, notes, is_current) VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)";
     pub const SET_LATEST: &str = "UPDATE games SET latest_version = $2, \
         latest_version_checked_at = $3, updated_at = $3 WHERE id = $1";
+    pub const SET_CHECKED: &str = "UPDATE games SET latest_version_checked_at = $2 WHERE id = $1";
 }
 
 fn one(affected: u64) -> Result<(), DbError> {
@@ -452,6 +461,23 @@ impl GameRepo for SqlGameRepo {
                     .await?
                     .rows_affected()
             }};
+        }
+        one(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
+    }
+
+    async fn mark_checked_in(&self, tx: &mut Tx, game_id: &str, at: &str) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::SET_CHECKED)
+                    .bind(game_id)
+                    .bind(at)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
         }
         one(match tx.conn() {
             TxConn::Sqlite(c) => run!(c),

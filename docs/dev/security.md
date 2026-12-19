@@ -280,7 +280,7 @@ Endpoints that change another account (password reset, second-factor reset, sess
 
 - Every response carries `default-src 'none'` with `script-src 'self'` and `style-src 'self'`; the policy is built in `crates/gw-server/src/http/headers.rs`.
 - `style-src-elem 'self' 'unsafe-inline'` allows the inline `<style>` elements that Radix (react-remove-scroll-bar, Select viewport) and xterm.js inject; `style-src-attr 'none'` keeps inline `style` attributes blocked. Scripts never get `unsafe-inline`.
-- Injected `<style>` rules cannot load anything off-site because `img-src` is `'self' data:`, `font-src` is `'self'` and everything else falls to `default-src 'none'`.
+- Injected `<style>` rules cannot load anything beyond the allowed image hosts because `img-src` is `'self' data:` plus the https hosts of `ui.allowed_image_hosts` (each re-checked against the host validator when the policy is built), `font-src` is `'self'` and everything else falls to `default-src 'none'`.
 - `web/e2e/csp-smoke.spec.ts` fails on any violation from these components under the exact policy.
 
 ## API document
@@ -382,3 +382,33 @@ The trust model above is pinned by negative tests; a failing one blocks the merg
 | A flood above the inbound rate disconnects only the flooding host | `woven_security.rs` `a_flood_disconnects_only_the_flooding_host` |
 | An old protocol or release gets `update_required`, whatever release it claims | `woven_listener.rs` `a_protocol_mismatch_gets_update_required`, `woven_security.rs` `a_spoofed_release_does_not_pass_an_old_protocol` |
 | Woven refuses a listener certificate that does not chain to the pinned CA or the stored bundle | `crates/gw-woven/tests/server_trust.rs` |
+
+## Catalogue untrusted input
+
+The catalogue reads input from Steam and its SteamCMD mirror, version-check hosts, an optional upstream catalogue, uploads, imported bundles and original exports. Definitions, overlays and placeholders are covered in [game-definitions.md](game-definitions.md); this section lists what is validated and which tests pin it.
+
+| Input | Control | Test |
+| --- | --- | --- |
+| Paths in definitions, overlays and legacy exports | `gw_common::paths::validate_relative`: relative only, no `..`, drive, UNC, `:` (ADS), device names, trailing dots or spaces, control, format (bidi, zero width) and line separator characters, lookalikes of `.` `/` `\` `:`, 1024 bytes and 64 components; also applied to the Linux path when only Windows is used | `hostile_definitions.rs` `hostile_paths_are_refused_in_every_definition_field`, `catalogue_security.rs` `a_hostile_original_export_converts_without_unsafe_paths_or_leaks` |
+| Launch interpreters, JVM options, environment | Interpreter enum allowlist, explicit JVM option allowlist (everything else, including `-XX:Flags` and `-D` class loader properties, is refused), denied environment names, `extra_args` and new resources admin-only | `hostile_definitions.rs` `only_allowlisted_interpreters_parse`, `jvm_options_outside_the_allowlist_are_refused`, `raw_args_need_an_admin_in_definitions_and_overlays` |
+| Placeholder values | Per-context escaping or rejection (INI, JSON, XML, raw, argv, batch, env); secrets masked in `Debug` and absent from errors | `hostile_definitions.rs` placeholder tests |
+| Version-check and upstream fetches | `gw_common::net::NetClient` for every request: https only, connect-time address vetting, 3 redirects each re-checked, per-game `allowed_download_hosts`, 5 MiB response cap, query strings never in errors | `catalogue_security.rs` `version_check_*`, `redirects_to_internal_targets_are_refused`, `dns_rebinding_gets_no_second_chance`, `the_upstream_refuses_internal_urls` |
+| Bundles and portable documents | Size cap after decompression, strict parsing with unknown fields refused, per-game validation, `extra_args` stripped without `settings.manage`, one transaction | `catalogue_security.rs` `bundle_bombs_are_cut_off_at_the_cap`, `hostile_games_in_a_bundle_are_rejected_one_by_one` |
+| Uploads | Server-generated UUID paths, file name kept as cleaned metadata, cap enforced while streaming, one current file | `catalogue_security.rs` `upload_filenames_are_metadata_and_never_paths`, `concurrent_set_current_calls_never_leave_two_current_files` |
+| Authorization and CSRF | Every catalogue write is `game.manage` (profiles `profile.edit` or a grant); form content types and cross-site requests are refused; multipart only on the upload route | `catalogue_security.rs` `catalogue_routes_*`, `catalogue_writes_refuse_cross_site_form_posts`, `woven_downloads_are_denied_to_unrelated_hosts_and_games` |
+
+### Fixed findings
+
+Every finding of the review has a regression test; none is open. The suffix list for S4-7 is a small built-in list, not the full public suffix list.
+
+| Id | Severity | Fix | Test |
+| --- | --- | --- | --- |
+| S4-1 | low | `validate_relative` refuses lookalikes of `.`, `/`, `\` and `:` (a targeted denylist, `gw_common::text::is_path_lookalike`; other non-ASCII names stay valid because game files use them) | `hostile_definitions.rs` `unicode_lookalike_paths_are_refused` |
+| S4-2 | low | `validate_relative` refuses bidi, zero width and other Cf format characters and U+2028, U+2029 (`gw_common::text`) | `hostile_definitions.rs` `format_characters_in_paths_are_refused` |
+| S4-3 | medium | JVM options are an explicit allowlist (memory, GC selection and tuning, encoding, module options); `-XX:Flags`, `-XX:VMOptionsFile`, `-XX:+Unlock...`, `-D` class loader, policy and library properties and every other option are refused | `hostile_definitions.rs` `dangerous_jvm_xx_and_property_options_are_refused` |
+| S4-4 | low | denied environment names cover the loader, locale, allocator, interpreter and shell variables, the `BASH_FUNC_` and `_JAVA_` prefixes and `SYSTEMROOT`, `WINDIR`, `PROMPT`; `LD_LIBRARY_PATH` stays allowed on purpose | `hostile_definitions.rs` `loader_injection_environment_names_are_refused` |
+| S4-5 | low | readiness regexes are compiled with a 1 MiB size limit, so repetition bombs are refused | `hostile_definitions.rs` `regex_repetition_bombs_are_refused` |
+| S4-6 | low | INI, raw, argument and environment contexts reject U+0085, U+2028, U+2029 and Cf format characters in values and literals | `hostile_definitions.rs` `unicode_line_separators_are_rejected_in_line_contexts` |
+| S4-7 | medium | `allowed_download_hosts` wildcards need two labels after `*.` and may not cover a known multi-label public suffix (`*.co.uk`, `*.github.io`) | `catalogue_security.rs` `download_host_wildcards_over_public_suffixes_are_refused` |
+| S4-8 | low | `csv_cell` neutralises a formula after leading blanks and format characters | `catalogue_security.rs` `csv_cells_with_leading_blanks_cannot_start_a_formula` |
+| S4-9 | low | upload file names lose Cf format characters | `catalogue_security.rs` `upload_filenames_lose_bidi_and_format_characters` |

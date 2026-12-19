@@ -2,8 +2,16 @@
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
+pub mod builtin;
+pub mod export;
 pub mod games;
+pub mod legacy_import;
+pub mod manual;
+pub mod portable;
+pub mod profiles;
 pub mod source;
+pub mod steam;
+pub mod upstream_job;
 
 use serde_json::json;
 
@@ -34,4 +42,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
         json!(DEFAULT_IMAGE_HOSTS),
         "Hosts game images may be loaded from (https only); also allowed by the content security policy",
     ));
+    manual::register_settings(registry);
+    export::register_settings(registry);
+    upstream_job::register_settings(registry);
 }

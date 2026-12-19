@@ -1,6 +1,6 @@
 -- The game catalogue. A game is installed from Steam (steam_server_app_id names the dedicated
--- server) or from files the owner supplies (manual). default_profile_id has no foreign key
--- because profiles are created by a later migration. Image columns hold https URLs only; the
+-- server) or from files the owner supplies (manual). default_profile_id names the default
+-- profile; its foreign key is declared with the profiles table. Image columns hold https URLs only; the
 -- API checks the host against ui.allowed_image_hosts.
 CREATE TABLE games (
     id TEXT PRIMARY KEY NOT NULL,

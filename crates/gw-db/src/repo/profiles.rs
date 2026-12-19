@@ -1,0 +1,405 @@
+//! Profiles: game default definitions, shared overlays and per-server overrides.
+//!
+//! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. `definition_json`
+//! holds a definition for the `default` kind and an overlay for the others; this layer stores
+//! it as given and the API validates it. A game has at most one `default` profile, and
+//! `games.default_profile_id` follows it.
+
+use std::future::Future;
+
+use crate::{Db, DbError, Tx, TxConn};
+
+/// Kind of the one profile per game that holds the full definition.
+pub const KIND_DEFAULT: &str = "default";
+/// Kind of a profile servers can inherit from.
+pub const KIND_SHARED: &str = "shared";
+/// Kind of a profile that belongs to one server.
+pub const KIND_SERVER: &str = "server";
+
+/// Origin of a profile created natively.
+pub const ORIGIN_NATIVE: &str = "native";
+/// Origin of a profile converted from an original `GameWeaver` export.
+pub const ORIGIN_LEGACY: &str = "legacy";
+
+/// One profile.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ProfileRow {
+    /// Row id (`UUIDv7`).
+    pub id: String,
+    /// The game the profile belongs to.
+    pub game_id: String,
+    /// `default`, `shared` or `server`.
+    pub kind: String,
+    /// Name shown in the UI.
+    pub name: String,
+    /// The account that created it; null once that account is gone.
+    pub owner_id: Option<String>,
+    /// A shared profile no server uses may be removed by the cleanup job.
+    pub allow_auto_delete: bool,
+    /// `native`, or `legacy` for a conversion of an original `GameWeaver` export.
+    pub origin: String,
+    /// A converted profile stays marked until someone with the edit right has reviewed it.
+    pub review_required: bool,
+    /// The definition or overlay as JSON.
+    pub definition_json: String,
+    /// Schema version of the document.
+    pub schema_version: i64,
+    /// Optimistic concurrency counter, bumped by every update.
+    pub version: i64,
+    /// Creation time.
+    pub created_at: String,
+    /// Last change.
+    pub updated_at: String,
+}
+
+/// A profile without its document, for lists.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ProfileSummaryRow {
+    /// Row id.
+    pub id: String,
+    /// The game the profile belongs to.
+    pub game_id: String,
+    /// `default`, `shared` or `server`.
+    pub kind: String,
+    /// Name shown in the UI.
+    pub name: String,
+    /// The account that created it.
+    pub owner_id: Option<String>,
+    /// A shared profile no server uses may be removed by the cleanup job.
+    pub allow_auto_delete: bool,
+    /// `native` or `legacy`.
+    pub origin: String,
+    /// Whether the profile still needs a review.
+    pub review_required: bool,
+    /// Schema version of the document.
+    pub schema_version: i64,
+    /// Optimistic concurrency counter.
+    pub version: i64,
+    /// Size of the stored document in bytes.
+    pub size_bytes: i64,
+    /// Creation time.
+    pub created_at: String,
+    /// Last change.
+    pub updated_at: String,
+}
+
+/// Sort columns of [`ProfileRepo::list`]; each maps to a fixed column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileSort {
+    /// Name, case-insensitive.
+    Name,
+    /// Creation time.
+    CreatedAt,
+    /// Last change.
+    UpdatedAt,
+    /// Kind.
+    Kind,
+}
+
+impl ProfileSort {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Name => "LOWER(name)",
+            Self::CreatedAt => "created_at",
+            Self::UpdatedAt => "updated_at",
+            Self::Kind => "kind",
+        }
+    }
+}
+
+/// Which profiles [`ProfileRepo::list`] returns and in what order.
+#[derive(Debug, Clone)]
+pub struct ProfileQuery {
+    /// Case-insensitive match on the name.
+    pub q: Option<String>,
+    /// Only profiles of this game.
+    pub game_id: Option<String>,
+    /// Only profiles of this kind.
+    pub kind: Option<String>,
+    /// Sort column.
+    pub sort: ProfileSort,
+    /// Descending order.
+    pub descending: bool,
+}
+
+/// Storage for profiles.
+pub trait ProfileRepo: Send + Sync {
+    /// Insert a profile. A `default` profile also becomes the game's `default_profile_id`.
+    /// [`DbError::Conflict`] when the id exists, the game does not, or the game already has a
+    /// default profile.
+    fn create_in(
+        &self,
+        tx: &mut Tx,
+        profile: &ProfileRow,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Replace name, auto-delete flag, origin, review mark, document, schema version and update
+    /// time of the profile when its version is `expected_version`, and bump the version;
+    /// [`DbError::VersionConflict`] otherwise.
+    fn update_in(
+        &self,
+        tx: &mut Tx,
+        profile: &ProfileRow,
+        expected_version: i64,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// One profile; [`DbError::NotFound`] when the id is unknown.
+    fn get(&self, id: &str) -> impl Future<Output = Result<ProfileRow, DbError>> + Send;
+    /// The default profile of a game, if it has one.
+    fn default_for_game(
+        &self,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Option<ProfileRow>, DbError>> + Send;
+    /// Every profile matching the query, without documents.
+    fn list(
+        &self,
+        query: &ProfileQuery,
+    ) -> impl Future<Output = Result<Vec<ProfileSummaryRow>, DbError>> + Send;
+    /// Delete a profile; the game's `default_profile_id` is cleared when it pointed here.
+    /// [`DbError::NotFound`] when unknown.
+    fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Ids of shared profiles that allow auto-delete and were last changed before `cutoff`,
+    /// oldest first, at most `limit`.
+    fn stale_auto_delete(
+        &self,
+        cutoff: &str,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+}
+
+/// [`ProfileRepo`] on the configured SQLite or PostgreSQL database.
+#[derive(Debug, Clone)]
+pub struct SqlProfileRepo {
+    db: Db,
+}
+
+impl SqlProfileRepo {
+    /// Repository over `db`.
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+}
+
+mod sql {
+    pub const INSERT: &str = "INSERT INTO profiles (id, game_id, kind, name, owner_id, \
+        allow_auto_delete, origin, review_required, definition_json, schema_version, version, \
+        created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
+    pub const SET_DEFAULT: &str = "UPDATE games SET default_profile_id = $2 WHERE id = $1";
+    pub const UPDATE: &str = "UPDATE profiles SET name = $2, allow_auto_delete = $3, \
+        definition_json = $4, schema_version = $5, updated_at = $6, origin = $8, \
+        review_required = $9, version = version + 1 WHERE id = $1 AND version = $7";
+    pub const GET: &str = concat!(
+        "SELECT id, game_id, kind, name, owner_id, allow_auto_delete, origin, review_required, ",
+        "definition_json, schema_version, version, created_at, updated_at ",
+        "FROM profiles WHERE id = $1"
+    );
+    pub const DEFAULT_FOR_GAME: &str = concat!(
+        "SELECT id, game_id, kind, name, owner_id, allow_auto_delete, origin, review_required, ",
+        "definition_json, schema_version, version, created_at, updated_at FROM profiles ",
+        "WHERE game_id = $1 AND kind = 'default'"
+    );
+    pub const DELETE: &str = "DELETE FROM profiles WHERE id = $1";
+    pub const STALE: &str = "SELECT id FROM profiles WHERE kind = 'shared' \
+        AND allow_auto_delete AND updated_at < $1 ORDER BY updated_at, id LIMIT $2";
+}
+
+/// `%term%` with the `LIKE` wildcards of `term` escaped, in lower case.
+fn like_pattern(term: &str) -> String {
+    let mut out = String::from("%");
+    for c in term.to_lowercase().chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// The `WHERE` clause of a query and its parameters, in placeholder order. Only fixed
+/// fragments and `$n` placeholders go into the clause; request values are always bound.
+fn filter(query: &ProfileQuery) -> (String, Vec<String>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+    if let Some(term) = &query.q {
+        binds.push(like_pattern(term));
+        clauses.push(format!("LOWER(name) LIKE ${} ESCAPE '\\'", binds.len()));
+    }
+    if let Some(game) = &query.game_id {
+        binds.push(game.clone());
+        clauses.push(format!("game_id = ${}", binds.len()));
+    }
+    if let Some(kind) = &query.kind {
+        binds.push(kind.clone());
+        clauses.push(format!("kind = ${}", binds.len()));
+    }
+    let sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    (sql, binds)
+}
+
+fn one(affected: u64) -> Result<(), DbError> {
+    if affected == 0 {
+        Err(DbError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+impl ProfileRepo for SqlProfileRepo {
+    async fn create_in(&self, tx: &mut Tx, p: &ProfileRow) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {{
+                sqlx::query(sql::INSERT)
+                    .bind(&p.id)
+                    .bind(&p.game_id)
+                    .bind(&p.kind)
+                    .bind(&p.name)
+                    .bind(&p.owner_id)
+                    .bind(p.allow_auto_delete)
+                    .bind(&p.origin)
+                    .bind(p.review_required)
+                    .bind(&p.definition_json)
+                    .bind(p.schema_version)
+                    .bind(p.version)
+                    .bind(&p.created_at)
+                    .bind(&p.updated_at)
+                    .execute(&mut *$c)
+                    .await?;
+                if p.kind == KIND_DEFAULT {
+                    sqlx::query(sql::SET_DEFAULT)
+                        .bind(&p.game_id)
+                        .bind(&p.id)
+                        .execute(&mut *$c)
+                        .await?;
+                }
+            }};
+        }
+        match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        }
+        Ok(())
+    }
+
+    async fn update_in(
+        &self,
+        tx: &mut Tx,
+        p: &ProfileRow,
+        expected_version: i64,
+    ) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::UPDATE)
+                    .bind(&p.id)
+                    .bind(&p.name)
+                    .bind(p.allow_auto_delete)
+                    .bind(&p.definition_json)
+                    .bind(p.schema_version)
+                    .bind(&p.updated_at)
+                    .bind(expected_version)
+                    .bind(&p.origin)
+                    .bind(p.review_required)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        let affected = match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        };
+        DbError::expect_version_match(affected)
+    }
+
+    async fn get(&self, id: &str) -> Result<ProfileRow, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(sql::GET)
+                    .bind(id)
+                    .fetch_one(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => sqlx::query_as(sql::GET).bind(id).fetch_one(&p.pool).await?,
+        })
+    }
+
+    async fn default_for_game(&self, game_id: &str) -> Result<Option<ProfileRow>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(sql::DEFAULT_FOR_GAME)
+                    .bind(game_id)
+                    .fetch_optional(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_as(sql::DEFAULT_FOR_GAME)
+                    .bind(game_id)
+                    .fetch_optional(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn list(&self, query: &ProfileQuery) -> Result<Vec<ProfileSummaryRow>, DbError> {
+        let (clause, binds) = filter(query);
+        let list_sql = format!(
+            "SELECT id, game_id, kind, name, owner_id, allow_auto_delete, origin, \
+             review_required, schema_version, version, CAST(length(definition_json) AS BIGINT) AS size_bytes, created_at, updated_at \
+             FROM profiles{clause} ORDER BY {} {}, id",
+            query.sort.column(),
+            if query.descending { "DESC" } else { "ASC" },
+        );
+        macro_rules! run {
+            ($pool:expr) => {{
+                let mut rows =
+                    sqlx::query_as::<_, ProfileSummaryRow>(sqlx::AssertSqlSafe(list_sql));
+                for bind in &binds {
+                    rows = rows.bind(bind);
+                }
+                rows.fetch_all($pool).await?
+            }};
+        }
+        Ok(match &self.db {
+            Db::Sqlite(p) => run!(&p.reader),
+            Db::Postgres(p) => run!(&p.pool),
+        })
+    }
+
+    async fn delete_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::DELETE)
+                    .bind(id)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
+    }
+
+    async fn stale_auto_delete(&self, cutoff: &str, limit: u32) -> Result<Vec<String>, DbError> {
+        let limit = i64::from(limit);
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_scalar(sql::STALE)
+                    .bind(cutoff)
+                    .bind(limit)
+                    .fetch_all(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_scalar(sql::STALE)
+                    .bind(cutoff)
+                    .bind(limit)
+                    .fetch_all(&p.pool)
+                    .await?
+            }
+        })
+    }
+}

@@ -21,9 +21,22 @@ pub const CSRF_HEADER: &str = "x-gw-csrf";
 /// Required value of [`CSRF_HEADER`].
 pub const CSRF_VALUE: &str = "1";
 
-/// Paths (below `/api/`) that accept `multipart/form-data` uploads. Upload routes add their
-/// prefix here.
-const MULTIPART_PREFIXES: &[&str] = &[];
+/// Path patterns (below `/api`) that accept `multipart/form-data` uploads. Upload routes add
+/// their pattern here; a `{name}` segment matches any one non-empty segment.
+const MULTIPART_PATHS: &[&str] = &["/v1/games/{id}/files"];
+
+/// Whether `path` has the segments of `pattern`, `{...}` segments matching anything.
+fn matches_pattern(pattern: &str, path: &str) -> bool {
+    let mut want = pattern.split('/');
+    let mut have = path.split('/');
+    loop {
+        match (want.next(), have.next()) {
+            (None, None) => return true,
+            (Some(w), Some(h)) if (w.starts_with('{') && !h.is_empty()) || w == h => {}
+            _ => return false,
+        }
+    }
+}
 
 /// Origin rules derived from `http.public_url`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +195,7 @@ fn content_type_allowed(path: &str, headers: &HeaderMap) -> bool {
     essence.eq_ignore_ascii_case("multipart/form-data")
         && path
             .strip_prefix("/api")
-            .is_some_and(|rest| MULTIPART_PREFIXES.iter().any(|p| rest.starts_with(p)))
+            .is_some_and(|rest| MULTIPART_PATHS.iter().any(|p| matches_pattern(p, rest)))
 }
 
 /// `scheme://host[:port]` in lowercase with the default port removed, or `None` when `url`
@@ -282,6 +295,21 @@ mod tests {
             )
             .is_err()
         );
+        // Only the upload route takes multipart, and only below its own id segment.
+        let multipart = headers(&[CSRF, ("content-type", "multipart/form-data; boundary=x")]);
+        assert!(
+            p.check(&Method::POST, "/api/v1/games/abc/files", &multipart)
+                .is_ok()
+        );
+        for path in [
+            "/api/v1/games/files",
+            "/api/v1/games//files",
+            "/api/v1/games/abc/files/x",
+            "/api/v1/games/abc/versions",
+            "/api/v1/games",
+        ] {
+            assert!(p.check(&Method::POST, path, &multipart).is_err(), "{path}");
+        }
         // A bodiless request needs no content type.
         assert!(
             p.check(

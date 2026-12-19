@@ -1,0 +1,538 @@
+//! The optional upstream catalogue: a daily job fetches the games that changed on another
+//! instance or in a catalogue repository, checks the signature when a key is configured and
+//! imports them.
+//!
+//! The upstream URL is the base of the `changes` route (`<url>/changes?since=<time>`). A
+//! detached minisign signature of the exact response body is read from
+//! `<url>/changes.minisig?since=<time>`; legacy Ed25519 and SLH-DSA keys and signatures are
+//! accepted and the trusted comment is verified. Without `catalogue.upstream_minisign_pubkey`
+//! nothing is verified, so an unsigned upstream is only as trustworthy as its TLS connection.
+//! Imported definitions never keep free-form extra arguments.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gw_common::net::{
+    CallerHosts, HostAllowlist, NetClientBuilder, NetError, SharedAllowlist, Url, encode_component,
+};
+use gw_db::Db;
+use gw_db::repo::job_runs::{JobRunRepo, SqlJobRunRepo, outcome};
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
+use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo};
+use gw_protocol::browser::NotificationLevel;
+use minisign_verify::{Error, PublicKey, Signature};
+use serde_json::json;
+
+use super::export::{
+    DEFAULT_MAX_IMPORT_BYTES, ImportReport, Importer, MAX_IMPORT_SETTING, RawBundle,
+};
+use crate::audit::{AuditActor, AuditEvent};
+use crate::auth::AuthState;
+use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
+use crate::events::EventBus;
+use crate::jobs::registry::JobDeps;
+use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::notifications::{NewNotification, Notifier};
+use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
+
+/// Setting holding the base URL of the upstream catalogue.
+pub const UPSTREAM_URL_SETTING: &str = "catalogue.upstream_url";
+/// Setting holding the minisign public key upstream bundles must be signed with.
+pub const UPSTREAM_KEY_SETTING: &str = "catalogue.upstream_minisign_pubkey";
+/// Start of the message of every run that reached the upstream; the next run's window
+/// starts at the latest such run.
+const REPORT_PREFIX: &str = "upstream: ";
+const FIRST_SINCE: &str = "1970-01-01T00:00:00.000Z";
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+const JOB_TIMEOUT: Duration = Duration::from_mins(10);
+/// An SLH-DSA signature file is about 10.6 KB.
+const SIGNATURE_CAP: usize = 16 * 1024;
+const MAX_URL: usize = 512;
+
+/// Register the upstream settings.
+pub fn register_settings(registry: &mut SettingsRegistry) {
+    registry.add(
+        SettingDef::new(
+            UPSTREAM_URL_SETTING,
+            SettingKind::String {
+                max_len: MAX_URL,
+                check: Some(check_url),
+            },
+            json!(""),
+            "Base URL (https) of an upstream catalogue whose changes are imported once a day; empty turns it off",
+        )
+        .admin_only(),
+    );
+    registry.add(
+        SettingDef::new(
+            UPSTREAM_KEY_SETTING,
+            SettingKind::Text {
+                max_len: 256,
+                check: Some(check_key),
+            },
+            json!(""),
+            "Minisign public key (Ed25519 or SLH-DSA) that upstream catalogue bundles must be signed with; empty accepts unsigned bundles",
+        )
+        .admin_only(),
+    );
+}
+
+/// Accept an empty value or an `https` URL without credentials, query or fragment.
+pub fn check_url(value: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    let url = Url::parse(value).map_err(|_| "must be a valid URL".to_owned())?;
+    let plain = url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    if url.scheme() != "https" || url.host_str().is_none() || !plain {
+        return Err("must be an https URL without credentials, query or fragment".into());
+    }
+    Ok(())
+}
+
+/// Accept an empty value or a minisign public key.
+pub fn check_key(value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Ok(());
+    }
+    MinisignKey::parse(value).map(|_| ())
+}
+
+/// Why a signature was refused.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SignatureError(&'static str);
+
+/// A minisign public key, either legacy Ed25519 or SLH-DSA (minisign 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MinisignKey(PublicKey);
+
+impl MinisignKey {
+    /// Read the key from a `.pub` file or only its base64 line.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let bad = || "must be a minisign public key".to_owned();
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with("untrusted comment:"))
+            .ok_or_else(bad)?;
+        PublicKey::from_base64(line).map(Self).map_err(|_| bad())
+    }
+
+    /// Check a detached `.minisig` or `.minisig2` of `message`: the signature itself (legacy,
+    /// prehashed or SLH-DSA) and the trusted comment it covers.
+    pub fn verify(&self, message: &[u8], signature_file: &str) -> Result<(), SignatureError> {
+        let malformed = SignatureError("the signature file is malformed");
+        let signature = Signature::decode(signature_file.trim_start()).map_err(|_| malformed)?;
+        self.0
+            .verify(message, &signature, true)
+            .map_err(|error| match error {
+                Error::InvalidSignature => {
+                    SignatureError("the signature does not match the bundle")
+                }
+                Error::UnexpectedKeyId => SignatureError("the signature is from another key"),
+                Error::UnexpectedAlgorithm => {
+                    SignatureError("the signature algorithm does not match the key")
+                }
+                Error::InvalidEncoding | Error::IoError(_) => {
+                    SignatureError("the signature file is malformed")
+                }
+                Error::UnsupportedAlgorithm | Error::UnsupportedLegacyMode => {
+                    SignatureError("unsupported signature algorithm")
+                }
+            })
+    }
+}
+
+/// Why an upstream sync did not import.
+#[derive(Debug, thiserror::Error)]
+pub enum UpstreamError {
+    /// The signature did not verify; nothing was imported.
+    #[error("the upstream bundle failed signature verification: {0}")]
+    BadSignature(SignatureError),
+    /// The upstream could not be reached or answered something unusable.
+    #[error("the upstream request failed: {0}")]
+    Fetch(String),
+    /// The bundle or the import was refused.
+    #[error("the upstream bundle was refused: {0}")]
+    Refused(String),
+    /// The settings hold an unusable value.
+    #[error("{0}")]
+    Config(String),
+}
+
+impl From<NetError> for UpstreamError {
+    fn from(error: NetError) -> Self {
+        Self::Fetch(error.to_string())
+    }
+}
+
+/// Fetches and imports the upstream catalogue.
+#[derive(Debug, Clone)]
+pub struct UpstreamSync {
+    db: Db,
+    settings: Option<Arc<Settings>>,
+    events: Arc<EventBus>,
+    builder: NetClientBuilder,
+    allow: SharedAllowlist,
+}
+
+impl UpstreamSync {
+    /// A sync on the system resolver with the SSRF guard.
+    pub fn new(db: Db, settings: Option<Arc<Settings>>, events: Arc<EventBus>) -> Self {
+        let allow = SharedAllowlist::default();
+        Self::with_builder(
+            db,
+            settings,
+            events,
+            NetClientBuilder::new(allow.clone()),
+            allow,
+        )
+    }
+
+    /// A sync on `builder`, which must vet against `allow`; tests use it to reach a local
+    /// server.
+    pub fn with_builder(
+        db: Db,
+        settings: Option<Arc<Settings>>,
+        events: Arc<EventBus>,
+        builder: NetClientBuilder,
+        allow: SharedAllowlist,
+    ) -> Self {
+        Self {
+            db,
+            settings,
+            events,
+            builder,
+            allow,
+        }
+    }
+
+    fn text(&self, key: &str) -> String {
+        self.settings
+            .as_ref()
+            .and_then(|s| s.get::<String>(key).ok())
+            .unwrap_or_default()
+    }
+
+    fn cap(&self) -> usize {
+        let bytes = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.get::<i64>(MAX_IMPORT_SETTING).ok())
+            .unwrap_or(DEFAULT_MAX_IMPORT_BYTES);
+        usize::try_from(bytes).unwrap_or(usize::MAX)
+    }
+
+    /// Follow `net.allowed_private_hosts`; without settings the list stays as it was built.
+    fn sync_allowlist(&self) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let entries: Vec<String> = settings
+            .get::<Vec<String>>(ALLOWED_PRIVATE_HOSTS)
+            .unwrap_or_default();
+        let (list, _) = HostAllowlist::parse(&entries);
+        if *self.allow.get() != list {
+            self.allow.set(list);
+        }
+    }
+
+    /// Whether an upstream URL is configured.
+    pub fn configured(&self) -> bool {
+        !self.text(UPSTREAM_URL_SETTING).is_empty()
+    }
+
+    /// Fetch the changes since `since` from the configured upstream and import them.
+    pub async fn sync(&self, since: &str) -> Result<ImportReport, UpstreamError> {
+        let url = self.text(UPSTREAM_URL_SETTING);
+        let key_text = self.text(UPSTREAM_KEY_SETTING);
+        let key = if key_text.trim().is_empty() {
+            None
+        } else {
+            Some(MinisignKey::parse(&key_text).map_err(UpstreamError::Config)?)
+        };
+        self.fetch_and_import(&url, key.as_ref(), since).await
+    }
+
+    /// Fetch `<base>/changes?since=...`, verify it against `key` when given and import it.
+    /// A failed verification imports nothing and notifies the Admins.
+    pub async fn fetch_and_import(
+        &self,
+        base: &str,
+        key: Option<&MinisignKey>,
+        since: &str,
+    ) -> Result<ImportReport, UpstreamError> {
+        let result = self.fetch_verified(base, key, since).await;
+        if matches!(result, Err(UpstreamError::BadSignature(_))) {
+            self.alert_admins(
+                "Catalogue upstream refused",
+                "The upstream catalogue failed signature verification and nothing was imported. Check catalogue.upstream_minisign_pubkey and the upstream.",
+            )
+            .await;
+        }
+        result
+    }
+
+    async fn fetch_verified(
+        &self,
+        base: &str,
+        key: Option<&MinisignKey>,
+        since: &str,
+    ) -> Result<ImportReport, UpstreamError> {
+        let parsed = Url::parse(base).map_err(|_| UpstreamError::Config("invalid URL".into()))?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| UpstreamError::Config("the URL has no host".into()))?
+            .to_owned();
+        self.sync_allowlist();
+        let client = self
+            .builder
+            .clone()
+            .caller_hosts(CallerHosts::new(&[host]))
+            .timeout(FETCH_TIMEOUT)
+            .build()?;
+        let mut query = String::from("?since=");
+        encode_component(&mut query, since);
+        let base = base.trim_end_matches('/');
+        let body = client
+            .get(&format!("{base}/changes{query}"))?
+            .send(self.cap())
+            .await?;
+        if !body.status.is_success() {
+            return Err(UpstreamError::Fetch(format!(
+                "status {}",
+                body.status.as_u16()
+            )));
+        }
+        if let Some(key) = key {
+            let reply = client
+                .get(&format!("{base}/changes.minisig{query}"))?
+                .send(SIGNATURE_CAP)
+                .await?;
+            if !reply.status.is_success() {
+                return Err(UpstreamError::BadSignature(SignatureError(
+                    "the upstream serves no signature",
+                )));
+            }
+            let text = String::from_utf8_lossy(&reply.body);
+            key.verify(&body.body, &text)
+                .map_err(UpstreamError::BadSignature)?;
+        }
+        let bundle = RawBundle::parse(&body.body, self.cap() as u64)
+            .map_err(|e| UpstreamError::Refused(e.to_string()))?;
+        Importer::from_settings(self.db.clone(), self.settings.as_deref(), false)
+            .import(bundle, false)
+            .await
+            .map_err(|e| UpstreamError::Refused(e.to_string()))
+    }
+
+    /// Tell every enabled Admin that the upstream could not be trusted.
+    pub async fn alert_admins(&self, title: &str, body: &str) {
+        let notifier = Notifier::new(self.db.clone(), Arc::clone(&self.events));
+        let admins = match SqlRoleRepo::new(self.db.clone())
+            .holders(ADMIN_ROLE_ID)
+            .await
+        {
+            Ok(admins) => admins,
+            Err(error) => {
+                tracing::warn!(%error, "cannot list the Admins to notify");
+                return;
+            }
+        };
+        let users = SqlUserRepo::new(self.db.clone());
+        for id in admins {
+            match users.get(&id).await {
+                Ok(user) if !user.disabled && user.kind == UserKind::User => {
+                    let note =
+                        NewNotification::new(user.id, NotificationLevel::Warning, title).body(body);
+                    if let Err(error) = notifier.notify(note).await {
+                        tracing::warn!(%error, "cannot notify an Admin about the catalogue upstream");
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "cannot load an Admin to notify"),
+            }
+        }
+    }
+}
+
+/// Imports the upstream catalogue once a day when `catalogue.upstream_url` is set.
+pub struct UpstreamImport {
+    sync: UpstreamSync,
+    db: Db,
+    auth: Arc<AuthState>,
+    schedule: Schedule,
+}
+
+impl UpstreamImport {
+    /// The job at the configured daily time.
+    pub fn new(deps: &JobDeps) -> Self {
+        Self {
+            sync: UpstreamSync::new(
+                deps.db.clone(),
+                deps.settings.clone(),
+                deps.events.clone().unwrap_or_default(),
+            ),
+            db: deps.db.clone(),
+            auth: Arc::clone(&deps.auth),
+            schedule: deps.daily.clone(),
+        }
+    }
+
+    /// The start of the window: the latest run that reached the upstream, or the epoch.
+    async fn since(&self) -> String {
+        let runs = SqlJobRunRepo::new(self.db.clone())
+            .list_runs(self.name(), 30)
+            .await
+            .unwrap_or_default();
+        runs.into_iter()
+            .find(|r| r.outcome == outcome::SUCCESS && r.message.starts_with(REPORT_PREFIX))
+            .map_or_else(|| FIRST_SINCE.to_owned(), |r| r.started_at)
+    }
+}
+
+impl Job for UpstreamImport {
+    fn name(&self) -> &'static str {
+        "catalogue.upstream"
+    }
+
+    fn description(&self) -> &'static str {
+        "Import the games that changed on the upstream catalogue; runs only when catalogue.upstream_url is set"
+    }
+
+    fn schedule(&self) -> Schedule {
+        self.schedule.clone()
+    }
+
+    fn timeout(&self) -> Duration {
+        JOB_TIMEOUT
+    }
+
+    fn run<'a>(&'a self, _ctx: &'a JobContext) -> JobFuture<'a> {
+        Box::pin(async move {
+            if !self.sync.configured() {
+                return Ok(JobReport::new("no upstream catalogue configured"));
+            }
+            let since = self.since().await;
+            match self.sync.sync(&since).await {
+                Ok(report) => {
+                    if !report.new.is_empty() || !report.updated.is_empty() {
+                        self.auth.audit(
+                            AuditEvent::new(
+                                "catalogue.import",
+                                AuditActor::System {
+                                    name: "catalogue upstream",
+                                },
+                            )
+                            .summary(format!(
+                                "imported the upstream catalogue: {}",
+                                report.summary()
+                            )),
+                        );
+                    }
+                    Ok(JobReport::new(format!(
+                        "{REPORT_PREFIX}{}",
+                        report.summary()
+                    )))
+                }
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upstream_urls_must_be_plain_https() {
+        assert!(check_url("").is_ok());
+        assert!(check_url("https://catalogue.example.com/gw").is_ok());
+        for bad in [
+            "http://catalogue.example.com",
+            "https://user@catalogue.example.com",
+            "https://catalogue.example.com/?a=1",
+            "https://catalogue.example.com/#x",
+            "ftp://catalogue.example.com",
+            "not a url",
+        ] {
+            assert!(check_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    // Public test vectors of the minisign-verify crate; every signature covers `test`.
+    const ED25519_KEY: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const ED25519_LEGACY: &str = "untrusted comment: signature from minisign secret key
+RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=
+trusted comment: timestamp:1555779966\tfile:test
+QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA==";
+    const ED25519_PREHASHED: &str = "untrusted comment: signature from minisign secret key
+RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=
+trusted comment: timestamp:1556193335\tfile:test
+y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==";
+    const SLH_DSA_KEY: &str = "U0wBI0VniavN7yAhIiMkJSYnKCkqKywtLi+ZDOYph5KxKIRqjko6aJVM";
+    const SLH_DSA_SIGNATURE: &str = include_str!("../../tests/support/slh-dsa-sha2-128s.minisig");
+
+    fn key(text: &str) -> MinisignKey {
+        MinisignKey::parse(text).unwrap()
+    }
+
+    #[test]
+    fn keys_must_be_minisign_keys() {
+        assert!(check_key("").is_ok());
+        assert!(check_key(ED25519_KEY).is_ok());
+        assert!(check_key(SLH_DSA_KEY).is_ok());
+        assert!(check_key(&format!("untrusted comment: key\n{SLH_DSA_KEY}\n")).is_ok());
+        for bad in ["not a key", "TWFu", "untrusted comment: only a comment"] {
+            assert!(check_key(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn legacy_and_prehashed_ed25519_signatures_verify() {
+        let key = key(ED25519_KEY);
+        for signature in [ED25519_LEGACY, ED25519_PREHASHED] {
+            key.verify(b"test", signature).unwrap();
+            assert!(key.verify(b"Test", signature).is_err());
+            let tampered = signature.replace("file:test", "file:Test");
+            assert!(key.verify(b"test", &tampered).is_err(), "trusted comment");
+        }
+    }
+
+    #[test]
+    fn slh_dsa_signatures_verify() {
+        let key = key(SLH_DSA_KEY);
+        key.verify(b"test", SLH_DSA_SIGNATURE).unwrap();
+        assert!(key.verify(b"Test", SLH_DSA_SIGNATURE).is_err());
+        let tampered = SLH_DSA_SIGNATURE.replace("file:test", "file:Test");
+        assert!(key.verify(b"test", &tampered).is_err(), "trusted comment");
+    }
+
+    #[test]
+    fn keys_and_signatures_of_other_kinds_are_refused() {
+        let message = |key: &MinisignKey, signature: &str| {
+            key.verify(b"test", signature).unwrap_err().to_string()
+        };
+        assert_eq!(
+            message(&key(ED25519_KEY), SLH_DSA_SIGNATURE),
+            "the signature algorithm does not match the key"
+        );
+        assert_eq!(
+            message(&key(SLH_DSA_KEY), ED25519_PREHASHED),
+            "the signature algorithm does not match the key"
+        );
+        assert_eq!(
+            message(&key(SLH_DSA_KEY), "garbage"),
+            "the signature file is malformed"
+        );
+        assert_eq!(
+            message(&key(ED25519_KEY), ""),
+            "the signature file is malformed"
+        );
+    }
+}

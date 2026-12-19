@@ -432,3 +432,56 @@ async fn game_routes_allow_deny_and_hide() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_csp_follows_the_allowed_image_hosts_without_a_restart() {
+    use axum::body::Body;
+    use axum::http::{Request, header};
+    use std::collections::BTreeMap;
+    use tower::ServiceExt;
+
+    with_each_backend(|db, _| async move {
+        let (world, settings) = rig(db).await;
+        // One router for the whole test: its header layer must notice the setting change.
+        let router = world.app.router();
+        let policy = |router: axum::Router| async move {
+            let request = Request::builder()
+                .uri("/api/v1/nothing")
+                .body(Body::empty())
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            let csp = response
+                .headers()
+                .get(header::CONTENT_SECURITY_POLICY)
+                .unwrap();
+            csp.to_str().unwrap().to_owned()
+        };
+        let before = policy(router.clone()).await;
+        assert!(
+            before.contains(" https://shared.fastly.steamstatic.com"),
+            "{before}"
+        );
+        assert!(!before.contains("img.example.com"), "{before}");
+
+        let change = BTreeMap::from([(
+            "ui.allowed_image_hosts".to_owned(),
+            json!(["img.example.com"]),
+        )]);
+        let prepared = settings.prepare(&change).map_err(|_| ()).unwrap();
+        settings.apply(prepared, None).await.unwrap();
+        let after = policy(router.clone()).await;
+        assert!(
+            after.contains("img-src 'self' data: https://img.example.com;"),
+            "{after}"
+        );
+        assert!(!after.contains("steamstatic"), "{after}");
+
+        // A hostile value is refused by the setting itself.
+        let change = BTreeMap::from([(
+            "ui.allowed_image_hosts".to_owned(),
+            json!(["a.com; script-src *"]),
+        )]);
+        assert!(settings.prepare(&change).is_err());
+    })
+    .await;
+}
