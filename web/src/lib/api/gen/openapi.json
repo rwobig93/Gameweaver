@@ -7708,6 +7708,181 @@
 				]
 			}
 		},
+		"/api/v1/servers/{id}/console": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Recent console output of the server: the lines after `since_seq` that are still in\nmemory. Needs `server.console.read`.",
+				"operationId": "servers_console_read",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "since_seq",
+						"in": "query",
+						"description": "Return the lines after this line number; without it, the whole buffer.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int64",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The buffer",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ConsoleView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["servers"],
+				"summary": "Send a line to the game's console input. The line is audited with values that look like\npasswords or tokens redacted. Needs `server.console.write`; the server must be running on\na connected host.",
+				"operationId": "servers_console_input",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/InputBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "Queued for the host",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/InputAccepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/servers/{id}/effective-config": {
 			"get": {
 				"tags": ["servers"],
@@ -8133,6 +8308,320 @@
 				]
 			}
 		},
+		"/api/v1/servers/{id}/ports": {
+			"patch": {
+				"tags": ["servers"],
+				"summary": "Move a server to other ports. Send the version you read as `If-Match` or\n`expected_version`. Roles fixed to another role in the game definition (query = game + 1)\nfollow it. Every port must lie in the host's port ranges, be 1024 or higher and be free on\nthe host. An installed server gets the new configuration and launch values at once; a\nrunning server uses them after its next restart. Needs `server.edit`.",
+				"operationId": "servers_patch_ports",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PatchPorts"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The server after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"412": {
+						"description": "The server changed since the given version (`version_conflict`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerConflict"
+								}
+							}
+						}
+					},
+					"428": {
+						"description": "Neither `If-Match` nor `expected_version` was sent (`precondition_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/rcon": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Run a command over the game's RCON and return the reply. Woven connects to the RCON port\non the host's loopback interface with the server's RCON password. The command is audited\nwith values that look like passwords or tokens redacted. Needs `server.console.write`; the\nserver must be running on a connected host. 502 when the game refused or failed the\ncommand (`rcon_auth_failed`, `rcon_unreachable`, `rcon_not_configured`, ...), 504 when no\nreply came in time.",
+				"operationId": "servers_rcon",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RconBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The reply",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RconView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The command failed on the host",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"504": {
+						"description": "No reply in time",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/reachability": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Test whether a server's ports are reachable. The host reports which of the ports it holds\nfor the server are in use and where they differ from the allocated ones; when the\n`ports.reachability_probe` setting is on, the panel also probes the host's public\naddresses (TCP connect, A2S for UDP query ports; other UDP ports stay `unverified`). The\nanswer lists the firewall commands for the host's operating system; nothing is changed.\nNeeds `server.edit`. With the probe on, a server is probed at most once every ten seconds.",
+				"operationId": "servers_reachability",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "What was found",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Reachability"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/servers/{id}/restart": {
 			"post": {
 				"tags": ["servers"],
@@ -8152,6 +8641,84 @@
 				"responses": {
 					"202": {
 						"description": "The restart activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/rollback": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Put back the files the last install or update of a manual game replaced; the server must\nbe stopped. Needs `server.edit`. 409 `rollback_unsupported` for a Steam game.",
+				"operationId": "servers_rollback",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The rollback activity",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -8367,6 +8934,163 @@
 								}
 							}
 						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/steam-account": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "The Steam account the server installs with; `null` is an anonymous login. Needs\n`server.view`.",
+				"operationId": "servers_steam_account_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The selection",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerSteamAccount"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["servers"],
+				"summary": "Select the Steam account the server installs with, or `null` for an anonymous login.\nNeeds `server.edit`; the account must belong to the server's owner (422\n`steam_account_forbidden`) and the game must install through Steam (422 `not_steam`).",
+				"operationId": "servers_steam_account_set",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ServerSteamAccount"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The selection",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerSteamAccount"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "The account is not the server owner's, or the game is not a Steam game"
 					}
 				},
 				"security": [
@@ -9181,6 +9905,334 @@
 						}
 					}
 				}
+			}
+		},
+		"/api/v1/steam-accounts": {
+			"get": {
+				"tags": ["steam-accounts"],
+				"summary": "The caller's Steam accounts; every account for an Admin. Passwords never appear.",
+				"operationId": "steam_accounts_list",
+				"responses": {
+					"200": {
+						"description": "The accounts",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/SteamAccountView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["steam-accounts"],
+				"summary": "Store a Steam account owned by the caller. Needs a browser session and, with a second\nfactor, a fresh verification (`auth.stepup.secrets`).",
+				"operationId": "steam_accounts_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewSteamAccount"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The account",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SteamAccountView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/steam-accounts/{id}": {
+			"get": {
+				"tags": ["steam-accounts"],
+				"summary": "One Steam account of the caller (or any, for an Admin).",
+				"operationId": "steam_accounts_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Steam account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The account",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SteamAccountView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["steam-accounts"],
+				"summary": "Delete a Steam account (its owner or an Admin); servers that used it install anonymously.",
+				"operationId": "steam_accounts_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Steam account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Deleted"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["steam-accounts"],
+				"summary": "Change the label, account name, password or guard mode of the caller's account. Needs a\nbrowser session and, with a second factor, a fresh verification (`auth.stepup.secrets`).",
+				"operationId": "steam_accounts_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Steam account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SteamAccountPatch"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The account",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SteamAccountView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
 			}
 		},
 		"/api/v1/users/{id}/mfa": {
@@ -10237,6 +11289,51 @@
 					}
 				}
 			},
+			"ConsoleView": {
+				"type": "object",
+				"description": "The console buffer from a line number on.",
+				"required": ["epoch", "topic", "topic_seq", "last_seq", "truncated", "lines", "gaps"],
+				"properties": {
+					"epoch": {
+						"type": "string",
+						"description": "Identifies this server run; line numbers and `topic_seq` restart when it changes."
+					},
+					"gaps": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/GapView"
+						},
+						"description": "Gaps, oldest first."
+					},
+					"last_seq": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Number of the newest line, 0 when there is none.",
+						"minimum": 0
+					},
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/LineView"
+						},
+						"description": "Lines, oldest first."
+					},
+					"topic": {
+						"type": "string",
+						"description": "The WebSocket topic carrying new lines."
+					},
+					"topic_seq": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The topic's latest event number when this was read: subscribe with it as `since_seq`\n(and `epoch`) to continue without a hole.",
+						"minimum": 0
+					},
+					"truncated": {
+						"type": "boolean",
+						"description": "Lines after `since_seq` were already dropped from the buffer."
+					}
+				}
+			},
 			"CreateAccepted": {
 				"type": "object",
 				"description": "A queued create.",
@@ -10732,6 +11829,21 @@
 					}
 				}
 			},
+			"FirewallRule": {
+				"type": "object",
+				"description": "A command that opens ports in the host's firewall; shown, never run.",
+				"required": ["tool", "command"],
+				"properties": {
+					"command": {
+						"type": "string",
+						"description": "The command line; it holds only fixed words and port numbers."
+					},
+					"tool": {
+						"type": "string",
+						"description": "The tool, such as `ufw`, `firewalld` or `netsh`."
+					}
+				}
+			},
 			"Follow": {
 				"type": "object",
 				"description": "A second request to make after the first, such as Minecraft's version manifest pointing at\none JSON document per version.",
@@ -10911,6 +12023,25 @@
 					"updated_at": {
 						"type": "string",
 						"description": "Last change."
+					}
+				}
+			},
+			"GapView": {
+				"type": "object",
+				"description": "Lines lost on the way from the game.",
+				"required": ["after_seq"],
+				"properties": {
+					"after_seq": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Number of the last line before the gap (0 before the first).",
+						"minimum": 0
+					},
+					"lost": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "How many lines were lost, when known.",
+						"minimum": 0
 					}
 				}
 			},
@@ -11294,6 +12425,29 @@
 					}
 				}
 			},
+			"InputAccepted": {
+				"type": "object",
+				"description": "A queued console input.",
+				"required": ["activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that carries it to the host."
+					}
+				}
+			},
+			"InputBody": {
+				"type": "object",
+				"description": "A line for the console input.",
+				"required": ["line"],
+				"properties": {
+					"line": {
+						"type": "string",
+						"description": "One line of at most 1 KiB, without line breaks or control characters."
+					}
+				},
+				"additionalProperties": false
+			},
 			"InstallCommands": {
 				"type": "object",
 				"description": "Commands that enroll a host with the token, ready to copy.",
@@ -11546,6 +12700,32 @@
 				"type": "string",
 				"description": "A share level on one entity, standing for a set of verbs on it.",
 				"enum": ["admin", "edit", "configure", "start", "stop", "view", "permission"]
+			},
+			"LineView": {
+				"type": "object",
+				"description": "One console line. The text is untrusted game output with control characters removed\nexcept colour sequences; render it as text.",
+				"required": ["seq", "at", "stream", "text"],
+				"properties": {
+					"at": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Capture time in milliseconds since the Unix epoch."
+					},
+					"seq": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Line number; numbers keep growing across launches and restart with the epoch.",
+						"minimum": 0
+					},
+					"stream": {
+						"type": "string",
+						"description": "`stdout`, `stderr` or `input`."
+					},
+					"text": {
+						"type": "string",
+						"description": "The text."
+					}
+				}
 			},
 			"ListPage_ActivityView": {
 				"type": "object",
@@ -12553,6 +13733,30 @@
 				},
 				"additionalProperties": false
 			},
+			"NewSteamAccount": {
+				"type": "object",
+				"description": "A new Steam account.",
+				"required": ["label", "username", "password"],
+				"properties": {
+					"guard_mode": {
+						"type": ["string", "null"],
+						"description": "`none` (default), `email` or `mobile`."
+					},
+					"label": {
+						"type": "string",
+						"description": "Label, 1 to 64 characters."
+					},
+					"password": {
+						"type": "string",
+						"description": "Password, write-only: 1 to 128 characters without control characters or `\"`."
+					},
+					"username": {
+						"type": "string",
+						"description": "Steam account name: letters, digits and `_`, 1 to 64."
+					}
+				},
+				"additionalProperties": false
+			},
 			"NewToken": {
 				"type": "object",
 				"description": "Body that creates a token.",
@@ -12824,6 +14028,23 @@
 				},
 				"additionalProperties": false
 			},
+			"PatchPorts": {
+				"type": "object",
+				"description": "A port change.",
+				"required": ["ports"],
+				"properties": {
+					"expected_version": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "The version the change is based on, when no `If-Match` header is sent."
+					},
+					"ports": {
+						"$ref": "#/components/schemas/PortsPatch",
+						"description": "The ports to set."
+					}
+				},
+				"additionalProperties": false
+			},
 			"PatchProfile": {
 				"type": "object",
 				"description": "Fields to change; at least one of the first three.",
@@ -12883,6 +14104,50 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"PortReport": {
+				"type": "object",
+				"description": "One allocated port of a server, with what the host and the panel found.",
+				"required": ["role", "port", "transport", "host_listening", "host_port", "mismatch", "probe"],
+				"properties": {
+					"host_listening": {
+						"type": ["boolean", "null"],
+						"description": "Whether something on the host holds the port; null when the host did not answer or\nholds a different port for the role."
+					},
+					"host_port": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "The port the host launches the role with; null when it holds none."
+					},
+					"mismatch": {
+						"type": "boolean",
+						"description": "The host's port differs from the allocated one or is unknown."
+					},
+					"port": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The allocated port."
+					},
+					"probe": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/ProbeReport",
+								"description": "What the panel's probe found, when it ran."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"role": {
+						"type": "string",
+						"description": "`game`, `peer`, `query` or `rcon`."
+					},
+					"transport": {
+						"type": "string",
+						"description": "`tcp` or `udp`."
+					}
+				}
 			},
 			"PortableDocumentSchema": {
 				"type": "object",
@@ -12946,6 +14211,37 @@
 						]
 					}
 				}
+			},
+			"PortsPatch": {
+				"type": "object",
+				"description": "Ports to change, by role; a role left out keeps its port.",
+				"properties": {
+					"game": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "Game port.",
+						"minimum": 0
+					},
+					"peer": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "Peer port.",
+						"minimum": 0
+					},
+					"query": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "Query port.",
+						"minimum": 0
+					},
+					"rcon": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "RCON port.",
+						"minimum": 0
+					}
+				},
+				"additionalProperties": false
 			},
 			"PortsView": {
 				"type": "object",
@@ -13017,6 +14313,21 @@
 					"shared_profile_id": {
 						"type": ["string", "null"],
 						"description": "The shared profile applied, if any."
+					}
+				}
+			},
+			"ProbeReport": {
+				"type": "object",
+				"description": "The outcome of one panel probe.",
+				"required": ["status", "address"],
+				"properties": {
+					"address": {
+						"type": "string",
+						"description": "The address probed."
+					},
+					"status": {
+						"type": "string",
+						"description": "`open`, `closed` or `unverified` (UDP without a query protocol cannot be confirmed)."
 					}
 				}
 			},
@@ -13520,6 +14831,74 @@
 					}
 				}
 			},
+			"RconBody": {
+				"type": "object",
+				"description": "An RCON command.",
+				"required": ["command"],
+				"properties": {
+					"command": {
+						"type": "string",
+						"description": "One line of at most 1 KiB, without line breaks or control characters."
+					}
+				},
+				"additionalProperties": false
+			},
+			"RconView": {
+				"type": "object",
+				"description": "The game's reply to an RCON command.",
+				"required": ["activity_id", "output", "truncated"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that carried the command."
+					},
+					"output": {
+						"type": "string",
+						"description": "The reply, untrusted and cleaned of control characters; render it as text."
+					},
+					"truncated": {
+						"type": "boolean",
+						"description": "The reply was longer than 64 KiB and was cut."
+					}
+				}
+			},
+			"Reachability": {
+				"type": "object",
+				"description": "The result of a reachability test.",
+				"required": ["server_id", "host_os", "local_check", "probe", "ports", "firewall"],
+				"properties": {
+					"firewall": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/FirewallRule"
+						},
+						"description": "Commands that open the ports for this host's operating system."
+					},
+					"host_os": {
+						"type": "string",
+						"description": "Operating system of the host."
+					},
+					"local_check": {
+						"type": "string",
+						"description": "`ok`, `host_offline` or `failed`: whether the host answered the local check."
+					},
+					"ports": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/PortReport"
+						},
+						"description": "The allocated ports and what was found for each."
+					},
+					"probe": {
+						"type": "string",
+						"description": "The panel probe: `disabled`, `no_public_address` or `done`."
+					},
+					"server_id": {
+						"type": "string",
+						"description": "The server."
+					}
+				}
+			},
 			"ReadAll": {
 				"type": "object",
 				"description": "How many notifications were marked read.",
@@ -13814,6 +15193,17 @@
 						"description": "What happened."
 					}
 				}
+			},
+			"ServerSteamAccount": {
+				"type": "object",
+				"description": "The Steam account a server installs with; `null` is an anonymous login.",
+				"properties": {
+					"steam_account_id": {
+						"type": ["string", "null"],
+						"description": "The account, or `null`."
+					}
+				},
+				"additionalProperties": false
 			},
 			"ServerView": {
 				"type": "object",
@@ -14292,6 +15682,69 @@
 						"type": "integer",
 						"description": "Recovery codes not used yet.",
 						"minimum": 0
+					}
+				}
+			},
+			"SteamAccountPatch": {
+				"type": "object",
+				"description": "Changes to a Steam account; absent fields stay.",
+				"properties": {
+					"guard_mode": {
+						"type": ["string", "null"],
+						"description": "New guard mode."
+					},
+					"label": {
+						"type": ["string", "null"],
+						"description": "New label."
+					},
+					"password": {
+						"type": ["string", "null"],
+						"description": "New password, write-only."
+					},
+					"username": {
+						"type": ["string", "null"],
+						"description": "New account name."
+					}
+				},
+				"additionalProperties": false
+			},
+			"SteamAccountView": {
+				"type": "object",
+				"description": "A Steam account as the API shows it; the password never appears.",
+				"required": ["id", "owner_id", "label", "username", "guard_mode", "servers", "created_at", "updated_at"],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"guard_mode": {
+						"type": "string",
+						"description": "How Steam Guard codes arrive: `none`, `email` or `mobile`."
+					},
+					"id": {
+						"type": "string",
+						"description": "Account id."
+					},
+					"label": {
+						"type": "string",
+						"description": "Label."
+					},
+					"owner_id": {
+						"type": "string",
+						"description": "The user who stored it."
+					},
+					"servers": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Servers that install with it."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					},
+					"username": {
+						"type": "string",
+						"description": "Steam account name."
 					}
 				}
 			},

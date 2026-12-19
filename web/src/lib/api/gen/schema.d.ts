@@ -1664,6 +1664,31 @@ export interface paths {
 		patch: operations["servers_patch"];
 		trace?: never;
 	};
+	"/api/v1/servers/{id}/console": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Recent console output of the server: the lines after `since_seq` that are still in
+		 *     memory. Needs `server.console.read`.
+		 */
+		get: operations["servers_console_read"];
+		put?: never;
+		/**
+		 * Send a line to the game's console input. The line is audited with values that look like
+		 *     passwords or tokens redacted. Needs `server.console.write`; the server must be running on
+		 *     a connected host.
+		 */
+		post: operations["servers_console_input"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/servers/{id}/effective-config": {
 		parameters: {
 			query?: never;
@@ -1760,6 +1785,77 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/servers/{id}/ports": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/**
+		 * Move a server to other ports. Send the version you read as `If-Match` or
+		 *     `expected_version`. Roles fixed to another role in the game definition (query = game + 1)
+		 *     follow it. Every port must lie in the host's port ranges, be 1024 or higher and be free on
+		 *     the host. An installed server gets the new configuration and launch values at once; a
+		 *     running server uses them after its next restart. Needs `server.edit`.
+		 */
+		patch: operations["servers_patch_ports"];
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/rcon": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Run a command over the game's RCON and return the reply. Woven connects to the RCON port
+		 *     on the host's loopback interface with the server's RCON password. The command is audited
+		 *     with values that look like passwords or tokens redacted. Needs `server.console.write`; the
+		 *     server must be running on a connected host. 502 when the game refused or failed the
+		 *     command (`rcon_auth_failed`, `rcon_unreachable`, `rcon_not_configured`, ...), 504 when no
+		 *     reply came in time.
+		 */
+		post: operations["servers_rcon"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/reachability": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Test whether a server's ports are reachable. The host reports which of the ports it holds
+		 *     for the server are in use and where they differ from the allocated ones; when the
+		 *     `ports.reachability_probe` setting is on, the panel also probes the host's public
+		 *     addresses (TCP connect, A2S for UDP query ports; other UDP ports stay `unverified`). The
+		 *     answer lists the firewall commands for the host's operating system; nothing is changed.
+		 *     Needs `server.edit`. With the probe on, a server is probed at most once every ten seconds.
+		 */
+		post: operations["servers_reachability"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/servers/{id}/restart": {
 		parameters: {
 			query?: never;
@@ -1771,6 +1867,26 @@ export interface paths {
 		put?: never;
 		/** Stop and start the server; it should run. Needs `server.start` and `server.stop`. */
 		post: operations["servers_restart"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/rollback": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Put back the files the last install or update of a manual game replaced; the server must
+		 *     be stopped. Needs `server.edit`. 409 `rollback_unsupported` for a Steam game.
+		 */
+		post: operations["servers_rollback"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1811,6 +1927,31 @@ export interface paths {
 		 *     `server.start`.
 		 */
 		post: operations["servers_start"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/steam-account": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The Steam account the server installs with; `null` is an anonymous login. Needs
+		 *     `server.view`.
+		 */
+		get: operations["servers_steam_account_get"];
+		/**
+		 * Select the Steam account the server installs with, or `null` for an anonymous login.
+		 *     Needs `server.edit`; the account must belong to the server's owner (422
+		 *     `steam_account_forbidden`) and the game must install through Steam (422 `not_steam`).
+		 */
+		put: operations["servers_steam_account_set"];
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1988,6 +2129,49 @@ export interface paths {
 		options?: never;
 		head?: never;
 		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/steam-accounts": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The caller's Steam accounts; every account for an Admin. Passwords never appear. */
+		get: operations["steam_accounts_list"];
+		put?: never;
+		/**
+		 * Store a Steam account owned by the caller. Needs a browser session and, with a second
+		 *     factor, a fresh verification (`auth.stepup.secrets`).
+		 */
+		post: operations["steam_accounts_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/steam-accounts/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One Steam account of the caller (or any, for an Admin). */
+		get: operations["steam_accounts_get"];
+		put?: never;
+		post?: never;
+		/** Delete a Steam account (its owner or an Admin); servers that used it install anonymously. */
+		delete: operations["steam_accounts_delete"];
+		options?: never;
+		head?: never;
+		/**
+		 * Change the label, account name, password or guard mode of the caller's account. Needs a
+		 *     browser session and, with a second factor, a fresh verification (`auth.stepup.secrets`).
+		 */
+		patch: operations["steam_accounts_update"];
 		trace?: never;
 	};
 	"/api/v1/users/{id}/mfa": {
@@ -2422,6 +2606,30 @@ export interface components {
 			/** @description Where it failed: `tls`, `certificate`, `handshake` or `session`. */
 			stage: string;
 		};
+		/** @description The console buffer from a line number on. */
+		ConsoleView: {
+			/** @description Identifies this server run; line numbers and `topic_seq` restart when it changes. */
+			epoch: string;
+			/** @description Gaps, oldest first. */
+			gaps: components["schemas"]["GapView"][];
+			/**
+			 * Format: int64
+			 * @description Number of the newest line, 0 when there is none.
+			 */
+			last_seq: number;
+			/** @description Lines, oldest first. */
+			lines: components["schemas"]["LineView"][];
+			/** @description The WebSocket topic carrying new lines. */
+			topic: string;
+			/**
+			 * Format: int64
+			 * @description The topic's latest event number when this was read: subscribe with it as `since_seq`
+			 *     (and `epoch`) to continue without a hole.
+			 */
+			topic_seq: number;
+			/** @description Lines after `since_seq` were already dropped from the buffer. */
+			truncated: boolean;
+		};
 		/** @description A queued create. */
 		CreateAccepted: {
 			/** @description The install activity. */
@@ -2655,6 +2863,13 @@ export interface components {
 			/** @description Version the file carries. */
 			version: string;
 		};
+		/** @description A command that opens ports in the host's firewall; shown, never run. */
+		FirewallRule: {
+			/** @description The command line; it holds only fixed words and port numbers. */
+			command: string;
+			/** @description The tool, such as `ufw`, `firewalld` or `netsh`. */
+			tool: string;
+		};
 		/**
 		 * @description A second request to make after the first, such as Minecraft's version manifest pointing at
 		 *     one JSON document per version.
@@ -2745,6 +2960,19 @@ export interface components {
 			supports_windows: boolean;
 			/** @description Last change. */
 			updated_at: string;
+		};
+		/** @description Lines lost on the way from the game. */
+		GapView: {
+			/**
+			 * Format: int64
+			 * @description Number of the last line before the gap (0 before the first).
+			 */
+			after_seq: number;
+			/**
+			 * Format: int64
+			 * @description How many lines were lost, when known.
+			 */
+			lost?: number | null;
 		};
 		/** @description A grant as returned by the API. */
 		GrantView: {
@@ -2908,6 +3136,16 @@ export interface components {
 			/** @description Games that change. */
 			updated: components["schemas"]["ImportEntry"][];
 		};
+		/** @description A queued console input. */
+		InputAccepted: {
+			/** @description The activity that carries it to the host. */
+			activity_id: string;
+		};
+		/** @description A line for the console input. */
+		InputBody: {
+			/** @description One line of at most 1 KiB, without line breaks or control characters. */
+			line: string;
+		};
 		/** @description Commands that enroll a host with the token, ready to copy. */
 		InstallCommands: {
 			/** @description For a Linux shell. */
@@ -3024,6 +3262,26 @@ export interface components {
 		 * @enum {string}
 		 */
 		Level: "admin" | "edit" | "configure" | "start" | "stop" | "view" | "permission";
+		/**
+		 * @description One console line. The text is untrusted game output with control characters removed
+		 *     except colour sequences; render it as text.
+		 */
+		LineView: {
+			/**
+			 * Format: int64
+			 * @description Capture time in milliseconds since the Unix epoch.
+			 */
+			at: number;
+			/**
+			 * Format: int64
+			 * @description Line number; numbers keep growing across launches and restart with the epoch.
+			 */
+			seq: number;
+			/** @description `stdout`, `stderr` or `input`. */
+			stream: string;
+			/** @description The text. */
+			text: string;
+		};
 		/** @description One page of a list endpoint. */
 		ListPage_ActivityView: {
 			/** @description The items of this page. */
@@ -3541,6 +3799,17 @@ export interface components {
 			/** @description 2 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit; stored lowercase. */
 			username: string;
 		};
+		/** @description A new Steam account. */
+		NewSteamAccount: {
+			/** @description `none` (default), `email` or `mobile`. */
+			guard_mode?: string | null;
+			/** @description Label, 1 to 64 characters. */
+			label: string;
+			/** @description Password, write-only: 1 to 128 characters without control characters or `"`. */
+			password: string;
+			/** @description Steam account name: letters, digits and `_`, 1 to 64. */
+			username: string;
+		};
 		/** @description Body that creates a token. */
 		NewToken: {
 			/**
@@ -3674,6 +3943,16 @@ export interface components {
 			 */
 			port_ranges?: string | null;
 		};
+		/** @description A port change. */
+		PatchPorts: {
+			/**
+			 * Format: int64
+			 * @description The version the change is based on, when no `If-Match` header is sent.
+			 */
+			expected_version?: number | null;
+			/** @description The ports to set. */
+			ports: components["schemas"]["PortsPatch"];
+		};
 		/** @description Fields to change; at least one of the first three. */
 		PatchProfile: {
 			/** @description New auto-delete flag; shared profiles only. */
@@ -3711,6 +3990,31 @@ export interface components {
 			/** @description New shared profile of the server's game; null removes it. */
 			shared_profile_id?: string | null;
 		};
+		/** @description One allocated port of a server, with what the host and the panel found. */
+		PortReport: {
+			/**
+			 * @description Whether something on the host holds the port; null when the host did not answer or
+			 *     holds a different port for the role.
+			 */
+			host_listening: boolean | null;
+			/**
+			 * Format: int64
+			 * @description The port the host launches the role with; null when it holds none.
+			 */
+			host_port: number | null;
+			/** @description The host's port differs from the allocated one or is unknown. */
+			mismatch: boolean;
+			/**
+			 * Format: int64
+			 * @description The allocated port.
+			 */
+			port: number;
+			probe: components["schemas"]["ProbeReport"] | null;
+			/** @description `game`, `peer`, `query` or `rcon`. */
+			role: string;
+			/** @description `tcp` or `udp`. */
+			transport: string;
+		};
 		/** @description The body of an import: any of the documents `import` accepts. */
 		PortableDocumentSchema: {
 			/**
@@ -3739,6 +4043,29 @@ export interface components {
 			/** @description The imported definitions should be reviewed before servers use them. */
 			review_required: boolean;
 			shared_profile: components["schemas"]["SharedProfileEntry"] | null;
+		};
+		/** @description Ports to change, by role; a role left out keeps its port. */
+		PortsPatch: {
+			/**
+			 * Format: int32
+			 * @description Game port.
+			 */
+			game?: number | null;
+			/**
+			 * Format: int32
+			 * @description Peer port.
+			 */
+			peer?: number | null;
+			/**
+			 * Format: int32
+			 * @description Query port.
+			 */
+			query?: number | null;
+			/**
+			 * Format: int32
+			 * @description RCON port.
+			 */
+			rcon?: number | null;
 		};
 		/** @description Ports of a server; null while unassigned. */
 		PortsView: {
@@ -3787,6 +4114,13 @@ export interface components {
 			resolved: Record<string, never>;
 			/** @description The shared profile applied, if any. */
 			shared_profile_id: string | null;
+		};
+		/** @description The outcome of one panel probe. */
+		ProbeReport: {
+			/** @description The address probed. */
+			address: string;
+			/** @description `open`, `closed` or `unverified` (UDP without a query protocol cannot be confirmed). */
+			status: string;
 		};
 		/** @description Body of the 412 `version_conflict` answer. */
 		ProfileConflict: {
@@ -4013,6 +4347,35 @@ export interface components {
 			/** @description URL name, for `/api/v1/auth/oidc/{slug}/start`. */
 			slug: string;
 		};
+		/** @description An RCON command. */
+		RconBody: {
+			/** @description One line of at most 1 KiB, without line breaks or control characters. */
+			command: string;
+		};
+		/** @description The game's reply to an RCON command. */
+		RconView: {
+			/** @description The activity that carried the command. */
+			activity_id: string;
+			/** @description The reply, untrusted and cleaned of control characters; render it as text. */
+			output: string;
+			/** @description The reply was longer than 64 KiB and was cut. */
+			truncated: boolean;
+		};
+		/** @description The result of a reachability test. */
+		Reachability: {
+			/** @description Commands that open the ports for this host's operating system. */
+			firewall: components["schemas"]["FirewallRule"][];
+			/** @description Operating system of the host. */
+			host_os: string;
+			/** @description `ok`, `host_offline` or `failed`: whether the host answered the local check. */
+			local_check: string;
+			/** @description The allocated ports and what was found for each. */
+			ports: components["schemas"]["PortReport"][];
+			/** @description The panel probe: `disabled`, `no_public_address` or `done`. */
+			probe: string;
+			/** @description The server. */
+			server_id: string;
+		};
 		/** @description How many notifications were marked read. */
 		ReadAll: {
 			/** Format: int64 */
@@ -4163,6 +4526,11 @@ export interface components {
 			current: components["schemas"]["ServerView"];
 			/** @description What happened. */
 			message: string;
+		};
+		/** @description The Steam account a server installs with; `null` is an anonymous login. */
+		ServerSteamAccount: {
+			/** @description The account, or `null`. */
+			steam_account_id?: string | null;
 		};
 		/** @description A game server. Passwords are never included; only whether each is set. */
 		ServerView: {
@@ -4405,6 +4773,39 @@ export interface components {
 			pending: boolean;
 			/** @description Recovery codes not used yet. */
 			recovery_codes_left: number;
+		};
+		/** @description Changes to a Steam account; absent fields stay. */
+		SteamAccountPatch: {
+			/** @description New guard mode. */
+			guard_mode?: string | null;
+			/** @description New label. */
+			label?: string | null;
+			/** @description New password, write-only. */
+			password?: string | null;
+			/** @description New account name. */
+			username?: string | null;
+		};
+		/** @description A Steam account as the API shows it; the password never appears. */
+		SteamAccountView: {
+			/** @description Creation time. */
+			created_at: string;
+			/** @description How Steam Guard codes arrive: `none`, `email` or `mobile`. */
+			guard_mode: string;
+			/** @description Account id. */
+			id: string;
+			/** @description Label. */
+			label: string;
+			/** @description The user who stored it. */
+			owner_id: string;
+			/**
+			 * Format: int64
+			 * @description Servers that install with it.
+			 */
+			servers: number;
+			/** @description Last change. */
+			updated_at: string;
+			/** @description Steam account name. */
+			username: string;
 		};
 		/** @description Body of `POST /api/v1/activity/{id}/steam-guard`. */
 		SteamGuardBody: {
@@ -10326,6 +10727,131 @@ export interface operations {
 			};
 		};
 	};
+	servers_console_read: {
+		parameters: {
+			query?: {
+				/** @description Return the lines after this line number; without it, the whole buffer. */
+				since_seq?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The buffer */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ConsoleView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_console_input: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["InputBody"];
+			};
+		};
+		responses: {
+			/** @description Queued for the host */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["InputAccepted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	servers_effective_config: {
 		parameters: {
 			query?: never;
@@ -10651,6 +11177,245 @@ export interface operations {
 			};
 		};
 	};
+	servers_patch_ports: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PatchPorts"];
+			};
+		};
+		responses: {
+			/** @description The server after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The server changed since the given version (`version_conflict`) */
+			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerConflict"];
+				};
+			};
+			/** @description Neither `If-Match` nor `expected_version` was sent (`precondition_required`) */
+			428: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_rcon: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["RconBody"];
+			};
+		};
+		responses: {
+			/** @description The reply */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RconView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The command failed on the host */
+			502: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No reply in time */
+			504: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_reachability: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description What was found */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Reachability"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	servers_restart: {
 		parameters: {
 			query?: never;
@@ -10664,6 +11429,65 @@ export interface operations {
 		requestBody?: never;
 		responses: {
 			/** @description The restart activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_rollback: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The rollback activity */
 			202: {
 				headers: {
 					[name: string]: unknown;
@@ -10829,6 +11653,126 @@ export interface operations {
 				content: {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
+			};
+		};
+	};
+	servers_steam_account_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The selection */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerSteamAccount"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_steam_account_set: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ServerSteamAccount"];
+			};
+		};
+		responses: {
+			/** @description The selection */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerSteamAccount"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The account is not the server owner's, or the game is not a Steam game */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 		};
 	};
@@ -11458,6 +12402,256 @@ export interface operations {
 			};
 			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
 			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_accounts_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The accounts */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SteamAccountView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_accounts_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewSteamAccount"];
+			};
+		};
+		responses: {
+			/** @description The account */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SteamAccountView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_accounts_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Steam account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The account */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SteamAccountView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_accounts_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Steam account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_accounts_update: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Steam account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SteamAccountPatch"];
+			};
+		};
+		responses: {
+			/** @description The account */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SteamAccountView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
