@@ -30,15 +30,19 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/exec/supervisor_tasks.rs` | the `JoinSet` the commands run in, outcome mapping (panics, aborts), the watchdog |
 | `src/exec/outbox_pump.rs` | `OutboxWriter` and the pump: ordered delivery, confirmation, `busy` hold and backoff, replay after a server restore |
 | `src/exec/handlers.rs` | `Handler`, `CommandContext` and the append-only `HandlerRegistry::builtin` list |
+| `src/exec/handlers/config_apply.rs` | the `config_apply` handler: confined, capped, atomic config writes, hashes and the ownership hand-back hook; see [Config apply](#config-apply) |
 | `src/inventory.rs` | the host inventory (OS, CPU, memory, disks, interfaces, Woven build and install kind), `inventory_refresh` handler |
 | `src/metrics.rs` | host metric sampling, network rates, 15 s averaging and the reporter that sends inventory on connect and metrics while a session is up |
 | `src/runtime/mod.rs` | the `Runtime` trait (attach, start, stop, kill, status, orphans) and its contract; `runtime/fake.rs` is the test runtime |
 | `src/runtime/probe.rs` | `QueryProbe`: runs the definition's query (A2S or Minecraft) against loopback and returns a `ProbeOutcome` for readiness, health and the player count; see [query-probes](query-probes.md) |
+| `src/runtime/ipc_server.rs` | `RuntimeIpc`: the local endpoint shims dial, sessions, replay and the console position, `IpcHandle` and the `ShimEventSink` seam; see [Game server shim and runtime IPC](#game-server-shim-and-runtime-ipc) |
+| `src/runtime/ipc_auth.rs` | the peer check against the `runtime.db` record (Linux unit by cgroup, Windows pid and creation time) and Woven's side of the HMAC handshake |
+| `src/runtime/ipc_windows_ffi.rs` | FFI: pipe instances with a security descriptor, the client pid and process creation times |
 | `src/reconcile.rs` | the reconciler: boot re-attach and classification, the 10 s pass, crash-loop policy, host reboot detection, the per-server gate and the `desired_state_sync` handler |
 | `config/woven.example.toml` | annotated config reference |
 | `packaging/systemd/gameweaver-woven.service` | the systemd unit |
 
-`#[allow(unsafe_code)]` appears only on the two FFI modules. `windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
+`#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
 
 ## Service life cycle
 
@@ -218,6 +222,21 @@ Delivery is therefore at least once. Repeats are safe because the server ignores
 - A `welcome` with `db_restored_since_last_session` marks every retained journal result (7 days) as unacknowledged again and queues the ones not already in the outbox, so the server can settle commands whose results it lost
 - `Exec::outbox()` returns the `OutboxWriter` other modules use to queue events and metrics
 
+## Config apply
+
+`src/exec/handlers/config_apply.rs` handles `config_apply`. Each `ConfigFile` of the command is a path inside the server's install directory plus either whole `content` or an `edit` (`ConfigEdit`): a format (`ini`, `json`, `xml`, `raw`, `deleted`), a mode (`merge`, `overwrite`), the rendered `items`, an optional `max_bytes`, `restart_required` and the `resource` name. Items are merged by the [format engine](game-definitions.md#config-file-formats) in `gw-gamedef`; the handler only does the file work:
+
+1. The path passes `validate_relative` and every access goes through the server's `Confined` root, so `..`, absolute, drive and stream paths and links that leave the root fail with `invalid_path` or `io` before anything is written. An existing file that is a link, directory or special file is refused (`link_refused`, `is_directory`, `not_a_file`)
+2. The existing file is read with a cap (`edit.max_bytes`, default 1 MiB, never above 4 MiB) and must be UTF-8 for a merge (`config_not_utf8`); a result above the cap fails with `file_too_large`. A merge that cannot be done (broken existing file, conflict, bad locator or value) fails with `config_invalid` and leaves the file untouched
+3. A file whose bytes would not change is not written. Otherwise parents are created and the file is written with `atomic::write`, then the ownership hook runs
+4. `deleted` removes the file (a link is removed as a link); a missing file is not an error
+
+The result is `ResultData::ConfigApplied`: per file the path, resource, SHA-256 (none for a deleted file) and whether it changed; `config_hash`, a SHA-256 over the `path NUL digest LF` lines sorted by path; and `restart_required` when a changed file's edit asked for one. A `Full` scope also stores `config_hash` in `servers.config_hash`; a single-resource scope does not, because it covers only part of the configuration. Applying while the server runs is allowed; Woven never restarts it.
+
+An atomic write keeps the mode bits of the file it replaces, but the new file belongs to the account Woven runs as. `ConfigApply::with_hand_back` takes an `OwnershipHandBack` that the runtime sets once game processes run as a dedicated user; it must `chown` the written file (and directories created for it) to that user. The default `KeepOwner` does nothing.
+
+Tests in `src/exec/handlers/config_apply/tests.rs` write into a temp root and cover merge and rewrite idempotence, escaping paths (also a symlink out of the root on Unix), delete, the size cap, unmergeable files, overwrite, the restart flag, the hand-back hook and the aggregate hash.
+
 ## Inventory and metrics
 
 `inventory::InventoryCollector` reads the host with sysinfo (blocking, run in `spawn_blocking`) and `inventory::report` queues it as an `inventory` event. It leaves out MAC addresses, serial numbers and pseudo file systems, caps disks and interfaces, and records the Woven build: the target triple exported by `build.rs` (`GW_TARGET`) and the install kind read from the first readable `install-kind` file (`/opt/gameweaver`, `/usr/lib/gameweaver`, or next to the Windows binary; at most 64 bytes, a regular file), `unmanaged` when none is. GPUs are not reported because sysinfo does not cover them. Game server sizes are reported as 0 for now.
@@ -256,6 +275,101 @@ Each pass, per server in `woven.db` (servers in `not_installed`, `installing` or
 A restart interrupted by a Woven restart is answered `woven_restarted` by the executor and `server_restart` is not retried, so the reconciler alone brings the game back, once.
 
 `src/reconcile/tests.rs` covers boot without a connection, adoption without a start or stop, crash restarts through the whole policy, failed starts, the gate and a running command, a sync applied within one loop through the executor, stale syncs, the loop while offline, a host reboot that starts wanted servers, the restart limit holding through a reboot until a user start, the full restart allowance after a user start, a same-boot crash, mismatches and orphans, and the interrupted restart. On the server, `servers/desired_state.rs` (`DesiredStates`, `WovenState::desired_states`) queues `desired_state_sync` commands on connect and on `changed` while the host is online, from a `DesiredStateSource` the game server feature registers; `gw-server/tests/servers_desired_state.rs` drives it with a fake Woven.
+
+## Game server shim and runtime IPC
+
+Each game server runs under its own `gw-shim` process ([ADR 0003](adr/0003-persistent-game-processes.md)), so a Woven restart or update never touches a running game. The shim owns the game's stdin, stdout and stderr, keeps the console log and reports to Woven over a local endpoint; Woven only ever talks to the shim.
+
+`crates/gw-shim`:
+
+| Path | What lives there |
+| --- | --- |
+| `src/protocol.rs` | the IPC messages, length-prefixed JSON framing (64 KiB cap), protocol versions, HMAC proofs and secrets; shared with Woven (Woven depends on the crate without its default `shim` feature) |
+| `src/spec.rs` | `LaunchSpec`, the launch file Woven writes: program and argv, cwd, server dir, environment allowlist, stop spec, log limits, IPC endpoint; strict parsing and validation |
+| `src/last_exit.rs` | `server_dir/.gameweaver/last-exit.json`: code, signal, time, reason and last sequence number of the launch |
+| `src/placement.rs` | the packaged shim path on Linux and the versioned copies under `runtime\shim\<version>` on Windows (`VersionedShims::ensure` and `prune`) |
+| `src/supervisor.rs` | the shim's main loop: start the game, route output, stdin and stop requests, write `last-exit.json`, report the exit |
+| `src/console_log.rs` | sequence numbers, the in-memory ring and the rolling `console.log` |
+| `src/stdio.rs`, `src/stop.rs` | output line framing and the stdin writer; the stop state machine and the stop spec |
+| `src/ipc_client.rs` | dialling Woven with backoff, the handshake, replay and exit reporting |
+| `src/secret.rs`, `src/platform.rs`, `src/ffi_windows.rs` | the per-launch secret source, process groups and signals, and the Windows FFI (nested kill job, `CTRL_BREAK_EVENT`, inherited handles, pipe client) |
+| `src/bin/test_game.rs` | `gw-shim-test-game`, the echo game the tests drive (feature `test-game`, never packaged) |
+
+### Launch contract
+
+`gw-shim --server <id> --spec <path> [--secret-handle <n>] [--job-handle <n>]`
+
+- The spec file is written by Woven and read-only to the game account. The shim refuses a spec over 1 MiB, with unknown fields, a relative program, cwd or server dir, a server id other than `--server`, or a stop spec that does not fit its method (a `stdin` stop needs a command, a `signal` stop must not have one; the graceful timeout is 1 to 3600 s)
+- The game gets a clean environment: only the variables named in `inherit_env` plus the spec's `env`. On Windows include `SystemRoot`. RCON stops are not run by the shim: map them to the `signal` method and let Woven send the RCON command first
+- The per-launch secret (32 random bytes) never appears in argv or the environment. On Linux it is the systemd credential `ipc-secret` (`LoadCredential=`, read from `$CREDENTIALS_DIRECTORY`). On Windows it is the read end of an anonymous pipe the shim inherits (`--secret-handle`; `ffi_windows::inheritable_secret_pipe` creates it), which the shim reads to the end and closes
+- `--job-handle` (Windows) is Woven's query handle to the per-server job. The shim clears its inherit flag so the game never inherits it, then puts itself and the game in a nested job with `KILL_ON_JOB_CLOSE`
+- Windows child processes inherit every inheritable handle of their parent, not just their stdio. Woven must start the shim with an explicit handle list (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) holding only the secret pipe, the job handle and the shim's stdio, and the shim clears the inherit flag on its own standard handles before it starts the game
+- On Windows the shim needs a console: start it with `CREATE_NO_WINDOW`, never `DETACHED_PROCESS`. Without one, `CTRL_BREAK_EVENT` cannot reach the game and the shim gets no shutdown event
+- Exit codes: 0 when the game's exit was recorded, 2 when the game could not be started (recorded as `spawn_failed`), 1 for a setup error (bad arguments, spec or secret)
+
+### Console and stdin
+
+The game runs in its own process group with piped stdio. Output is split into lines of at most 4 KiB, numbered with a sequence that starts at 1 for each launch, appended to `server_dir/.gameweaver/console.log` (rolling, 10 MiB x 3 by default, each file starting with a `#gw-console v1 launch=<id>` header) and kept in a ring of 5 000 lines. The shim keeps the game's stdin open for its whole life, so the game never sees end-of-file while Woven is away. Stdin lines from Woven are single lines of at most 4 KiB without control characters; the queue holds 64 lines and Woven gets `busy` when it is full.
+
+### Runtime IPC
+
+`src/runtime/ipc_server.rs` (`RuntimeIpc`) listens on `/run/gameweaver-woven/runtime.sock` (Linux) or `\\.\pipe\gameweaver-woven-runtime` (Windows):
+
+- **Linux**: the directory must be owned by Woven and not writable by group or others, otherwise `bind` fails. The socket is mode 0660 with group `gameweaver-game` (`IpcServerConfig::socket_group`). A stale socket is replaced, any other file is refused
+- **Windows**: the first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a squatted pipe name fails `bind` instead of being shared. The DACL is protected and grants SYSTEM and Woven full access and the game account only connect, read and write (`0x00100083`). Remote clients are rejected
+- **Peer check** (`ipc_auth.rs`): before any secret is used, the connecting process must be the shim on record in `runtime.db`. On Linux the `SO_PEERCRED` pid must be the unit's main pid and its cgroup must belong to `gw-game@<server>.service`. On Windows the client pid and the process creation time must match the stored `shim_pid` and `shim_created_at`
+- **Handshake**: `Hello` (server, launch, shim version, protocol, nonce), `Challenge` (Woven's proof and nonce), `Proof`, `Welcome`. Both proofs are HMAC-SHA256 under the launch secret over the role, the server id and both nonces, so the shim checks Woven's proof before it sends anything and a squatting server learns nothing. Woven picks the lower of the two protocol versions and accepts the current and the previous one. An unknown server or launch, a failed peer check or proof, or a bad frame gets a generic `Rejected` and a host warning (at most 20 per minute, then a summary)
+- **After the handshake**: Woven sends `Replay{since_seq}` from the stored position and the shim sends every later line from its ring, or from `console.log` when the ring has moved on, then lives lines. Lines that are missing from both reach Woven as a `Gap`. Woven checks every batch (contiguous, at most 4 KiB per line), drops lines it already has and stores the highest delivered sequence in `runtime.db` at most once a second and on exit or detach. Pings every 20 s; a connection idle for 60 s is closed
+- **While Woven is away**: the shim keeps the game running, keeps writing the log and re-dials every 50 ms, doubling to 500 ms. When the game exits it writes `last-exit.json`, waits up to 3 s for Woven's `ExitedAck`, and exits; Woven reads the file on its next start and ignores one from another launch
+
+The rest of Woven uses it through two seams:
+
+- `IpcHandle` (cheap to clone): `is_attached`, `wait_attached`, `send_stdin`, `request_stop` (graceful or kill), `replay_since`, `detach` and `stats`
+- `ShimEventSink`, implemented by the supervisor and the console pipeline: `Attached`, `Console` lines, `Gap`, `Exited` (the exit report) and `Detached` events, plus host warnings
+
+A graceful stop runs the stop spec once: the stdin command, or `SIGTERM` to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows). After `graceful_timeout_secs` the shim kills the group. An OS stop request (`SIGTERM` from the unit, a console shutdown event on Windows) does the same and records reason `shutdown`; see [ADR 0003](adr/0003-persistent-game-processes.md#shim-shutdown-and-host-reboot) for host reboots.
+
+### Shim tests
+
+`cargo test -p gw-shim` runs the unit tests and `tests/shim.rs`, which starts the real `gw-shim` and `gw-shim-test-game` binaries against an in-process `RuntimeIpc` over a real `runtime.db`: the game surviving an IPC server restart with missed lines replayed in order and no stdin end-of-file, `last-exit.json` written while Woven is down, graceful, timed-out and kill stops, a shutdown signal running each stop spec once, spawn failures, a spec for another server, a shim upgrade while a game runs from the old copy, and (Windows) the nested job killing the game tree when the shim dies. On Linux the in-process tests run the shim outside systemd, so the peer check uses a fixed unit name.
+
+`cargo test -p gw-woven runtime::ipc` covers the endpoint itself: the Windows pipe DACL as read back, a squatted pipe name, unknown and stale launches, a wrong proof (and the shim refusing a server that cannot prove the secret), wrong pids, units and creation times, an unsafe socket directory, oversized frames before and after the handshake, the warning limit and a shim one protocol version behind.
+
+`tests/systemd.rs` needs root and systemd and is ignored by default. It installs the test-only unit `packaging/testing/gw-game-test@.service` and checks, under a real unit, survival across an IPC server restart, `systemctl stop` running the stop spec once with reason `shutdown`, and the game tree dying with the shim. Run it on Ubuntu 24.04 (needs `jq`):
+
+```bash
+exe=$(cargo test -p gw-shim --test systemd --no-run --message-format=json | jq -r 'select(.target.name == "systemd" and .executable != null) | .executable')
+sudo GW_SHIM_SYSTEMD_TEST=1 "$exe" --ignored --test-threads=1
+```
+
+`tests/restart.rs` checks the shim surviving a real Woven process restart: step 1 starts the shim and exits without stopping it, step 2 runs in a new process, re-attaches within the 2000 ms threshold, checks the replay and stops the game. Run the test binary directly, not through `cargo test`, because on Windows cargo runs tests in a job that kills the shim when cargo exits:
+
+```bash
+exe=$(cargo test -p gw-shim --test restart --no-run --message-format=json | jq -r 'select(.target.name == "restart" and .executable != null) | .executable')
+dir=$(mktemp -d)
+GW_SHIM_RESTART_DIR="$dir" "$exe" --ignored --exact restart_step_1_launch_then_exit
+GW_SHIM_RESTART_DIR="$dir" "$exe" --ignored --exact restart_step_2_attach_and_stop
+```
+
+The same binary's `pipe_acl_hold` (Windows) holds a runtime pipe whose DACL names `GW_SHIM_GAME_SID` as the game account, so an Administrator can run `gw-shim-test-game --probe-pipe <name>` as that account (opens) and as another account (refused with error 5).
+
+## File safety
+
+Woven file operations on server, backup and download paths go through the `gw-common` primitives (feature `fs`) rather than `std::fs`. The rules:
+
+| Rule | Where |
+| --- | --- |
+| Every relative path from a definition, a request or an archive passes `paths::validate_relative`: no empty, absolute, drive, UNC or `\\?\` paths, no `..` or `.` components, no `:` (alternate data streams), control or Windows-forbidden characters, no reserved device names (`CON`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, superscript digits, any extension), no trailing dot or space, at most 1024 bytes and 64 components. The same rules apply on every OS; `gw-gamedef` uses the same function | `paths.rs` |
+| File access goes through `paths::Confined`, a `cap-std` directory handle. Links inside the root are followed, a symlink or junction resolving outside fails. Creates, removes, renames and untrusted reads never follow a link in the final component; `remove` deletes links as links and never removes the root | `paths.rs` |
+| Woven-side reads of game-writable trees (file manager, log downloads, backups) use `open_read_untrusted` or `walk_untrusted`: the handle is opened without following links (non-blocking on Unix, so a planted FIFO cannot stall Woven), and must be a regular file with exactly one hard link, owned by the game user. Anything else fails with `untrusted_file` or is listed as skipped | `paths.rs`, `fs_meta.rs` |
+| Before and after every SteamCMD run, `remove_planted_links` walks `force_install_dir` without following links and removes every symlink and (Windows) every reparse point as a link, and the directory entry of every file with more than one hard link. It returns each removal for logging and audit. A link planted while SteamCMD runs is an owner-accepted residual risk ([ADR 0003](adr/0003-persistent-game-processes.md)) | `paths.rs` |
+| Config and state writes use `atomic::write` or `AtomicFile`: temporary file in the same directory, `fsync`, rename, then `fsync` of the directory on Unix. Existing permissions are kept (set-id and sticky bits dropped); new files are 0640 on Unix | `atomic.rs` |
+| Downloads are verified before they are moved into place: `AtomicFile::create_verified` refuses to commit content that does not match the SHA-256 or SHA-1 digest, or `hash::verify` checks a staged copy | `hash.rs`, `atomic.rs` |
+| Archives (zip, tar, tar.gz) are extracted by `archive::extract` into a staging directory beside the target, renamed into place only when every entry succeeded. Entry paths pass `validate_relative`; symlink, hard-link, device and FIFO entries are rejected by default (or skipped and reported); set-id and sticky bits are dropped; caps of 100 000 entries, 20 GiB in total and per file, and a 200:1 ratio (beyond the first MiB) apply to the bytes actually written | `archive.rs` |
+
+On Windows, deletes and renames act on an open handle (`fs_meta_windows.rs`, the only `unsafe` code here): the entry is opened without following reparse points, checked, and then deleted or renamed through that same handle, with the destination given as a directory handle plus a name. Opens go through `cap-std`, which resolves each component relative to a directory handle. `create_dir_all` and directory listing in `cap-std` still build a path from the directory handle on Windows; a race there cannot redirect file content, which is always written through handles.
+
+`crates/gw-common/tests/paths.rs` and `tests/archive.rs` cover zip-slip, absolute, reserved and stream entry names, symlinks to `/etc`, a zip bomb and a tar.gz bomb, link and junction escapes, hard-link and foreign-owner refusal, planted-link removal, and atomic writes that survive a crash before the rename. Junction tests run on every Windows host; symlink tests on Windows need the create-symlink privilege or Developer Mode and print `SKIPPED` without it. The foreign-owner test uses a real file owned by `nobody` only when it runs as root on Linux. To check a file truly owned by another account on Windows, run as an Administrator: create a file in a temp dir, `icacls <file> /setowner <other user>`, then confirm that `open_read_untrusted` with the current user's SID fails with `untrusted_file`.
 
 ## Tests
 

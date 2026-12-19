@@ -24,7 +24,7 @@ use authz::{Who, World, authz_cases, case};
 use axum::http::{Method, StatusCode};
 use gw_db::repo::commands::{self as states, ClaimOutcome, CommandRepo, CommandRow};
 use gw_protocol::browser::{EventPayload, ServerMessage};
-use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, Sensitive};
+use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope};
 use gw_protocol::envelope::{Body, UpdateOutcome, UpdatePhase};
 use gw_protocol::event::{
     Ack, BusyReason, CommandResult, Event, Outcome, Progress, ServerRunState,
@@ -588,10 +588,7 @@ fn config_apply(server: Uuid, content: &str) -> CommandKind {
         server_id: server,
         scope: ConfigScope::Full,
         revision: 1,
-        files: vec![ConfigFile {
-            path: "server.cfg".into(),
-            content: Sensitive::new(content.into()),
-        }],
+        files: vec![ConfigFile::whole("server.cfg", content)],
     }
 }
 

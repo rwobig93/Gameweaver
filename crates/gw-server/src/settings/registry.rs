@@ -15,4 +15,6 @@ pub fn register(registry: &mut SettingsRegistry) {
     crate::woven::telemetry::register_settings(registry);
     crate::woven::commands::register_settings(registry);
     crate::catalogue::register_settings(registry);
+    crate::catalogue::profiles::register_settings(registry);
+    crate::catalogue::steam::register_settings(registry);
 }

@@ -167,6 +167,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route(WS_PATH, get(upgrade))
         .merge(enroll::routes())
+        .merge(super::downloads::routes())
         .layer(middleware::from_fn_with_state(state.clone(), identify))
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(TimeoutLayer::with_status_code(

@@ -8,7 +8,10 @@ use crate::rbac::Routes;
 
 pub mod account_email;
 pub mod audit;
+pub mod builtins;
 pub mod auth;
+pub mod catalogue_export;
+pub mod game_files;
 pub mod games;
 pub mod grants;
 pub mod health;
@@ -20,11 +23,15 @@ pub mod list;
 pub mod mfa;
 pub mod notifications;
 pub mod oidc;
+pub mod portable;
+pub mod profiles;
 pub mod openapi;
 pub mod roles;
+pub mod servers;
 pub mod service_accounts;
 pub mod settings;
 pub mod smtp;
+pub mod steam;
 pub mod tokens;
 
 /// Every route with its policy; handlers get `AppState`.
@@ -49,6 +56,13 @@ pub fn router() -> Routes {
         .merge(hosts::routes())
         .merge(jobs_activity::routes())
         .merge(games::routes())
+        .merge(game_files::routes())
+        .merge(profiles::routes())
+        .merge(steam::routes())
+        .merge(catalogue_export::routes())
+        .merge(builtins::routes())
+        .merge(portable::routes())
+        .merge(servers::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

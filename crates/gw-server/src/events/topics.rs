@@ -73,6 +73,11 @@ pub const TOPICS: &[TopicSpec] = &[
         has_id: false,
         access: Access::Global(Verb::SettingsManage),
     },
+    TopicSpec {
+        name: "game",
+        has_id: true,
+        access: Access::Global(Verb::GameView),
+    },
 ];
 
 /// A parsed topic key.
@@ -145,6 +150,11 @@ impl Topic {
     /// Changes to the runtime settings.
     pub fn settings() -> Self {
         Self::build("settings", None)
+    }
+
+    /// Events about one game, such as a new version.
+    pub fn game(id: &str) -> Self {
+        Self::build("game", Some(id))
     }
 
     /// The wire form.

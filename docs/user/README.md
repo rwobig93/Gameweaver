@@ -12,13 +12,14 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 ## Use
 
 - Create your first game server - first-game-server (coming soon)
-- Run manual (non-Steam) games - manual-games (coming soon)
+- Run manual (non-Steam) games - [manual-games](manual-games.md)
 - Add and find games in the catalogue - [games](games.md)
+- Layer game defaults, shared profiles and server overrides - [profiles](profiles.md)
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
 - Follow and cancel activities on your hosts - [activity](activity.md)
 - See your hosts, their hardware, metrics and Woven versions - [hosts](hosts.md)
-- Keep game servers running: crash restart and starting after a reboot - [game-servers](game-servers.md)
+- Create, start, stop, delete and keep game servers running - [game-servers](game-servers.md)
 - Configure the server - [configuration](configuration.md)
 - Create the first admin and sign in - [getting-started](getting-started.md)
 - Find your way around the interface - [getting-around](getting-around.md)

@@ -7,16 +7,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::{Body, HttpBody};
+use axum::extract::{Request, State};
 use axum::handler::Handler;
 use axum::http::{StatusCode, header};
-use axum::middleware;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::serve::ListenerExt;
 use gw_db::Db;
 use tokio_util::sync::CancellationToken;
 use tower_http::compression::CompressionLayer;
-use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
-use tower_http::timeout::TimeoutLayer;
 
 use crate::api;
 use crate::audit::AuditSink;
@@ -84,6 +85,8 @@ pub struct AppState {
     /// Woven certificate authority, enrollment throttle and revocations; attached at startup,
     /// absent in router-only tests.
     pub woven: Option<Arc<crate::woven::WovenState>>,
+    /// Game servers; attached at startup, absent in router-only tests.
+    pub servers: Option<Arc<crate::servers::ServerService>>,
 }
 
 impl AppState {
@@ -109,6 +112,7 @@ impl AppState {
             sockets: Arc::new(SocketHub::default()),
             oidc: Arc::default(),
             woven: None,
+            servers: None,
         }
     }
 
@@ -160,6 +164,20 @@ impl AppState {
     pub fn with_woven(mut self, woven: Arc<crate::woven::WovenState>) -> Self {
         self.woven = Some(woven);
         self
+    }
+
+    /// Attach the game server service.
+    #[must_use]
+    pub fn with_servers(mut self, servers: Arc<crate::servers::ServerService>) -> Self {
+        self.servers = Some(servers);
+        self
+    }
+
+    /// The game server service, or an internal error when the state was built without it.
+    pub fn servers(&self) -> Result<&Arc<crate::servers::ServerService>, ApiError> {
+        self.servers.as_ref().ok_or_else(|| {
+            ApiError::internal(anyhow::anyhow!("no game server service is attached"))
+        })
     }
 
     /// Use `bus` and `sockets` instead of the defaults.
@@ -226,6 +244,122 @@ impl std::fmt::Debug for AppState {
     }
 }
 
+/// Body limit and timeout of ordinary requests, and the settings that raise the body limit of
+/// the routes in [`ROUTE_BODY_LIMITS`].
+#[derive(Debug, Clone)]
+struct RequestLimits {
+    body: usize,
+    timeout: Duration,
+    settings: Option<Arc<Settings>>,
+}
+
+/// A route whose body limit is a runtime setting instead of `http.body_limit_bytes`.
+struct RouteBodyLimit {
+    method: axum::http::Method,
+    /// Path segments; `{}` matches any non-empty segment.
+    path: &'static [&'static str],
+    setting: &'static str,
+    default: i64,
+}
+
+/// Routes with a larger body limit. The handler reads the body with the default axum limit
+/// disabled, so the limit here is the only one; it never drops below the global limit.
+const ROUTE_BODY_LIMITS: [RouteBodyLimit; 5] = [
+    RouteBodyLimit {
+        method: axum::http::Method::POST,
+        path: &["", "api", "v1", "profiles"],
+        setting: crate::catalogue::profiles::MAX_FILE_BYTES_SETTING,
+        default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
+    },
+    RouteBodyLimit {
+        method: axum::http::Method::POST,
+        path: &["", "api", "v1", "profiles", "preview"],
+        setting: crate::catalogue::profiles::MAX_FILE_BYTES_SETTING,
+        default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
+    },
+    RouteBodyLimit {
+        method: axum::http::Method::PATCH,
+        path: &["", "api", "v1", "profiles", "{}"],
+        setting: crate::catalogue::profiles::MAX_FILE_BYTES_SETTING,
+        default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
+    },
+    RouteBodyLimit {
+        method: axum::http::Method::POST,
+        path: &["", "api", "v1", "catalogue", "import"],
+        setting: crate::catalogue::export::MAX_IMPORT_SETTING,
+        default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
+    },
+    RouteBodyLimit {
+        method: axum::http::Method::POST,
+        path: &["", "api", "v1", "portable", "import"],
+        setting: crate::catalogue::export::MAX_IMPORT_SETTING,
+        default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
+    },
+];
+
+impl RequestLimits {
+    /// The body limit of `request`: the setting of its [`ROUTE_BODY_LIMITS`] entry, but at least
+    /// the global limit.
+    fn body_for(&self, request: &Request) -> usize {
+        let path: Vec<&str> = request.uri().path().split('/').collect();
+        let matches = |entry: &&RouteBodyLimit| {
+            entry.method == request.method()
+                && entry.path.len() == path.len()
+                && entry.path.iter().zip(&path).all(|(want, got)| {
+                    if *want == "{}" {
+                        !got.is_empty()
+                    } else {
+                        want == got
+                    }
+                })
+        };
+        let Some(entry) = ROUTE_BODY_LIMITS.iter().find(matches) else {
+            return self.body;
+        };
+        let bytes = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.get::<i64>(entry.setting).ok())
+            .unwrap_or(entry.default);
+        usize::try_from(bytes).unwrap_or(usize::MAX).max(self.body)
+    }
+}
+
+/// Whether the request uploads a game file. Its handler enforces `files.max_upload_bytes` and
+/// a stall timeout instead of the limits of ordinary requests, which would stop any real file.
+fn is_file_upload(request: &Request) -> bool {
+    request.method() == axum::http::Method::POST
+        && matches!(
+            request.uri().path().split('/').collect::<Vec<_>>().as_slice(),
+            ["", "api", "v1", "games", id, "files"] if !id.is_empty()
+        )
+}
+
+/// Refuse bodies over the limit with 413 and requests that take too long with 408.
+async fn request_limits(
+    State(limits): State<RequestLimits>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if is_file_upload(&request) {
+        return next.run(request).await;
+    }
+    let limit = limits.body_for(&request);
+    let (parts, body) = request.into_parts();
+    if body
+        .size_hint()
+        .upper()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let body = Body::new(http_body_util::Limited::new(body, limit));
+    match tokio::time::timeout(limits.timeout, next.run(Request::from_parts(parts, body))).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
 /// Assemble the router with the request-context, tracing, timeout, body-limit and security
 /// header layers; unmatched paths fall through to the web UI.
 ///
@@ -241,6 +375,7 @@ pub fn build_router(state: AppState) -> Router {
         http,
         spa::build_id_header(&state.spa),
         Arc::clone(&state.client_ip),
+        state.settings.clone(),
     ));
     let (router, table) = api::router().into_parts();
     routes::guarded(router, state.clone(), table)
@@ -255,10 +390,13 @@ pub fn build_router(state: AppState) -> Router {
             state.clone(),
             auth::csrf::enforce,
         ))
-        .layer(RequestBodyLimitLayer::new(body_limit))
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            timeout,
+        .layer(middleware::from_fn_with_state(
+            RequestLimits {
+                body: body_limit,
+                timeout,
+                settings: state.settings.clone(),
+            },
+            request_limits,
         ))
         .layer(telemetry::trace_layer())
         .layer(SetSensitiveRequestHeadersLayer::new([

@@ -36,6 +36,8 @@ pub struct JobDeps {
     pub woven: Option<Arc<crate::woven::WovenState>>,
     /// Runtime settings, when the server runs them; jobs fall back to defaults without them.
     pub settings: Option<Arc<crate::settings::Settings>>,
+    /// The event bus, when the server runs it; jobs that publish events or notifications fall back to a private bus without it.
+    pub events: Option<Arc<crate::events::EventBus>>,
 }
 
 impl JobDeps {
@@ -51,6 +53,7 @@ impl JobDeps {
             tz,
             woven: None,
             settings: None,
+            events: None,
         })
     }
 
@@ -58,6 +61,13 @@ impl JobDeps {
     #[must_use]
     pub fn with_settings(mut self, settings: Option<Arc<crate::settings::Settings>>) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// The same dependencies with the event bus attached.
+    #[must_use]
+    pub fn with_events(mut self, events: Option<Arc<crate::events::EventBus>>) -> Self {
+        self.events = events;
         self
     }
 
@@ -126,6 +136,11 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(LeaseExpiry::new(deps));
     registry.add(HostMetricsRetention::new(deps));
     registry.add(CommandRetention::new(deps));
+    registry.add(crate::catalogue::profiles::ProfileCleanup::new(deps));
+    registry.add(crate::catalogue::manual::version_check::VersionCheckJob::new(deps));
+    registry.add(crate::catalogue::steam::sync_job::SteamSync::new(deps));
+    registry.add(crate::catalogue::steam::version_job::SteamVersionCheck::new(deps));
+    registry.add(crate::catalogue::upstream_job::UpstreamImport::new(deps));
 }
 
 /// The registry of the server's jobs.

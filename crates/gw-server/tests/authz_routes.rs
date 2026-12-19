@@ -39,6 +39,9 @@ const PUBLIC: &[(&str, &str)] = &[
     ("GET", "/api/v1/auth/oidc/{provider}/callback"),
     // Public only when `api.public_spec` is set; the handler requires a session otherwise.
     ("GET", "/api/openapi.json"),
+    // Public only when `catalogue.public_export` is set; the handlers require `game.view` otherwise.
+    ("GET", "/api/v1/catalogue/changes"),
+    ("GET", "/api/v1/catalogue/export"),
 ];
 
 #[test]

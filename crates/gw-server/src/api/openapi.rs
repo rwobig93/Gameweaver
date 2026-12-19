@@ -50,6 +50,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::hosts::Doc::openapi());
     doc.merge(super::jobs_activity::Doc::openapi());
     doc.merge(super::games::Doc::openapi());
+    doc.merge(super::game_files::Doc::openapi());
+    doc.merge(super::profiles::Doc::openapi());
+    doc.merge(super::steam::Doc::openapi());
+    doc.merge(super::catalogue_export::Doc::openapi());
+    doc.merge(super::builtins::Doc::openapi());
+    doc.merge(super::portable::Doc::openapi());
+    doc.merge(super::servers::Doc::openapi());
     doc.merge(Doc::openapi());
     doc.components.get_or_insert_default().add_security_scheme(
         SESSION_COOKIE,

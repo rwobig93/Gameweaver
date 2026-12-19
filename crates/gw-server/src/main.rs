@@ -113,11 +113,19 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             ));
         }
     };
+    gw_server::catalogue::profiles::register_lookup(&state, db.clone());
     let (state, settings_refresher) = match gw_server::settings::start(state).await {
         Ok(started) => started,
         Err(e) => {
             db.close().await;
             return Err(fatal("cannot load the runtime settings", &e));
+        }
+    };
+    let state = match gw_server::servers::start(state) {
+        Ok(state) => state,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal("cannot start the game servers", &format!("{e:#}")));
         }
     };
     let (state, scheduler) = match gw_server::jobs::start(state).await {

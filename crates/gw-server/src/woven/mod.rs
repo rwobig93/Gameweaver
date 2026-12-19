@@ -11,6 +11,7 @@
 pub mod ca;
 pub mod commands;
 pub mod dispatcher;
+pub mod downloads;
 pub mod enroll;
 pub mod hosts;
 pub mod hub;

@@ -160,6 +160,11 @@ stateDiagram-v2
 - `steam_guard_code` must be delivered within 5 minutes of being queued.
 - A kill always runs once queued: `POST /api/v1/activity/{id}/cancel` on a `server_kill` answers `409 not_cancellable` like any other non-cancellable kind. Woven cancels whatever target it is asked to, so it needs no kill-specific rule.
 - The `commands.retention` job runs daily and deletes commands in `succeeded`, `failed`, `cancelled` or `expired` that finished more than `commands.retention_days` ago (admin-only runtime setting, default 30, 1 to 365), with their sealed fields. Open commands are never deleted, and a command whose cancellation is still open is kept until it ends.
+- `GET /woven/v1/files/{file_id}` (`woven/downloads.rs`) streams a manual game file to a host with a client certificate. It answers 403 unless the host holds an active `server_install` command for the file's game (or a registered `DownloadGate` admits it, which is how server updates plug in), supports one `Range` per request, and sets `ETag` to the file's SHA-256 and `Content-Disposition: attachment`.
+
+### Config apply payload
+
+A `config_apply` command lists `files`, each with a `path` relative to the server directory and either `content` (the whole file) or an `edit`: `format` (`ini`, `json`, `xml`, `raw`, `deleted`), `mode` (`merge`, `overwrite`), `items` (`path`, `category`, `key`, `value`, `duplicate_key`), `max_bytes`, `restart_required` and `resource`. Item values and file content are sealed like other secrets. The result data is `config_applied` with `config_hash`, `restart_required` and one entry per file (`path`, `resource`, `sha256`, `changed`). Items are at most 4096 per file. How they are placed is described in [game definitions](game-definitions.md#config-file-formats).
 
 ### Kind policy
 

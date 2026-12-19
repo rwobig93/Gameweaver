@@ -1,0 +1,748 @@
+//! Game servers: placement, desired and actual state, ports, sealed password references,
+//! flags and pending deletion.
+//!
+//! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. `version` covers the
+//! settings a user edits (name, profiles, flags, passwords, ports, owner) and is bumped by
+//! each of those writes; the runtime state Woven reports and the desired state leave it alone.
+
+use std::future::Future;
+
+use crate::{Db, DbError, Tx, TxConn};
+
+/// Desired state: the server should run.
+pub const DESIRED_RUNNING: &str = "running";
+/// Desired state: the server should not run.
+pub const DESIRED_STOPPED: &str = "stopped";
+/// Actual state of a new server.
+pub const STATE_NOT_INSTALLED: &str = "not_installed";
+
+/// Every actual state the table accepts, as Woven reports them.
+pub const ACTUAL_STATES: &[&str] = &[
+    "not_installed",
+    "installing",
+    "stopped",
+    "starting",
+    "running",
+    "stopping",
+    "updating",
+    "crashed",
+    "failed",
+];
+
+/// One game server.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct GameServerRow {
+    /// Row id (`UUIDv7`).
+    pub id: String,
+    /// Name shown in the UI.
+    pub name: String,
+    /// The owning account; null once that account is gone.
+    pub owner_id: Option<String>,
+    /// The host it runs on.
+    pub host_id: String,
+    /// The game it runs.
+    pub game_id: String,
+    /// Its own override profile (kind `server`).
+    pub override_profile_id: String,
+    /// The shared profile it inherits from, if any.
+    pub shared_profile_id: Option<String>,
+    /// `running` or `stopped`.
+    pub desired_state: String,
+    /// Last state Woven reported; one of [`ACTUAL_STATES`].
+    pub actual_state: String,
+    /// Why it is in that state, as Woven reported it.
+    pub state_reason: Option<String>,
+    /// When the actual state last changed.
+    pub state_changed_at: Option<String>,
+    /// Installed build or version.
+    pub build_version: String,
+    /// Hash of the configuration on the host.
+    pub config_hash: String,
+    /// Revision of the configuration the host should have.
+    pub config_revision: i64,
+    /// Game port.
+    pub game_port: Option<i64>,
+    /// Peer port.
+    pub peer_port: Option<i64>,
+    /// Query port.
+    pub query_port: Option<i64>,
+    /// RCON port.
+    pub rcon_port: Option<i64>,
+    /// Sealed join password.
+    pub password_secret_id: Option<String>,
+    /// Sealed admin password.
+    pub admin_password_secret_id: Option<String>,
+    /// Sealed RCON password.
+    pub rcon_password_secret_id: Option<String>,
+    /// Hidden from lists of users without a grant on it.
+    pub is_private: bool,
+    /// Who accepted the game's EULA.
+    pub eula_accepted_by: Option<String>,
+    /// When the EULA was accepted.
+    pub eula_accepted_at: Option<String>,
+    /// When deletion was asked for; set while the server is being removed.
+    pub delete_requested_at: Option<String>,
+    /// The deletion also removes the server's backups.
+    pub delete_backups: bool,
+    /// The uninstall command the deletion waits for.
+    pub delete_command_id: Option<String>,
+    /// Optimistic concurrency counter of the settings.
+    pub version: i64,
+    /// Creation time.
+    pub created_at: String,
+    /// Last change.
+    pub updated_at: String,
+}
+
+/// Which sealed password column a write targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretColumn {
+    /// `password_secret_id`.
+    Password,
+    /// `admin_password_secret_id`.
+    AdminPassword,
+    /// `rcon_password_secret_id`.
+    RconPassword,
+}
+
+impl SecretColumn {
+    /// The column name; a fixed string, never request text.
+    pub const fn column(self) -> &'static str {
+        match self {
+            Self::Password => "password_secret_id",
+            Self::AdminPassword => "admin_password_secret_id",
+            Self::RconPassword => "rcon_password_secret_id",
+        }
+    }
+}
+
+/// The four ports of a server; `None` leaves a port unassigned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ports {
+    /// Game port.
+    pub game: Option<i64>,
+    /// Peer port.
+    pub peer: Option<i64>,
+    /// Query port.
+    pub query: Option<i64>,
+    /// RCON port.
+    pub rcon: Option<i64>,
+}
+
+/// Sort columns of [`GameServerRepo::list`]; each maps to a fixed column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameServerSort {
+    /// Name, case-insensitive.
+    Name,
+    /// Creation time.
+    CreatedAt,
+    /// Last change.
+    UpdatedAt,
+    /// Actual state.
+    State,
+}
+
+impl GameServerSort {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Name => "LOWER(name)",
+            Self::CreatedAt => "created_at",
+            Self::UpdatedAt => "updated_at",
+            Self::State => "actual_state",
+        }
+    }
+}
+
+/// Which servers [`GameServerRepo::list`] returns and in what order.
+#[derive(Debug, Clone)]
+pub struct GameServerQuery {
+    /// Case-insensitive match on the name.
+    pub q: Option<String>,
+    /// Only servers of this game.
+    pub game_id: Option<String>,
+    /// Only servers on this host.
+    pub host_id: Option<String>,
+    /// Only servers in this actual state.
+    pub actual_state: Option<String>,
+    /// Only servers this account owns.
+    pub owner_id: Option<String>,
+    /// Only servers this account marked as favourite.
+    pub favorite_of: Option<String>,
+    /// Sort column.
+    pub sort: GameServerSort,
+    /// Descending order.
+    pub descending: bool,
+}
+
+impl GameServerQuery {
+    /// Every server, by name.
+    pub fn all() -> Self {
+        Self {
+            q: None,
+            game_id: None,
+            host_id: None,
+            actual_state: None,
+            owner_id: None,
+            favorite_of: None,
+            sort: GameServerSort::Name,
+            descending: false,
+        }
+    }
+}
+
+/// Storage for game servers.
+pub trait GameServerRepo: Send + Sync {
+    /// Insert a server. [`DbError::Conflict`] when the id exists, the host, game or a
+    /// profile does not, or the override profile belongs to another server.
+    fn create_in(
+        &self,
+        tx: &mut Tx,
+        server: &GameServerRow,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// One server; [`DbError::NotFound`] when the id is unknown.
+    fn get(&self, id: &str) -> impl Future<Output = Result<GameServerRow, DbError>> + Send;
+    /// One server inside `tx`.
+    fn get_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<GameServerRow, DbError>> + Send;
+    /// Every server matching the query.
+    fn list(
+        &self,
+        query: &GameServerQuery,
+    ) -> impl Future<Output = Result<Vec<GameServerRow>, DbError>> + Send;
+    /// Replace name, shared profile, private flag and EULA acceptance when the version is
+    /// `expected_version`, and bump it; [`DbError::VersionConflict`] otherwise.
+    fn update_in(
+        &self,
+        tx: &mut Tx,
+        server: &GameServerRow,
+        expected_version: i64,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set the desired state; [`DbError::NotFound`] when unknown.
+    fn set_desired_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        desired: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record the actual state Woven reported; [`DbError::NotFound`] when unknown.
+    fn set_actual(
+        &self,
+        id: &str,
+        state: &str,
+        reason: Option<&str>,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Point a password column at `secret_id` (or clear it) and bump the version.
+    fn set_secret_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        column: SecretColumn,
+        secret_id: Option<&str>,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set the owner column and bump the version.
+    fn set_owner_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        owner_id: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Set the four ports and bump the version.
+    fn set_ports_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        ports: Ports,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Bump the configuration revision; returns the new revision.
+    fn bump_config_revision_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<i64, DbError>> + Send;
+    /// Mark the server as being deleted, waiting for `command_id` (none when it goes at
+    /// once); its desired state becomes `stopped`.
+    fn mark_deleting_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        delete_backups: bool,
+        command_id: Option<&str>,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Give up a pending deletion, recording `reason` as the state reason.
+    fn clear_deleting(
+        &self,
+        id: &str,
+        reason: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The server whose deletion waits for command `command_id`, if any.
+    fn by_delete_command(
+        &self,
+        command_id: &str,
+    ) -> impl Future<Output = Result<Option<GameServerRow>, DbError>> + Send;
+    /// Servers whose deletion waits for a command.
+    fn deleting(&self) -> impl Future<Output = Result<Vec<GameServerRow>, DbError>> + Send;
+    /// Delete a server; [`DbError::NotFound`] when unknown.
+    fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Ids of the games at least one server runs.
+    fn game_ids_in_use(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+    /// Ids of the profiles servers reference, as override or shared profile.
+    fn profile_ids_in_use(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+    /// Owners of the servers that run `game_id`, each once.
+    fn owners_of_game(
+        &self,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+}
+
+/// [`GameServerRepo`] on the configured SQLite or PostgreSQL database.
+#[derive(Debug, Clone)]
+pub struct SqlGameServerRepo {
+    db: Db,
+}
+
+impl SqlGameServerRepo {
+    /// Repository over `db`.
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+}
+
+macro_rules! columns {
+    () => {
+        "id, name, owner_id, host_id, game_id, override_profile_id, shared_profile_id, \
+         desired_state, actual_state, state_reason, state_changed_at, build_version, \
+         config_hash, config_revision, game_port, peer_port, query_port, rcon_port, \
+         password_secret_id, admin_password_secret_id, rcon_password_secret_id, is_private, \
+         eula_accepted_by, eula_accepted_at, delete_requested_at, delete_backups, \
+         delete_command_id, version, created_at, updated_at"
+    };
+}
+
+mod sql {
+    pub const INSERT: &str = concat!(
+        "INSERT INTO game_servers (",
+        columns!(),
+        ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
+         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)"
+    );
+    pub const GET: &str = concat!("SELECT ", columns!(), " FROM game_servers WHERE id = $1");
+    pub const UPDATE: &str = "UPDATE game_servers SET name = $2, shared_profile_id = $3, \
+        is_private = $4, eula_accepted_by = $5, eula_accepted_at = $6, updated_at = $7, \
+        version = version + 1 WHERE id = $1 AND version = $8";
+    pub const SET_DESIRED: &str =
+        "UPDATE game_servers SET desired_state = $2, updated_at = $3 WHERE id = $1";
+    pub const SET_ACTUAL: &str = "UPDATE game_servers SET actual_state = $2, state_reason = $3, \
+        state_changed_at = $4 WHERE id = $1";
+    pub const SET_OWNER: &str = "UPDATE game_servers SET owner_id = $2, updated_at = $3, \
+        version = version + 1 WHERE id = $1";
+    pub const SET_PORTS: &str = "UPDATE game_servers SET game_port = $2, peer_port = $3, \
+        query_port = $4, rcon_port = $5, updated_at = $6, version = version + 1 WHERE id = $1";
+    pub const BUMP_REVISION: &str = "UPDATE game_servers SET config_revision = config_revision + 1, \
+        updated_at = $2 WHERE id = $1";
+    pub const REVISION: &str = "SELECT config_revision FROM game_servers WHERE id = $1";
+    pub const MARK_DELETING: &str = "UPDATE game_servers SET delete_requested_at = $2, \
+        delete_backups = $3, delete_command_id = $4, desired_state = 'stopped', updated_at = $2 \
+        WHERE id = $1";
+    pub const CLEAR_DELETING: &str = "UPDATE game_servers SET delete_requested_at = NULL, \
+        delete_backups = FALSE, delete_command_id = NULL, state_reason = $2, updated_at = $3 \
+        WHERE id = $1";
+    pub const BY_DELETE_COMMAND: &str = concat!(
+        "SELECT ",
+        columns!(),
+        " FROM game_servers WHERE delete_command_id = $1"
+    );
+    pub const DELETING: &str = concat!(
+        "SELECT ",
+        columns!(),
+        " FROM game_servers WHERE delete_command_id IS NOT NULL ORDER BY id"
+    );
+    pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1";
+    pub const GAMES: &str = "SELECT DISTINCT game_id FROM game_servers ORDER BY game_id";
+    pub const PROFILES: &str = "SELECT override_profile_id FROM game_servers UNION \
+        SELECT shared_profile_id FROM game_servers WHERE shared_profile_id IS NOT NULL";
+    pub const OWNERS: &str = "SELECT DISTINCT owner_id FROM game_servers \
+        WHERE game_id = $1 AND owner_id IS NOT NULL ORDER BY owner_id";
+}
+
+/// `%term%` with the `LIKE` wildcards of `term` escaped, in lower case.
+fn like_pattern(term: &str) -> String {
+    let mut out = String::from("%");
+    for c in term.to_lowercase().chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// The `WHERE` clause of a query and its parameters, in placeholder order. Only fixed
+/// fragments and `$n` placeholders go into the clause; request values are always bound.
+fn filter(query: &GameServerQuery) -> (String, Vec<String>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+    if let Some(term) = &query.q {
+        binds.push(like_pattern(term));
+        clauses.push(format!("LOWER(name) LIKE ${} ESCAPE '\\'", binds.len()));
+    }
+    for (column, value) in [
+        ("game_id", &query.game_id),
+        ("host_id", &query.host_id),
+        ("actual_state", &query.actual_state),
+        ("owner_id", &query.owner_id),
+    ] {
+        if let Some(value) = value {
+            binds.push(value.clone());
+            clauses.push(format!("{column} = ${}", binds.len()));
+        }
+    }
+    if let Some(user) = &query.favorite_of {
+        binds.push(user.clone());
+        clauses.push(format!(
+            "id IN (SELECT server_id FROM favorites WHERE user_id = ${})",
+            binds.len()
+        ));
+    }
+    let sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    (sql, binds)
+}
+
+fn one(affected: u64) -> Result<(), DbError> {
+    if affected == 0 {
+        Err(DbError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+macro_rules! read {
+    ($db:expr, |$pool:ident| $body:expr) => {
+        match $db {
+            Db::Sqlite(p) => {
+                let $pool = &p.reader;
+                $body
+            }
+            Db::Postgres(p) => {
+                let $pool = &p.pool;
+                $body
+            }
+        }
+    };
+}
+
+macro_rules! on_writer {
+    ($db:expr, |$pool:ident| $body:expr) => {
+        match $db {
+            Db::Sqlite(p) => {
+                let $pool = &p.writer;
+                $body
+            }
+            Db::Postgres(p) => {
+                let $pool = &p.pool;
+                $body
+            }
+        }
+    };
+}
+
+macro_rules! in_tx {
+    ($tx:expr, |$conn:ident| $body:expr) => {
+        match $tx.conn() {
+            TxConn::Sqlite($conn) => $body,
+            TxConn::Postgres($conn) => $body,
+        }
+    };
+}
+
+impl GameServerRepo for SqlGameServerRepo {
+    async fn create_in(&self, tx: &mut Tx, s: &GameServerRow) -> Result<(), DbError> {
+        in_tx!(tx, |c| {
+            sqlx::query(sql::INSERT)
+                .bind(&s.id)
+                .bind(&s.name)
+                .bind(&s.owner_id)
+                .bind(&s.host_id)
+                .bind(&s.game_id)
+                .bind(&s.override_profile_id)
+                .bind(&s.shared_profile_id)
+                .bind(&s.desired_state)
+                .bind(&s.actual_state)
+                .bind(&s.state_reason)
+                .bind(&s.state_changed_at)
+                .bind(&s.build_version)
+                .bind(&s.config_hash)
+                .bind(s.config_revision)
+                .bind(s.game_port)
+                .bind(s.peer_port)
+                .bind(s.query_port)
+                .bind(s.rcon_port)
+                .bind(&s.password_secret_id)
+                .bind(&s.admin_password_secret_id)
+                .bind(&s.rcon_password_secret_id)
+                .bind(s.is_private)
+                .bind(&s.eula_accepted_by)
+                .bind(&s.eula_accepted_at)
+                .bind(&s.delete_requested_at)
+                .bind(s.delete_backups)
+                .bind(&s.delete_command_id)
+                .bind(s.version)
+                .bind(&s.created_at)
+                .bind(&s.updated_at)
+                .execute(c)
+                .await?
+                .rows_affected()
+        });
+        Ok(())
+    }
+
+    async fn get(&self, id: &str) -> Result<GameServerRow, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_as(sql::GET)
+            .bind(id)
+            .fetch_one(pool)
+            .await?))
+    }
+
+    async fn get_in(&self, tx: &mut Tx, id: &str) -> Result<GameServerRow, DbError> {
+        Ok(in_tx!(tx, |c| sqlx::query_as(sql::GET)
+            .bind(id)
+            .fetch_one(c)
+            .await?))
+    }
+
+    async fn list(&self, query: &GameServerQuery) -> Result<Vec<GameServerRow>, DbError> {
+        let (clause, binds) = filter(query);
+        let list_sql = format!(
+            "SELECT {} FROM game_servers{clause} ORDER BY {} {}, id",
+            columns!(),
+            query.sort.column(),
+            if query.descending { "DESC" } else { "ASC" },
+        );
+        Ok(read!(&self.db, |pool| {
+            let mut rows = sqlx::query_as::<_, GameServerRow>(sqlx::AssertSqlSafe(list_sql));
+            for bind in &binds {
+                rows = rows.bind(bind);
+            }
+            rows.fetch_all(pool).await?
+        }))
+    }
+
+    async fn update_in(
+        &self,
+        tx: &mut Tx,
+        s: &GameServerRow,
+        expected_version: i64,
+    ) -> Result<(), DbError> {
+        let affected = in_tx!(tx, |c| sqlx::query(sql::UPDATE)
+            .bind(&s.id)
+            .bind(&s.name)
+            .bind(&s.shared_profile_id)
+            .bind(s.is_private)
+            .bind(&s.eula_accepted_by)
+            .bind(&s.eula_accepted_at)
+            .bind(&s.updated_at)
+            .bind(expected_version)
+            .execute(c)
+            .await?
+            .rows_affected());
+        DbError::expect_version_match(affected)
+    }
+
+    async fn set_desired_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        desired: &str,
+        at: &str,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::SET_DESIRED)
+            .bind(id)
+            .bind(desired)
+            .bind(at)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn set_actual(
+        &self,
+        id: &str,
+        state: &str,
+        reason: Option<&str>,
+        at: &str,
+    ) -> Result<(), DbError> {
+        one(on_writer!(&self.db, |pool| sqlx::query(sql::SET_ACTUAL)
+            .bind(id)
+            .bind(state)
+            .bind(reason)
+            .bind(at)
+            .execute(pool)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn set_secret_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        column: SecretColumn,
+        secret_id: Option<&str>,
+        at: &str,
+    ) -> Result<(), DbError> {
+        let statement = format!(
+            "UPDATE game_servers SET {} = $2, updated_at = $3, version = version + 1 \
+             WHERE id = $1",
+            column.column()
+        );
+        one(in_tx!(tx, |c| sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(id)
+            .bind(secret_id)
+            .bind(at)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn set_owner_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        owner_id: &str,
+        at: &str,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::SET_OWNER)
+            .bind(id)
+            .bind(owner_id)
+            .bind(at)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn set_ports_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        ports: Ports,
+        at: &str,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::SET_PORTS)
+            .bind(id)
+            .bind(ports.game)
+            .bind(ports.peer)
+            .bind(ports.query)
+            .bind(ports.rcon)
+            .bind(at)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn bump_config_revision_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        at: &str,
+    ) -> Result<i64, DbError> {
+        in_tx!(tx, |c| {
+            let affected = sqlx::query(sql::BUMP_REVISION)
+                .bind(id)
+                .bind(at)
+                .execute(&mut *c)
+                .await?
+                .rows_affected();
+            one(affected)?;
+            Ok(sqlx::query_scalar(sql::REVISION)
+                .bind(id)
+                .fetch_one(&mut *c)
+                .await?)
+        })
+    }
+
+    async fn mark_deleting_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        delete_backups: bool,
+        command_id: Option<&str>,
+        at: &str,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::MARK_DELETING)
+            .bind(id)
+            .bind(at)
+            .bind(delete_backups)
+            .bind(command_id)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn clear_deleting(&self, id: &str, reason: &str, at: &str) -> Result<(), DbError> {
+        one(on_writer!(&self.db, |pool| sqlx::query(
+            sql::CLEAR_DELETING
+        )
+        .bind(id)
+        .bind(reason)
+        .bind(at)
+        .execute(pool)
+        .await?
+        .rows_affected()))
+    }
+
+    async fn by_delete_command(&self, command_id: &str) -> Result<Option<GameServerRow>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_as(
+            sql::BY_DELETE_COMMAND
+        )
+        .bind(command_id)
+        .fetch_optional(pool)
+        .await?))
+    }
+
+    async fn deleting(&self) -> Result<Vec<GameServerRow>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_as(sql::DELETING)
+            .fetch_all(pool)
+            .await?))
+    }
+
+    async fn delete_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::DELETE)
+            .bind(id)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn game_ids_in_use(&self) -> Result<Vec<String>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_scalar(sql::GAMES)
+            .fetch_all(pool)
+            .await?))
+    }
+
+    async fn profile_ids_in_use(&self) -> Result<Vec<String>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_scalar(sql::PROFILES)
+            .fetch_all(pool)
+            .await?))
+    }
+
+    async fn owners_of_game(&self, game_id: &str) -> Result<Vec<String>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_scalar(sql::OWNERS)
+            .bind(game_id)
+            .fetch_all(pool)
+            .await?))
+    }
+}

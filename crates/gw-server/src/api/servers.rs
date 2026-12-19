@@ -1,0 +1,1105 @@
+//! Game servers under `/api/v1/servers`: create, list, read, change, delete, actions,
+//! write-only passwords, favourites, ownership and the effective configuration.
+//!
+//! Every route needs a verb on the server (or its host, or globally): `server.view` to read,
+//! `server.edit` to change settings, passwords, install and update, `server.start`,
+//! `server.stop` (both for restart) and `server.delete`. Callers who cannot see a server get
+//! 404. Creating needs `server.create` granted on the host, or held globally with `host.view`
+//! on the host. Actions answer 202 with the id of the activity that carries them out.
+//! `GET` returns the version as an `ETag`; `PATCH` needs it back as `If-Match` or
+//! `expected_version`, answers 412 `version_conflict` with the current server when it is
+//! stale and 428 when neither is sent. Passwords are never returned.
+
+use std::collections::BTreeSet;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::header::{ETAG, IF_MATCH};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use gw_db::repo::game_servers::{GameServerQuery, GameServerRow, GameServerSort};
+use secrecy::SecretString;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use utoipa::{IntoParams, OpenApi, ToSchema};
+
+use super::auth::JsonBody;
+use super::list::{ListDoc, ListPage, ListQuery, ListSpec, SortDir};
+use super::openapi::{ApiErrorBody, BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
+use super::profiles::IssueView;
+use crate::app::AppState;
+use crate::catalogue::profiles::ProfileRules;
+use crate::client_ip::ClientIp;
+use crate::error::ApiError;
+use crate::rbac::manage::Rbac;
+use crate::rbac::{Authz, Policy, Routes, Verb};
+use crate::servers::create::CreateRequest;
+use crate::servers::service::{
+    DeleteOutcome, PasswordKind, PatchOutcome, ServerAction, ServerPatch, clean_name, scope_of,
+};
+
+/// The operations of this module, merged into the API document by `openapi::document`.
+#[derive(OpenApi)]
+#[openapi(paths(
+    list,
+    create,
+    get_one,
+    patch,
+    delete,
+    install,
+    update,
+    start,
+    stop,
+    restart,
+    kill,
+    set_secret,
+    favorite,
+    unfavorite,
+    transfer_owner,
+    effective_config
+))]
+pub(super) struct Doc;
+
+const VIEW: &[Verb] = &[Verb::ServerView];
+const EDIT: &[Verb] = &[Verb::ServerEdit];
+
+/// Routes of the game servers.
+pub fn routes() -> Routes {
+    Routes::new()
+        .get("/v1/servers", list, Policy::Scoped(VIEW))
+        .post("/v1/servers", create, Policy::Scoped(&[Verb::ServerCreate]))
+        .get("/v1/servers/{id}", get_one, Policy::Scoped(VIEW))
+        .patch("/v1/servers/{id}", patch, Policy::Scoped(EDIT))
+        .delete(
+            "/v1/servers/{id}",
+            delete,
+            Policy::Scoped(&[Verb::ServerDelete]),
+        )
+        .post("/v1/servers/{id}/install", install, Policy::Scoped(EDIT))
+        .post("/v1/servers/{id}/update", update, Policy::Scoped(EDIT))
+        .post(
+            "/v1/servers/{id}/start",
+            start,
+            Policy::Scoped(&[Verb::ServerStart]),
+        )
+        .post(
+            "/v1/servers/{id}/stop",
+            stop,
+            Policy::Scoped(&[Verb::ServerStop]),
+        )
+        .post(
+            "/v1/servers/{id}/restart",
+            restart,
+            Policy::Scoped(&[Verb::ServerStart, Verb::ServerStop]),
+        )
+        .post(
+            "/v1/servers/{id}/kill",
+            kill,
+            Policy::Scoped(&[Verb::ServerStop]),
+        )
+        .put(
+            "/v1/servers/{id}/secrets/{kind}",
+            set_secret,
+            Policy::Scoped(EDIT),
+        )
+        .post("/v1/servers/{id}/favorite", favorite, Policy::Scoped(VIEW))
+        .delete(
+            "/v1/servers/{id}/favorite",
+            unfavorite,
+            Policy::Scoped(VIEW),
+        )
+        .post(
+            "/v1/servers/{id}/owner",
+            transfer_owner,
+            Policy::Scoped(VIEW),
+        )
+        .get(
+            "/v1/servers/{id}/effective-config",
+            effective_config,
+            Policy::Scoped(VIEW),
+        )
+}
+
+struct ServerList;
+
+impl ListSpec for ServerList {
+    const SORT_FIELDS: &'static [&'static str] = &["name", "created_at", "updated_at", "state"];
+    const DEFAULT_SORT: &'static str = "name";
+    const FILTER_KEYS: &'static [&'static str] =
+        &["game_id", "host_id", "state", "owned", "favorite"];
+}
+
+/// Ports of a server; null while unassigned.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PortsView {
+    /// Game port.
+    #[schema(required = true)]
+    game: Option<i64>,
+    /// Peer port.
+    #[schema(required = true)]
+    peer: Option<i64>,
+    /// Query port.
+    #[schema(required = true)]
+    query: Option<i64>,
+    /// RCON port.
+    #[schema(required = true)]
+    rcon: Option<i64>,
+}
+
+/// A game server. Passwords are never included; only whether each is set.
+#[derive(Debug, Serialize, ToSchema)]
+#[allow(clippy::struct_excessive_bools)] // independent flags, exposed as is
+pub struct ServerView {
+    /// Server id.
+    id: String,
+    /// Name.
+    name: String,
+    /// The owning account; null once that account is gone.
+    #[schema(required = true)]
+    owner_id: Option<String>,
+    /// The host it runs on.
+    host_id: String,
+    /// The game it runs.
+    game_id: String,
+    /// Its own override profile.
+    override_profile_id: String,
+    /// The shared profile it inherits from.
+    #[schema(required = true)]
+    shared_profile_id: Option<String>,
+    /// `running` or `stopped`: what the server should be. A running server is started again
+    /// after its host reboots.
+    desired_state: String,
+    /// Last state the host reported: `not_installed`, `installing`, `stopped`, `starting`,
+    /// `running`, `stopping`, `updating`, `crashed` or `failed`.
+    actual_state: String,
+    /// Why it is in that state, such as `crash`, `host_reboot` or `user`.
+    #[schema(required = true)]
+    state_reason: Option<String>,
+    /// When the actual state last changed.
+    #[schema(required = true)]
+    state_changed_at: Option<String>,
+    /// Installed build or version.
+    build_version: String,
+    /// Revision of the configuration the host should have.
+    config_revision: i64,
+    /// Ports.
+    ports: PortsView,
+    /// Whether a join password is set.
+    password_set: bool,
+    /// Whether an admin password is set.
+    admin_password_set: bool,
+    /// Whether an RCON password is set.
+    rcon_password_set: bool,
+    /// Hidden from lists of users without a grant on it.
+    is_private: bool,
+    /// When the game's EULA was accepted.
+    #[schema(required = true)]
+    eula_accepted_at: Option<String>,
+    /// Who accepted it.
+    #[schema(required = true)]
+    eula_accepted_by: Option<String>,
+    /// The server is being deleted.
+    deleting: bool,
+    /// The caller marked it as a favourite.
+    favorite: bool,
+    /// Version for `If-Match`; also the `ETag` of the server.
+    version: i64,
+    /// Creation time.
+    created_at: String,
+    /// Last change of its settings or desired state.
+    updated_at: String,
+}
+
+impl ServerView {
+    fn new(row: GameServerRow, favorite: bool) -> Self {
+        Self {
+            ports: PortsView {
+                game: row.game_port,
+                peer: row.peer_port,
+                query: row.query_port,
+                rcon: row.rcon_port,
+            },
+            password_set: row.password_secret_id.is_some(),
+            admin_password_set: row.admin_password_secret_id.is_some(),
+            rcon_password_set: row.rcon_password_secret_id.is_some(),
+            deleting: row.delete_requested_at.is_some(),
+            favorite,
+            id: row.id,
+            name: row.name,
+            owner_id: row.owner_id,
+            host_id: row.host_id,
+            game_id: row.game_id,
+            override_profile_id: row.override_profile_id,
+            shared_profile_id: row.shared_profile_id,
+            desired_state: row.desired_state,
+            actual_state: row.actual_state,
+            state_reason: row.state_reason,
+            state_changed_at: row.state_changed_at,
+            build_version: row.build_version,
+            config_revision: row.config_revision,
+            is_private: row.is_private,
+            eula_accepted_at: row.eula_accepted_at,
+            eula_accepted_by: row.eula_accepted_by,
+            version: row.version,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+fn etag(version: i64) -> HeaderValue {
+    HeaderValue::from_str(&format!("\"{version}\"")).unwrap_or(HeaderValue::from_static("\"0\""))
+}
+
+async fn is_favorite(state: &AppState, authz: &Authz, id: &str) -> Result<bool, ApiError> {
+    Ok(state.servers()?.favorites_of(authz).await?.contains(id))
+}
+
+async fn with_etag(
+    state: &AppState,
+    authz: &Authz,
+    status: StatusCode,
+    row: GameServerRow,
+) -> Result<Response, ApiError> {
+    let version = row.version;
+    let favorite = is_favorite(state, authz, &row.id).await?;
+    let mut response = (status, Json(ServerView::new(row, favorite))).into_response();
+    response.headers_mut().insert(ETAG, etag(version));
+    Ok(response)
+}
+
+/// Body of the 412 `version_conflict` answer.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ServerConflict {
+    /// `version_conflict`.
+    code: &'static str,
+    /// What happened.
+    message: &'static str,
+    /// The server as it is now.
+    current: ServerView,
+}
+
+async fn stale(
+    state: &AppState,
+    authz: &Authz,
+    current: GameServerRow,
+) -> Result<Response, ApiError> {
+    let version = current.version;
+    let favorite = is_favorite(state, authz, &current.id).await?;
+    let mut response = (
+        StatusCode::PRECONDITION_FAILED,
+        Json(ServerConflict {
+            code: "version_conflict",
+            message: "the server changed since it was read; the current server is attached",
+            current: ServerView::new(current, favorite),
+        }),
+    )
+        .into_response();
+    response.headers_mut().insert(ETAG, etag(version));
+    Ok(response)
+}
+
+/// Game servers the caller can see.
+///
+/// Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),
+/// `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
+/// favourites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
+/// or `state`. Private servers appear only to callers with a grant on them or their host.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers",
+    operation_id = "servers_list",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(ListDoc),
+    responses(
+        (status = 200, description = "A page of servers", body = ListPage<ServerView>),
+        BadRequest,
+        Unauthorized,
+    ),
+)]
+async fn list(
+    State(state): State<AppState>,
+    authz: Authz,
+    query: ListQuery<ServerList>,
+) -> Result<Json<ListPage<ServerView>>, ApiError> {
+    let params = query.into_params();
+    let flag = |key: &str| -> Result<bool, ApiError> {
+        match params.filters.get(key).map(String::as_str) {
+            None | Some("false") => Ok(false),
+            Some("true") => Ok(true),
+            Some(_) => Err(ApiError::Validation(format!(
+                "filter[{key}]: must be true or false"
+            ))),
+        }
+    };
+    let (owned, favorite) = (flag("owned")?, flag("favorite")?);
+    let account = authz.account_id().map(str::to_owned);
+    let query = GameServerQuery {
+        q: params.q.clone(),
+        game_id: params.filters.get("game_id").cloned(),
+        host_id: params.filters.get("host_id").cloned(),
+        actual_state: params.filters.get("state").cloned(),
+        owner_id: if owned {
+            Some(account.clone().unwrap_or_default())
+        } else {
+            None
+        },
+        favorite_of: if favorite {
+            Some(account.unwrap_or_default())
+        } else {
+            None
+        },
+        sort: match params.sort {
+            "created_at" => GameServerSort::CreatedAt,
+            "updated_at" => GameServerSort::UpdatedAt,
+            "state" => GameServerSort::State,
+            _ => GameServerSort::Name,
+        },
+        descending: params.dir == SortDir::Desc,
+    };
+    let servers = state.servers()?;
+    let favorites: BTreeSet<String> = servers.favorites_of(&authz).await?;
+    let visible = servers.visible(&authz, &query).await?;
+    let total = visible.len() as u64;
+    let page = visible
+        .into_iter()
+        .skip(usize::try_from(params.offset()).unwrap_or(usize::MAX))
+        .take(usize::try_from(params.limit()).unwrap_or(usize::MAX))
+        .map(|row| {
+            let favorite = favorites.contains(&row.id);
+            ServerView::new(row, favorite)
+        })
+        .collect();
+    Ok(Json(params.page_of(page, total)))
+}
+
+/// A server to create.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateServer {
+    /// Name, 1 to 64 characters.
+    name: String,
+    /// The host it goes on.
+    host_id: String,
+    /// The game it runs; it must support the host's operating system.
+    game_id: String,
+    /// A shared profile of the game to inherit from.
+    #[serde(default)]
+    shared_profile_id: Option<String>,
+    /// Hide it from lists of users without a grant on it.
+    #[serde(default)]
+    is_private: bool,
+    /// The creator accepts the game's EULA.
+    #[serde(default)]
+    eula_accepted: bool,
+    /// Join password, write-only.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    password: Option<SecretString>,
+    /// Admin password, write-only.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    admin_password: Option<SecretString>,
+    /// RCON password, write-only; a random one is generated when absent.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    rcon_password: Option<SecretString>,
+}
+
+/// A queued create.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreateAccepted {
+    /// The new server.
+    server: ServerView,
+    /// The install activity.
+    activity_id: String,
+}
+
+/// Create a server and queue its install. Needs `server.create` granted on the host, or held
+/// globally together with `host.view` on the host. The caller owns the server. An
+/// `Idempotency-Key` header is passed to the create hooks.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers",
+    operation_id = "servers_create",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    request_body = CreateServer,
+    params(("Idempotency-Key" = Option<String>, Header, description = "Repeats of a request with the same key answer with the first result")),
+    responses(
+        (status = 202, description = "The server, with its install activity", body = CreateAccepted),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn create(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    headers: HeaderMap,
+    JsonBody(body): JsonBody<CreateServer>,
+) -> Result<Response, ApiError> {
+    let key = match headers.get("idempotency-key") {
+        Some(value) => {
+            let text = value
+                .to_str()
+                .ok()
+                .map(str::trim)
+                .filter(|t| {
+                    !t.is_empty() && t.len() <= 128 && t.bytes().all(|b| b.is_ascii_graphic())
+                })
+                .ok_or_else(|| {
+                    ApiError::Validation(
+                        "Idempotency-Key: 1 to 128 visible ASCII characters".into(),
+                    )
+                })?;
+            Some(text.to_owned())
+        }
+        None => None,
+    };
+    let request = CreateRequest {
+        name: clean_name(&body.name)?,
+        host_id: body.host_id,
+        game_id: body.game_id,
+        shared_profile_id: body.shared_profile_id,
+        is_private: body.is_private,
+        eula_accepted: body.eula_accepted,
+    };
+    let passwords = [
+        (PasswordKind::Password, body.password),
+        (PasswordKind::AdminPassword, body.admin_password),
+        (PasswordKind::RconPassword, body.rcon_password),
+    ]
+    .into_iter()
+    .filter_map(|(kind, value)| value.map(|v| (kind, v)))
+    .collect();
+    let outcome = state
+        .servers()?
+        .create(&authz, request, passwords, key, ip.addr)
+        .await?;
+    let favorite = is_favorite(&state, &authz, &outcome.server.id).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(CreateAccepted {
+            server: ServerView::new(outcome.server, favorite),
+            activity_id: outcome.activity_id,
+        }),
+    )
+        .into_response())
+}
+
+/// One server. The `ETag` header holds its version. Needs `server.view`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}",
+    operation_id = "servers_get",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "The server", body = ServerView),
+        Unauthorized,
+        NotFound,
+    ),
+)]
+async fn get_one(
+    State(state): State<AppState>,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let row = state.servers()?.authorized(&authz, &id, VIEW).await?;
+    with_etag(&state, &authz, StatusCode::OK, row).await
+}
+
+#[allow(clippy::option_option)] // absent keeps the shared profile, null removes it
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// Settings to change; absent fields stay.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct PatchServer {
+    /// New name.
+    #[serde(default)]
+    name: Option<String>,
+    /// New shared profile of the server's game; null removes it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, nullable)]
+    #[allow(clippy::option_option)]
+    shared_profile_id: Option<Option<String>>,
+    /// New override overlay of the server, replacing the old one; see
+    /// `docs/dev/game-definitions.md`.
+    #[serde(default, rename = "override")]
+    #[schema(value_type = Option<Object>)]
+    override_document: Option<Value>,
+    /// New private flag.
+    #[serde(default)]
+    is_private: Option<bool>,
+    /// `true` accepts the game's EULA.
+    #[serde(default)]
+    eula_accepted: Option<bool>,
+    /// The version the change is based on, when no `If-Match` header is sent.
+    #[serde(default)]
+    expected_version: Option<i64>,
+}
+
+/// The version named by `If-Match`, which carries the `ETag` of the server.
+fn if_match(headers: &HeaderMap) -> Result<Option<i64>, ApiError> {
+    let Some(value) = headers.get(IF_MATCH) else {
+        return Ok(None);
+    };
+    let bad = || ApiError::Validation("If-Match: send the ETag of the server".into());
+    let text = value.to_str().map_err(|_| bad())?.trim();
+    let text = text.strip_prefix("W/").unwrap_or(text);
+    text.trim_matches('"').parse().map(Some).map_err(|_| bad())
+}
+
+fn expected_version(headers: &HeaderMap, body: Option<i64>) -> Result<i64, ApiError> {
+    match (if_match(headers)?, body) {
+        (Some(a), Some(b)) if a != b => Err(ApiError::Validation(
+            "If-Match and expected_version name different versions".into(),
+        )),
+        (Some(version), _) | (None, Some(version)) => Ok(version),
+        (None, None) => Err(ApiError::Coded {
+            status: StatusCode::PRECONDITION_REQUIRED,
+            code: "precondition_required",
+            message: "send the server's version as If-Match or expected_version".into(),
+        }),
+    }
+}
+
+/// Change a server's settings. Send the version you read as `If-Match` or
+/// `expected_version`. Ports change through the port routes. Needs `server.edit`; an override
+/// with free-form extra arguments or new resources also needs `settings.manage`.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/servers/{id}",
+    operation_id = "servers_patch",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    request_body = PatchServer,
+    responses(
+        (status = 200, description = "The server after the change", body = ServerView),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        (status = 412, description = "The server changed since the given version (`version_conflict`)", body = ServerConflict),
+        (status = 428, description = "Neither `If-Match` nor `expected_version` was sent (`precondition_required`)", body = ApiErrorBody),
+    ),
+)]
+async fn patch(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    JsonBody(body): JsonBody<PatchServer>,
+) -> Result<Response, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, EDIT).await?;
+    let expected = expected_version(&headers, body.expected_version)?;
+    if body.name.is_none()
+        && body.shared_profile_id.is_none()
+        && body.override_document.is_none()
+        && body.is_private.is_none()
+        && body.eula_accepted.is_none()
+    {
+        return Err(ApiError::Validation(
+            "send at least one of name, shared_profile_id, override, is_private and eula_accepted"
+                .into(),
+        ));
+    }
+    let rules = ProfileRules::from_settings(state.settings()?)?;
+    let change = ServerPatch {
+        name: body.name,
+        shared_profile_id: body.shared_profile_id,
+        override_document: body.override_document,
+        is_private: body.is_private,
+        eula_accepted: body.eula_accepted,
+    };
+    match servers
+        .update(&authz, &row, change, expected, rules, ip.addr)
+        .await?
+    {
+        PatchOutcome::Saved(row) => with_etag(&state, &authz, StatusCode::OK, row).await,
+        PatchOutcome::Stale(current) => stale(&state, &authz, current).await,
+    }
+}
+
+/// Options of a delete.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct DeleteQuery {
+    /// Also delete the server's backups; they are kept by default.
+    #[serde(default)]
+    delete_backups: bool,
+}
+
+/// A queued action.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActionAccepted {
+    /// The activity that carries it out.
+    activity_id: String,
+}
+
+fn accepted(activity_id: String) -> Response {
+    (StatusCode::ACCEPTED, Json(ActionAccepted { activity_id })).into_response()
+}
+
+/// Delete a server: it is stopped and uninstalled on its host, then removed. Backups are kept
+/// unless `delete_backups=true`. A server on a disabled host is removed at once (204).
+/// Needs `server.delete`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/servers/{id}",
+    operation_id = "servers_delete",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id"), DeleteQuery),
+    responses(
+        (status = 202, description = "The uninstall activity; the server goes when it succeeds", body = ActionAccepted),
+        (status = 204, description = "The server is removed"),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
+async fn delete(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+    Query(query): Query<DeleteQuery>,
+) -> Result<Response, ApiError> {
+    let servers = state.servers()?;
+    let row = servers
+        .authorized(&authz, &id, &[Verb::ServerDelete])
+        .await?;
+    match servers
+        .delete(&authz, &row, query.delete_backups, ip.addr)
+        .await?
+    {
+        DeleteOutcome::Pending { activity_id } => Ok(accepted(activity_id)),
+        DeleteOutcome::Removed => Ok(StatusCode::NO_CONTENT.into_response()),
+    }
+}
+
+async fn run(
+    state: &AppState,
+    authz: &Authz,
+    id: &str,
+    action: ServerAction,
+    ip: ClientIp,
+) -> Result<Response, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(authz, id, VIEW).await?;
+    let activity = servers.act(authz, &row, action, ip.addr).await?;
+    Ok(accepted(activity.id))
+}
+
+/// Install the game files. Needs `server.edit`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/install",
+    operation_id = "servers_install",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 202, description = "The install activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn install(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    run(&state, &authz, &id, ServerAction::Install, ip).await
+}
+
+/// Options of an update.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct UpdateQuery {
+    /// Verify existing files while updating.
+    #[serde(default)]
+    validate: bool,
+}
+
+/// Update the game files. Needs `server.edit`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/update",
+    operation_id = "servers_update",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id"), UpdateQuery),
+    responses(
+        (status = 202, description = "The update activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn update(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+    Query(query): Query<UpdateQuery>,
+) -> Result<Response, ApiError> {
+    let action = ServerAction::Update {
+        validate: query.validate,
+    };
+    run(&state, &authz, &id, action, ip).await
+}
+
+/// Start the server; it should run from now on, also after its host reboots. Needs
+/// `server.start`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/start",
+    operation_id = "servers_start",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 202, description = "The start activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn start(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    run(&state, &authz, &id, ServerAction::Start, ip).await
+}
+
+/// Stop the server gracefully; it should not run. Needs `server.stop`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/stop",
+    operation_id = "servers_stop",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 202, description = "The stop activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn stop(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    run(&state, &authz, &id, ServerAction::Stop, ip).await
+}
+
+/// Stop and start the server; it should run. Needs `server.start` and `server.stop`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/restart",
+    operation_id = "servers_restart",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 202, description = "The restart activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn restart(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    run(&state, &authz, &id, ServerAction::Restart, ip).await
+}
+
+/// Kill the server's processes at once; it should not run. A kill cannot be cancelled once
+/// queued. Needs `server.stop`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/kill",
+    operation_id = "servers_kill",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 202, description = "The kill activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn kill(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    run(&state, &authz, &id, ServerAction::Kill, ip).await
+}
+
+/// A write-only password.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SecretBody {
+    /// The password, 1 to 128 characters without control characters and not starting with
+    /// `-` or `@`; null clears it.
+    #[schema(value_type = Option<String>)]
+    value: Option<SecretString>,
+}
+
+/// Set or clear a password of the server: `password`, `admin_password` or `rcon_password`.
+/// The value is sealed and never returned. Needs `server.edit`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/servers/{id}/secrets/{kind}",
+    operation_id = "servers_set_secret",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(
+        ("id" = String, Path, description = "Server id"),
+        ("kind" = String, Path, description = "`password`, `admin_password` or `rcon_password`"),
+    ),
+    request_body = SecretBody,
+    responses(
+        (status = 204, description = "Saved"),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
+async fn set_secret(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path((id, kind)): Path<(String, String)>,
+    JsonBody(body): JsonBody<SecretBody>,
+) -> Result<StatusCode, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, EDIT).await?;
+    let kind = PasswordKind::parse(&kind).ok_or_else(|| {
+        ApiError::not_found("no such password; use password, admin_password or rcon_password")
+    })?;
+    servers
+        .set_password(&authz, &row, kind, body.value, ip.addr)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Mark the server as a favourite of the caller. Needs `server.view`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/favorite",
+    operation_id = "servers_favorite",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 204, description = "Marked"),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
+async fn favorite(
+    State(state): State<AppState>,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, VIEW).await?;
+    servers.set_favorite(&authz, &row, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Remove the server from the caller's favourites. Needs `server.view`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/servers/{id}/favorite",
+    operation_id = "servers_unfavorite",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 204, description = "Unmarked"),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
+async fn unfavorite(
+    State(state): State<AppState>,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, VIEW).await?;
+    servers.set_favorite(&authz, &row, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The new owner.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct NewOwner {
+    /// A user account.
+    user_id: String,
+}
+
+/// Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the
+/// Admin level on it and the previous owner loses theirs.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/owner",
+    operation_id = "servers_transfer_owner",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    request_body = NewOwner,
+    responses(
+        (status = 204, description = "Transferred"),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
+async fn transfer_owner(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+    JsonBody(body): JsonBody<NewOwner>,
+) -> Result<StatusCode, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, VIEW).await?;
+    Rbac::new(&state)?
+        .transfer_owner(&authz, &scope_of(&row), &body.user_id, ip.addr)
+        .await?;
+    servers.record_owner(&row, &body.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The effective configuration of a server.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EffectiveConfigView {
+    /// The server.
+    server_id: String,
+    /// Its game.
+    game_id: String,
+    /// The shared profile applied, if any.
+    #[schema(required = true)]
+    shared_profile_id: Option<String>,
+    /// The resolved definition with a `provenance` of `game_default`, `shared_profile` or
+    /// `server_override` on every resource, item, launch option and the stall timeout.
+    /// Values are templates; passwords stay as `{{gw.password}}` style placeholders.
+    #[schema(value_type = Object)]
+    resolved: Value,
+    /// Problems with the overlays or the resolved definition; empty when it is valid.
+    issues: Vec<IssueView>,
+}
+
+/// The server's effective configuration: the game default, its shared profile and its
+/// override, with the layer each value came from. Never contains password values. Needs
+/// `server.view`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/effective-config",
+    operation_id = "servers_effective_config",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "The effective configuration", body = EffectiveConfigView),
+        Unauthorized,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn effective_config(
+    State(state): State<AppState>,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Json<EffectiveConfigView>, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, VIEW).await?;
+    let effective = servers.effective_config(&row).await?;
+    Ok(Json(EffectiveConfigView {
+        server_id: row.id,
+        game_id: row.game_id,
+        shared_profile_id: row.shared_profile_id,
+        resolved: serde_json::to_value(&effective.resolved).map_err(ApiError::internal)?,
+        issues: effective.issues.into_iter().map(IssueView::from).collect(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(value: &str) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        map.insert(
+            IF_MATCH,
+            HeaderValue::from_str(value).unwrap_or(HeaderValue::from_static("")),
+        );
+        map
+    }
+
+    #[test]
+    fn a_version_is_required_and_must_agree() {
+        assert!(matches!(
+            expected_version(&HeaderMap::new(), None),
+            Err(ApiError::Coded {
+                status: StatusCode::PRECONDITION_REQUIRED,
+                ..
+            })
+        ));
+        assert_eq!(expected_version(&headers("\"4\""), None).ok(), Some(4));
+        assert_eq!(expected_version(&headers("W/\"4\""), Some(4)).ok(), Some(4));
+        assert!(expected_version(&headers("\"1\""), Some(2)).is_err());
+    }
+
+    #[test]
+    fn a_null_shared_profile_is_told_apart_from_an_absent_one() {
+        let absent: PatchServer = serde_json::from_value(serde_json::json!({ "name": "x" }))
+            .unwrap_or_else(|_| unreachable!());
+        assert_eq!(absent.shared_profile_id, None);
+        let cleared: PatchServer =
+            serde_json::from_value(serde_json::json!({ "shared_profile_id": null }))
+                .unwrap_or_else(|_| unreachable!());
+        assert_eq!(cleared.shared_profile_id, Some(None));
+    }
+}
