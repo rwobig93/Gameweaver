@@ -1,0 +1,188 @@
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { MdGridView, MdTableRows } from "react-icons/md";
+import { z } from "zod";
+import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
+import { Badge, Button, EmptyState, ErrorState, Skeleton, Switch } from "@/components/ui";
+import { ImportExportDialog } from "@/features/profiles/ImportExportDialog";
+import { describeError } from "@/lib/api/describeError";
+import { queryKeys } from "@/lib/api/keys";
+import { type Game, gamesApi } from "./api";
+import { CreateGameDialog } from "./CreateGameDialog";
+import { GameGrid } from "./GameGrid";
+import classes from "./Games.module.css";
+import { useStoredPreference } from "./useStoredPreference";
+
+export const gamesSearchSchema = listSearchSchema({
+	sorts: ["name", "created_at", "updated_at", "source"],
+	defaultSort: "name",
+	filters: { source: z.enum(["steam", "manual"]), os: z.enum(["windows", "linux"]), has_servers: z.enum(["true", "false"]) },
+});
+
+const VIEWS = ["grid", "table"] as const;
+const NAME_MODES = ["shown", "hidden"] as const;
+
+function filterGroups(search: Record<string, unknown>): FilterGroup[] {
+	const value = (key: string) => (typeof search[key] === "string" ? (search[key] as string) : undefined);
+	return [
+		{
+			key: "source",
+			label: "Source",
+			value: value("source"),
+			options: [
+				{ value: "steam", label: "Steam" },
+				{ value: "manual", label: "Manual" },
+			],
+		},
+		{
+			key: "os",
+			label: "System",
+			value: value("os"),
+			options: [
+				{ value: "linux", label: "Linux" },
+				{ value: "windows", label: "Windows" },
+			],
+		},
+		{
+			key: "has_servers",
+			label: "Servers",
+			value: value("has_servers"),
+			options: [
+				{ value: "true", label: "With servers" },
+				{ value: "false", label: "Without servers" },
+			],
+		},
+	];
+}
+
+/** Which systems a game supports, as badges. */
+export function OsBadges({ game }: { game: Pick<Game, "supports_linux" | "supports_windows"> }) {
+	return (
+		<>
+			{game.supports_linux ? <Badge>Linux</Badge> : null}
+			{game.supports_windows ? <Badge>Windows</Badge> : null}
+		</>
+	);
+}
+
+const COLUMNS: DataColumn<Game>[] = [
+	{
+		id: "name",
+		header: "Name",
+		sortField: "name",
+		primary: true,
+		cell: (game) => (
+			<Link to="/games/$gameId" params={{ gameId: game.id }}>
+				{game.name}
+			</Link>
+		),
+	},
+	{
+		id: "source",
+		header: "Source",
+		sortField: "source",
+		cell: (game) => <Badge tone={game.source_kind === "steam" ? "info" : "neutral"}>{game.source_kind}</Badge>,
+	},
+	{ id: "os", header: "Systems", cell: (game) => <OsBadges game={game} /> },
+	{ id: "version", header: "Latest version", cell: (game) => game.latest_version || "-" },
+	{ id: "updated", header: "Updated", sortField: "updated_at", cell: (game) => new Date(game.updated_at).toLocaleString() },
+];
+
+/** The games catalogue as a poster grid or a table, with filters kept in the URL. */
+export function GamesPage() {
+	const controls = useListSearch(gamesSearchSchema);
+	const { search } = controls;
+	const navigate = useNavigate();
+	const client = useQueryClient();
+	const [view, setView] = useStoredPreference("gw.games-view", VIEWS, "grid");
+	const [names, setNames] = useStoredPreference("gw.games-names", NAME_MODES, "shown");
+
+	const query = useQuery({
+		queryKey: listQueryKey(queryKeys.catalogue.games(), search),
+		queryFn: () => gamesApi.list(search),
+		placeholderData: keepPreviousData,
+	});
+	const error = query.isError ? describeError(query.error) : null;
+	const games = query.data?.items;
+	const empty = <EmptyState title="No games" description="Create a game, import a catalogue bundle or run the Steam sync to fill the catalogue." />;
+
+	return (
+		<>
+			<div className={classes.heading}>
+				<h1>Games</h1>
+				<CreateGameDialog onCreated={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
+				<ImportExportDialog
+					subject="game"
+					trigger={<Button>Import</Button>}
+					onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.games() })}
+				/>
+				<a href="/api/v1/games/export.csv" download="games.csv">
+					Export CSV
+				</a>
+			</div>
+			<ListToolbar
+				searchLabel="Search games"
+				text={controls.text}
+				onTextChange={controls.setText}
+				filters={filterGroups(search)}
+				onFilterChange={controls.setFilter}
+			/>
+			<div className={classes.controls}>
+				<Button
+					intent={view === "grid" ? "primary" : "secondary"}
+					aria-pressed={view === "grid"}
+					startIcon={<MdGridView aria-hidden="true" />}
+					onClick={() => setView("grid")}
+				>
+					Grid
+				</Button>
+				<Button
+					intent={view === "table" ? "primary" : "secondary"}
+					aria-pressed={view === "table"}
+					startIcon={<MdTableRows aria-hidden="true" />}
+					onClick={() => setView("table")}
+				>
+					Table
+				</Button>
+				{view === "grid" ? (
+					<Switch label="Show names" checked={names === "shown"} onCheckedChange={(checked) => setNames(checked ? "shown" : "hidden")} />
+				) : null}
+			</div>
+			{view === "table" ? (
+				<DataTable
+					label="Games"
+					columns={COLUMNS}
+					rows={games}
+					rowKey={(game) => game.id}
+					loading={query.isPending}
+					fetching={query.isFetching}
+					error={error}
+					onRetry={() => void query.refetch()}
+					sort={{ field: search.sort, dir: search.dir }}
+					onSort={controls.toggleSort}
+					filtered={controls.filtered}
+					onClearFilters={controls.clearFilters}
+					empty={empty}
+					viewKey={JSON.stringify(search)}
+				/>
+			) : query.isPending ? (
+				<div role="status" aria-label="Loading games">
+					<Skeleton shape="block" />
+				</div>
+			) : error ? (
+				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
+			) : games && games.length > 0 ? (
+				<GameGrid games={games} showNames={names === "shown"} />
+			) : controls.filtered ? (
+				<EmptyState
+					title="No matching games"
+					description="No game matches the search or filters."
+					action={<Button onClick={controls.clearFilters}>Clear filters</Button>}
+				/>
+			) : (
+				empty
+			)}
+			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
+		</>
+	);
+}

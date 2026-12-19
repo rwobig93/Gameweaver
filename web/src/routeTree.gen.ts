@@ -24,6 +24,15 @@ import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedSplatRouteImport } from './routes/_authed/$'
 import { Route as AccountMfaRouteImport } from './routes/account.mfa'
 import { Route as LoginSsoRouteImport } from './routes/login_.sso'
+import { Route as AuthedGamesIndexRouteImport } from './routes/_authed/games/index'
+import { Route as AuthedGamesGameIdRouteImport } from './routes/_authed/games/$gameId'
+import { Route as AuthedHostsIndexRouteImport } from './routes/_authed/hosts/index'
+import { Route as AuthedHostsHostIdRouteImport } from './routes/_authed/hosts/$hostId'
+import { Route as AuthedProfilesIndexRouteImport } from './routes/_authed/profiles/index'
+import { Route as AuthedProfilesProfileIdRouteImport } from './routes/_authed/profiles/$profileId'
+import { Route as AuthedServersIndexRouteImport } from './routes/_authed/servers/index'
+import { Route as AuthedServersServerIdRouteImport } from './routes/_authed/servers/$serverId'
+import { Route as AuthedServersNewRouteImport } from './routes/_authed/servers/new'
 
 const _listRoute = _listRouteImport.update({
   id: '/__list',
@@ -99,6 +108,51 @@ const LoginSsoRoute = LoginSsoRouteImport.update({
   path: '/login/sso',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthedGamesIndexRoute = AuthedGamesIndexRouteImport.update({
+  id: '/games/',
+  path: '/games/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedGamesGameIdRoute = AuthedGamesGameIdRouteImport.update({
+  id: '/games/$gameId',
+  path: '/games/$gameId',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedHostsIndexRoute = AuthedHostsIndexRouteImport.update({
+  id: '/hosts/',
+  path: '/hosts/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedHostsHostIdRoute = AuthedHostsHostIdRouteImport.update({
+  id: '/hosts/$hostId',
+  path: '/hosts/$hostId',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedProfilesIndexRoute = AuthedProfilesIndexRouteImport.update({
+  id: '/profiles/',
+  path: '/profiles/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedProfilesProfileIdRoute = AuthedProfilesProfileIdRouteImport.update({
+  id: '/profiles/$profileId',
+  path: '/profiles/$profileId',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedServersIndexRoute = AuthedServersIndexRouteImport.update({
+  id: '/servers/',
+  path: '/servers/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedServersServerIdRoute = AuthedServersServerIdRouteImport.update({
+  id: '/servers/$serverId',
+  path: '/servers/$serverId',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedServersNewRoute = AuthedServersNewRouteImport.update({
+  id: '/servers/new',
+  path: '/servers/new',
+  getParentRoute: () => AuthedRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/__list': typeof _listRoute
@@ -115,6 +169,15 @@ export interface FileRoutesByFullPath {
   '/$': typeof AuthedSplatRoute
   '/account/mfa': typeof AccountMfaRoute
   '/login/sso': typeof LoginSsoRoute
+  '/games/$gameId': typeof AuthedGamesGameIdRoute
+  '/hosts/$hostId': typeof AuthedHostsHostIdRoute
+  '/profiles/$profileId': typeof AuthedProfilesProfileIdRoute
+  '/servers/$serverId': typeof AuthedServersServerIdRoute
+  '/servers/new': typeof AuthedServersNewRoute
+  '/games/': typeof AuthedGamesIndexRoute
+  '/hosts/': typeof AuthedHostsIndexRoute
+  '/profiles/': typeof AuthedProfilesIndexRoute
+  '/servers/': typeof AuthedServersIndexRoute
 }
 export interface FileRoutesByTo {
   '/__list': typeof _listRoute
@@ -131,6 +194,15 @@ export interface FileRoutesByTo {
   '/account/mfa': typeof AccountMfaRoute
   '/login/sso': typeof LoginSsoRoute
   '/': typeof AuthedIndexRoute
+  '/games/$gameId': typeof AuthedGamesGameIdRoute
+  '/hosts/$hostId': typeof AuthedHostsHostIdRoute
+  '/profiles/$profileId': typeof AuthedProfilesProfileIdRoute
+  '/servers/$serverId': typeof AuthedServersServerIdRoute
+  '/servers/new': typeof AuthedServersNewRoute
+  '/games': typeof AuthedGamesIndexRoute
+  '/hosts': typeof AuthedHostsIndexRoute
+  '/profiles': typeof AuthedProfilesIndexRoute
+  '/servers': typeof AuthedServersIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -149,6 +221,15 @@ export interface FileRoutesById {
   '/account/mfa': typeof AccountMfaRoute
   '/login_/sso': typeof LoginSsoRoute
   '/_authed/': typeof AuthedIndexRoute
+  '/_authed/games/$gameId': typeof AuthedGamesGameIdRoute
+  '/_authed/hosts/$hostId': typeof AuthedHostsHostIdRoute
+  '/_authed/profiles/$profileId': typeof AuthedProfilesProfileIdRoute
+  '/_authed/servers/$serverId': typeof AuthedServersServerIdRoute
+  '/_authed/servers/new': typeof AuthedServersNewRoute
+  '/_authed/games/': typeof AuthedGamesIndexRoute
+  '/_authed/hosts/': typeof AuthedHostsIndexRoute
+  '/_authed/profiles/': typeof AuthedProfilesIndexRoute
+  '/_authed/servers/': typeof AuthedServersIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -167,6 +248,15 @@ export interface FileRouteTypes {
     | '/$'
     | '/account/mfa'
     | '/login/sso'
+    | '/games/$gameId'
+    | '/hosts/$hostId'
+    | '/profiles/$profileId'
+    | '/servers/$serverId'
+    | '/servers/new'
+    | '/games/'
+    | '/hosts/'
+    | '/profiles/'
+    | '/servers/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/__list'
@@ -183,6 +273,15 @@ export interface FileRouteTypes {
     | '/account/mfa'
     | '/login/sso'
     | '/'
+    | '/games/$gameId'
+    | '/hosts/$hostId'
+    | '/profiles/$profileId'
+    | '/servers/$serverId'
+    | '/servers/new'
+    | '/games'
+    | '/hosts'
+    | '/profiles'
+    | '/servers'
   id:
     | '__root__'
     | '/__list'
@@ -200,6 +299,15 @@ export interface FileRouteTypes {
     | '/account/mfa'
     | '/login_/sso'
     | '/_authed/'
+    | '/_authed/games/$gameId'
+    | '/_authed/hosts/$hostId'
+    | '/_authed/profiles/$profileId'
+    | '/_authed/servers/$serverId'
+    | '/_authed/servers/new'
+    | '/_authed/games/'
+    | '/_authed/hosts/'
+    | '/_authed/profiles/'
+    | '/_authed/servers/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -325,17 +433,98 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginSsoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authed/games/': {
+      id: '/_authed/games/'
+      path: '/games'
+      fullPath: '/games/'
+      preLoaderRoute: typeof AuthedGamesIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/games/$gameId': {
+      id: '/_authed/games/$gameId'
+      path: '/games/$gameId'
+      fullPath: '/games/$gameId'
+      preLoaderRoute: typeof AuthedGamesGameIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/hosts/': {
+      id: '/_authed/hosts/'
+      path: '/hosts'
+      fullPath: '/hosts/'
+      preLoaderRoute: typeof AuthedHostsIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/hosts/$hostId': {
+      id: '/_authed/hosts/$hostId'
+      path: '/hosts/$hostId'
+      fullPath: '/hosts/$hostId'
+      preLoaderRoute: typeof AuthedHostsHostIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/profiles/': {
+      id: '/_authed/profiles/'
+      path: '/profiles'
+      fullPath: '/profiles/'
+      preLoaderRoute: typeof AuthedProfilesIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/profiles/$profileId': {
+      id: '/_authed/profiles/$profileId'
+      path: '/profiles/$profileId'
+      fullPath: '/profiles/$profileId'
+      preLoaderRoute: typeof AuthedProfilesProfileIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/servers/': {
+      id: '/_authed/servers/'
+      path: '/servers'
+      fullPath: '/servers/'
+      preLoaderRoute: typeof AuthedServersIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/servers/$serverId': {
+      id: '/_authed/servers/$serverId'
+      path: '/servers/$serverId'
+      fullPath: '/servers/$serverId'
+      preLoaderRoute: typeof AuthedServersServerIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/servers/new': {
+      id: '/_authed/servers/new'
+      path: '/servers/new'
+      fullPath: '/servers/new'
+      preLoaderRoute: typeof AuthedServersNewRouteImport
+      parentRoute: typeof AuthedRoute
+    }
   }
 }
 
 interface AuthedRouteChildren {
   AuthedSplatRoute: typeof AuthedSplatRoute
   AuthedIndexRoute: typeof AuthedIndexRoute
+  AuthedGamesGameIdRoute: typeof AuthedGamesGameIdRoute
+  AuthedHostsHostIdRoute: typeof AuthedHostsHostIdRoute
+  AuthedProfilesProfileIdRoute: typeof AuthedProfilesProfileIdRoute
+  AuthedServersServerIdRoute: typeof AuthedServersServerIdRoute
+  AuthedServersNewRoute: typeof AuthedServersNewRoute
+  AuthedGamesIndexRoute: typeof AuthedGamesIndexRoute
+  AuthedHostsIndexRoute: typeof AuthedHostsIndexRoute
+  AuthedProfilesIndexRoute: typeof AuthedProfilesIndexRoute
+  AuthedServersIndexRoute: typeof AuthedServersIndexRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedSplatRoute: AuthedSplatRoute,
   AuthedIndexRoute: AuthedIndexRoute,
+  AuthedGamesGameIdRoute: AuthedGamesGameIdRoute,
+  AuthedHostsHostIdRoute: AuthedHostsHostIdRoute,
+  AuthedProfilesProfileIdRoute: AuthedProfilesProfileIdRoute,
+  AuthedServersServerIdRoute: AuthedServersServerIdRoute,
+  AuthedServersNewRoute: AuthedServersNewRoute,
+  AuthedGamesIndexRoute: AuthedGamesIndexRoute,
+  AuthedHostsIndexRoute: AuthedHostsIndexRoute,
+  AuthedProfilesIndexRoute: AuthedProfilesIndexRoute,
+  AuthedServersIndexRoute: AuthedServersIndexRoute,
 }
 
 const AuthedRouteWithChildren =

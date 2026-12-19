@@ -126,6 +126,8 @@ describe("list query helpers", () => {
 	it("maps search state to REST query parameters and a per-view key", () => {
 		const search = schema.parse({ q: "x", game: "conan", page: 2 });
 		expect(toListQuery(search)).toEqual({ sort: "name", dir: "asc", page: 2, per_page: 50, q: "x", "filter[game]": "conan" });
+		expect(toListQuery({ ...search, view: "table" }, ["game"])).toEqual(toListQuery(search));
+		expect(toListQuery(search, ["other"])).not.toHaveProperty("filter[game]");
 		expect(listQueryKey(["profiles"], search)).toEqual(["profiles", "list", toListQuery(search)]);
 	});
 });

@@ -8,14 +8,17 @@ export const SEARCH_DEBOUNCE_MS = 300;
 
 export type ListSearch = BaseListSearch & Record<string, unknown>;
 
-/** The query-string object of the REST list endpoints: `q`, `sort`, `dir`, `page`, `per_page` and `filter[key]`. */
-export function toListQuery(search: ListSearch): Record<string, string | number> {
+/**
+ * The query-string object of the REST list endpoints: `q`, `sort`, `dir`, `page`, `per_page` and `filter[key]`.
+ * The server answers 400 to a filter key it does not list, so `filterKeys` limits the filters that are sent.
+ */
+export function toListQuery(search: ListSearch, filterKeys?: readonly string[]): Record<string, string | number> {
 	const query: Record<string, string | number> = { sort: search.sort, dir: search.dir, page: search.page, per_page: search.per_page };
 	if (search.q) {
 		query.q = search.q;
 	}
 	for (const [key, value] of Object.entries(search)) {
-		if (!(BASE_KEYS as readonly string[]).includes(key) && isSet(value)) {
+		if (!(BASE_KEYS as readonly string[]).includes(key) && (filterKeys === undefined || filterKeys.includes(key)) && isSet(value)) {
 			query[`filter[${key}]`] = String(value);
 		}
 	}

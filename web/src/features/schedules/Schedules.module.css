@@ -1,0 +1,50 @@
+@layer components {
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		min-width: 0;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-2);
+	}
+
+	.muted {
+		margin: 0;
+		color: var(--gw-text-muted);
+	}
+
+	.fields {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: var(--gw-space-3);
+	}
+
+	.tableWrap {
+		max-width: 100%;
+		overflow-x: auto;
+	}
+
+	.table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+
+	.table th,
+	.table td {
+		padding: var(--gw-space-2) var(--gw-space-3);
+		text-align: start;
+		vertical-align: top;
+		border-bottom: 1px solid var(--gw-border);
+	}
+
+	.preview {
+		margin: 0;
+		padding-inline-start: var(--gw-space-4);
+		color: var(--gw-text-muted);
+	}
+}

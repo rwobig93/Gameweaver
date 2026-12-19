@@ -1,10 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { DashboardPage } from "@/features/dashboard";
 
 export const Route = createFileRoute("/_authed/")({
 	staticData: { crumb: "Dashboard" },
-	component: DashboardPlaceholder,
+	component: DashboardPage,
 });
-
-function DashboardPlaceholder() {
-	return <h1>Dashboard</h1>;
-}

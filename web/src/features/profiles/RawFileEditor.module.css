@@ -1,0 +1,41 @@
+@layer components {
+	.frame {
+		min-height: 12rem;
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+		background: var(--gw-surface);
+		color: var(--gw-text);
+	}
+
+	.frame:focus-within {
+		outline: 2px solid var(--gw-color-primary);
+		outline-offset: 1px;
+	}
+
+	.frame :global(.cm-editor) {
+		max-height: 32rem;
+		background: transparent;
+	}
+
+	.frame :global(.cm-scroller) {
+		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	}
+
+	.frame :global(.cm-editor.cm-focused) {
+		outline: none;
+	}
+
+	.loading {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: var(--gw-space-6);
+	}
+
+	.notice {
+		padding: var(--gw-space-3);
+		margin: 0;
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+}

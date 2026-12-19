@@ -1,0 +1,145 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { gamesApi } from "@/features/games/api";
+import { ApiError } from "@/lib/api/errors";
+import { renderWithApp } from "@/test/renderApp";
+import { type Profile, profilesApi } from "./api";
+import type { Definition } from "./definition";
+import { ProfileDetail } from "./ProfileDetail";
+
+const DEFINITION: Definition = {
+	schema_version: 1,
+	resources: [
+		{
+			key: "server.properties",
+			kind: "config_file",
+			content: "ini",
+			path_linux: "server.properties",
+			items: [{ key: "motd", value: "hello", friendly_name: "Message" }],
+		},
+	],
+	launch: [
+		{ key: "db", os: "linux", executable: "db.sh", args: [], priority: 0 },
+		{ key: "game", os: "linux", executable: "game.sh", args: [], priority: 1 },
+	],
+};
+
+function profile(overrides: Partial<Profile> = {}): Profile {
+	return {
+		id: "p1",
+		allow_auto_delete: false,
+		created_at: "2026-01-01T00:00:00Z",
+		definition: DEFINITION as never,
+		game_id: "g1",
+		kind: "default",
+		name: "Minecraft default",
+		origin: "native",
+		owner_id: null,
+		review_required: false,
+		schema_version: 1,
+		updated_at: "2026-01-01T00:00:00Z",
+		version: 3,
+		...overrides,
+	};
+}
+
+async function renderDetail(tab: "config" | "startup" = "config") {
+	return renderWithApp(<ProfileDetail profileId="p1" tab={tab} onTabChange={() => undefined} />);
+}
+
+describe("ProfileDetail", () => {
+	beforeEach(() => {
+		vi.spyOn(gamesApi, "get").mockResolvedValue({ id: "g1", name: "Minecraft" } as never);
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	it("keeps edits as a draft until Save, then saves against the version that was read", async () => {
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(profile({ version: 4 }));
+		await renderDetail();
+		const field = await screen.findByLabelText("Message");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+		await userEvent.clear(field);
+		await userEvent.type(field, "welcome");
+		expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(save).toHaveBeenCalledTimes(1);
+		const [target, changes] = save.mock.calls[0] ?? [];
+		expect(target).toMatchObject({ id: "p1", version: 3 });
+		expect(JSON.stringify(changes?.document)).toContain("welcome");
+		expect(await screen.findByText("All changes saved")).toBeInTheDocument();
+	});
+
+	it("maps a validation answer onto the setting it names", async () => {
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		vi.spyOn(profilesApi, "save").mockRejectedValue(
+			new ApiError(400, "validation", "1 validation issue(s); first: resources[0].items[0].value: unknown placeholder {{gw.nope}}", "r1"),
+		);
+		await renderDetail();
+		await userEvent.type(await screen.findByLabelText("Message"), "x");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		const alerts = await screen.findAllByText(/unknown placeholder/);
+		expect(alerts.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("offers to reload when the profile changed elsewhere", async () => {
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		vi.spyOn(profilesApi, "save").mockRejectedValue(new ApiError(412, "version_conflict", "the profile changed", "r2"));
+		await renderDetail();
+		await userEvent.type(await screen.findByLabelText("Message"), "x");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("button", { name: "Discard my changes and reload" })).toBeInTheDocument();
+	});
+
+	it("saves the launch order chosen with the Move buttons", async () => {
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(profile({ version: 4 }));
+		await renderDetail("startup");
+		const list = await screen.findByRole("list", { name: "Launch steps in start order" });
+		expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+		await userEvent.click(screen.getByRole("button", { name: "Move game up" }));
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		const document = save.mock.calls[0]?.[1].document as Definition;
+		expect(document.launch.map((step) => [step.key, step.priority])).toEqual([
+			["game", 0],
+			["db", 1],
+		]);
+	});
+
+	it("shows an error with a retry when the profile cannot be loaded", async () => {
+		vi.spyOn(profilesApi, "get").mockRejectedValue(new ApiError(404, "not_found", "no such profile", "r3"));
+		await renderDetail();
+		expect(await screen.findByRole("alert")).toHaveTextContent("no such profile");
+		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+	});
+
+	it("shows provenance from the preview for a shared profile and records edits as patches", async () => {
+		const shared = profile({ kind: "shared", definition: { schema_version: 1, resources: [], launch: [] } as never });
+		vi.spyOn(profilesApi, "get").mockResolvedValue(shared);
+		vi.spyOn(profilesApi, "preview").mockResolvedValue({
+			issues: [],
+			resolved: {
+				resources: [
+					{
+						key: "server.properties",
+						kind: "config_file",
+						content: "ini",
+						provenance: "game_default",
+						items: [{ item: { key: "motd", value: "hello", friendly_name: "Message" }, provenance: "game_default" }],
+					},
+				],
+				launch: [],
+			},
+		});
+		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(shared);
+		await renderDetail();
+		expect(await screen.findByText("Default")).toBeInTheDocument();
+		await userEvent.type(screen.getByLabelText("Message"), "!");
+		expect(screen.getByText("Shared")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(JSON.stringify(save.mock.calls[0]?.[1].document)).toContain('"value":"hello!"');
+	});
+});

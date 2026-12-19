@@ -3,11 +3,11 @@ import { NAV_ITEMS, type NavItem, visibleNavItems } from "./nav";
 
 describe("visibleNavItems", () => {
 	it("hides gated entries without the verb", () => {
-		expect(visibleNavItems(fakeSession().permissions).map((item) => item.id)).toEqual(["dashboard"]);
+		expect(visibleNavItems(fakeSession().permissions).map((item) => item.id)).toEqual(["dashboard", "servers"]);
 	});
 
 	it("shows an entry whose verb is held and every entry to admins", () => {
-		expect(visibleNavItems(fakeSession({ verbs: ["settings.manage"] }).permissions).map((item) => item.id)).toEqual(["dashboard", "admin"]);
+		expect(visibleNavItems(fakeSession({ verbs: ["settings.manage"] }).permissions).map((item) => item.id)).toEqual(["dashboard", "admin", "servers"]);
 		expect(visibleNavItems(fakeSession({ admin: true }).permissions)).toHaveLength(NAV_ITEMS.length);
 	});
 

@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import type { SettingOption } from "./api";
+import { EMPTY_VALUES, persistedSchema, type StepContext, validateStep, type WizardValues } from "./schema";
+
+const MAX_PLAYERS: SettingOption = { name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, required: true, advanced: false };
+
+function context(overrides: Partial<StepContext> = {}): StepContext {
+	return { settings: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };
+}
+
+function values(overrides: Partial<WizardValues> = {}): WizardValues {
+	return { ...EMPTY_VALUES, ...overrides };
+}
+
+describe("validateStep", () => {
+	it("asks for a game and an eligible host", () => {
+		expect(validateStep("game", values(), context())).toHaveProperty("gameId");
+		expect(validateStep("host", values(), context())).toHaveProperty("hostId");
+		expect(validateStep("host", values({ hostId: "h2" }), context())).toHaveProperty("hostId");
+		expect(validateStep("host", values({ hostId: "h1" }), context())).toEqual({});
+	});
+
+	it("checks settings against the server's ranges", () => {
+		const ctx = context({ settings: [MAX_PLAYERS] });
+		expect(validateStep("settings", values(), ctx)).toHaveProperty("maxPlayers");
+		expect(validateStep("settings", values({ maxPlayers: "0" }), ctx)).toHaveProperty("maxPlayers");
+		expect(validateStep("settings", values({ maxPlayers: "2.5" }), ctx)).toHaveProperty("maxPlayers");
+		expect(validateStep("settings", values({ maxPlayers: "16" }), ctx)).toEqual({});
+	});
+
+	it("rejects initial memory above the limit", () => {
+		const errors = validateStep("settings", values({ memoryMinMb: "4096", memoryMaxMb: "2048" }), context());
+		expect(errors).toHaveProperty("memoryMinMb");
+	});
+
+	it("mirrors the server rules for names and passwords", () => {
+		expect(validateStep("access", values({ name: "  " }), context())).toHaveProperty("name");
+		expect(validateStep("access", values({ name: "x".repeat(65) }), context())).toHaveProperty("name");
+		expect(validateStep("access", values({ name: "Fine" }), context())).toEqual({});
+		for (const bad of ["-lead", "@lead", "a\u0007b", "x".repeat(129)]) {
+			expect(validateStep("access", values({ name: "Fine", password: bad }), context())).toHaveProperty("password");
+		}
+		expect(validateStep("access", values({ name: "Fine", password: "ok-pass" }), context())).toEqual({});
+	});
+
+	it("validates manual ports only when they are manual", () => {
+		const base = values({ name: "Fine", ports: { game: "80", peer: "", query: "27016", rcon: "" } });
+		expect(validateStep("access", base, context())).toEqual({});
+		const manual = validateStep("access", { ...base, portMode: "manual" }, context());
+		expect(manual["ports.game"]).toBeDefined();
+		const clash = validateStep("access", { ...base, portMode: "manual", ports: { ...base.ports, game: "27016" } }, context());
+		expect(clash["ports.query"]).toBeDefined();
+	});
+
+	it("requires the licence acceptance only when the game has one", () => {
+		expect(validateStep("review", values(), context())).toEqual({});
+		expect(validateStep("review", values(), context({ eulaRequired: true }))).toHaveProperty("eulaAccepted");
+		expect(validateStep("review", values({ eulaAccepted: true }), context({ eulaRequired: true }))).toEqual({});
+	});
+});
+
+describe("persistedSchema", () => {
+	it("drops anything that is not a draft", () => {
+		expect(persistedSchema.safeParse({ step: "nowhere", values: {} }).success).toBe(false);
+		expect(persistedSchema.safeParse("text").success).toBe(false);
+	});
+});

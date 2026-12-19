@@ -31,7 +31,7 @@ export const SERVER_STATUSES = [
 ] as const;
 
 /** Host connection and enrollment states. */
-export const HOST_STATUSES = ["online", "offline", "connecting", "pending_enrollment", "revoked"] as const;
+export const HOST_STATUSES = ["online", "offline", "disabled", "connecting", "pending_enrollment", "revoked"] as const;
 
 export type ServerStatus = (typeof SERVER_STATUSES)[number];
 export type HostStatus = (typeof HOST_STATUSES)[number];
@@ -66,6 +66,7 @@ export const STATUS_DEFINITIONS: Record<StatusState, StatusDefinition> = {
 	connecting: { label: "Connecting", tone: "info", icon: MdAutorenew, busy: true },
 	pending_enrollment: { label: "Awaiting enrollment", tone: "warning", icon: MdHourglassTop },
 	revoked: { label: "Revoked", tone: "error", icon: MdLinkOff },
+	disabled: { label: "Disabled", tone: "warning", icon: MdPauseCircle },
 	unknown: { label: "Unknown", tone: "neutral", icon: MdHelp },
 };
 

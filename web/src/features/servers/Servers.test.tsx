@@ -1,0 +1,329 @@
+import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { hostsApi } from "@/features/hosts/api";
+import { DefinitionEdit, type Resolved } from "@/features/profiles/definition";
+import { ApiError } from "@/lib/api/errors";
+import type { EventPayload } from "@/lib/protocol/gen/browser/EventPayload";
+import { axeViolations } from "@/test/axe";
+import { renderWithApp } from "@/test/renderApp";
+import { type Activity, backupsApi, type EffectiveConfig, type Game, type Server, serversApi } from "./api";
+import { rowsOfEffective } from "./configRows";
+import { degradedSteps, hostAddress, steamConnectUrl } from "./connect";
+import { consoleSteps } from "./launchSteps";
+import type { Viewer } from "./permissions";
+import { ServerDetailPage, type ServerTab } from "./ServerDetailPage";
+import { joinPath, languageOf, parentOf } from "./tabs/FilesTab";
+
+/** Rows of a small effective configuration with one value patched by the server's override. */
+function configRows() {
+	const resolved = {
+		resources: [
+			{
+				key: "props",
+				kind: "config_file",
+				content: "ini",
+				provenance: "game_default",
+				items: [
+					{ item: { key: "motd", value: "hello" }, provenance: "game_default" },
+					{ item: { key: "difficulty", value: "easy" }, provenance: "game_default" },
+				],
+			},
+		],
+		launch: [],
+	} as unknown as Resolved;
+	const overlay = DefinitionEdit.setOverlayValue(
+		DefinitionEdit.emptyOverlay(),
+		rowsOfEffective(resolved, DefinitionEdit.emptyOverlay())[0] as never,
+		"patched",
+	);
+	return rowsOfEffective(resolved, overlay);
+}
+
+const topics = new Map<string, (payload: EventPayload, seq: number) => void>();
+
+vi.mock("@/lib/ws/useTopic", () => ({
+	useTopic: (topic: string | null, onEvent: (payload: EventPayload, seq: number) => void) => {
+		if (topic) {
+			topics.set(topic, onEvent);
+		}
+		return { kind: "live", lastSeenAt: 1 };
+	},
+}));
+
+const ADMIN: Viewer = { userId: "u1", admin: true, verbs: [] };
+
+function server(over: Partial<Server> = {}): Server {
+	return {
+		id: "s1",
+		name: "Alpha",
+		owner_id: "u1",
+		host_id: "h1",
+		game_id: "g1",
+		override_profile_id: "p1",
+		shared_profile_id: null,
+		desired_state: "stopped",
+		actual_state: "stopped",
+		state_reason: null,
+		state_changed_at: null,
+		build_version: "100",
+		config_revision: 1,
+		ports: { game: 25565, peer: null, query: null, rcon: null },
+		password_set: true,
+		admin_password_set: false,
+		rcon_password_set: false,
+		is_private: false,
+		eula_accepted_at: null,
+		eula_accepted_by: null,
+		max_players: 10,
+		memory_min_mb: null,
+		memory_max_mb: null,
+		deleting: false,
+		favorite: false,
+		version: 3,
+		created_at: "2026-12-01T00:00:00Z",
+		updated_at: "2026-12-01T00:00:00Z",
+		...over,
+	};
+}
+
+const GAME = { id: "g1", name: "Minecraft", source_kind: "manual", steam_app_id: null, latest_version: "100" } as Game;
+
+function activity(over: Partial<Activity> = {}): Activity {
+	return {
+		id: "a1",
+		kind: "server_install",
+		host_id: "h1",
+		server_id: "s1",
+		state: "running",
+		attempt: 1,
+		max_attempts: 3,
+		phase: "downloading",
+		percent: 40,
+		message: "Fetching files",
+		error_code: null,
+		actor_id: "u1",
+		target_id: null,
+		cancellable: true,
+		completed_after_expiry: false,
+		created_at: "2026-12-19T10:00:00Z",
+		started_at: null,
+		finished_at: null,
+		updated_at: "2026-12-19T10:00:00Z",
+		...over,
+	} as Activity;
+}
+
+function stub(current: Server, extra: { activities?: Activity[] } = {}) {
+	vi.spyOn(serversApi, "get").mockResolvedValue(current);
+	vi.spyOn(serversApi, "game").mockResolvedValue(GAME);
+	vi.spyOn(serversApi, "effectiveConfig").mockResolvedValue({
+		server_id: "s1",
+		game_id: "g1",
+		shared_profile_id: null,
+		resolved: { resources: [], launch: [] },
+		issues: [],
+	} as EffectiveConfig);
+	vi.spyOn(serversApi, "activity").mockResolvedValue({ items: extra.activities ?? [], total: 0, page: 1, per_page: 50 } as never);
+	vi.spyOn(hostsApi, "get").mockResolvedValue({
+		id: "h1",
+		name: "Box",
+		status: "online",
+		os: "linux",
+		inventory: { nics: [{ name: "eth0", addresses: ["127.0.0.1", "10.0.0.5"] }] },
+	} as never);
+	vi.spyOn(backupsApi, "list").mockResolvedValue([]);
+}
+
+function page(tab: ServerTab = "overview", onTabChange: (tab: ServerTab) => void = () => undefined, viewer: Viewer = ADMIN) {
+	return <ServerDetailPage serverId="s1" tab={tab} onTabChange={onTabChange} viewer={viewer} onGone={() => undefined} />;
+}
+
+afterEach(() => {
+	topics.clear();
+	vi.restoreAllMocks();
+});
+
+describe("helpers", () => {
+	it("picks the first public address and builds the Steam link", () => {
+		expect(
+			hostAddress({
+				inventory: {
+					nics: [
+						{ name: "lo", addresses: ["127.0.0.1", "::1"] },
+						{ name: "eth0", addresses: ["fe80::1", "fd00::2", "10.0.0.5"] },
+					],
+				},
+			} as never),
+		).toBe("10.0.0.5");
+		expect(hostAddress(undefined)).toBeNull();
+		expect(steamConnectUrl({ source_kind: "steam", steam_app_id: 1 }, "10.0.0.5", 27015)).toBe("steam://connect/10.0.0.5:27015");
+		expect(steamConnectUrl({ source_kind: "manual", steam_app_id: null }, "10.0.0.5", 25565)).toBeNull();
+	});
+
+	it("reads degraded step keys from the state reason", () => {
+		expect(degradedSteps("degraded: db, proxy")).toEqual(["db", "proxy"]);
+		expect(degradedSteps("crash")).toEqual([]);
+		expect(degradedSteps(null)).toEqual([]);
+	});
+
+	it("lists console steps only for several applicable steps and marks the primary", () => {
+		const resolved = {
+			resources: [],
+			launch: [
+				{ step: { key: "game", priority: 10, args: [], executable: "a" } },
+				{ step: { key: "db", priority: 1, args: [], executable: "b" } },
+				{ step: { key: "win-only", os: "windows", priority: 5, args: [], executable: "c" } },
+			],
+		} as unknown as Resolved;
+		expect(consoleSteps(resolved, "linux")).toEqual([
+			{ key: "db", label: "db", primary: false },
+			{ key: "game", label: "game (main)", primary: true },
+		]);
+		expect(consoleSteps({ resources: [], launch: [resolved.launch[0] as never] }, "linux")).toEqual([]);
+	});
+
+	it("builds file paths and picks an editor language", () => {
+		expect(joinPath("", "a.txt")).toBe("a.txt");
+		expect(joinPath("cfg", "a.txt")).toBe("cfg/a.txt");
+		expect(parentOf("cfg/sub")).toBe("cfg");
+		expect(parentOf("cfg")).toBe("");
+		expect(languageOf("server.properties")).toBe("ini");
+		expect(languageOf("a/b.JSON")).toBe("json");
+		expect(languageOf("run.sh")).toBe("text");
+	});
+
+	it("marks patched rows as the server's own override and resettable", () => {
+		const rows = configRows();
+		expect(rows.find((row) => row.key === "motd")).toMatchObject({ value: "patched", provenance: "server_override", resettable: true });
+		expect(rows.find((row) => row.key === "difficulty")).toMatchObject({ provenance: "game_default", resettable: false });
+	});
+});
+
+describe("ServerDetailPage", () => {
+	it("starts a stopped server and shows the transitional and running states from the topic", async () => {
+		const user = userEvent.setup();
+		stub(server());
+		const act_ = vi.spyOn(serversApi, "act").mockResolvedValue();
+		const { container } = await renderWithApp(page());
+		expect(await screen.findByRole("heading", { name: "Alpha" })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Start" }));
+		expect(act_).toHaveBeenCalledWith("s1", "start");
+
+		act(() =>
+			topics.get("server:s1")?.({ type: "server_state", state: "starting", desired_state: "running", deleting: false, removed: false, at: "x" }, 1),
+		);
+		expect(await screen.findByText("Starting")).toBeInTheDocument();
+		expect(screen.getByText(/this page updates by itself/)).toBeInTheDocument();
+		act(() => topics.get("server:s1")?.({ type: "server_state", state: "running", desired_state: "running", deleting: false, removed: false, at: "y" }, 2));
+		expect(await screen.findByText("Running")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
+		expect(await axeViolations(container)).toEqual([]);
+	});
+
+	it("confirms a kill and says it cannot be cancelled", async () => {
+		const user = userEvent.setup();
+		stub(server({ actual_state: "running" }));
+		const act_ = vi.spyOn(serversApi, "act").mockResolvedValue();
+		await renderWithApp(page());
+		await user.click(await screen.findByRole("button", { name: "More server actions" }));
+		await user.click(await screen.findByRole("menuitem", { name: /Kill process/ }));
+		expect(await screen.findByText(/cannot be cancelled/)).toBeInTheDocument();
+		expect(act_).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Kill" }));
+		await waitFor(() => expect(act_).toHaveBeenCalledWith("s1", "kill"));
+	});
+
+	it("deletes only after the exact name is typed and keeps backups by default", async () => {
+		const user = userEvent.setup();
+		stub(server());
+		vi.spyOn(backupsApi, "list").mockResolvedValue([{ id: "b1" }, { id: "b2" }] as never);
+		const remove = vi.spyOn(serversApi, "remove").mockResolvedValue();
+		await renderWithApp(page());
+		await user.click(await screen.findByRole("button", { name: "Delete" }));
+		expect(await screen.findByLabelText("Also delete 2 backups")).not.toBeChecked();
+		const buttons = screen.getAllByRole("button", { name: "Delete" });
+		const action = buttons[buttons.length - 1] as HTMLElement;
+		expect(action).toBeDisabled();
+		await user.type(screen.getByLabelText("Type Alpha to confirm"), "Alph");
+		expect(action).toBeDisabled();
+		await user.type(screen.getByLabelText("Type Alpha to confirm"), "a");
+		expect(action).toBeEnabled();
+		await user.click(action);
+		await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", false));
+	});
+
+	it("edits the limits, enables Save once something changed and saves against the read version", async () => {
+		const user = userEvent.setup();
+		stub(server());
+		vi.spyOn(serversApi, "overrideDocument").mockResolvedValue({ schema_version: 1, resources: [], launch: [] });
+		const patch = vi.spyOn(serversApi, "patch").mockResolvedValue(server({ max_players: 20, version: 4 }));
+		await renderWithApp(page("config"));
+		await user.click(await screen.findByRole("button", { name: "Edit" }));
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		const limit = screen.getByLabelText("Player limit");
+		await user.clear(limit);
+		await user.type(limit, "20");
+		expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", version: 3 }), { max_players: 20 }));
+	});
+
+	it("blocks Save on a limit that is not a number", async () => {
+		const user = userEvent.setup();
+		stub(server());
+		vi.spyOn(serversApi, "overrideDocument").mockResolvedValue({ schema_version: 1, resources: [], launch: [] });
+		await renderWithApp(page("config"));
+		await user.click(await screen.findByRole("button", { name: "Edit" }));
+		await user.type(screen.getByLabelText("Minimum memory (MB)"), "lots");
+		expect(await screen.findAllByText("Enter a whole number")).not.toHaveLength(0);
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("never offers a password value, only set-state and a replace field", async () => {
+		stub(server());
+		await renderWithApp(page("config"));
+		expect(await screen.findByText("Set. Enter a new value to replace it.")).toBeInTheDocument();
+		expect(screen.getByLabelText("Join password")).toHaveValue("");
+	});
+
+	it("opens the tab named in the URL and reports tab changes", async () => {
+		const user = userEvent.setup();
+		stub(server(), { activities: [activity()] });
+		const change = vi.fn();
+		await renderWithApp(page("activity", change));
+		expect(await screen.findByRole("progressbar", { name: "Server install progress" })).toHaveAttribute("value", "40");
+		expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+		await user.click(screen.getByRole("tab", { name: "Overview" }));
+		expect(change).toHaveBeenCalledWith("overview");
+	});
+
+	it("offers cancel only for activities the server says can be cancelled", async () => {
+		stub(server(), { activities: [activity({ id: "a1", cancellable: true }), activity({ id: "a2", kind: "server_kill", cancellable: false })] });
+		await renderWithApp(page("activity"));
+		expect(await screen.findByRole("button", { name: "Cancel Server install" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Cancel Server kill" })).not.toBeInTheDocument();
+	});
+
+	it("warns that mods run with the game's privileges", async () => {
+		stub(server());
+		vi.spyOn(await import("./api").then((module) => module.modsApi), "list").mockResolvedValue([]);
+		await renderWithApp(page("mods"));
+		expect(await screen.findByText(/same rights as the game/)).toBeInTheDocument();
+	});
+
+	it("shows a not-found message for a server the caller cannot see", async () => {
+		vi.spyOn(serversApi, "get").mockRejectedValue(new ApiError(404, "not_found", "no such server", "r1"));
+		await renderWithApp(page());
+		expect(await screen.findByText("This server does not exist or you cannot see it.")).toBeInTheDocument();
+	});
+
+	it("disables a control after the server answered 403 for it", async () => {
+		const user = userEvent.setup();
+		stub(server());
+		vi.spyOn(serversApi, "act").mockRejectedValue(new ApiError(403, "forbidden", "no", "r1"));
+		await renderWithApp(page("overview", () => undefined, { userId: "u9", admin: false, verbs: [] }));
+		await user.click(await screen.findByRole("button", { name: "Start" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeDisabled());
+	});
+});

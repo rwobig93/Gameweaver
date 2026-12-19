@@ -1,0 +1,176 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { z } from "zod";
+import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
+import { Badge, Button, Dialog, DialogClose, EmptyState, Select, TextField, useToast } from "@/components/ui";
+import { gamesApi } from "@/features/games/api";
+import { describeError } from "@/lib/api/describeError";
+import { queryKeys } from "@/lib/api/keys";
+import { type ProfileSummary, profilesApi } from "./api";
+import { ImportExportDialog } from "./ImportExportDialog";
+import classes from "./shared.module.css";
+
+export const profilesSearchSchema = listSearchSchema({
+	sorts: ["name", "created_at", "updated_at", "kind"],
+	defaultSort: "name",
+	filters: { kind: z.enum(["default", "shared"]), game_id: z.string().max(64) },
+});
+
+const KIND_FILTERS = [
+	{ value: "default", label: "Default" },
+	{ value: "shared", label: "Shared" },
+];
+
+function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void }) {
+	const [open, setOpen] = useState(false);
+	const [name, setName] = useState("");
+	const [gameId, setGameId] = useState<string | null>(null);
+	const { toast } = useToast();
+	const games = useQuery({
+		queryKey: [...queryKeys.catalogue.games(), "lookup"],
+		queryFn: () => gamesApi.list({ q: "", sort: "name", dir: "asc", page: 1, per_page: 200 }),
+		enabled: open,
+	});
+	const create = useMutation({
+		mutationFn: () => profilesApi.createShared(gameId ?? "", name.trim()),
+		onSuccess: (profile) => {
+			setOpen(false);
+			setName("");
+			setGameId(null);
+			onCreated(profile.id);
+		},
+		onError: (error) => toast({ title: "Could not create the profile", description: describeError(error).message, tone: "error" }),
+	});
+	const nameError = name.trim() === "" ? "Enter a name" : undefined;
+
+	return (
+		<Dialog
+			open={open}
+			onOpenChange={setOpen}
+			trigger={<Button variant="filled">Create profile</Button>}
+			title="Create a shared profile"
+			description="A shared profile changes settings of a game's default profile and can be used by several servers."
+		>
+			<form
+				className={classes.form}
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (!nameError && gameId) {
+						create.mutate();
+					}
+				}}
+			>
+				<TextField
+					label="Name"
+					value={name}
+					maxLength={128}
+					error={name === "" ? undefined : nameError}
+					onChange={(event) => setName(event.target.value)}
+				/>
+				<Select
+					label="Game"
+					placeholder={games.isPending ? "Loading games" : "Choose a game"}
+					{...(gameId ? { value: gameId } : {})}
+					options={(games.data?.items ?? []).map((game) => ({ value: game.id, label: game.name }))}
+					onValueChange={setGameId}
+				/>
+				<div className={classes.row}>
+					<Button type="submit" variant="filled" pending={create.isPending} disabled={Boolean(nameError) || !gameId}>
+						Create
+					</Button>
+					<DialogClose asChild>
+						<Button intent="secondary">Cancel</Button>
+					</DialogClose>
+				</div>
+			</form>
+		</Dialog>
+	);
+}
+
+/** The profiles list: search, kind filter, sorting and paging in the URL, plus create and import. */
+export function ProfileList() {
+	const controls = useListSearch(profilesSearchSchema);
+	const { search } = controls;
+	const navigate = useNavigate();
+	const client = useQueryClient();
+
+	const query = useQuery({
+		queryKey: listQueryKey(queryKeys.catalogue.profiles(), search),
+		queryFn: () => profilesApi.list(search),
+		placeholderData: keepPreviousData,
+	});
+	const games = useQuery({
+		queryKey: [...queryKeys.catalogue.games(), "lookup"],
+		queryFn: () => gamesApi.list({ q: "", sort: "name", dir: "asc", page: 1, per_page: 200 }),
+	});
+	const gameNames = new Map((games.data?.items ?? []).map((game) => [game.id, game.name]));
+
+	const columns: DataColumn<ProfileSummary>[] = [
+		{
+			id: "name",
+			header: "Name",
+			sortField: "name",
+			primary: true,
+			cell: (row) => (
+				<Link to="/profiles/$profileId" params={{ profileId: row.id }}>
+					{row.name}
+				</Link>
+			),
+		},
+		{ id: "game", header: "Game", cell: (row) => gameNames.get(row.game_id) ?? "" },
+		{
+			id: "kind",
+			header: "Kind",
+			sortField: "kind",
+			cell: (row) => (
+				<>
+					<Badge tone={row.kind === "default" ? "primary" : "info"}>{row.kind}</Badge>
+					{row.review_required ? <Badge tone="warning">needs review</Badge> : null}
+				</>
+			),
+		},
+		{ id: "updated", header: "Updated", sortField: "updated_at", cell: (row) => new Date(row.updated_at).toLocaleString() },
+	];
+
+	const filters: FilterGroup[] = [{ key: "kind", label: "Kind", value: typeof search.kind === "string" ? search.kind : undefined, options: KIND_FILTERS }];
+	const error = query.isError ? describeError(query.error) : null;
+
+	return (
+		<>
+			<div className={classes.row}>
+				<h1>Profiles</h1>
+				<CreateProfileDialog onCreated={(profileId) => void navigate({ to: "/profiles/$profileId", params: { profileId } })} />
+				<ImportExportDialog
+					subject="profile"
+					trigger={<Button>Import</Button>}
+					onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() })}
+				/>
+			</div>
+			<ListToolbar
+				searchLabel="Search profiles"
+				text={controls.text}
+				onTextChange={controls.setText}
+				filters={filters}
+				onFilterChange={controls.setFilter}
+			/>
+			<DataTable
+				label="Profiles"
+				columns={columns}
+				rows={query.data?.items}
+				rowKey={(row) => row.id}
+				loading={query.isPending}
+				fetching={query.isFetching}
+				error={error}
+				onRetry={() => void query.refetch()}
+				sort={{ field: search.sort, dir: search.dir }}
+				onSort={controls.toggleSort}
+				filtered={controls.filtered}
+				onClearFilters={controls.clearFilters}
+				empty={<EmptyState title="No profiles" description="Create a shared profile or import one to get started." />}
+				viewKey={JSON.stringify(search)}
+			/>
+			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
+		</>
+	);
+}

@@ -1,0 +1,153 @@
+@layer components {
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		min-width: 0;
+	}
+
+	.ranges {
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+	}
+
+	.legendHidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.grid2 {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+		gap: var(--gw-space-4);
+	}
+
+	.metric {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		min-width: 0;
+	}
+
+	.metricHead {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-2);
+	}
+
+	.metricTitle {
+		margin: 0;
+		font-size: 1rem;
+		font-weight: 500;
+	}
+
+	.chart {
+		width: 100%;
+		height: auto;
+	}
+
+	.grid {
+		stroke: var(--gw-border);
+		stroke-width: 1;
+	}
+
+	.axis {
+		fill: var(--gw-text-muted);
+		font-size: 11px;
+	}
+
+	.line {
+		stroke-width: 2;
+		stroke-linejoin: round;
+		stroke-linecap: round;
+		vector-effect: non-scaling-stroke;
+	}
+
+	.tone0 {
+		stroke: var(--gw-color-primary);
+	}
+	.tone1 {
+		stroke: var(--gw-color-tertiary);
+	}
+	.tone2 {
+		stroke: var(--gw-color-secondary);
+	}
+
+	.summary {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: 0.875rem;
+		color: var(--gw-text-muted);
+	}
+
+	.legend {
+		display: flex;
+		gap: var(--gw-space-4);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: 0.875rem;
+	}
+
+	.swatch0::before,
+	.swatch1::before,
+	.swatch2::before {
+		content: "";
+		display: inline-block;
+		width: 0.75rem;
+		height: 0.25rem;
+		margin-right: var(--gw-space-1);
+		vertical-align: middle;
+	}
+	.swatch0::before {
+		background: var(--gw-color-primary);
+	}
+	.swatch1::before {
+		background: var(--gw-color-tertiary);
+	}
+	.swatch2::before {
+		background: var(--gw-color-secondary);
+	}
+
+	.tableWrap {
+		max-height: 16rem;
+		overflow: auto;
+	}
+
+	.table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.875rem;
+	}
+
+	.table th,
+	.table td {
+		padding: var(--gw-space-1) var(--gw-space-2);
+		text-align: left;
+		border-bottom: 1px solid var(--gw-border);
+	}
+
+	.table caption {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.empty {
+		margin: 0;
+		color: var(--gw-text-muted);
+	}
+}

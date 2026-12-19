@@ -1,0 +1,214 @@
+@layer components {
+	.heading {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-3);
+		margin-bottom: var(--gw-space-3);
+	}
+
+	.heading h1 {
+		margin: 0;
+		margin-inline-end: auto;
+	}
+
+	.controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+		margin: var(--gw-space-3) 0;
+	}
+
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		min-width: 0;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-2);
+	}
+
+	.muted {
+		color: var(--gw-text-muted);
+	}
+
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+		gap: var(--gw-space-4);
+		margin: var(--gw-space-4) 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.card {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+		height: 100%;
+	}
+
+	.cardTitle {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-2);
+	}
+
+	.cardName {
+		font-size: 1.125rem;
+		font-weight: 500;
+	}
+
+	.donuts {
+		display: flex;
+		gap: var(--gw-space-4);
+		justify-content: space-around;
+	}
+
+	.donut {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--gw-space-1);
+		font-size: 0.8125rem;
+	}
+
+	.donutSvg {
+		width: 4.5rem;
+		height: 4.5rem;
+	}
+
+	.donutTrack {
+		fill: none;
+		stroke: var(--gw-border);
+		stroke-width: 4;
+	}
+
+	.donutValue {
+		fill: none;
+		stroke: var(--gw-color-primary);
+		stroke-width: 4;
+		stroke-linecap: butt;
+		transform: rotate(-90deg);
+		transform-origin: 18px 18px;
+	}
+
+	.donutText {
+		fill: var(--gw-text);
+		font-size: 8px;
+		text-anchor: middle;
+		dominant-baseline: central;
+	}
+
+	.offline {
+		margin: 0;
+		padding: var(--gw-space-3);
+		color: var(--gw-text-muted);
+		border: 1px dashed var(--gw-border);
+	}
+
+	.gauges {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: var(--gw-space-4);
+	}
+
+	.gauge {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-1);
+	}
+
+	.gauge progress {
+		width: 100%;
+	}
+
+	.rate {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-4);
+		font-size: 1.125rem;
+	}
+
+	.facts {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: var(--gw-space-1) var(--gw-space-4);
+		margin: 0;
+	}
+
+	.facts dt {
+		color: var(--gw-text-muted);
+	}
+
+	.facts dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+
+	.table th,
+	.table td {
+		padding: var(--gw-space-2) var(--gw-space-3);
+		text-align: start;
+		border-bottom: 1px solid var(--gw-border);
+	}
+
+	.code {
+		display: block;
+		padding: var(--gw-space-3);
+		overflow-x: auto;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font-family: var(--gw-font-mono, monospace);
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+	}
+
+	.codeRow {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--gw-space-2);
+	}
+
+	.codeRow .code {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.waiting {
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+		padding: var(--gw-space-3);
+		border: 1px solid var(--gw-border);
+	}
+
+	.warning {
+		padding: var(--gw-space-3);
+		border: 1px solid var(--gw-color-warning);
+	}
+
+	.formRow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--gw-space-3);
+	}
+
+	.formRow > * {
+		flex: 1 1 12rem;
+	}
+}

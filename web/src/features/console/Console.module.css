@@ -1,0 +1,279 @@
+@layer components {
+	.console {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		min-width: 0;
+	}
+
+	.toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-2) var(--gw-space-4);
+	}
+
+	.search {
+		flex: 1 1 14rem;
+		max-width: 24rem;
+	}
+
+	.frame {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+		background: var(--gw-background);
+	}
+
+	.log {
+		--ansi-0: var(--gw-text-muted);
+		--ansi-1: var(--gw-color-error);
+		--ansi-2: var(--gw-color-success);
+		--ansi-3: var(--gw-color-warning);
+		--ansi-4: var(--gw-color-info);
+		--ansi-5: var(--gw-color-secondary);
+		--ansi-6: var(--gw-color-tertiary);
+		--ansi-7: var(--gw-text);
+		--ansi-8: var(--gw-text-muted);
+		--ansi-9: color-mix(in srgb, var(--gw-color-error) 80%, var(--gw-text));
+		--ansi-10: color-mix(in srgb, var(--gw-color-success) 80%, var(--gw-text));
+		--ansi-11: color-mix(in srgb, var(--gw-color-warning) 80%, var(--gw-text));
+		--ansi-12: color-mix(in srgb, var(--gw-color-info) 80%, var(--gw-text));
+		--ansi-13: color-mix(in srgb, var(--gw-color-secondary) 80%, var(--gw-text));
+		--ansi-14: color-mix(in srgb, var(--gw-color-tertiary) 80%, var(--gw-text));
+		--ansi-15: var(--gw-text);
+		height: 24rem;
+		min-height: 8rem;
+		max-height: 70vh;
+		overflow: auto;
+		resize: vertical;
+		padding: var(--gw-space-2);
+		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		font-size: 0.8125rem;
+		line-height: 1.4;
+		color: var(--gw-text);
+		overscroll-behavior: contain;
+	}
+
+	.row {
+		display: flex;
+		gap: var(--gw-space-3);
+		white-space: pre;
+		content-visibility: auto;
+		contain-intrinsic-size: auto 1.4em;
+	}
+
+	.wrap .row {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.time {
+		flex: none;
+		color: var(--gw-text-muted);
+		user-select: none;
+	}
+
+	.text {
+		min-width: 0;
+	}
+
+	.stderr .text {
+		color: var(--gw-color-error);
+	}
+
+	.input .text {
+		color: var(--gw-color-info);
+	}
+
+	.note .text {
+		color: var(--gw-color-tertiary);
+	}
+
+	.gap {
+		padding: var(--gw-space-1) 0;
+		color: var(--gw-color-warning);
+		font-style: italic;
+	}
+
+	.onBackground {
+		color: var(--gw-background);
+	}
+
+	.fg-0 {
+		color: var(--ansi-0);
+	}
+	.fg-1 {
+		color: var(--ansi-1);
+	}
+	.fg-2 {
+		color: var(--ansi-2);
+	}
+	.fg-3 {
+		color: var(--ansi-3);
+	}
+	.fg-4 {
+		color: var(--ansi-4);
+	}
+	.fg-5 {
+		color: var(--ansi-5);
+	}
+	.fg-6 {
+		color: var(--ansi-6);
+	}
+	.fg-7 {
+		color: var(--ansi-7);
+	}
+	.fg-8 {
+		color: var(--ansi-8);
+	}
+	.fg-9 {
+		color: var(--ansi-9);
+	}
+	.fg-10 {
+		color: var(--ansi-10);
+	}
+	.fg-11 {
+		color: var(--ansi-11);
+	}
+	.fg-12 {
+		color: var(--ansi-12);
+	}
+	.fg-13 {
+		color: var(--ansi-13);
+	}
+	.fg-14 {
+		color: var(--ansi-14);
+	}
+	.fg-15 {
+		color: var(--ansi-15);
+	}
+	.bg-0 {
+		background: var(--ansi-0);
+	}
+	.bg-1 {
+		background: var(--ansi-1);
+	}
+	.bg-2 {
+		background: var(--ansi-2);
+	}
+	.bg-3 {
+		background: var(--ansi-3);
+	}
+	.bg-4 {
+		background: var(--ansi-4);
+	}
+	.bg-5 {
+		background: var(--ansi-5);
+	}
+	.bg-6 {
+		background: var(--ansi-6);
+	}
+	.bg-7 {
+		background: var(--ansi-7);
+	}
+	.bg-8 {
+		background: var(--ansi-8);
+	}
+	.bg-9 {
+		background: var(--ansi-9);
+	}
+	.bg-10 {
+		background: var(--ansi-10);
+	}
+	.bg-11 {
+		background: var(--ansi-11);
+	}
+	.bg-12 {
+		background: var(--ansi-12);
+	}
+	.bg-13 {
+		background: var(--ansi-13);
+	}
+	.bg-14 {
+		background: var(--ansi-14);
+	}
+	.bg-15 {
+		background: var(--ansi-15);
+	}
+
+	.bold {
+		font-weight: 700;
+	}
+
+	.underline {
+		text-decoration: underline;
+	}
+
+	.mark {
+		color: inherit;
+		background: color-mix(in srgb, var(--gw-color-warning) 45%, transparent);
+		outline: 1px solid var(--gw-color-warning);
+	}
+
+	.link {
+		color: var(--gw-color-info);
+		text-decoration: underline;
+	}
+
+	.jump {
+		position: absolute;
+		right: var(--gw-space-4);
+		bottom: var(--gw-space-3);
+	}
+
+	.notice,
+	.empty {
+		padding: var(--gw-space-1) 0;
+		color: var(--gw-text-muted);
+	}
+
+	.hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.inputRow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--gw-space-2) var(--gw-space-3);
+	}
+
+	.inputField {
+		flex: 1 1 16rem;
+		min-width: 0;
+	}
+
+	.reason {
+		margin: 0;
+		color: var(--gw-text-muted);
+		font-size: 0.875rem;
+	}
+
+	.steps {
+		max-width: 16rem;
+	}
+
+	.logPicker {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-2) var(--gw-space-4);
+	}
+
+	.xterm {
+		min-height: 12rem;
+		padding: var(--gw-space-1);
+		background: var(--gw-background);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+}

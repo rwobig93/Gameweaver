@@ -1,0 +1,202 @@
+import { useState } from "react";
+import { MdAdd, MdDelete, MdEdit } from "react-icons/md";
+import { Badge, Button, ConfirmDestructive, Dialog, DialogClose, EmptyState, Field, IconButton, Select, Switch, TextField } from "@/components/ui";
+import { DefinitionEdit, INTERPRETERS, type LaunchStep, type Overlay, type ResolvedLaunchStep } from "./definition";
+import { PriorityReorder } from "./PriorityReorder";
+import classes from "./shared.module.css";
+
+const ANY_OS = "any";
+const NO_INTERPRETER = "none";
+
+interface StepFormProps {
+	initial: LaunchStep;
+	isNew: boolean;
+	taken: ReadonlySet<string>;
+	onSave: (step: LaunchStep) => void;
+}
+
+function StepForm({ initial, isNew, taken, onSave }: StepFormProps) {
+	const [draft, setDraft] = useState(initial);
+	const [args, setArgs] = useState(initial.args.join("\n"));
+	const key = draft.key.trim();
+	const keyError = key === "" ? "Enter a key" : isNew && taken.has(key) ? "A step with this key exists" : undefined;
+	const executableError = draft.executable.trim() === "" ? "Enter the program or script" : undefined;
+	const set = (patch: Partial<LaunchStep>) => setDraft((previous) => ({ ...previous, ...patch }));
+
+	return (
+		<form
+			className={classes.form}
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (!keyError && !executableError) {
+					onSave({ ...draft, key, executable: draft.executable.trim(), args: args.split("\n").filter((line) => line.trim() !== "") });
+				}
+			}}
+		>
+			<TextField label="Key" value={draft.key} readOnly={!isNew} error={keyError} onChange={(e) => set({ key: e.target.value })} />
+			<Select
+				label="Operating system"
+				value={draft.os ?? ANY_OS}
+				options={[
+					{ value: ANY_OS, label: "Any" },
+					{ value: "windows", label: "Windows" },
+					{ value: "linux", label: "Linux" },
+				]}
+				onValueChange={(os) => set({ os: os === "windows" || os === "linux" ? os : null })}
+			/>
+			<TextField
+				label="Program or script"
+				value={draft.executable}
+				error={executableError}
+				hint="Relative to the install directory"
+				onChange={(e) => set({ executable: e.target.value })}
+			/>
+			<Select
+				label="Interpreter"
+				value={draft.interpreter ?? NO_INTERPRETER}
+				options={[{ value: NO_INTERPRETER, label: "None" }, ...INTERPRETERS.map((value) => ({ value, label: value }))]}
+				onValueChange={(interpreter) => set({ interpreter: interpreter === NO_INTERPRETER ? null : interpreter })}
+			/>
+			<Field label="Arguments" hint="One argument per line">
+				{(control) => <textarea {...control} className={classes.textarea} value={args} spellCheck={false} onChange={(e) => setArgs(e.target.value)} />}
+			</Field>
+			<div className={classes.row}>
+				<Button type="submit" variant="filled" disabled={Boolean(keyError || executableError)}>
+					Apply
+				</Button>
+				<DialogClose asChild>
+					<Button intent="secondary">Cancel</Button>
+				</DialogClose>
+			</div>
+		</form>
+	);
+}
+
+export interface StartupEditorProps {
+	steps: LaunchStep[];
+	onChange: (steps: LaunchStep[]) => void;
+	readOnly?: boolean;
+}
+
+/** Launch steps of a default profile: processes start in list order, and several steps may share an operating system. */
+export function StartupEditor({ steps, onChange, readOnly = false }: StartupEditorProps) {
+	const [editing, setEditing] = useState<{ key: string | null } | null>(null);
+	const ordered = DefinitionEdit.startOrder(steps);
+	const current = editing?.key ? steps.find((step) => step.key === editing.key) : undefined;
+
+	const save = (step: LaunchStep) => {
+		if (current) {
+			onChange(steps.map((existing) => (existing.key === current.key ? { ...existing, ...step } : existing)));
+		} else {
+			onChange(DefinitionEdit.arrangeSteps([...ordered, step], [...ordered.map((existing) => existing.key), step.key]));
+		}
+		setEditing(null);
+	};
+
+	return (
+		<div className={classes.stack}>
+			<p className={classes.muted}>Processes start from the top of the list down; steps for the same operating system each start as their own process.</p>
+			{readOnly ? null : (
+				<div>
+					<Button startIcon={<MdAdd aria-hidden="true" />} onClick={() => setEditing({ key: null })}>
+						Add launch step
+					</Button>
+				</div>
+			)}
+			{ordered.length === 0 ? (
+				<EmptyState title="No launch steps" description="Add a step to tell Woven which program to start." />
+			) : (
+				<PriorityReorder
+					label="Launch steps in start order"
+					disabled={readOnly}
+					entries={ordered.map((step) => ({
+						id: step.key,
+						label: step.key,
+						detail: (
+							<>
+								<span className={classes.mono}>{step.executable}</span> <Badge>{step.os ?? "any OS"}</Badge>
+							</>
+						),
+						actions: readOnly ? null : (
+							<>
+								<IconButton label={`Edit ${step.key}`} intent="secondary" onClick={() => setEditing({ key: step.key })}>
+									<MdEdit />
+								</IconButton>
+								<ConfirmDestructive
+									targetName={step.key}
+									verb="Remove"
+									consequences="The step no longer starts when you save this profile."
+									onConfirm={() =>
+										onChange(
+											DefinitionEdit.arrangeSteps(
+												steps,
+												ordered.filter((existing) => existing.key !== step.key).map((existing) => existing.key),
+											).filter((existing) => existing.key !== step.key),
+										)
+									}
+									trigger={
+										<IconButton label={`Remove ${step.key}`} intent="error">
+											<MdDelete />
+										</IconButton>
+									}
+								/>
+							</>
+						),
+					}))}
+					onReorder={(keys) => onChange(DefinitionEdit.arrangeSteps(steps, keys))}
+				/>
+			)}
+			{editing ? (
+				<Dialog open title={current ? `Edit ${current.key}` : "Add launch step"} onOpenChange={(open) => !open && setEditing(null)}>
+					<StepForm
+						initial={current ?? { key: "", os: null, executable: "", interpreter: null, args: [], priority: ordered.length }}
+						isNew={!current}
+						taken={new Set(steps.map((step) => step.key))}
+						onSave={save}
+					/>
+				</Dialog>
+			) : null}
+		</div>
+	);
+}
+
+export interface StartupOptionsProps {
+	steps: ResolvedLaunchStep[];
+	overlay: Overlay;
+	onToggle: (stepKey: string, optionKey: string, enabled: boolean) => void;
+	readOnly?: boolean;
+}
+
+/** Launch options of a shared profile: the start order belongs to the game, the profile only switches declared options. */
+export function StartupOptions({ steps, overlay, onToggle, readOnly = false }: StartupOptionsProps) {
+	const ordered = DefinitionEdit.startOrder(steps.map((entry) => entry.step));
+	if (ordered.length === 0) {
+		return <EmptyState title="No launch steps" description="The game's default profile defines no launch steps." />;
+	}
+	return (
+		<div className={classes.stack}>
+			<p className={classes.muted}>The start order comes from the game&apos;s default profile. This profile can switch the options each step offers.</p>
+			<PriorityReorder
+				label="Launch steps in start order"
+				disabled
+				entries={ordered.map((step) => ({ id: step.key, label: step.key, detail: <span className={classes.mono}>{step.executable}</span> }))}
+				onReorder={() => undefined}
+			/>
+			{ordered.map((step) => (
+				<fieldset key={step.key} className={classes.stack}>
+					<legend>{step.key} options</legend>
+					{(step.options ?? []).length === 0 ? <span className={classes.muted}>No options</span> : null}
+					{(step.options ?? []).map((option) => (
+						<Switch
+							key={option.key}
+							label={option.friendly_name?.trim() || option.key}
+							disabled={readOnly}
+							checked={DefinitionEdit.optionState(overlay, step.key, option.key) ?? option.enabled ?? false}
+							onCheckedChange={(enabled) => onToggle(step.key, option.key, enabled)}
+						/>
+					))}
+				</fieldset>
+			))}
+		</div>
+	);
+}

@@ -1,0 +1,78 @@
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { renderWithApp } from "@/test/renderApp";
+import { type Game, gamesApi } from "./api";
+import { GamesPage } from "./GamesPage";
+
+function game(id: string, name: string, overrides: Partial<Game> = {}): Game {
+	return {
+		id,
+		name,
+		slug: id,
+		source_kind: "manual",
+		cover_image_url: "",
+		header_image_url: "",
+		created_at: "2026-01-01T00:00:00Z",
+		updated_at: "2026-01-02T00:00:00Z",
+		default_profile_id: null,
+		description: "",
+		developers: [],
+		genres: [],
+		publishers: [],
+		latest_version: "1.0",
+		latest_version_checked_at: null,
+		steam_app_id: null,
+		steam_server_app_id: null,
+		store_url: "",
+		supports_linux: true,
+		supports_windows: false,
+		...overrides,
+	};
+}
+
+describe("GamesPage", () => {
+	beforeEach(() => {
+		localStorage.clear();
+		vi.spyOn(gamesApi, "list").mockResolvedValue({
+			items: [game("g1", "Minecraft", { cover_image_url: "https://img.example.test/mc.jpg" }), game("g2", "Valheim")],
+			page: 1,
+			per_page: 50,
+			total: 2,
+		});
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	it("shows a poster grid with each game as a link and sends URL filters to the API", async () => {
+		await renderWithApp(<GamesPage />, "/?source=steam&os=linux");
+		const grid = await screen.findByRole("list", { name: "Games" });
+		expect(grid.querySelectorAll("a")).toHaveLength(2);
+		expect(screen.getByRole("link", { name: "Minecraft" })).toBeInTheDocument();
+		const search = vi.mocked(gamesApi.list).mock.calls[0]?.[0];
+		expect(search).toMatchObject({ source: "steam", os: "linux" });
+		expect(screen.getByRole("button", { name: "Steam" })).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("hides names over posters that have an image when the names switch is off", async () => {
+		await renderWithApp(<GamesPage />);
+		await screen.findByRole("list", { name: "Games" });
+		expect(screen.getAllByText("Minecraft")).toHaveLength(1);
+		await userEvent.click(screen.getByRole("switch", { name: "Show names" }));
+		expect(screen.queryByText("Minecraft")).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Minecraft" })).toBeInTheDocument();
+		expect(localStorage.getItem("gw.games-names")).toBe("hidden");
+	});
+
+	it("switches to the table view and remembers it", async () => {
+		await renderWithApp(<GamesPage />);
+		await userEvent.click(await screen.findByRole("button", { name: "Table" }));
+		expect(await screen.findByRole("table", { name: "Games" })).toBeInTheDocument();
+		expect(localStorage.getItem("gw.games-view")).toBe("table");
+	});
+
+	it("shows the server error with a retry", async () => {
+		const { ApiError } = await import("@/lib/api/errors");
+		vi.mocked(gamesApi.list).mockRejectedValue(new ApiError(500, "internal", "the catalogue is unavailable", "r9"));
+		await renderWithApp(<GamesPage />);
+		expect(await screen.findByRole("alert")).toHaveTextContent("the catalogue is unavailable");
+	});
+});

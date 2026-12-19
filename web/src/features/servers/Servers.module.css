@@ -1,0 +1,231 @@
+@layer components {
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		min-width: 0;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-2);
+	}
+
+	.muted {
+		color: var(--gw-text-muted);
+	}
+
+	.heading {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-3);
+	}
+
+	.heading h1 {
+		margin: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.header {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+	}
+
+	.facts {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr);
+		gap: var(--gw-space-1) var(--gw-space-4);
+		margin: 0;
+	}
+
+	.facts dt {
+		color: var(--gw-text-muted);
+	}
+
+	.facts dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+	}
+
+	.controls > * {
+		flex: none;
+	}
+
+	@media (max-width: 767.98px) {
+		.controls {
+			position: static;
+		}
+	}
+
+	.connect {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-1);
+	}
+
+	.connect code {
+		padding: 0 var(--gw-space-1);
+		background: color-mix(in srgb, var(--gw-text) 8%, transparent);
+		border-radius: var(--gw-radius);
+	}
+
+	.banner {
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+		margin: 0;
+		padding: var(--gw-space-3);
+		border: 1px solid var(--gw-color-warning);
+		border-radius: var(--gw-radius);
+	}
+
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+		gap: var(--gw-space-4);
+		margin: var(--gw-space-4) 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		height: 100%;
+	}
+
+	.tableWrap {
+		max-width: 100%;
+		overflow-x: auto;
+	}
+
+	.table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+
+	.table th,
+	.table td {
+		padding: var(--gw-space-2) var(--gw-space-3);
+		text-align: start;
+		vertical-align: top;
+		border-bottom: 1px solid var(--gw-border);
+	}
+
+	.fields {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: var(--gw-space-3);
+	}
+
+	.code {
+		margin: 0;
+		padding: var(--gw-space-2) var(--gw-space-3);
+		overflow-x: auto;
+		font-family: var(--gw-font-mono, monospace);
+		font-size: 0.8125rem;
+		white-space: pre;
+		background: color-mix(in srgb, var(--gw-text) 8%, transparent);
+		border-radius: var(--gw-radius);
+	}
+
+	.split {
+		display: grid;
+		grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+		gap: var(--gw-space-4);
+	}
+
+	@media (max-width: 767.98px) {
+		.split {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	.fileList {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.fileButton {
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+		width: 100%;
+		min-height: 32px;
+		padding: var(--gw-space-1) var(--gw-space-2);
+		font: inherit;
+		color: inherit;
+		text-align: start;
+		cursor: pointer;
+		background: transparent;
+		border: 0;
+		border-radius: var(--gw-radius);
+	}
+
+	@media (pointer: coarse) {
+		.fileButton {
+			min-height: 44px;
+		}
+	}
+
+	.fileButton:hover {
+		background: color-mix(in srgb, var(--gw-color-primary) 12%, transparent);
+	}
+
+	.fileButton[aria-current="true"] {
+		background: color-mix(in srgb, var(--gw-color-primary) 20%, transparent);
+	}
+
+	.size {
+		margin-inline-start: auto;
+		color: var(--gw-text-muted);
+		font-size: 0.8125rem;
+	}
+
+	.phases {
+		margin: 0;
+		padding-inline-start: var(--gw-space-5);
+	}
+
+	.activity {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		padding: var(--gw-space-3);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+
+	.activity progress {
+		width: 100%;
+	}
+
+	.list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.select {
+		flex: none;
+		width: 1.5rem;
+		height: 1.5rem;
+	}
+}

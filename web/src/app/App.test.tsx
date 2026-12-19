@@ -32,10 +32,10 @@ describe("app shell routing", () => {
 
 	it("sends an anonymous deep link to sign-in and keeps the return path", async () => {
 		respondWith(401, { code: "unauthorized", message: "Sign in", request_id: "r1" });
-		const router = renderAt("/servers?tab=files");
+		const router = renderAt("/servers/new?step=2");
 		expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
 		expect(router.state.location.pathname).toBe("/login");
-		expect(router.state.location.search).toEqual({ return_to: "/servers?tab=files" });
+		expect(router.state.location.search).toEqual({ return_to: "/servers/new?step=2" });
 	});
 
 	it("renders the shell with breadcrumbs and a gated navigation for a signed-in user", async () => {

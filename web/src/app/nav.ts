@@ -1,5 +1,5 @@
 import type { IconType } from "react-icons";
-import { MdAdminPanelSettings, MdDashboard } from "react-icons/md";
+import { MdAdminPanelSettings, MdDashboard, MdDns, MdSportsEsports, MdStorage, MdTune } from "react-icons/md";
 import type { Session } from "@/features/shell/session";
 
 export interface NavItem {
@@ -17,6 +17,10 @@ export interface NavItem {
 export const NAV_ITEMS: readonly NavItem[] = [
 	{ id: "dashboard", label: "Dashboard", icon: MdDashboard, to: "/", verb: null, bottom: true },
 	{ id: "admin", label: "Admin", icon: MdAdminPanelSettings, to: "/admin", verb: "settings.manage" },
+	{ id: "games", label: "Games", icon: MdSportsEsports, to: "/games", verb: "game.view" },
+	{ id: "profiles", label: "Profiles", icon: MdTune, to: "/profiles", verb: "profile.view" },
+	{ id: "hosts", label: "Hosts", icon: MdDns, to: "/hosts", verb: "host.view" },
+	{ id: "servers", label: "Servers", icon: MdStorage, to: "/servers", verb: null, bottom: true },
 ];
 
 export function visibleNavItems(permissions: Session["permissions"], items: readonly NavItem[] = NAV_ITEMS): NavItem[] {

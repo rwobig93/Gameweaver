@@ -1,0 +1,223 @@
+@layer components {
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-6);
+	}
+
+	.title {
+		margin: 0;
+		font-size: 1.75rem;
+		font-weight: 500;
+	}
+
+	.loading {
+		padding-block: var(--gw-space-3);
+	}
+
+	.muted {
+		color: var(--gw-text-muted);
+	}
+
+	.cta {
+		display: inline-flex;
+		align-items: center;
+		padding: var(--gw-space-2) var(--gw-space-4);
+		font-weight: 500;
+		color: var(--gw-color-primary);
+		border: 1px solid var(--gw-color-primary);
+		border-radius: var(--gw-radius);
+		text-decoration: none;
+	}
+	.cta:hover {
+		background: color-mix(in srgb, var(--gw-color-primary) 14%, transparent);
+	}
+
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+		gap: var(--gw-space-3);
+		margin: var(--gw-space-3) 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.tile {
+		--tone: var(--gw-text-muted);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: var(--gw-space-3) var(--gw-space-4);
+		background: var(--gw-surface);
+		border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--gw-border));
+		cursor: default;
+	}
+	.success {
+		--tone: var(--gw-color-success);
+	}
+	.error {
+		--tone: var(--gw-color-error);
+	}
+	.info {
+		--tone: var(--gw-color-info);
+	}
+	.tileValue {
+		font-size: 2rem;
+		font-weight: 500;
+		line-height: 1.1;
+		color: var(--tone);
+	}
+	.tileLabel {
+		font-weight: 500;
+	}
+	.tileDetail {
+		font-size: 0.8125rem;
+		color: var(--gw-text-muted);
+	}
+
+	.allGood {
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+		color: var(--gw-color-success);
+	}
+
+	.attention {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.attentionItem {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-3);
+		padding: var(--gw-space-2) var(--gw-space-3);
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+	}
+	.attentionText {
+		display: flex;
+		flex: 1 1 200px;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.attentionName {
+		font-weight: 500;
+	}
+	.attentionReason {
+		font-size: 0.875rem;
+		color: var(--gw-text-muted);
+	}
+	.attentionActions {
+		display: flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+	}
+	.viewLink {
+		color: var(--gw-color-primary);
+	}
+	.srOnly {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+		gap: var(--gw-space-4);
+		margin: var(--gw-space-3) 0 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.cardWrap {
+		position: relative;
+		isolation: isolate;
+		min-width: 0;
+		border-radius: 12px;
+	}
+
+	.card {
+		position: relative;
+		overflow: hidden;
+		min-height: 100px;
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+	}
+
+	.cover {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.cardBody {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-1);
+		padding: var(--gw-space-3);
+	}
+
+	.cardTitle {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-2);
+	}
+
+	.cardName {
+		min-width: 0;
+		overflow: hidden;
+		font-size: 1.125rem;
+		font-weight: 500;
+		color: var(--gw-text);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.cardGame {
+		font-size: 0.875rem;
+		color: var(--gw-text-muted);
+	}
+
+	.cardActions {
+		display: flex;
+		gap: var(--gw-space-2);
+		margin-top: var(--gw-space-1);
+	}
+
+	.gauges {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+	}
+	.gauge {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		font-size: 0.8125rem;
+	}
+	.gauge progress {
+		width: 100%;
+	}
+
+	.offline {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--gw-color-error);
+	}
+}
