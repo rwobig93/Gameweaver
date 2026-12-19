@@ -37,6 +37,7 @@ use super::create::{
 };
 use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
+use super::install_plan;
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
@@ -90,6 +91,8 @@ pub enum ServerAction {
     Stop,
     /// Stop and start; the server should run.
     Restart,
+    /// Put back the files the last manual install or update replaced.
+    Rollback,
     /// Kill at once; the server should not run. Cannot be cancelled.
     Kill,
 }
@@ -100,6 +103,7 @@ impl ServerAction {
         match self {
             Self::Install => "install",
             Self::Update { .. } => "update",
+            Self::Rollback => "rollback",
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Restart => "restart",
@@ -110,7 +114,7 @@ impl ServerAction {
     /// Every verb the caller needs on the server.
     pub const fn verbs(self) -> &'static [Verb] {
         match self {
-            Self::Install | Self::Update { .. } => &[Verb::ServerEdit],
+            Self::Install | Self::Update { .. } | Self::Rollback => &[Verb::ServerEdit],
             Self::Start => &[Verb::ServerStart],
             Self::Stop | Self::Kill => &[Verb::ServerStop],
             Self::Restart => &[Verb::ServerStart, Verb::ServerStop],
@@ -122,7 +126,7 @@ impl ServerAction {
         match self {
             Self::Start | Self::Restart => Some(DESIRED_RUNNING),
             Self::Stop | Self::Kill => Some(DESIRED_STOPPED),
-            Self::Install | Self::Update { .. } => None,
+            Self::Install | Self::Update { .. } | Self::Rollback => None,
         }
     }
 
@@ -130,6 +134,7 @@ impl ServerAction {
         match self {
             Self::Install => "server.install",
             Self::Update { .. } => "server.update",
+            Self::Rollback => "server.rollback",
             Self::Start => "server.start",
             Self::Stop => "server.stop",
             Self::Restart => "server.restart",
@@ -722,12 +727,22 @@ impl ServerService {
             created_at: at.clone(),
             updated_at: at,
         };
+        let manual = {
+            let overlay = ProfileOverlay::from_json(&override_profile.definition_json)
+                .map_err(|e| ApiError::internal(anyhow::anyhow!("new server profile: {e}")))?;
+            let effective = self.layers(&row).await?.effective(&overlay);
+            let os = host_os(&host.os).ok_or_else(|| {
+                ApiError::internal(anyhow::anyhow!("host os {} is not known", host.os))
+            })?;
+            install_plan::manual_plan(&self.db, &game, &row, os, &effective).await?
+        };
         let install = self.commands().prepare(NewCommand::new(
             host.id.clone(),
             CommandKind::ServerInstall {
                 server_id: server_uuid(&server_id)?,
                 game_id: game.id.clone(),
                 branch: None,
+                manual: manual.map(Box::new),
             },
             CommandActor::of(authz),
         ))?;
@@ -894,6 +909,47 @@ impl ServerService {
         ))?))
     }
 
+    /// The manual install plan of `row`, or `None` when its game installs through Steam.
+    async fn install_plan(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<Option<gw_protocol::install::ManualInstallPlan>, ApiError> {
+        let game = self.game(&row.game_id).await?;
+        if !install_plan::is_manual(&game) {
+            return Ok(None);
+        }
+        let host = self.host(&row.host_id).await?;
+        let os = host_os(&host.os).ok_or_else(|| {
+            coded(
+                StatusCode::CONFLICT,
+                "host_os_unknown",
+                "the host has not reported its operating system yet; wait until it connects",
+            )
+        })?;
+        let effective = self.effective_config(row).await?;
+        install_plan::manual_plan(&self.db, &game, row, os, &effective).await
+    }
+
+    /// Refuse a rollback of a server that cannot have files kept by a manual install.
+    async fn check_rollback(&self, row: &GameServerRow) -> Result<(), ApiError> {
+        let game = self.game(&row.game_id).await?;
+        if !install_plan::is_manual(&game) {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "rollback_unsupported",
+                "only servers of manual games keep the previous files for a rollback",
+            ));
+        }
+        if !Self::has_files(row) {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "server_not_installed",
+                "the server is not installed",
+            ));
+        }
+        Ok(())
+    }
+
     /// Queue `action` for `row` after checking its verbs; returns the activity.
     pub async fn act(
         &self,
@@ -939,12 +995,18 @@ impl ServerService {
                 server_id,
                 game_id: row.game_id.clone(),
                 branch: None,
+                manual: self.install_plan(row).await?.map(Box::new),
             },
             ServerAction::Update { validate } => CommandKind::ServerUpdate {
                 server_id,
                 branch: None,
                 validate,
+                manual: self.install_plan(row).await?.map(Box::new),
             },
+            ServerAction::Rollback => {
+                self.check_rollback(row).await?;
+                CommandKind::ServerRollback { server_id }
+            }
             ServerAction::Start => CommandKind::ServerStart { server_id },
             ServerAction::Stop => CommandKind::ServerStop {
                 server_id,

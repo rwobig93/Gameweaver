@@ -178,6 +178,16 @@ impl Rig {
         let state = StateStore::open(dir.path(), Principal::CurrentUser)
             .await
             .unwrap();
+        Self::on_state(dir, state, registry, config).await
+    }
+
+    /// A rig over a state store the test opened itself, so handlers can share it.
+    async fn on_state(
+        dir: tempfile::TempDir,
+        state: StateStore,
+        registry: HandlerRegistry,
+        config: ExecConfig,
+    ) -> Self {
         let link = Arc::new(FakeLink::default());
         let exec = Exec::start(
             state.clone(),
@@ -770,6 +780,7 @@ async fn unknown_servers_and_unsupported_kinds_fail_with_stable_codes() {
         server_id: Uuid::new_v4(),
         game_id: "minecraft".into(),
         branch: None,
+        manual: None,
     });
     rig.send(&install).await;
     assert_eq!(
@@ -807,6 +818,7 @@ async fn cancel_answers_the_target_then_itself() {
         command(CommandKind::ServerUpdate {
             server_id: b,
             branch: None,
+            manual: None,
             validate: false,
         }),
     ] {
@@ -913,6 +925,7 @@ async fn steam_guard_codes_reach_the_running_install() {
         server_id: Uuid::new_v4(),
         game_id: "valheim".into(),
         branch: None,
+        manual: None,
     });
     rig.send(&install).await;
     until_async(|| async {
@@ -1198,4 +1211,183 @@ mod port_commands {
         );
         rig.stop().await;
     }
+}
+
+/// The bytes of one artifact, served whole from any offset.
+struct ArtifactBytes(Vec<u8>);
+
+struct OnePiece(Option<Vec<u8>>);
+
+impl crate::install::download::Body for OnePiece {
+    fn next(
+        &mut self,
+    ) -> BoxFuture<'_, Result<Option<Vec<u8>>, crate::install::download::FetchError>> {
+        Box::pin(std::future::ready(Ok(self.0.take())))
+    }
+}
+
+impl crate::install::ByteSource for ArtifactBytes {
+    fn open(
+        &self,
+        from: u64,
+    ) -> BoxFuture<'_, Result<crate::install::download::Opened, crate::install::download::FetchError>>
+    {
+        let start = usize::try_from(from).unwrap().min(self.0.len());
+        Box::pin(std::future::ready(Ok(crate::install::download::Opened {
+            offset: from,
+            total: Some(self.0.len() as u64),
+            body: Box::new(OnePiece(Some(self.0[start..].to_vec()))),
+        })))
+    }
+}
+
+impl crate::install::SourceFactory for ArtifactBytes {
+    fn open(
+        &self,
+        _: &crate::install::ArtifactSource,
+    ) -> Result<Box<dyn crate::install::ByteSource>, crate::install::InstallError> {
+        Ok(Box::new(Self(self.0.clone())))
+    }
+}
+
+/// Server directories in a plain directory; nothing to hand back.
+struct DirEnv(std::path::PathBuf);
+
+impl crate::install::InstallEnv for DirEnv {
+    fn prepare_server_dir(
+        &self,
+        server_id: Uuid,
+    ) -> Result<std::path::PathBuf, crate::install::InstallError> {
+        let dir = self.0.join(server_id.to_string());
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn hand_back(&self, _: &std::path::Path) -> Result<(), crate::install::InstallError> {
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_with_a_manual_plan_reaches_the_manual_installer() {
+    use gw_common::hash::{HashAlgorithm, digest_reader};
+    use gw_protocol::event::ResultData;
+    use gw_protocol::install::{Artifact, ArtifactSource, HashKind, Layout, ManualInstallPlan};
+
+    use super::handlers::install_manual::{self, CommandPlans, PlanSource};
+    use crate::install::manual::InstallerConfig;
+    use crate::install::{Downloader, InstallEnv, ManualInstaller, SourceFactory};
+    use crate::runtime::Runtime;
+    use crate::runtime::fake::FakeRuntime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = StateStore::open(dir.path(), Principal::CurrentUser)
+        .await
+        .unwrap();
+    let data = b"a manual server jar".to_vec();
+    let servers = dir.path().join("servers");
+    let installer = ManualInstaller::new(
+        Arc::new(FakeRuntime::new()) as Arc<dyn Runtime>,
+        state.clone(),
+        Arc::new(DirEnv(servers.clone())) as Arc<dyn InstallEnv>,
+        Arc::new(ArtifactBytes(data.clone())) as Arc<dyn SourceFactory>,
+        InstallerConfig {
+            staging_root: dir.path().join("staging"),
+            java: None,
+        },
+    )
+    .with_downloader(Downloader::new().retry_delay(Duration::ZERO));
+    // The handler registered before the manual installer stands in for the Steam installer.
+    let mut registry = HandlerRegistry::new();
+    let steam = counting(&mut registry, "server_install");
+    let plans: Arc<dyn PlanSource> = Arc::new(CommandPlans);
+    install_manual::register(&mut registry, &Arc::new(installer), &plans);
+    let mut rig = Rig::on_state(dir, state, registry, fast()).await;
+    rig.connect(false).await;
+
+    let server = Uuid::new_v4();
+    let plan = |path: &str| ManualInstallPlan {
+        version: "1.2.3".into(),
+        artifact: Artifact {
+            source: ArtifactSource::ServerFile {
+                file_id: Uuid::new_v4(),
+            },
+            hash_kind: HashKind::Sha256,
+            hash: digest_reader(&data[..], HashAlgorithm::Sha256)
+                .unwrap()
+                .to_hex(),
+            max_bytes: data.len() as u64,
+        },
+        layout: Layout::Binary { path: path.into() },
+        requires_acceptance: false,
+        acceptance: None,
+        discovery: None,
+        stop_first: true,
+        definition: serde_json::json!({ "schema_version": 1 }),
+    };
+    let install = |manual: Option<ManualInstallPlan>| {
+        command(CommandKind::ServerInstall {
+            server_id: server,
+            game_id: "manual-game".into(),
+            branch: None,
+            manual: manual.map(Box::new),
+        })
+    };
+
+    // A plan that escapes the server directory never reaches the installer.
+    let escape = install(Some(plan("../server.jar")));
+    rig.send(&escape).await;
+    assert_eq!(
+        failed_code(&rig.result(escape.command_id).await),
+        "invalid_plan"
+    );
+    assert!(!servers.join(server.to_string()).exists());
+
+    let first = install(Some(plan("server.jar")));
+    rig.send(&first).await;
+    let result = rig.result(first.command_id).await;
+    assert_eq!(result.outcome, Outcome::Succeeded, "{result:?}");
+    let Some(ResultData::ManualInstalled { build_version, .. }) = result.data else {
+        panic!("not a manual install result: {result:?}");
+    };
+    assert_eq!(build_version, "1.2.3");
+    let jar = servers.join(server.to_string()).join("server.jar");
+    assert_eq!(std::fs::read(&jar).unwrap(), data);
+    let record = rig
+        .state
+        .servers
+        .get(&server.to_string())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.game_id, "manual-game");
+    assert_eq!(record.build_version.as_deref(), Some("1.2.3"));
+    let stored: serde_json::Value = serde_json::from_str(&record.definition_json).unwrap();
+    assert_eq!(
+        stored["schema_version"], 1,
+        "the definition is stored for the launch"
+    );
+
+    // Without a plan the command goes to the handler registered before.
+    let steam_install = install(None);
+    rig.send(&steam_install).await;
+    assert_eq!(
+        rig.result(steam_install.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    assert_eq!(steam.load(Ordering::SeqCst), 1);
+
+    // The rollback removes what the first install added.
+    let rollback = command(CommandKind::ServerRollback { server_id: server });
+    rig.send(&rollback).await;
+    let result = rig.result(rollback.command_id).await;
+    assert_eq!(result.outcome, Outcome::Succeeded, "{result:?}");
+    assert!(!jar.exists());
+    let again = command(CommandKind::ServerRollback { server_id: server });
+    rig.send(&again).await;
+    assert_eq!(
+        failed_code(&rig.result(again.command_id).await),
+        "no_previous"
+    );
+    rig.stop().await;
 }

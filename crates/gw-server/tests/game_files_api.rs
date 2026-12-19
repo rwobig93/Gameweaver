@@ -505,6 +505,7 @@ async fn start_install(world: &World, host: &str, game: &str, state: &str) {
         server_id: uuid::Uuid::nil(),
         game_id: game.to_owned(),
         branch: None,
+        manual: None,
     };
     let at = "2026-01-01T00:00:00.000Z".to_owned();
     let row = CommandRow {

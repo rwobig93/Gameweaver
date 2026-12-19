@@ -13,6 +13,7 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/command.rs` | `Command`, `CommandKind`, `Sensitive` |
 | `crates/gw-protocol/src/event.rs` | `Ack`, `Progress`, `CommandResult`, `Event`, `Heartbeat`, `Busy`, `Receipt` |
 | `crates/gw-protocol/src/inventory.rs`, `metrics.rs` | Host inventory and metrics payloads |
+| `crates/gw-protocol/src/install.rs` | `ManualInstallPlan` and its artifact, layout, acceptance and discovery parts, carried by `server_install` and `server_update` of manual games |
 | `crates/gw-protocol/src/limits.rs` | Size limits and the `Validate` trait |
 | `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enroll and renew request and response bodies, session close codes |
 | `crates/gw-protocol/tests/roundtrip.rs` | Property round-trip tests and limit tests |
@@ -157,7 +158,7 @@ stateDiagram-v2
 - The lease is 60 seconds from dispatch, `ack`, `progress` or a heartbeat listing the command, and never shrinks. The `commands.lease_expiry` job runs every 15 seconds: a lapsed command with attempts left goes back to `queued` with its id (a pending cancellation ends it as `cancelled`), otherwise it becomes `expired` and its actor gets a notification. The job pauses while Woven ingest is closed (`CommandService::set_ingest_open`); reopening renews every active lease.
 - While ingest is closed, `result` and `progress` frames are withheld unhandled and the host is answered `busy` `maintenance` with `retry_after_secs` 5, at most once a second per host. A handler error withholds the frame as well, so Woven sends it again.
 - `woven_update` is resumable: its lease is a fixed 15-minute deadline from dispatch that heartbeats cannot extend, `woven_restarted` does not end it, and the next `hello` decides it (`woven_version` equals `expect_version` or the helper outcome is `confirmed` -> `succeeded`; `rolled_back` -> `failed` `update_rolled_back`; `failed`, or the version in `failed_versions` -> `failed` `update_failed`). Otherwise it expires at the deadline.
-- `steam_guard_code` must be delivered within 5 minutes of being queued.
+- `steam_guard_code` must be delivered within 5 minutes of being queued; `console_input` and `rcon_command` within 30 seconds (`CONSOLE_TTL`), so input typed while a host is offline never runs later.
 - A kill always runs once queued: `POST /api/v1/activity/{id}/cancel` on a `server_kill` answers `409 not_cancellable` like any other non-cancellable kind. Woven cancels whatever target it is asked to, so it needs no kill-specific rule.
 - The `commands.retention` job runs daily and deletes commands in `succeeded`, `failed`, `cancelled` or `expired` that finished more than `commands.retention_days` ago (admin-only runtime setting, default 30, 1 to 365), with their sealed fields. Open commands are never deleted, and a command whose cancellation is still open is kept until it ends.
 - `GET /woven/v1/files/{file_id}` (`woven/downloads.rs`) streams a manual game file to a host with a client certificate. It answers 403 unless the host holds an active `server_install` command for the file's game (or a registered `DownloadGate` admits it, which is how server updates plug in), supports one `Range` per request, and sets `ETag` to the file's SHA-256 and `Content-Disposition: attachment`.
@@ -165,6 +166,22 @@ stateDiagram-v2
 ### Config apply payload
 
 A `config_apply` command lists `files`, each with a `path` relative to the server directory and either `content` (the whole file) or an `edit`: `format` (`ini`, `json`, `xml`, `raw`, `deleted`), `mode` (`merge`, `overwrite`), `items` (`path`, `category`, `key`, `value`, `duplicate_key`), `max_bytes`, `restart_required` and `resource`. Item values and file content are sealed like other secrets. The result data is `config_applied` with `config_hash`, `restart_required` and one entry per file (`path`, `resource`, `sha256`, `changed`). Items are at most 4096 per file. How they are placed is described in [game definitions](game-definitions.md#config-file-formats).
+
+### Manual install plan
+
+`server_install` and `server_update` carry an optional `manual` field (`ManualInstallPlan`); it is absent for Steam games and older senders, so the field is additive. When present, Woven installs from it alone:
+
+- `version` - the version recorded for the build (name rules, at most 128 bytes)
+- `artifact` - `source` (`{"type": "server_file", "file_id"}` for a file in the server's store, or `{"type": "vendor", "url", "allowed_hosts"}`), `hash_kind` (`sha256`, or `sha1` for vendor files only), `hash` (lower-case hex of the right length) and `max_bytes` (1 to 64 GiB)
+- `layout` - `{"type": "binary", "path"}` with a relative path outside `.gameweaver`, or `{"type": "archive", "strip_components", "max_extracted_bytes"}` with at most 16 stripped components
+- `requires_acceptance` and `acceptance` (`by`, `at`) - the licence acceptance the server recorded; Woven refuses a plan that needs one without it
+- `discovery` (`enabled`, `delay_secs` 1 to 600, `stop_after`) - optional first-run discovery
+- `stop_first` - stop a running server before files change
+- `definition` - the resolved game definition as a JSON object of at most 256 KiB; Woven stores it with the server and launches from it
+
+Vendor URLs must be `https` without user info, at most 2048 bytes, and their host must match one of 1 to 16 `allowed_hosts` (lower-case names or `*.domain` wildcards, never bare addresses). Unknown `source` and `layout` types do not parse. The receiver still confines every path to the server directory.
+
+`server_rollback {server_id}` puts back the files the last manual install or update replaced; the server must be stopped, and Woven answers `failed` `no_previous` when nothing is kept.
 
 ### Kind policy
 
@@ -174,7 +191,7 @@ A `config_apply` command lists `files`, each with a `path` relative to the serve
 | `server_stop`, `server_restart` | yes | stop yes, restart no | 3, 1 | `server.stop` |
 | `server_uninstall` | yes | yes | 3 | `server.delete` |
 | `backup_create`, `backup_delete` | yes | yes | 3 | `server.backup` |
-| `server_install`, `server_update`, `config_apply` | yes | no | 1 | `server.edit` |
+| `server_install`, `server_update`, `server_rollback`, `config_apply` | yes | no | 1 | `server.edit` |
 | `backup_restore` | yes | no | 1 | `server.backup` |
 | `file_write`, `file_delete` | yes | no | 1 | `server.files.write` |
 | `woven_update` | no (host-wide) | no, resumable | 1 | `host.manage` on the host |

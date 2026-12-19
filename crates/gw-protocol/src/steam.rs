@@ -28,7 +28,7 @@ pub const MAX_PASSWORD: usize = 128;
 /// Longest branch (beta) name.
 pub const MAX_BRANCH: usize = 64;
 /// Largest serialized game definition carried with a source.
-pub const MAX_DEFINITION_BYTES: usize = 256 * 1024;
+pub const MAX_DEFINITION_BYTES: usize = limits::MAX_DEFINITION_BYTES;
 
 /// Body of `POST /woven/v1/steam/source`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -2,7 +2,7 @@
 //! write-only passwords, favourites, ownership and the effective configuration.
 //!
 //! Every route needs a verb on the server (or its host, or globally): `server.view` to read,
-//! `server.edit` to change settings, passwords, install and update, `server.start`,
+//! `server.edit` to change settings, passwords, install, update and roll back, `server.start`,
 //! `server.stop` (both for restart) and `server.delete`. Callers who cannot see a server get
 //! 404. Creating needs `server.create` granted on the host, or held globally with `host.view`
 //! on the host. Actions answer 202 with the id of the activity that carries them out.
@@ -48,6 +48,7 @@ use crate::servers::service::{
     delete,
     install,
     update,
+    rollback,
     start,
     stop,
     restart,
@@ -77,6 +78,7 @@ pub fn routes() -> Routes {
         )
         .post("/v1/servers/{id}/install", install, Policy::Scoped(EDIT))
         .post("/v1/servers/{id}/update", update, Policy::Scoped(EDIT))
+        .post("/v1/servers/{id}/rollback", rollback, Policy::Scoped(EDIT))
         .post(
             "/v1/servers/{id}/start",
             start,
@@ -765,6 +767,32 @@ async fn update(
         validate: query.validate,
     };
     run(&state, &authz, &id, action, ip).await
+}
+
+/// Put back the files the last install or update of a manual game replaced; the server must
+/// be stopped. Needs `server.edit`. 409 `rollback_unsupported` for a Steam game.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/rollback",
+    operation_id = "servers_rollback",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 202, description = "The rollback activity", body = ActionAccepted),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn rollback(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    run(&state, &authz, &id, ServerAction::Rollback, ip).await
 }
 
 /// Start the server; it should run from now on, also after its host reboots. Needs

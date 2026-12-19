@@ -73,6 +73,7 @@ impl Schedule {
             K::ServerInstall { .. }
             | K::ServerUpdate { .. }
             | K::ServerUninstall { .. }
+            | K::ServerRollback { .. }
             | K::ServerStart { .. }
             | K::ServerStop { .. }
             | K::ServerRestart { .. }

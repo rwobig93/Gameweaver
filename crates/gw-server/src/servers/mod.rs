@@ -7,6 +7,7 @@ pub mod console;
 pub mod create;
 pub mod desired_state;
 pub mod events;
+pub mod install_plan;
 pub mod launch_values;
 pub mod ports;
 pub mod service;

@@ -197,11 +197,13 @@ impl Handler for InstallSteam {
                     server_id,
                     game_id,
                     branch,
+                    ..
                 } => (*server_id, Some(game_id.clone()), branch.clone(), false),
                 CommandKind::ServerUpdate {
                     server_id,
                     branch,
                     validate,
+                    ..
                 } => (*server_id, None, branch.clone(), *validate),
                 _ => {
                     return Err(CommandError::new(

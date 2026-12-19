@@ -30,7 +30,9 @@ use uuid::Uuid;
 use super::discovery::Discovery;
 use super::download::{Downloader, SourceFactory};
 use super::requirements::{self, CommandJavaProbe, JavaProbe};
-use super::{InstallEnv, InstallError, Layout, ManualPlan, ProgressSink, is_reserved};
+use super::{
+    InstallEnv, InstallError, Layout, ManualPlan, ProgressSink, hash_algorithm, is_reserved,
+};
 use crate::runtime::{Runtime, launch};
 use crate::state::{ServerRecord, StateStore, unix_now};
 
@@ -330,7 +332,7 @@ impl ManualInstaller {
         sink: &dyn ProgressSink,
     ) -> Result<ManualInstalled, InstallError> {
         let artifact = &plan.artifact;
-        let expected = Digest::from_hex(artifact.hash_kind.algorithm(), &artifact.hash)
+        let expected = Digest::from_hex(hash_algorithm(artifact.hash_kind), &artifact.hash)
             .map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
         let source = self.sources.open(&artifact.source)?;
         staging.create_dir_all(command)?;
@@ -365,7 +367,7 @@ impl ManualInstaller {
         let placed = {
             let (staging, install) = (Arc::clone(staging), Arc::clone(install));
             let (rel, command, layout) = (artifact_rel, command.to_owned(), plan.layout.clone());
-            let expected = Digest::from_hex(artifact.hash_kind.algorithm(), &artifact.hash)
+            let expected = Digest::from_hex(hash_algorithm(artifact.hash_kind), &artifact.hash)
                 .map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
             let max_download = artifact.max_bytes;
             blocking(move || {
@@ -504,7 +506,7 @@ fn place(
                     ..Limits::default()
                 },
                 links: LinkPolicy::Reject,
-                strip_components: *strip_components,
+                strip_components: usize::try_from(*strip_components).unwrap_or(usize::MAX),
             };
             archive::extract(&mut file, kind, install, &stage, &options)?;
             let entries = install.sub(&stage)?.list_dir("")?;

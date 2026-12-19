@@ -8,7 +8,13 @@
 //! #[path = "support/woven_session.rs"]
 //! mod woven_session;
 //! ```
-#![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    dead_code,
+    unused_imports,
+    unreachable_pub,
+    clippy::unwrap_used,
+    clippy::expect_used
+)]
 
 use std::ops::Deref;
 

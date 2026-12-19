@@ -147,6 +147,15 @@ The Java major version the definition expects is `requires.java_min_major` in th
 
 ## Install, update and roll back on a host
 
+When you create, install or update a server of a manual game, Gameweaver sends the host the game's current file (its id, SHA-256 and size), where it goes and the licence acceptance recorded for the server. It refuses with `409` before anything is queued when:
+
+| Code | Cause |
+| --- | --- |
+| `no_game_file` | The game has no current file. Upload one and make it current |
+| `acceptance_required` | The game has a licence and nobody accepted it for this server. Set `eula_accepted` on the server |
+| `install_target_unknown` | The current file is a single file, but the game's definition does not name exactly one program to place it as |
+| `definition_invalid` | The server's resolved definition has errors |
+
 Woven installs a manual game the same way for a first install and an update.
 
 1. Before anything is downloaded, Woven checks the game's requirements. A game with a licence (the Minecraft EULA) is refused with `acceptance_required` unless the install carries a recorded acceptance (who and when). A game that needs Java is refused with `java_missing` or `java_too_old` when `[runtime.interpreters] java` in `woven.toml` is not set or reports a lower major version than the game's `requires.java_min_major`.
@@ -156,8 +165,8 @@ Woven installs a manual game the same way for a first install and an update.
 5. A single file is copied into place; an archive (zip, tar, tar.gz) is extracted with limits on entries, size and compression ratio. Entries that leave the server directory, links, devices and anything inside `.gameweaver` fail the install.
 6. Files the new version replaces are kept in `.gameweaver/previous` with a manifest. Files the new version does not contain (worlds, saves, settings) are never touched. The previous files stay until the next update replaces them.
 
-A rollback puts the kept files back, removes the files the update added and restores the previous version number. The server must be stopped.
+To roll back, stop the server and send `POST /api/v1/servers/<id>/rollback` (needs `server.edit`). Woven puts the kept files back, removes the files the update added and restores the previous version number. The answer is `409` with `rollback_unsupported` for a Steam game and `server_not_installed` for a server without files; the activity fails with `server_running` while the server runs and with `no_previous` when nothing was kept.
 
 ### First-run discovery
 
-A game can write its default configuration only by running once. When discovery is enabled for the install, Woven starts the server, waits until it is ready or the delay has passed (20 seconds by default, set per profile), stops it gracefully and reports the files that appeared. The server's configuration is applied afterwards on top of those files.
+A game can write its default configuration only by running once. When discovery is enabled for the install, Woven starts the server, waits until it is ready or the delay has passed (20 seconds by default), stops it gracefully and reports the files that appeared. The server's configuration is applied afterwards on top of those files. Gameweaver does not request discovery for installs yet.

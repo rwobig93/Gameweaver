@@ -240,6 +240,7 @@ async fn install(world: &World, server: &str, actor: CommandActor) -> CommandRow
                 server_id: Uuid::parse_str(server).unwrap(),
                 game_id: GAME.into(),
                 branch: None,
+                manual: None,
             },
             actor,
         ))

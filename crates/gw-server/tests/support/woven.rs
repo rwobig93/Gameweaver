@@ -258,3 +258,29 @@ pub async fn age_cert(db: &Db, serial: &str, days: i64) {
         exec(db, sqlite, pg, &value, serial).await;
     }
 }
+
+/// Record a current `binary` file of `game_id` so installs of the manual game can be planned.
+/// Only the row exists; tests that download the file write it themselves.
+pub async fn add_game_file(db: &Db, game_id: &str) -> gw_db::repo::game_files::GameFileRow {
+    use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
+    let id = gw_db::new_id();
+    let row = GameFileRow {
+        id: id.clone(),
+        game_id: game_id.to_owned(),
+        version: "1.0.0".into(),
+        filename: "server.bin".into(),
+        format: "binary".into(),
+        size: 1024,
+        sha256: "ab".repeat(32),
+        storage_path: format!("files/{game_id}/{id}"),
+        uploaded_by: None,
+        created_at: timestamp(now()),
+        is_current: true,
+        notes: String::new(),
+    };
+    let (repo, insert) = (SqlGameFileRepo::new(db.clone()), row.clone());
+    db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &insert).await }))
+        .await
+        .unwrap();
+    row
+}

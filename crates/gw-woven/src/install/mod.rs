@@ -26,6 +26,7 @@ use futures_util::future::BoxFuture;
 use gw_common::archive::ArchiveError;
 use gw_common::hash::{Digest, HashAlgorithm};
 use gw_common::paths::{FsError, validate_relative};
+use gw_protocol::limits::Validate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -38,125 +39,17 @@ pub use download::{ByteSource, Downloader, NetSources, SourceFactory};
 pub use manual::{ManualInstalled, ManualInstaller};
 pub use requirements::{CommandJavaProbe, JavaProbe};
 
-/// Directory inside a server directory that Woven keeps for itself: staging trees, the
-/// previous files of an update, and the shim's console log. Archives cannot write there.
-pub const RESERVED_DIR: &str = ".gameweaver";
+pub use gw_protocol::install::{
+    Acceptance, Artifact, ArtifactSource, DEFAULT_DISCOVERY_SECS, DiscoverySpec, HashKind, Layout,
+    MAX_ARTIFACT_BYTES, MAX_DISCOVERY_SECS, RESERVED_DIR,
+};
 
-/// Seconds the first-run discovery waits when the plan does not say.
-pub const DEFAULT_DISCOVERY_SECS: u32 = 20;
-
-/// Longest discovery delay a plan may ask for.
-pub const MAX_DISCOVERY_SECS: u32 = 600;
-
-/// Largest artifact a plan may allow, in bytes.
-pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-
-/// Digest algorithm of an artifact hash.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HashKind {
-    /// SHA-256; the only algorithm for files from the server.
-    #[default]
-    Sha256,
-    /// SHA-1, for vendors that publish nothing stronger.
-    Sha1,
-}
-
-impl HashKind {
-    /// The `gw-common` algorithm.
-    pub const fn algorithm(self) -> HashAlgorithm {
-        match self {
-            Self::Sha256 => HashAlgorithm::Sha256,
-            Self::Sha1 => HashAlgorithm::Sha1,
-        }
+/// The `gw-common` algorithm of a plan's hash kind.
+pub const fn hash_algorithm(kind: HashKind) -> HashAlgorithm {
+    match kind {
+        HashKind::Sha256 => HashAlgorithm::Sha256,
+        HashKind::Sha1 => HashAlgorithm::Sha1,
     }
-}
-
-/// Where the artifact comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ArtifactSource {
-    /// A file uploaded to the server (`GET /woven/v1/files/{file_id}` over mTLS).
-    ServerFile {
-        /// The file.
-        file_id: Uuid,
-    },
-    /// A direct vendor download. The URL must be `https` and its host (and the host of every
-    /// redirect) must be in `allowed_hosts`.
-    Vendor {
-        /// The download URL.
-        url: String,
-        /// Hosts the download may touch, from the game's `allowed_download_hosts`.
-        allowed_hosts: Vec<String>,
-    },
-}
-
-/// The artifact and the hash it must have.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Artifact {
-    /// Where to get it.
-    pub source: ArtifactSource,
-    /// Algorithm of `hash`.
-    #[serde(default)]
-    pub hash_kind: HashKind,
-    /// Expected digest, hex.
-    pub hash: String,
-    /// Largest download accepted, in bytes.
-    pub max_bytes: u64,
-}
-
-/// How the verified artifact becomes server files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Layout {
-    /// A single file (a server jar), placed at `path` relative to the server directory.
-    Binary {
-        /// Target path.
-        path: String,
-    },
-    /// A zip, tar or tar.gz archive extracted into the server directory.
-    Archive {
-        /// Leading path components dropped from every entry.
-        #[serde(default)]
-        strip_components: usize,
-        /// Cap on the extracted size in bytes; defaults to ten times the download cap.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_extracted_bytes: Option<u64>,
-    },
-}
-
-/// A recorded acceptance of a game's licence terms.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Acceptance {
-    /// Who accepted (account name or id).
-    pub by: String,
-    /// When, as the server recorded it.
-    pub at: String,
-}
-
-/// First-run discovery settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DiscoverySpec {
-    /// Run the discovery.
-    #[serde(default)]
-    pub enabled: bool,
-    /// Seconds to wait for readiness before stopping the server; the profile's value.
-    #[serde(default = "default_delay")]
-    pub delay_secs: u32,
-    /// Stop the server when discovery is done.
-    #[serde(default = "default_true")]
-    pub stop_after: bool,
-}
-
-const fn default_delay() -> u32 {
-    DEFAULT_DISCOVERY_SECS
-}
-
-const fn default_true() -> bool {
-    true
 }
 
 /// Everything a manual install or update needs besides the game definition.
@@ -209,7 +102,7 @@ impl ManualPlan {
         {
             return bad("files from the server are verified with SHA-256");
         }
-        if Digest::from_hex(self.artifact.hash_kind.algorithm(), &self.artifact.hash).is_err() {
+        if Digest::from_hex(hash_algorithm(self.artifact.hash_kind), &self.artifact.hash).is_err() {
             return bad("artifact.hash is not a hex digest of the stated algorithm");
         }
         match &self.layout {
@@ -239,7 +132,11 @@ impl ManualPlan {
         {
             return bad("discovery.delay_secs is out of range");
         }
-        Ok(())
+        // The wire rules on top: vendor URL and hosts, archive layout bounds.
+        self.artifact
+            .validate()
+            .and_then(|()| self.layout.validate())
+            .map_err(|e| InstallError::InvalidPlan(e.to_string()))
     }
 }
 

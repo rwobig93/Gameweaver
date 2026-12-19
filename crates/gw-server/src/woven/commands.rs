@@ -58,6 +58,10 @@ pub const LEASE_SECS: u32 = 60;
 pub const WOVEN_UPDATE_TIMEOUT: Duration = Duration::from_mins(15);
 /// Time a relayed Steam Guard code stays deliverable.
 pub const STEAM_GUARD_TTL: Duration = Duration::from_mins(5);
+/// Time console input and RCON commands stay deliverable from when they were queued, so a
+/// line typed while the host is offline never reaches the game later. It covers the API's
+/// RCON wait plus Woven's own RCON limit.
+pub const CONSOLE_TTL: Duration = Duration::from_secs(30);
 /// How often the lease job runs.
 pub const EXPIRY_INTERVAL: Duration = Duration::from_secs(15);
 /// Failure code Woven reports for a command that was running when it restarted.
@@ -136,9 +140,10 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
             row(true, false, true, Server(Verb::ServerBackup))
         }
         K::ServerRestart { .. } => row(true, false, false, Server(Verb::ServerStop)),
-        K::ServerInstall { .. } | K::ServerUpdate { .. } | K::ConfigApply { .. } => {
-            row(true, false, false, Server(Verb::ServerEdit))
-        }
+        K::ServerInstall { .. }
+        | K::ServerUpdate { .. }
+        | K::ServerRollback { .. }
+        | K::ConfigApply { .. } => row(true, false, false, Server(Verb::ServerEdit)),
         K::LaunchValuesSet { .. } => row(true, false, true, Server(Verb::ServerEdit)),
         K::BackupRestore { .. } => row(true, false, false, Server(Verb::ServerBackup)),
         K::FileWrite { .. } | K::FileDelete { .. } => {
@@ -150,7 +155,10 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
             ..row(true, false, false, Host)
         },
         K::ServerKill { .. } | K::Cancel { .. } => row(false, true, true, No),
-        K::ConsoleInput { .. } | K::RconCommand { .. } => row(false, true, false, No),
+        K::ConsoleInput { .. } | K::RconCommand { .. } => KindPolicy {
+            enqueue_deadline: Some(CONSOLE_TTL),
+            ..row(false, true, false, No)
+        },
         K::SteamGuardCode { .. } => KindPolicy {
             enqueue_deadline: Some(STEAM_GUARD_TTL),
             ..row(false, true, false, No)
@@ -1468,12 +1476,15 @@ mod tests {
                 server_id: s,
                 game_id: "g".into(),
                 branch: None,
+                manual: None,
             },
             CommandKind::ServerUpdate {
                 server_id: s,
                 branch: None,
+                manual: None,
                 validate: false,
             },
+            CommandKind::ServerRollback { server_id: s },
             CommandKind::BackupRestore {
                 server_id: s,
                 backup_id: s,
@@ -1505,6 +1516,24 @@ mod tests {
             code: Sensitive::new("x".into()),
         });
         assert!(guard.bypass && !guard.retryable && guard.enqueue_deadline.is_some());
+        for console in [
+            CommandKind::ConsoleInput {
+                server_id: s,
+                line: Sensitive::new("say hi".into()),
+            },
+            CommandKind::RconCommand {
+                server_id: s,
+                command: Sensitive::new("list".into()),
+            },
+        ] {
+            let p = policy(&console);
+            assert!(p.bypass && !p.retryable, "{console:?}");
+            assert_eq!(p.enqueue_deadline, Some(CONSOLE_TTL), "{console:?}");
+        }
+        assert_eq!(
+            policy(&CommandKind::ServerRollback { server_id: s }).cancel,
+            CancelRule::Server(Verb::ServerEdit)
+        );
         let list = policy(&CommandKind::FileList {
             server_id: s,
             path: "a".into(),

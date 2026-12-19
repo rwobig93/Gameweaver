@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::install::ManualInstallPlan;
 use crate::launch::{LaunchValue, validate_launch_values};
 use crate::limits::{
     self, MAX_CONFIG_FILE_BYTES, MAX_CONFIG_FILES, MAX_CONFIG_ITEMS, MAX_CONSOLE_LINE_BYTES,
@@ -77,6 +78,9 @@ pub enum CommandKind {
         /// Branch or beta channel, when the game has them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
+        /// The plan of a manual game; absent for Steam games, whose source Woven fetches.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        manual: Option<Box<ManualInstallPlan>>,
     },
     /// Update an installed game server.
     ServerUpdate {
@@ -87,6 +91,9 @@ pub enum CommandKind {
         branch: Option<String>,
         /// Verify existing files while updating.
         validate: bool,
+        /// The plan of a manual game; absent for Steam games, whose source Woven fetches.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        manual: Option<Box<ManualInstallPlan>>,
     },
     /// Remove a game server.
     ServerUninstall {
@@ -254,6 +261,12 @@ pub enum CommandKind {
         /// The complete set of values; a value left out is removed.
         values: Vec<LaunchValue>,
     },
+    /// Put back the files the last manual install or update replaced. The server must be
+    /// stopped.
+    ServerRollback {
+        /// The server.
+        server_id: Uuid,
+    },
     /// Report which of the ports Woven holds for a server are in use on the host.
     PortStatus {
         /// The server.
@@ -290,6 +303,7 @@ impl CommandKind {
             Self::Cancel { .. } => "cancel",
             Self::LaunchValuesSet { .. } => "launch_values_set",
             Self::PortStatus { .. } => "port_status",
+            Self::ServerRollback { .. } => "server_rollback",
         }
     }
 
@@ -316,7 +330,8 @@ impl CommandKind {
             | Self::FileDelete { server_id, .. }
             | Self::LogFetch { server_id, .. }
             | Self::LaunchValuesSet { server_id, .. }
-            | Self::PortStatus { server_id } => Some(*server_id),
+            | Self::PortStatus { server_id }
+            | Self::ServerRollback { server_id } => Some(*server_id),
             Self::WovenUpdate { .. }
             | Self::InventoryRefresh
             | Self::SteamGuardCode { .. }
@@ -529,12 +544,19 @@ impl Validate for CommandKind {
     fn validate(&self) -> ValidationResult {
         match self {
             Self::ServerInstall {
-                game_id, branch, ..
+                game_id,
+                branch,
+                manual,
+                ..
             } => {
                 limits::name("game_id", game_id)?;
-                limits::opt_name("branch", branch.as_ref())
+                limits::opt_name("branch", branch.as_ref())?;
+                manual.as_deref().map_or(Ok(()), Validate::validate)
             }
-            Self::ServerUpdate { branch, .. } => limits::opt_name("branch", branch.as_ref()),
+            Self::ServerUpdate { branch, manual, .. } => {
+                limits::opt_name("branch", branch.as_ref())?;
+                manual.as_deref().map_or(Ok(()), Validate::validate)
+            }
             Self::ServerStop {
                 graceful_timeout_secs,
                 ..
@@ -551,6 +573,7 @@ impl Validate for CommandKind {
             | Self::BackupDelete { .. }
             | Self::InventoryRefresh
             | Self::PortStatus { .. }
+            | Self::ServerRollback { .. }
             | Self::Cancel { .. } => Ok(()),
             Self::ConfigApply { scope, files, .. } => {
                 if let ConfigScope::Resource { resource } = scope {

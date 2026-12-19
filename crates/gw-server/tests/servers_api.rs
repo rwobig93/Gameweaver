@@ -183,6 +183,7 @@ async fn setup(db: Db) -> World {
     ] {
         insert_server(&db, server_row(&id, &host, &owner, &gw_db::new_id())).await;
     }
+    woven_support::add_game_file(&db, GAME).await;
     world.app.state = gw_server::servers::start(world.app.state.clone()).unwrap();
     world
 }
@@ -1269,6 +1270,11 @@ async fn server_routes_allow_deny_and_hide() {
         rows(
             Method::POST,
             "/api/v1/servers/{server}/update",
+            &install_rows,
+        );
+        rows(
+            Method::POST,
+            "/api/v1/servers/{server}/rollback",
             &install_rows,
         );
         rows(

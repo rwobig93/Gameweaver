@@ -346,7 +346,7 @@ async fn a_tampered_file_fails_before_anything_appears_in_the_install_dir() {
     let error = install(&rig, b"a tampered file", &plan).await.unwrap_err();
 
     assert_eq!(error.code(), "hash_mismatch");
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
     assert!(!rig.install_dir().join("server.jar").exists());
     assert!(
         files_below(&rig.staging_dir()).is_empty(),
@@ -452,7 +452,7 @@ async fn a_download_gives_up_after_three_attempts() {
 
     assert_eq!(error.code(), "download_failed");
     assert_eq!(source.0.load(Ordering::SeqCst), 3);
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -470,7 +470,7 @@ async fn a_download_over_the_size_cap_is_refused() {
     let error = install(&rig, &data, &plan).await.unwrap_err();
 
     assert_eq!(error.code(), "download_too_large");
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -485,7 +485,7 @@ async fn a_zip_slip_archive_fails_and_writes_nothing() {
     let error = install(&rig, &zip, &plan).await.unwrap_err();
 
     assert_eq!(error.code(), "archive_invalid_path");
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
     assert!(!rig.env.root.join("evil.txt").exists());
     assert!(!rig.dir.path().join("evil.txt").exists());
 }
@@ -511,7 +511,7 @@ async fn a_symlink_entry_fails() {
     let error = install(&rig, &tar, &plan).await.unwrap_err();
 
     assert_eq!(error.code(), "archive_link_or_special");
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -529,7 +529,7 @@ async fn a_decompression_bomb_is_stopped_by_the_ratio_cap() {
         ),
         "{error}"
     );
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -554,7 +554,7 @@ async fn the_extracted_size_cap_of_the_plan_applies() {
         matches!(error.code(), "archive_too_large" | "archive_file_too_large"),
         "{error}"
     );
-    assert!(files_below(&rig.install_dir()).is_empty());
+    assert_eq!(files_below(&rig.install_dir()), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1062,7 +1062,9 @@ impl Stub {
 fn http(status: &str, headers: &[(&str, String)], body: &[u8]) -> Vec<u8> {
     let mut out = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
     for (name, value) in headers {
-        out.push_str(&format!("{name}: {value}\r\n"));
+        for part in [*name, ": ", value.as_str(), "\r\n"] {
+            out.push_str(part);
+        }
     }
     out.push_str("\r\n");
     let mut bytes = out.into_bytes();
@@ -1171,7 +1173,7 @@ fn vendor_client(
     lookup: HashMap<String, Vec<IpAddr>>,
 ) -> gw_common::net::NetClient {
     let (list, ignored) = HostAllowlist::parse(allow_ssrf);
-    assert!(ignored.is_empty());
+    assert!(ignored.is_empty(), "{ignored:?}");
     NetClientBuilder::new(SharedAllowlist::new(list))
         .caller_hosts(CallerHosts::new(hosts))
         .lookup(Arc::new(MapLookup(lookup)))
@@ -1222,7 +1224,7 @@ async fn a_vendor_redirect_to_a_host_outside_the_allowlist_fails_before_any_byte
 
     assert_eq!(error.code(), "download_not_allowed", "{error}");
     assert_eq!(stub.connections(), 1, "the redirect was not followed");
-    assert!(files_below(dir.path()).is_empty());
+    assert_eq!(files_below(dir.path()), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1252,7 +1254,7 @@ async fn a_vendor_redirect_to_a_private_address_fails_before_any_byte_is_written
     let error = vendor_fetch(&source, &staging).await.unwrap_err();
 
     assert_eq!(error.code(), "download_not_allowed", "{error}");
-    assert!(files_below(dir.path()).is_empty());
+    assert_eq!(files_below(dir.path()), Vec::<String>::new());
 
     // The same for a redirect that names a private address directly.
     let stub = Stub::start(|_, _| {
@@ -1275,7 +1277,7 @@ async fn a_vendor_redirect_to_a_private_address_fails_before_any_byte_is_written
     let source = VendorSource::plain_http(client, &stub.url("/a"), &hosts).unwrap();
     let error = vendor_fetch(&source, &staging).await.unwrap_err();
     assert_eq!(error.code(), "download_not_allowed", "{error}");
-    assert!(files_below(dir.path()).is_empty());
+    assert_eq!(files_below(dir.path()), Vec::<String>::new());
 }
 
 #[tokio::test]

@@ -466,6 +466,16 @@ impl Woven {
                 runtime,
                 &self.keystore,
             );
+            // After Steam: a command that carries a manual plan is handled at once, anything
+            // else falls through to the Steam installer.
+            crate::exec::handlers::install_manual::register_for_host(
+                &mut registry,
+                &self.paths,
+                &self.config,
+                &state,
+                runtime,
+                &self.keystore,
+            );
         }
         if let Some(console) = &self.console {
             console.register(&mut registry);

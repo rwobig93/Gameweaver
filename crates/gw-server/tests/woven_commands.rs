@@ -324,6 +324,7 @@ async fn a_woven_restart_fails_unsafe_commands_and_requeues_retryable_ones() {
                 server_id: Uuid::new_v4(),
                 game_id: "valheim".into(),
                 branch: None,
+                manual: None,
             },
             CommandKind::ServerRestart {
                 server_id: Uuid::new_v4(),
@@ -684,6 +685,7 @@ async fn steam_guard_codes_come_only_from_the_actor_or_the_steam_owner() {
                     server_id: uuid(&server),
                     game_id: "cs2".into(),
                     branch: None,
+                    manual: None,
                 },
             )
             .await;
@@ -774,6 +776,7 @@ async fn progress_reaches_subscribed_browsers() {
                 CommandKind::ServerUpdate {
                     server_id: uuid(&server),
                     branch: None,
+                    manual: None,
                     validate: false,
                 },
             )
@@ -846,6 +849,7 @@ async fn cancelling_queued_and_running_activities() {
                     server_id: Uuid::new_v4(),
                     game_id: "valheim".into(),
                     branch: None,
+                    manual: None,
                 },
             )
             .await;
@@ -1013,6 +1017,7 @@ async fn activity_routes_follow_authorization() {
                     server_id: server,
                     game_id: "valheim".into(),
                     branch: None,
+                    manual: None,
                 },
             )
             .await;

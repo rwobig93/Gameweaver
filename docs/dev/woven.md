@@ -207,7 +207,7 @@ A background loop renews at two thirds of the certificate's lifetime plus an hou
 
 | Kinds | Per-server order | Execution slot |
 | --- | --- | --- |
-| mutating (install, update, uninstall, start, stop, restart, config, backups, file write and delete, `woven_update`) | yes, one at a time in the order received | yes |
+| mutating (install, update, rollback, uninstall, start, stop, restart, config, launch values, backups, file write and delete, `woven_update`) | yes, one at a time in the order received | yes |
 | read-only (`file_list`, `file_read`, `log_fetch`, `inventory_refresh`, `desired_state_sync`) | no | yes |
 | bypass (`server_kill`, `cancel`, `steam_guard_code`, `console_input`, `rcon_command`) | no | no |
 
@@ -455,12 +455,12 @@ The server pushes the values a launch needs to Woven; Woven keeps them so restar
 
 | Path | What lives there |
 | --- | --- |
-| `install/mod.rs` | `ManualPlan` (artifact, layout, acceptance, discovery, `stop_first`), `InstallError` with stable codes, the `ProgressSink` and `InstallEnv` seams |
+| `install/mod.rs` | `ManualPlan` (the wire `ManualInstallPlan` parts from `gw_protocol::install` plus server and game ids), `InstallError` with stable codes, the `ProgressSink` and `InstallEnv` seams |
 | `install/download.rs` | `Downloader` (resume with `Range`, 3 attempts, size cap), `ServerSource` (mTLS `GET /woven/v1/files/{id}`), `VendorSource` (SSRF-guarded `gw_common::net` client restricted to the plan's hosts, https only) |
 | `install/requirements.rs` | acceptance check, Java major version check against `[runtime.interpreters] java` (`JavaProbe`, `java -version`) |
 | `install/manual.rs` | `ManualInstaller::install`, `rollback`, `discard_previous` |
 | `install/discovery.rs` | first-run discovery over the `Runtime` |
-| `exec/handlers/install_manual.rs` | handler for `server_install` and `server_update`; `PlanSource` supplies the plan and definition; commands without a manual plan go to the handler registered before it |
+| `exec/handlers/install_manual.rs` | handler for `server_install` and `server_update` with a `manual` plan and for `server_rollback`; `CommandPlans` is the `PlanSource` that reads the plan and definition from the command; commands without a plan go to the handler registered before it |
 
 Flow: validate plan, acceptance, Java, definition; stop a running server through the runtime (`stop_first`, otherwise `server_running`); prepare the server directory (`isolation::prepare_server_dir`) for a first install; download into `<state_dir>/staging/<command id>/artifact` (Woven-only, the game account cannot change it between hash check and use); verify the hash (`hash_mismatch` deletes the staging copy); place through `Confined`; hand ownership to the game account (`repair_permissions`); optional discovery; the result is `ResultData::ManualInstalled` (`build_version`, `artifact_sha256`, `previous_kept`, `discovered_files`).
 
@@ -470,11 +470,17 @@ Discovery (`DiscoverySpec`: `enabled`, `delay_secs` 1 to 600, default 20, `stop_
 
 `src/install/tests.rs` covers a tampered file (nothing in the install dir, staging deleted), resume and the three-attempt limit, the size cap, zip-slip, absolute and drive entries, symlink entries, a decompression bomb, the plan's extracted-size cap, the reserved directory, update with `.previous` and rollback, a failed update, `stop_first`, acceptance and Java refusals before any work, the discovery delay with a paused clock, `Range` resume over HTTP, a source that ignores the range, and vendor redirects to a host outside the list or to a private address (nothing written).
 
-Open points: the server does not yet send a `ManualPlan` (the `PlanSource` has no implementation and nothing registers `install_manual::register`); the kept previous files are deleted by `discard_previous` or the next update, not yet by the next successful start.
+Plan: the server sends the plan in the `manual` field of `server_install` and `server_update` ([protocol](protocol.md#manual-install-plan)). `CommandPlans` validates it again, parses its definition and turns it into a `ManualPlan` (`invalid_plan` otherwise); an update takes the game id from the local `servers` row. `ManualInstaller::install` writes that row (game id, build version and definition) before anything is downloaded, which is what the runtime launches from. `install_manual::register_for_host` builds the installer from the enrolment (server URL, client identity loaded per request), the isolation config, `<state_dir>/staging` and the configured Java; without an enrolment it registers nothing.
+
+Rollback: `server_rollback` calls `ManualInstaller::rollback`, which refuses a running server and answers `no_previous` when no previous files are kept. It is not cancellable once started, since a half-restored directory is worse than either version.
+
+`exec/tests.rs` sends real commands through the executor: an invalid plan fails with `invalid_plan` before any file is written, a valid one installs and stores the definition, a command without a plan reaches the handler registered before, and a rollback restores the previous files once.
+
+Open points: the kept previous files are deleted by `discard_previous` or the next update, not yet by the next successful start; the server does not send discovery settings or vendor plans yet.
 
 ## SteamCMD install
 
-`src/steamcmd/` installs and updates Steam games; `src/exec/handlers/install_steam.rs` is the command handler, registered by `Woven::connect` over the handler before it (the manual installer), so a command for a game that is not a Steam game passes through.
+`src/steamcmd/` installs and updates Steam games; `src/exec/handlers/install_steam.rs` is the command handler, registered by `Woven::connect` over the handler before it, so a command for a game that is not a Steam game passes through. The manual installer is registered after it and takes only commands that carry a `manual` plan, so a manual install never asks the server for a Steam source.
 
 Source: the handler POSTs `{command_id}` to `/woven/v1/steam/source` over mTLS. The server answers only for an active `server_install` or `server_update` of this host, with the app id, the login (anonymous, or a Steam account with username, password and guard mode), the branch, and the resolved definition. It answers 404 `not_steam` for a game that does not install through Steam and 403 `steam_account_forbidden` when the selected account no longer belongs to the server's owner. The password exists only in that response, the runscript and SteamCMD's memory; `SteamLogin` is `Sensitive` and never logged.
 

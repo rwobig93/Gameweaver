@@ -10,6 +10,10 @@ use gw_protocol::event::{
     Ack, Busy, BusyReason, CommandResult, ConsoleLine, ConsoleStream, Event, FileEntry, Heartbeat,
     LogLevel, Outcome, Progress, Receipt, ResultData, ServerRunState,
 };
+use gw_protocol::install::{
+    Acceptance, Artifact, ArtifactSource, DiscoverySpec, HashKind, Layout, MAX_ARTIFACT_BYTES,
+    ManualInstallPlan,
+};
 use gw_protocol::inventory::{InstalledServer, Inventory};
 use gw_protocol::limits::{
     MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FRAME_BYTES, MAX_RECEIPT_IDS, Validate,
@@ -145,23 +149,74 @@ fn reject() -> impl Strategy<Value = Reject> {
     .prop_map(|reason| Reject { reason })
 }
 
+fn manual_plan() -> impl Strategy<Value = ManualInstallPlan> {
+    (
+        word(),
+        uuid(),
+        "[0-9a-f]{64}",
+        1u64..=MAX_ARTIFACT_BYTES,
+        prop_oneof![
+            "g[a-z0-9_]{0,8}(/g[a-z0-9_]{0,8}){0,2}(\\.jar)?"
+                .prop_map(|path| Layout::Binary { path }),
+            (0u32..4, opt(1u64..1 << 40)).prop_map(|(strip_components, max_extracted_bytes)| {
+                Layout::Archive {
+                    strip_components,
+                    max_extracted_bytes,
+                }
+            }),
+        ],
+        any::<bool>(),
+        opt((word(), word()).prop_map(|(by, at)| Acceptance { by, at })),
+        opt((any::<bool>(), 1u32..=600, any::<bool>()).prop_map(
+            |(enabled, delay_secs, stop_after)| DiscoverySpec {
+                enabled,
+                delay_secs,
+                stop_after,
+            },
+        )),
+    )
+        .prop_map(
+            |(version, file_id, hash, max_bytes, layout, stop_first, acceptance, discovery)| {
+                ManualInstallPlan {
+                    version,
+                    artifact: Artifact {
+                        source: ArtifactSource::ServerFile { file_id },
+                        hash_kind: HashKind::Sha256,
+                        hash,
+                        max_bytes,
+                    },
+                    layout,
+                    requires_acceptance: acceptance.is_some(),
+                    acceptance,
+                    discovery,
+                    stop_first,
+                    definition: serde_json::json!({ "schema_version": 1 }),
+                }
+            },
+        )
+}
+
 fn command_kind() -> BoxedStrategy<CommandKind> {
     let id = uuid();
     let simple = prop_oneof![
-        (id.clone(), word(), opt(word())).prop_map(|(server_id, game_id, branch)| {
-            CommandKind::ServerInstall {
+        (id.clone(), word(), opt(word()), opt(manual_plan())).prop_map(
+            |(server_id, game_id, branch, manual)| CommandKind::ServerInstall {
                 server_id,
                 game_id,
                 branch,
+                manual: manual.map(Box::new),
             }
-        }),
-        (id.clone(), opt(word()), any::<bool>()).prop_map(|(server_id, branch, validate)| {
-            CommandKind::ServerUpdate {
+        ),
+        (id.clone(), opt(word()), any::<bool>(), opt(manual_plan())).prop_map(
+            |(server_id, branch, validate, manual)| CommandKind::ServerUpdate {
                 server_id,
                 branch,
                 validate,
+                manual: manual.map(Box::new),
             }
-        }),
+        ),
+        id.clone()
+            .prop_map(|server_id| CommandKind::ServerRollback { server_id }),
         (id.clone(), any::<bool>()).prop_map(|(server_id, delete_data)| {
             CommandKind::ServerUninstall {
                 server_id,

@@ -56,14 +56,16 @@ const BOOT_TIME_TOLERANCE_SECS: i64 = 60;
 const STALE_SYNC_WINDOW_MS: u64 = 10 * 60 * 1000;
 /// Kinds that change a server and therefore exclude the reconciler while they run. They are
 /// the kinds the executor serialises per server.
-const EXCLUSIVE_KINDS: [&str; 12] = [
+const EXCLUSIVE_KINDS: [&str; 14] = [
     "server_install",
     "server_update",
     "server_uninstall",
+    "server_rollback",
     "server_start",
     "server_stop",
     "server_restart",
     "config_apply",
+    "launch_values_set",
     "backup_create",
     "backup_restore",
     "backup_delete",

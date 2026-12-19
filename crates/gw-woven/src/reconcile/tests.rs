@@ -863,10 +863,12 @@ fn every_kind() -> Vec<CommandKind> {
             server_id: s,
             game_id: "g".into(),
             branch: None,
+            manual: None,
         },
         CommandKind::ServerUpdate {
             server_id: s,
             branch: None,
+            manual: None,
             validate: false,
         },
         CommandKind::ServerUninstall {
@@ -955,6 +957,7 @@ fn every_kind() -> Vec<CommandKind> {
             values: Vec::new(),
         },
         CommandKind::PortStatus { server_id: s },
+        CommandKind::ServerRollback { server_id: s },
     ];
     for kind in &all {
         match kind {
@@ -982,7 +985,8 @@ fn every_kind() -> Vec<CommandKind> {
             | CommandKind::DesiredStateSync { .. }
             | CommandKind::Cancel { .. }
             | CommandKind::LaunchValuesSet { .. }
-            | CommandKind::PortStatus { .. } => {}
+            | CommandKind::PortStatus { .. }
+            | CommandKind::ServerRollback { .. } => {}
         }
     }
     all

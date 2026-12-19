@@ -92,6 +92,7 @@ async fn setup(db: Db) -> World {
     })
     .await
     .unwrap();
+    woven_support::add_game_file(&db, GAME).await;
     world.app.state = gw_server::servers::start(world.app.state.clone()).unwrap();
     world
 }

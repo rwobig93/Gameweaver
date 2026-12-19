@@ -270,10 +270,10 @@ async fn download(
         .header("x-content-type-options", "nosniff")
         .header(CACHE_CONTROL, "private, no-store");
     if matches_etag(text(&headers, IF_NONE_MATCH), &etag) {
-        return Ok(response
+        return response
             .status(StatusCode::NOT_MODIFIED)
             .body(Body::empty())
-            .map_err(ApiError::internal)?);
+            .map_err(ApiError::internal);
     }
     // A conditional range for a changed file is served whole.
     let range = match text(&headers, IF_RANGE) {
@@ -287,12 +287,12 @@ async fn download(
             (StatusCode::PARTIAL_CONTENT, start, end - start + 1)
         }
         RangeRequest::Unsatisfiable => {
-            return Ok(response
+            return response
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(CONTENT_RANGE, format!("bytes */{size}"))
                 .header(CONTENT_LENGTH, 0)
                 .body(Body::empty())
-                .map_err(ApiError::internal)?);
+                .map_err(ApiError::internal);
         }
     };
     let mut file = tokio::fs::File::open(&path).await.map_err(|error| {

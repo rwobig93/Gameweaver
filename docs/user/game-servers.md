@@ -12,6 +12,7 @@ Send `POST /api/v1/servers` with a `name` (1 to 64 characters), the `host_id`, t
 - The game must run on the host's operating system, and the host must have connected at least once so its operating system is known
 - You become the owner and get the Admin level on the new server
 - An RCON password is generated when you do not set one
+- For a manual game, the game needs a current file, and a game with a licence (such as the Minecraft EULA) needs `eula_accepted: true`; otherwise the answer is `409` with `no_game_file` or `acceptance_required` and nothing is created
 - The answer is `202` with the server and the `activity_id` of its install. Follow the install under [activity](activity.md)
 - Send an `Idempotency-Key` header to make a retried request safe
 
@@ -23,6 +24,7 @@ Each action answers `202` with the `activity_id` of the activity that carries it
 | --- | --- | --- | --- |
 | Install the game files | `POST /api/v1/servers/<id>/install` | `server.edit` | Unchanged |
 | Update the game files (`?validate=true` also checks existing files) | `POST /api/v1/servers/<id>/update` | `server.edit` | Unchanged |
+| Roll back the last update of a manual game | `POST /api/v1/servers/<id>/rollback` | `server.edit` | Unchanged |
 | Start | `POST /api/v1/servers/<id>/start` | `server.start` | Running |
 | Stop gracefully | `POST /api/v1/servers/<id>/stop` | `server.stop` | Stopped |
 | Restart | `POST /api/v1/servers/<id>/restart` | `server.start` and `server.stop` | Running |

@@ -21,6 +21,8 @@ pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 pub const MAX_PATH_BYTES: usize = 4 * 1024;
 /// Longest URL, in bytes.
 pub const MAX_URL_BYTES: usize = 2 * 1024;
+/// Largest serialized game definition carried with an install, in bytes.
+pub const MAX_DEFINITION_BYTES: usize = 256 * 1024;
 /// Longest signed update manifest carried inline, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 /// Largest base64 file chunk in a file read or write, in bytes of base64 text.

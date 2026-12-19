@@ -5,6 +5,7 @@ pub mod command;
 pub mod console;
 pub mod envelope;
 pub mod event;
+pub mod install;
 pub mod inventory;
 pub mod launch;
 pub mod limits;
