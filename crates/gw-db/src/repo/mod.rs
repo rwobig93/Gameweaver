@@ -6,6 +6,7 @@
 
 pub mod api_tokens;
 pub mod audit;
+pub mod backups;
 pub mod commands;
 pub mod email_outbox;
 pub mod email_tokens;
@@ -17,16 +18,20 @@ pub mod games;
 pub mod grants;
 pub mod host_metrics;
 pub mod hosts;
+pub mod idempotency_keys;
 pub mod identity_links;
 pub mod identity_providers;
 pub mod invitations;
 pub mod job_runs;
 pub mod mfa;
+pub mod mods;
 pub mod notifications;
 pub mod port_allocations;
 pub mod profiles;
 pub mod roles;
 pub mod secrets;
+pub mod server_metrics;
+pub mod server_schedules;
 pub mod sessions;
 pub mod settings;
 pub mod steam_accounts;

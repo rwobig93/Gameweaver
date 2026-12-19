@@ -80,6 +80,12 @@ pub struct GameServerRow {
     pub eula_accepted_by: Option<String>,
     /// When the EULA was accepted.
     pub eula_accepted_at: Option<String>,
+    /// Player limit; null while not set.
+    pub max_players: Option<i64>,
+    /// Minimum memory in megabytes; null while not set.
+    pub memory_min_mb: Option<i64>,
+    /// Maximum memory in megabytes; null while not set.
+    pub memory_max_mb: Option<i64>,
     /// When deletion was asked for; set while the server is being removed.
     pub delete_requested_at: Option<String>,
     /// The deletion also removes the server's backups.
@@ -212,7 +218,7 @@ pub trait GameServerRepo: Send + Sync {
         &self,
         query: &GameServerQuery,
     ) -> impl Future<Output = Result<Vec<GameServerRow>, DbError>> + Send;
-    /// Replace name, shared profile, private flag and EULA acceptance when the version is
+    /// Replace name, shared profile, private flag, EULA acceptance and limits when the version is
     /// `expected_version`, and bump it; [`DbError::VersionConflict`] otherwise.
     fn update_in(
         &self,
@@ -325,7 +331,8 @@ macro_rules! columns {
          config_hash, config_revision, game_port, peer_port, query_port, rcon_port, \
          password_secret_id, admin_password_secret_id, rcon_password_secret_id, is_private, \
          eula_accepted_by, eula_accepted_at, delete_requested_at, delete_backups, \
-         delete_command_id, version, created_at, updated_at"
+         delete_command_id, version, created_at, updated_at, max_players, memory_min_mb, \
+         memory_max_mb"
     };
 }
 
@@ -334,11 +341,12 @@ mod sql {
         "INSERT INTO game_servers (",
         columns!(),
         ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)"
+         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)"
     );
     pub const GET: &str = concat!("SELECT ", columns!(), " FROM game_servers WHERE id = $1");
     pub const UPDATE: &str = "UPDATE game_servers SET name = $2, shared_profile_id = $3, \
         is_private = $4, eula_accepted_by = $5, eula_accepted_at = $6, updated_at = $7, \
+        max_players = $9, memory_min_mb = $10, memory_max_mb = $11, \
         version = version + 1 WHERE id = $1 AND version = $8";
     pub const SET_DESIRED: &str =
         "UPDATE game_servers SET desired_state = $2, updated_at = $3 WHERE id = $1";
@@ -504,6 +512,9 @@ impl GameServerRepo for SqlGameServerRepo {
                 .bind(s.version)
                 .bind(&s.created_at)
                 .bind(&s.updated_at)
+                .bind(s.max_players)
+                .bind(s.memory_min_mb)
+                .bind(s.memory_max_mb)
                 .execute(c)
                 .await?
                 .rows_affected()
@@ -557,6 +568,9 @@ impl GameServerRepo for SqlGameServerRepo {
             .bind(&s.eula_accepted_at)
             .bind(&s.updated_at)
             .bind(expected_version)
+            .bind(s.max_players)
+            .bind(s.memory_min_mb)
+            .bind(s.memory_max_mb)
             .execute(c)
             .await?
             .rows_affected());
