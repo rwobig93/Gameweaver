@@ -1434,6 +1434,1862 @@
 				}
 			}
 		},
+		"/api/v1/catalogue/builtins": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The games compiled into the server, with whether each is in the catalogue already. Needs\n`game.view`.",
+				"operationId": "builtins_list",
+				"responses": {
+					"200": {
+						"description": "The built-in games",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/BuiltinView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/builtins/{id}": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Add a built-in game: the game, its default profile and its version check. 409 when the slug\nis taken, 404 for an unknown id. The licence the game names is never accepted here. Needs\n`game.manage`.",
+				"operationId": "builtins_add",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Built-in id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"201": {
+						"description": "The new game",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/changes": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Games created or changed since a time, as a catalogue bundle.",
+				"description": "`since` is an RFC 3339 timestamp and defaults to 26 hours ago. A game counts as changed\nwhen its record or its default profile changed. Needs `game.view`, or no sign-in while\n`catalogue.public_export` is on.",
+				"operationId": "catalogue_changes",
+				"parameters": [
+					{
+						"name": "since",
+						"in": "query",
+						"description": "RFC 3339 timestamp; default 26 hours ago",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The changed games",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Bundle"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{},
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/export": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The whole catalogue, or the games named in `games`, as a catalogue bundle.",
+				"description": "`games` is a comma-separated list of slugs (at most 200); slugs that do not exist are\nskipped. Needs `game.view`, or no sign-in while `catalogue.public_export` is on.",
+				"operationId": "catalogue_export",
+				"parameters": [
+					{
+						"name": "games",
+						"in": "query",
+						"description": "Comma-separated slugs; all games when absent",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The games",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Bundle"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{},
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/import": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Import a catalogue bundle, JSON or gzip.",
+				"description": "Every game is checked on its own with the rules of the games and profiles APIs; invalid\ngames are rejected with their reasons and the others are imported. Games match an existing\none by slug or Steam ids. With `dry_run=true` nothing is written and the report shows what\nwould happen. Free-form launch arguments are removed from imported definitions unless the\ncaller holds `settings.manage`. The upload is limited by `catalogue.max_import_bytes`, also after\ndecompression. Needs `game.manage`.",
+				"operationId": "catalogue_import",
+				"parameters": [
+					{
+						"name": "dry_run",
+						"in": "query",
+						"description": "Report only; write nothing",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"requestBody": {
+					"description": "A catalogue bundle; gzip data is detected by its header",
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Bundle"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "What was or would be imported",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ImportReport"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The bundle is over the size cap (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/steam/check/{game_id}": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Check the public build of one Steam game now and record a new one. Needs `game.manage`.",
+				"operationId": "steam_check",
+				"parameters": [
+					{
+						"name": "game_id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The result of the check",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CheckView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/steam/failures": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Steam apps the sync gave up on or is skipping.",
+				"description": "Filters: `filter[reason]` (`not_game`, `no_server`, `no_match`, `ambiguous` or `error`) and\n`filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),\n`app_id` or `failure_count`. Needs `game.manage`.",
+				"operationId": "steam_failures_list",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of failures",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_FailureView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/steam/failures/{app_id}": {
+			"delete": {
+				"tags": ["games"],
+				"summary": "Forget a failed app, so the next sync looks at it again. Needs `game.manage`.",
+				"operationId": "steam_failures_clear",
+				"parameters": [
+					{
+						"name": "app_id",
+						"in": "path",
+						"description": "Steam app id",
+						"required": true,
+						"schema": {
+							"type": "integer",
+							"format": "int64"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The entry is removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalogue/steam/sync": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Start a Steam sync in the background. It runs even when the daily run is off, but the\noperator must have turned `steam.sync_enabled` on to opt in to contacting Steam. Needs\n`game.manage`.",
+				"operationId": "steam_sync_start",
+				"responses": {
+					"202": {
+						"description": "The sync started",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SyncStarted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Games in the catalogue.",
+				"description": "Filters: `filter[source]` (`steam` or `manual`), `filter[os]` (`windows` or `linux`) and\n`filter[has_servers]` (`true` or `false`). `q` matches the name or slug. Sort by `name`\n(default), `created_at`, `updated_at` or `source`.",
+				"operationId": "games_list",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of games",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_GameView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["games"],
+				"summary": "Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`.\nNeeds `game.manage`.",
+				"operationId": "games_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateGame"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The new game",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/export.csv": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The game list as CSV, replacing the spreadsheet export of the original `GameWeaver`.",
+				"description": "Columns: name, slug, source, Steam app ids, supported systems, latest version, genres,\ndevelopers, publishers, store URL and last change. Cells that start with `=`, `+`, `-`,\n`@`, a tab or a carriage return get a leading `'` so a spreadsheet shows them as text.\nNeeds `game.view`.",
+				"operationId": "games_export_csv",
+				"responses": {
+					"200": {
+						"description": "The games as CSV",
+						"content": {
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}": {
+			"get": {
+				"tags": ["games"],
+				"summary": "One game.",
+				"operationId": "games_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The game",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["games"],
+				"summary": "Remove a game. Refused with 409 while servers use it. Needs `game.manage`.",
+				"operationId": "games_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The game is removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["games"],
+				"summary": "Change a game. Needs `game.manage`.",
+				"operationId": "games_patch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PatchGame"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The game after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/export": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Export one game with its metadata and default profile as a `gameweaver-game` document.\nNeeds `game.view`.",
+				"operationId": "games_export",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The game document, sent as a download",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameExport"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/files": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Files of a manual game, newest first.",
+				"operationId": "game_files_list",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The files",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/FileView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["games"],
+				"summary": "Upload a file of a manual game as `multipart/form-data`.",
+				"description": "Fields: `version` (required), `notes`, `format`, `make_current`, then `file`. The text\nfields must come before `file`. Needs `game.manage`.",
+				"operationId": "game_files_upload",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"multipart/form-data": {
+							"schema": {
+								"$ref": "#/components/schemas/UploadBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The stored file",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/FileView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The file exceeds files.max_upload_bytes"
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/files/{file_id}": {
+			"delete": {
+				"tags": ["games"],
+				"summary": "Delete a file. Refused with 409 when it is the current file and servers use the game.\nNeeds `game.manage`.",
+				"operationId": "game_files_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "file_id",
+						"in": "path",
+						"description": "File id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The file is removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["games"],
+				"summary": "Change a file's version or notes, or make it the current file. Needs `game.manage`.",
+				"operationId": "game_files_patch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "file_id",
+						"in": "path",
+						"description": "File id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PatchFile"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The file after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/FileView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/version-check": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The version check setup of a manual game. Needs `game.manage`.",
+				"operationId": "game_version_check_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The setup",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CheckView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["games"],
+				"summary": "Set up or replace the version check of a manual game. The URL, selectors and hosts are\nvalidated; nothing is fetched. Needs `game.manage`.",
+				"operationId": "game_version_check_put",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CheckSetup"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The setup",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CheckView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/version-check/test": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Run a version check without saving anything and report what each selector found and\nwhich errors occurred. Needs `game.manage`.",
+				"operationId": "game_version_check_test",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CheckSetup"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "What the selectors found",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CheckReport"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/versions": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Version history of a game, newest detection first.",
+				"operationId": "games_versions",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The versions",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/VersionView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/grants": {
 			"get": {
 				"tags": ["grants"],
@@ -4226,6 +6082,827 @@
 				]
 			}
 		},
+		"/api/v1/portable/import": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Import a profile, a game, a catalogue bundle or an original `GameWeaver` game export.",
+				"description": "The document is JSON or gzip, told apart by its `kind` (`gameweaver-profile`,\n`gameweaver-game`), its `format` (`gameweaver-catalogue`) or the property names of the\noriginal export. Everything is validated with the rules of the games and profiles APIs;\nthe report lists what is new, changed, unchanged or turned down (with the reasons), the\ndiff of the default profile and, for an original export, what the conversion dropped.\nOriginal exports are marked `origin: legacy` and need a review. With `dry_run=true`\nnothing is written. Games and default profiles need `game.manage`, shared profiles\n`profile.edit`; free-form launch arguments and new resources are removed or refused unless\nthe caller holds `settings.manage`. The size cap is `catalogue.max_import_bytes` after\ndecompression, and `profiles.max_file_bytes` applies to every profile document.",
+				"operationId": "portable_import",
+				"parameters": [
+					{
+						"name": "dry_run",
+						"in": "query",
+						"description": "Report only; write nothing",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"requestBody": {
+					"description": "A profile, game or catalogue document, or an original GameWeaver game export; gzip data is detected by its header",
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PortableDocumentSchema"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "What was or would be imported",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PortableReport"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The document is over the size cap (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/profiles": {
+			"get": {
+				"tags": ["profiles"],
+				"summary": "Profiles the caller can see.",
+				"description": "Filters: `filter[game_id]` and `filter[kind]` (`default`, `shared` or `server`). `q`\nmatches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.",
+				"operationId": "profiles_list",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of profiles",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_ProfileSummary"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["profiles"],
+				"summary": "Add a profile. A `default` profile needs `game.manage`; a `shared` profile needs\n`profile.edit` and the game's default profile to exist, and the caller owns it.",
+				"operationId": "profiles_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateProfile"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The new profile",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProfileView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The document or a raw file is over `profiles.max_file_bytes` (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/profiles/preview": {
+			"post": {
+				"tags": ["profiles"],
+				"summary": "Resolve a game default, an optional shared profile and a server override into the\neffective configuration with the layer each value came from. Nothing is stored. Needs\n`game.view`, and `profile.view` on the shared profile.",
+				"operationId": "profiles_preview",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PreviewRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The effective configuration",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PreviewView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The override is over `profiles.max_file_bytes` (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/profiles/{id}": {
+			"get": {
+				"tags": ["profiles"],
+				"summary": "One profile with its document. The `ETag` header holds its version. Needs `profile.view`\non the profile.",
+				"operationId": "profiles_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Profile id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The profile",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProfileView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["profiles"],
+				"summary": "Remove a profile. Refused with 409 `profile_in_use` while servers use it. Needs\n`profile.edit` on the profile, or `game.manage` for a default profile.",
+				"operationId": "profiles_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Profile id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The profile is removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["profiles"],
+				"summary": "Change a profile. Send the version you read as `If-Match` or `expected_version`; a stale\nversion gets 412 `version_conflict` with the current profile. Needs `profile.edit` on the\nprofile, or `game.manage` for a default profile.",
+				"operationId": "profiles_patch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Profile id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PatchProfile"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The profile after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProfileView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"412": {
+						"description": "The profile changed since the given version (`version_conflict`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProfileConflict"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The document or a raw file is over `profiles.max_file_bytes` (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"428": {
+						"description": "Neither `If-Match` nor `expected_version` was sent (`precondition_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/profiles/{id}/clone": {
+			"post": {
+				"tags": ["profiles"],
+				"summary": "Copy a shared or server profile into a new shared profile owned by the caller. Needs\n`profile.view` on the original and the global `profile.edit`.",
+				"operationId": "profiles_clone",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Profile id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CloneProfile"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The copy",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProfileView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "The copy is over `profiles.max_file_bytes` (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/profiles/{id}/export": {
+			"get": {
+				"tags": ["profiles"],
+				"summary": "Export one profile as a `gameweaver-profile` document.",
+				"description": "A `default` profile holds a full definition, a `shared` profile an overlay. The document\nnames the game by slug and Steam ids and holds placeholders only, never values. Server\nprofiles cannot be exported. Needs `profile.view` on the profile.",
+				"operationId": "profiles_export",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Profile id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The profile document, sent as a download",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProfileExport"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/roles": {
 			"get": {
 				"tags": ["roles"],
@@ -4575,6 +7252,1279 @@
 					},
 					"412": {
 						"description": "The role changed since `expected_version` (`version_conflict`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Game servers the caller can see.",
+				"description": "Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),\n`filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's\nfavourites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`\nor `state`. Private servers appear only to callers with a grant on them or their host.",
+				"operationId": "servers_list",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of servers",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_ServerView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["servers"],
+				"summary": "Create a server and queue its install. Needs `server.create` granted on the host, or held\nglobally together with `host.view` on the host. The caller owns the server. An\n`Idempotency-Key` header is passed to the create hooks.",
+				"operationId": "servers_create",
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"description": "Repeats of a request with the same key answer with the first result",
+						"required": false,
+						"schema": {
+							"type": ["string", "null"]
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateServer"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The server, with its install activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CreateAccepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "One server. The `ETag` header holds its version. Needs `server.view`.",
+				"operationId": "servers_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The server",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["servers"],
+				"summary": "Delete a server: it is stopped and uninstalled on its host, then removed. Backups are kept\nunless `delete_backups=true`. A server on a disabled host is removed at once (204).\nNeeds `server.delete`.",
+				"operationId": "servers_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "delete_backups",
+						"in": "query",
+						"description": "Also delete the server's backups; they are kept by default.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The uninstall activity; the server goes when it succeeds",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"204": {
+						"description": "The server is removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["servers"],
+				"summary": "Change a server's settings. Send the version you read as `If-Match` or\n`expected_version`. Ports change through the port routes. Needs `server.edit`; an override\nwith free-form extra arguments or new resources also needs `settings.manage`.",
+				"operationId": "servers_patch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PatchServer"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The server after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"412": {
+						"description": "The server changed since the given version (`version_conflict`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerConflict"
+								}
+							}
+						}
+					},
+					"428": {
+						"description": "Neither `If-Match` nor `expected_version` was sent (`precondition_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/effective-config": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "The server's effective configuration: the game default, its shared profile and its\noverride, with the layer each value came from. Never contains password values. Needs\n`server.view`.",
+				"operationId": "servers_effective_config",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The effective configuration",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/EffectiveConfigView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/favorite": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Mark the server as a favourite of the caller. Needs `server.view`.",
+				"operationId": "servers_favorite",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Marked"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["servers"],
+				"summary": "Remove the server from the caller's favourites. Needs `server.view`.",
+				"operationId": "servers_unfavorite",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Unmarked"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/install": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Install the game files. Needs `server.edit`.",
+				"operationId": "servers_install",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The install activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/kill": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Kill the server's processes at once; it should not run. A kill cannot be cancelled once\nqueued. Needs `server.stop`.",
+				"operationId": "servers_kill",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The kill activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/owner": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the\nAdmin level on it and the previous owner loses theirs.",
+				"operationId": "servers_transfer_owner",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewOwner"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "Transferred"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/restart": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Stop and start the server; it should run. Needs `server.start` and `server.stop`.",
+				"operationId": "servers_restart",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The restart activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/secrets/{kind}": {
+			"put": {
+				"tags": ["servers"],
+				"summary": "Set or clear a password of the server: `password`, `admin_password` or `rcon_password`.\nThe value is sealed and never returned. Needs `server.edit`.",
+				"operationId": "servers_set_secret",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "kind",
+						"in": "path",
+						"description": "`password`, `admin_password` or `rcon_password`",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SecretBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "Saved"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/start": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Start the server; it should run from now on, also after its host reboots. Needs\n`server.start`.",
+				"operationId": "servers_start",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The start activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/stop": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Stop the server gracefully; it should not run. Needs `server.stop`.",
+				"operationId": "servers_stop",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The stop activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/update": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Update the game files. Needs `server.edit`.",
+				"operationId": "servers_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "validate",
+						"in": "query",
+						"description": "Verify existing files while updating.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The update activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ActionAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -5723,6 +9673,17 @@
 					}
 				}
 			},
+			"ActionAccepted": {
+				"type": "object",
+				"description": "A queued action.",
+				"required": ["activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that carries it out."
+					}
+				}
+			},
 			"ActivityView": {
 				"type": "object",
 				"description": "One activity: a command for a Woven host.",
@@ -5860,6 +9821,169 @@
 				},
 				"additionalProperties": false
 			},
+			"BuiltinView": {
+				"type": "object",
+				"description": "A built-in game and whether the catalogue has it already.",
+				"required": ["id", "slug", "name", "description", "added", "java_min_major", "eula_url"],
+				"properties": {
+					"added": {
+						"type": "boolean",
+						"description": "Whether a game with this slug is in the catalogue."
+					},
+					"description": {
+						"type": "string",
+						"description": "Free text."
+					},
+					"eula_url": {
+						"type": ["string", "null"],
+						"description": "Where the licence agreement the user must accept is published."
+					},
+					"id": {
+						"type": "string",
+						"description": "Stable id of the built-in; send it to the add operation."
+					},
+					"java_min_major": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "Lowest Java major version the game needs on the host, if it needs Java.",
+						"minimum": 0
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"slug": {
+						"type": "string",
+						"description": "Slug the game gets in the catalogue."
+					}
+				}
+			},
+			"Bundle": {
+				"type": "object",
+				"description": "A catalogue bundle.",
+				"required": ["format", "schema_version", "generated_at", "source_instance", "games"],
+				"properties": {
+					"format": {
+						"type": "string",
+						"description": "Always `gameweaver-catalogue`."
+					},
+					"games": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/BundleGame"
+						},
+						"description": "The games."
+					},
+					"generated_at": {
+						"type": "string",
+						"description": "When the bundle was made."
+					},
+					"schema_version": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Always 1.",
+						"minimum": 0
+					},
+					"source_instance": {
+						"type": "string",
+						"description": "Which program produced it."
+					}
+				}
+			},
+			"BundleGame": {
+				"type": "object",
+				"description": "One game of a bundle.",
+				"required": ["slug", "name", "source_kind", "steam_app_id", "steam_server_app_id", "default_profile"],
+				"properties": {
+					"default_profile": {
+						"type": ["object", "null"],
+						"description": "The game's default profile, a game definition (`schema_version` 1); null when the\ngame has none."
+					},
+					"metadata": {
+						"$ref": "#/components/schemas/BundleMetadata",
+						"description": "Descriptive data."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"slug": {
+						"type": "string",
+						"description": "Unique URL-safe name; the primary match key."
+					},
+					"source_kind": {
+						"type": "string",
+						"description": "`steam` or `manual`."
+					},
+					"steam_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the game."
+					},
+					"steam_server_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the dedicated server; required for Steam games."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "When the game last changed on the producing instance; informational on import."
+					}
+				},
+				"additionalProperties": false
+			},
+			"BundleMetadata": {
+				"type": "object",
+				"description": "Descriptive data of a bundled game.",
+				"properties": {
+					"cover_image_url": {
+						"type": "string",
+						"description": "Cover image URL; empty when none."
+					},
+					"description": {
+						"type": "string",
+						"description": "Free text."
+					},
+					"developers": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Developers."
+					},
+					"genres": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Genres."
+					},
+					"header_image_url": {
+						"type": "string",
+						"description": "Header image URL; empty when none."
+					},
+					"publishers": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Publishers."
+					},
+					"store_url": {
+						"type": "string",
+						"description": "Store page URL; empty when none."
+					},
+					"supports_linux": {
+						"type": "boolean",
+						"description": "A Linux build exists."
+					},
+					"supports_windows": {
+						"type": "boolean",
+						"description": "A Windows build exists."
+					}
+				},
+				"additionalProperties": false
+			},
 			"Catalog": {
 				"type": "object",
 				"description": "The permission catalogue.",
@@ -5964,6 +10088,112 @@
 				},
 				"additionalProperties": false
 			},
+			"CheckReport": {
+				"type": "object",
+				"description": "What a check found.",
+				"required": ["version", "follow_url", "download_url", "hash", "errors"],
+				"properties": {
+					"download_url": {
+						"type": ["string", "null"],
+						"description": "The selected download URL."
+					},
+					"errors": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "What went wrong, one entry per failed step or selector."
+					},
+					"follow_url": {
+						"type": ["string", "null"],
+						"description": "URL of the second request, when `follow` is set."
+					},
+					"hash": {
+						"type": ["string", "null"],
+						"description": "The selected hash, lowercase hex."
+					},
+					"version": {
+						"type": ["string", "null"],
+						"description": "The selected version."
+					}
+				}
+			},
+			"CheckSetup": {
+				"type": "object",
+				"description": "The complete check setup of a game.",
+				"required": ["enabled", "allowed_download_hosts", "config"],
+				"properties": {
+					"allowed_download_hosts": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Host names (or `*.suffix`) every request and redirect hop must stay within."
+					},
+					"auto_fetch": {
+						"type": "boolean",
+						"description": "A new version's file is downloaded and stored; needs both download selectors."
+					},
+					"config": {
+						"$ref": "#/components/schemas/VersionCheckConfig",
+						"description": "What to fetch."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "The hourly job runs the check."
+					}
+				},
+				"additionalProperties": false
+			},
+			"CheckView": {
+				"type": "object",
+				"description": "The version check of a game and how its last run went.",
+				"required": ["enabled", "auto_fetch", "allowed_download_hosts", "config", "last_checked_at", "last_error", "updated_at"],
+				"properties": {
+					"allowed_download_hosts": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Hosts every request must stay within."
+					},
+					"auto_fetch": {
+						"type": "boolean",
+						"description": "New versions are downloaded."
+					},
+					"config": {
+						"$ref": "#/components/schemas/VersionCheckConfig",
+						"description": "What to fetch and select."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "The hourly job runs the check."
+					},
+					"last_checked_at": {
+						"type": ["string", "null"],
+						"description": "When the last check ran."
+					},
+					"last_error": {
+						"type": "string",
+						"description": "Why the last check failed; empty when it did not."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change of the setup."
+					}
+				}
+			},
+			"CloneProfile": {
+				"type": "object",
+				"description": "Options of a clone.",
+				"properties": {
+					"name": {
+						"type": ["string", "null"],
+						"description": "Name of the copy; defaults to the original's name followed by ` (copy)`."
+					}
+				},
+				"additionalProperties": false
+			},
 			"CodeRequest": {
 				"type": "object",
 				"description": "Body with one authenticator code.",
@@ -6007,6 +10237,96 @@
 					}
 				}
 			},
+			"CreateAccepted": {
+				"type": "object",
+				"description": "A queued create.",
+				"required": ["server", "activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The install activity."
+					},
+					"server": {
+						"$ref": "#/components/schemas/ServerView",
+						"description": "The new server."
+					}
+				}
+			},
+			"CreateGame": {
+				"type": "object",
+				"description": "A game to add.",
+				"required": ["name", "source_kind"],
+				"properties": {
+					"cover_image_url": {
+						"type": "string",
+						"description": "Cover image: empty or an https URL on an allowed image host."
+					},
+					"description": {
+						"type": "string",
+						"description": "Free text, at most 4000 characters."
+					},
+					"developers": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Developers, at most 16 entries."
+					},
+					"genres": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Genres, at most 16 entries."
+					},
+					"header_image_url": {
+						"type": "string",
+						"description": "Header image: empty or an https URL on an allowed image host."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name, 1 to 128 characters."
+					},
+					"publishers": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Publishers, at most 16 entries."
+					},
+					"slug": {
+						"type": ["string", "null"],
+						"description": "URL-safe name; derived from the name when absent."
+					},
+					"source_kind": {
+						"type": "string",
+						"description": "`steam` or `manual`."
+					},
+					"steam_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the game."
+					},
+					"steam_server_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the dedicated server; required for Steam games, not needed for manual."
+					},
+					"store_url": {
+						"type": "string",
+						"description": "Store page: empty or an https URL."
+					},
+					"supports_linux": {
+						"type": "boolean",
+						"description": "A Linux build exists."
+					},
+					"supports_windows": {
+						"type": "boolean",
+						"description": "A Windows build exists."
+					}
+				},
+				"additionalProperties": false
+			},
 			"CreateInvitationRequest": {
 				"type": "object",
 				"description": "Body of `POST /api/v1/invitations`.",
@@ -6022,6 +10342,78 @@
 							"type": "string"
 						},
 						"description": "Ids of the global roles the new account receives."
+					}
+				},
+				"additionalProperties": false
+			},
+			"CreateProfile": {
+				"type": "object",
+				"description": "A profile to add.",
+				"required": ["game_id", "name", "definition"],
+				"properties": {
+					"allow_auto_delete": {
+						"type": "boolean",
+						"description": "The cleanup job may delete the profile once no server uses it; shared profiles only."
+					},
+					"definition": {
+						"type": "object",
+						"description": "A game definition for `default`, a profile overlay for `shared`."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game the profile belongs to."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`shared` (default) or `default`; a game has one default profile."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name, 1 to 128 characters."
+					}
+				},
+				"additionalProperties": false
+			},
+			"CreateServer": {
+				"type": "object",
+				"description": "A server to create.",
+				"required": ["name", "host_id", "game_id"],
+				"properties": {
+					"admin_password": {
+						"type": ["string", "null"],
+						"description": "Admin password, write-only."
+					},
+					"eula_accepted": {
+						"type": "boolean",
+						"description": "The creator accepts the game's EULA."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game it runs; it must support the host's operating system."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host it goes on."
+					},
+					"is_private": {
+						"type": "boolean",
+						"description": "Hide it from lists of users without a grant on it."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name, 1 to 64 characters."
+					},
+					"password": {
+						"type": ["string", "null"],
+						"description": "Join password, write-only."
+					},
+					"rcon_password": {
+						"type": ["string", "null"],
+						"description": "RCON password, write-only; a random one is generated when absent."
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "A shared profile of the game to inherit from."
 					}
 				},
 				"additionalProperties": false
@@ -6064,6 +10456,25 @@
 					}
 				}
 			},
+			"DiffEntry": {
+				"type": "object",
+				"description": "One change between the stored default profile and the imported one.",
+				"required": ["section", "key", "change"],
+				"properties": {
+					"change": {
+						"type": "string",
+						"description": "`added`, `removed` or `changed`."
+					},
+					"key": {
+						"type": "string",
+						"description": "The resource or step key; `resource: path[category]key` for items."
+					},
+					"section": {
+						"type": "string",
+						"description": "`resources`, `launch`, `items` or another top-level section of the definition."
+					}
+				}
+			},
 			"DiskView": {
 				"type": "object",
 				"description": "Capacity of one disk.",
@@ -6084,6 +10495,36 @@
 						"type": "integer",
 						"format": "int64",
 						"minimum": 0
+					}
+				}
+			},
+			"EffectiveConfigView": {
+				"type": "object",
+				"description": "The effective configuration of a server.",
+				"required": ["server_id", "game_id", "shared_profile_id", "resolved", "issues"],
+				"properties": {
+					"game_id": {
+						"type": "string",
+						"description": "Its game."
+					},
+					"issues": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/IssueView"
+						},
+						"description": "Problems with the overlays or the resolved definition; empty when it is valid."
+					},
+					"resolved": {
+						"type": "object",
+						"description": "The resolved definition with a `provenance` of `game_default`, `shared_profile` or\n`server_override` on every resource, item, launch option and the stall timeout.\nValues are templates; passwords stay as `{{gw.password}}` style placeholders."
+					},
+					"server_id": {
+						"type": "string",
+						"description": "The server."
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "The shared profile applied, if any."
 					}
 				}
 			},
@@ -6202,6 +10643,277 @@
 					}
 				}
 			},
+			"FailureView": {
+				"type": "object",
+				"description": "A Steam app the sync could not import.",
+				"required": ["app_id", "name", "reason", "failure_count", "last_attempt_at", "next_recheck_at", "excluded"],
+				"properties": {
+					"app_id": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Steam app id."
+					},
+					"excluded": {
+						"type": "boolean",
+						"description": "The sync skips the app."
+					},
+					"failure_count": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Failed attempts so far."
+					},
+					"last_attempt_at": {
+						"type": "string",
+						"description": "When the last attempt failed."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name Steam gave the app."
+					},
+					"next_recheck_at": {
+						"type": ["string", "null"],
+						"description": "When an excluded app is tried again; null excludes it for good."
+					},
+					"reason": {
+						"type": "string",
+						"description": "`not_game`, `no_server`, `no_match`, `ambiguous` or `error`."
+					}
+				}
+			},
+			"FileView": {
+				"type": "object",
+				"description": "A file of a manual game.",
+				"required": ["id", "game_id", "version", "filename", "format", "size", "sha256", "uploaded_by", "created_at", "is_current", "notes"],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "Upload time."
+					},
+					"filename": {
+						"type": "string",
+						"description": "Name the upload had; never used as a path."
+					},
+					"format": {
+						"type": "string",
+						"description": "`binary`, `zip` or `tar_gz`."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game."
+					},
+					"id": {
+						"type": "string",
+						"description": "File id."
+					},
+					"is_current": {
+						"type": "boolean",
+						"description": "Servers install this file."
+					},
+					"notes": {
+						"type": "string",
+						"description": "Free text."
+					},
+					"sha256": {
+						"type": "string",
+						"description": "SHA-256 of the content, lowercase hex."
+					},
+					"size": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes."
+					},
+					"uploaded_by": {
+						"type": ["string", "null"],
+						"description": "The account that uploaded it; null when the server fetched it."
+					},
+					"version": {
+						"type": "string",
+						"description": "Version the file carries."
+					}
+				}
+			},
+			"Follow": {
+				"type": "object",
+				"description": "A second request to make after the first, such as Minecraft's version manifest pointing at\none JSON document per version.",
+				"required": ["url_selector"],
+				"properties": {
+					"url_selector": {
+						"type": "string",
+						"description": "Selector on the first response giving the URL of the second. `{version}` stands for\nthe selected version, for example `$.versions[?@.id=='{version}'].url`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"GameExport": {
+				"type": "object",
+				"description": "A game and its default profile as a portable document.",
+				"required": ["kind", "schema_version", "game"],
+				"properties": {
+					"game": {
+						"$ref": "#/components/schemas/BundleGame",
+						"description": "The game with its metadata and default profile."
+					},
+					"kind": {
+						"type": "string",
+						"description": "Always `gameweaver-game`."
+					},
+					"schema_version": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Always 1.",
+						"minimum": 0
+					}
+				}
+			},
+			"GameRef": {
+				"type": "object",
+				"description": "The identity of a game inside a profile document.",
+				"required": ["slug", "steam_app_id", "steam_server_app_id"],
+				"properties": {
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI; informational."
+					},
+					"slug": {
+						"type": "string",
+						"description": "The game's slug; the first match key."
+					},
+					"source_kind": {
+						"type": "string",
+						"description": "`steam` or `manual`; informational."
+					},
+					"steam_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the game."
+					},
+					"steam_server_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the dedicated server; the second match key."
+					}
+				},
+				"additionalProperties": false
+			},
+			"GameView": {
+				"type": "object",
+				"description": "A game.",
+				"required": [
+					"id",
+					"name",
+					"slug",
+					"description",
+					"source_kind",
+					"steam_app_id",
+					"steam_server_app_id",
+					"supports_windows",
+					"supports_linux",
+					"latest_version",
+					"latest_version_checked_at",
+					"default_profile_id",
+					"cover_image_url",
+					"header_image_url",
+					"store_url",
+					"developers",
+					"publishers",
+					"genres",
+					"created_at",
+					"updated_at"
+				],
+				"properties": {
+					"cover_image_url": {
+						"type": "string",
+						"description": "Cover image URL; empty when none."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"default_profile_id": {
+						"type": ["string", "null"],
+						"description": "Profile new servers start from."
+					},
+					"description": {
+						"type": "string",
+						"description": "Free text."
+					},
+					"developers": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Developers."
+					},
+					"genres": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Genres."
+					},
+					"header_image_url": {
+						"type": "string",
+						"description": "Header image URL; empty when none."
+					},
+					"id": {
+						"type": "string",
+						"description": "Game id."
+					},
+					"latest_version": {
+						"type": "string",
+						"description": "Newest known version; empty before the first check."
+					},
+					"latest_version_checked_at": {
+						"type": ["string", "null"],
+						"description": "When the newest version was last checked."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"publishers": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Publishers."
+					},
+					"slug": {
+						"type": "string",
+						"description": "Unique URL-safe name."
+					},
+					"source_kind": {
+						"type": "string",
+						"description": "`steam` or `manual`."
+					},
+					"steam_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the game; null when unknown."
+					},
+					"steam_server_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the dedicated server; null for manual games."
+					},
+					"store_url": {
+						"type": "string",
+						"description": "Store page URL; empty when none."
+					},
+					"supports_linux": {
+						"type": "boolean",
+						"description": "A Linux build exists."
+					},
+					"supports_windows": {
+						"type": "boolean",
+						"description": "A Windows build exists."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					}
+				}
+			},
 			"GrantView": {
 				"type": "object",
 				"description": "A grant as returned by the API.",
@@ -6260,6 +10972,11 @@
 						}
 					}
 				}
+			},
+			"HashAlgo": {
+				"type": "string",
+				"description": "Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no\ndefence against a malicious mirror.",
+				"enum": ["sha1", "sha256"]
 			},
 			"HostDetail": {
 				"allOf": [
@@ -6491,6 +11208,92 @@
 					}
 				}
 			},
+			"ImportEntry": {
+				"type": "object",
+				"description": "One game the import accepted.",
+				"required": ["slug", "name", "changed", "warnings"],
+				"properties": {
+					"changed": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Fields that change (`default_profile` for the profile); empty for new and unchanged\ngames."
+					},
+					"name": {
+						"type": "string",
+						"description": "The game's name."
+					},
+					"slug": {
+						"type": "string",
+						"description": "The game's slug in this catalogue."
+					},
+					"warnings": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Things the importer adjusted, such as stripped extra arguments."
+					}
+				}
+			},
+			"ImportRejection": {
+				"type": "object",
+				"description": "One game the import turned down.",
+				"required": ["slug", "reasons"],
+				"properties": {
+					"reasons": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Every problem found."
+					},
+					"slug": {
+						"type": "string",
+						"description": "The slug the bundle gave it; may be empty or shortened."
+					}
+				}
+			},
+			"ImportReport": {
+				"type": "object",
+				"description": "What an import did, or with `dry_run` would do.",
+				"required": ["dry_run", "new", "updated", "unchanged", "rejected"],
+				"properties": {
+					"dry_run": {
+						"type": "boolean",
+						"description": "Nothing was written."
+					},
+					"new": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ImportEntry"
+						},
+						"description": "Games added."
+					},
+					"rejected": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ImportRejection"
+						},
+						"description": "Games turned down with the reasons."
+					},
+					"unchanged": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ImportEntry"
+						},
+						"description": "Games that already match."
+					},
+					"updated": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ImportEntry"
+						},
+						"description": "Games that change."
+					}
+				}
+			},
 			"InstallCommands": {
 				"type": "object",
 				"description": "Commands that enroll a host with the token, ready to copy.",
@@ -6541,6 +11344,25 @@
 							"type": "string"
 						},
 						"description": "Ids of the global roles the new account receives."
+					}
+				}
+			},
+			"IssueView": {
+				"type": "object",
+				"description": "One problem found in the resolved configuration.",
+				"required": ["location", "code", "message"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Category, such as `template` or `invalid_path`."
+					},
+					"location": {
+						"type": "string",
+						"description": "Where, for example `resources[2].items[0].value`."
+					},
+					"message": {
+						"type": "string",
+						"description": "What is wrong."
 					}
 				}
 			},
@@ -6860,6 +11682,220 @@
 					}
 				}
 			},
+			"ListPage_FailureView": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "A Steam app the sync could not import.",
+							"required": ["app_id", "name", "reason", "failure_count", "last_attempt_at", "next_recheck_at", "excluded"],
+							"properties": {
+								"app_id": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Steam app id."
+								},
+								"excluded": {
+									"type": "boolean",
+									"description": "The sync skips the app."
+								},
+								"failure_count": {
+									"type": "integer",
+									"format": "int32",
+									"description": "Failed attempts so far."
+								},
+								"last_attempt_at": {
+									"type": "string",
+									"description": "When the last attempt failed."
+								},
+								"name": {
+									"type": "string",
+									"description": "Name Steam gave the app."
+								},
+								"next_recheck_at": {
+									"type": ["string", "null"],
+									"description": "When an excluded app is tried again; null excludes it for good."
+								},
+								"reason": {
+									"type": "string",
+									"description": "`not_game`, `no_server`, `no_match`, `ambiguous` or `error`."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
+			"ListPage_GameView": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "A game.",
+							"required": [
+								"id",
+								"name",
+								"slug",
+								"description",
+								"source_kind",
+								"steam_app_id",
+								"steam_server_app_id",
+								"supports_windows",
+								"supports_linux",
+								"latest_version",
+								"latest_version_checked_at",
+								"default_profile_id",
+								"cover_image_url",
+								"header_image_url",
+								"store_url",
+								"developers",
+								"publishers",
+								"genres",
+								"created_at",
+								"updated_at"
+							],
+							"properties": {
+								"cover_image_url": {
+									"type": "string",
+									"description": "Cover image URL; empty when none."
+								},
+								"created_at": {
+									"type": "string",
+									"description": "Creation time."
+								},
+								"default_profile_id": {
+									"type": ["string", "null"],
+									"description": "Profile new servers start from."
+								},
+								"description": {
+									"type": "string",
+									"description": "Free text."
+								},
+								"developers": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "Developers."
+								},
+								"genres": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "Genres."
+								},
+								"header_image_url": {
+									"type": "string",
+									"description": "Header image URL; empty when none."
+								},
+								"id": {
+									"type": "string",
+									"description": "Game id."
+								},
+								"latest_version": {
+									"type": "string",
+									"description": "Newest known version; empty before the first check."
+								},
+								"latest_version_checked_at": {
+									"type": ["string", "null"],
+									"description": "When the newest version was last checked."
+								},
+								"name": {
+									"type": "string",
+									"description": "Name shown in the UI."
+								},
+								"publishers": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "Publishers."
+								},
+								"slug": {
+									"type": "string",
+									"description": "Unique URL-safe name."
+								},
+								"source_kind": {
+									"type": "string",
+									"description": "`steam` or `manual`."
+								},
+								"steam_app_id": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Steam app id of the game; null when unknown."
+								},
+								"steam_server_app_id": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Steam app id of the dedicated server; null for manual games."
+								},
+								"store_url": {
+									"type": "string",
+									"description": "Store page URL; empty when none."
+								},
+								"supports_linux": {
+									"type": "boolean",
+									"description": "A Linux build exists."
+								},
+								"supports_windows": {
+									"type": "boolean",
+									"description": "A Windows build exists."
+								},
+								"updated_at": {
+									"type": "string",
+									"description": "Last change."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
 			"ListPage_HostSummary": {
 				"type": "object",
 				"description": "One page of a list endpoint.",
@@ -6942,6 +11978,275 @@
 								"woven_version": {
 									"type": "string",
 									"description": "Woven version last reported."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
+			"ListPage_ProfileSummary": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "A profile in the list, without its document.",
+							"required": [
+								"id",
+								"game_id",
+								"kind",
+								"name",
+								"owner_id",
+								"allow_auto_delete",
+								"origin",
+								"review_required",
+								"schema_version",
+								"version",
+								"size_bytes",
+								"created_at",
+								"updated_at"
+							],
+							"properties": {
+								"allow_auto_delete": {
+									"type": "boolean",
+									"description": "The cleanup job may delete it once no server uses it."
+								},
+								"created_at": {
+									"type": "string",
+									"description": "Creation time."
+								},
+								"game_id": {
+									"type": "string",
+									"description": "The game it belongs to."
+								},
+								"id": {
+									"type": "string",
+									"description": "Profile id."
+								},
+								"kind": {
+									"type": "string",
+									"description": "`default`, `shared` or `server`."
+								},
+								"name": {
+									"type": "string",
+									"description": "Name shown in the UI."
+								},
+								"origin": {
+									"type": "string",
+									"description": "`native`, or `legacy` for a conversion of an original `GameWeaver` export."
+								},
+								"owner_id": {
+									"type": ["string", "null"],
+									"description": "The account that created it; null once that account is gone."
+								},
+								"review_required": {
+									"type": "boolean",
+									"description": "A converted profile needs a review; clear it with `PATCH` once reviewed."
+								},
+								"schema_version": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Schema version of the document."
+								},
+								"size_bytes": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Size of the stored document in bytes."
+								},
+								"updated_at": {
+									"type": "string",
+									"description": "Last change."
+								},
+								"version": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Version for `If-Match`; also the `ETag` of the profile."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
+			"ListPage_ServerView": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "A game server. Passwords are never included; only whether each is set.",
+							"required": [
+								"id",
+								"name",
+								"owner_id",
+								"host_id",
+								"game_id",
+								"override_profile_id",
+								"shared_profile_id",
+								"desired_state",
+								"actual_state",
+								"state_reason",
+								"state_changed_at",
+								"build_version",
+								"config_revision",
+								"ports",
+								"password_set",
+								"admin_password_set",
+								"rcon_password_set",
+								"is_private",
+								"eula_accepted_at",
+								"eula_accepted_by",
+								"deleting",
+								"favorite",
+								"version",
+								"created_at",
+								"updated_at"
+							],
+							"properties": {
+								"actual_state": {
+									"type": "string",
+									"description": "Last state the host reported: `not_installed`, `installing`, `stopped`, `starting`,\n`running`, `stopping`, `updating`, `crashed` or `failed`."
+								},
+								"admin_password_set": {
+									"type": "boolean",
+									"description": "Whether an admin password is set."
+								},
+								"build_version": {
+									"type": "string",
+									"description": "Installed build or version."
+								},
+								"config_revision": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Revision of the configuration the host should have."
+								},
+								"created_at": {
+									"type": "string",
+									"description": "Creation time."
+								},
+								"deleting": {
+									"type": "boolean",
+									"description": "The server is being deleted."
+								},
+								"desired_state": {
+									"type": "string",
+									"description": "`running` or `stopped`: what the server should be. A running server is started again\nafter its host reboots."
+								},
+								"eula_accepted_at": {
+									"type": ["string", "null"],
+									"description": "When the game's EULA was accepted."
+								},
+								"eula_accepted_by": {
+									"type": ["string", "null"],
+									"description": "Who accepted it."
+								},
+								"favorite": {
+									"type": "boolean",
+									"description": "The caller marked it as a favourite."
+								},
+								"game_id": {
+									"type": "string",
+									"description": "The game it runs."
+								},
+								"host_id": {
+									"type": "string",
+									"description": "The host it runs on."
+								},
+								"id": {
+									"type": "string",
+									"description": "Server id."
+								},
+								"is_private": {
+									"type": "boolean",
+									"description": "Hidden from lists of users without a grant on it."
+								},
+								"name": {
+									"type": "string",
+									"description": "Name."
+								},
+								"override_profile_id": {
+									"type": "string",
+									"description": "Its own override profile."
+								},
+								"owner_id": {
+									"type": ["string", "null"],
+									"description": "The owning account; null once that account is gone."
+								},
+								"password_set": {
+									"type": "boolean",
+									"description": "Whether a join password is set."
+								},
+								"ports": {
+									"$ref": "#/components/schemas/PortsView",
+									"description": "Ports."
+								},
+								"rcon_password_set": {
+									"type": "boolean",
+									"description": "Whether an RCON password is set."
+								},
+								"shared_profile_id": {
+									"type": ["string", "null"],
+									"description": "The shared profile it inherits from."
+								},
+								"state_changed_at": {
+									"type": ["string", "null"],
+									"description": "When the actual state last changed."
+								},
+								"state_reason": {
+									"type": ["string", "null"],
+									"description": "Why it is in that state, such as `crash`, `host_reboot` or `user`."
+								},
+								"updated_at": {
+									"type": "string",
+									"description": "Last change of its settings or desired state."
+								},
+								"version": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Version for `If-Match`; also the `ETag` of the server."
 								}
 							}
 						},
@@ -7166,6 +12471,18 @@
 					"scope_type": {
 						"type": "string",
 						"description": "`global`, `host`, `server` or `profile`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"NewOwner": {
+				"type": "object",
+				"description": "The new owner.",
+				"required": ["user_id"],
+				"properties": {
+					"user_id": {
+						"type": "string",
+						"description": "A user account."
 					}
 				},
 				"additionalProperties": false
@@ -7399,6 +12716,95 @@
 					}
 				}
 			},
+			"PatchFile": {
+				"type": "object",
+				"description": "Fields to change; at least one.",
+				"properties": {
+					"current": {
+						"type": ["boolean", "null"],
+						"description": "`true` makes this the file servers install; another file can only be replaced, never\nunset."
+					},
+					"notes": {
+						"type": ["string", "null"],
+						"description": "New notes."
+					},
+					"version": {
+						"type": ["string", "null"],
+						"description": "New version."
+					}
+				},
+				"additionalProperties": false
+			},
+			"PatchGame": {
+				"type": "object",
+				"description": "Fields to change; at least one. The source kind never changes.",
+				"properties": {
+					"cover_image_url": {
+						"type": ["string", "null"],
+						"description": "Cover image; empty clears it."
+					},
+					"description": {
+						"type": ["string", "null"],
+						"description": "New description."
+					},
+					"developers": {
+						"type": ["array", "null"],
+						"items": {
+							"type": "string"
+						},
+						"description": "Replaces the developers."
+					},
+					"genres": {
+						"type": ["array", "null"],
+						"items": {
+							"type": "string"
+						},
+						"description": "Replaces the genres."
+					},
+					"header_image_url": {
+						"type": ["string", "null"],
+						"description": "Header image; empty clears it."
+					},
+					"name": {
+						"type": ["string", "null"],
+						"description": "New name."
+					},
+					"publishers": {
+						"type": ["array", "null"],
+						"items": {
+							"type": "string"
+						},
+						"description": "Replaces the publishers."
+					},
+					"slug": {
+						"type": ["string", "null"],
+						"description": "New slug."
+					},
+					"steam_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "New Steam app id of the game."
+					},
+					"steam_server_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "New Steam app id of the dedicated server."
+					},
+					"store_url": {
+						"type": ["string", "null"],
+						"description": "Store page; empty clears it."
+					},
+					"supports_linux": {
+						"type": ["boolean", "null"],
+						"description": "A Linux build exists."
+					},
+					"supports_windows": {
+						"type": ["boolean", "null"],
+						"description": "A Windows build exists."
+					}
+				},
+				"additionalProperties": false
+			},
 			"PatchHost": {
 				"type": "object",
 				"description": "Fields to change; at least one.",
@@ -7417,6 +12823,417 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"PatchProfile": {
+				"type": "object",
+				"description": "Fields to change; at least one of the first three.",
+				"properties": {
+					"allow_auto_delete": {
+						"type": ["boolean", "null"],
+						"description": "New auto-delete flag; shared profiles only."
+					},
+					"definition": {
+						"type": ["object", "null"],
+						"description": "New document, replacing the old one."
+					},
+					"expected_version": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "The version the change is based on, when no `If-Match` header is sent."
+					},
+					"name": {
+						"type": ["string", "null"],
+						"description": "New name."
+					},
+					"review_required": {
+						"type": ["boolean", "null"],
+						"description": "Only `false` is accepted: it marks a converted profile as reviewed."
+					}
+				},
+				"additionalProperties": false
+			},
+			"PatchServer": {
+				"type": "object",
+				"description": "Settings to change; absent fields stay.",
+				"properties": {
+					"eula_accepted": {
+						"type": ["boolean", "null"],
+						"description": "`true` accepts the game's EULA."
+					},
+					"expected_version": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "The version the change is based on, when no `If-Match` header is sent."
+					},
+					"is_private": {
+						"type": ["boolean", "null"],
+						"description": "New private flag."
+					},
+					"name": {
+						"type": ["string", "null"],
+						"description": "New name."
+					},
+					"override": {
+						"type": ["object", "null"],
+						"description": "New override overlay of the server, replacing the old one; see\n`docs/dev/game-definitions.md`."
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "New shared profile of the server's game; null removes it."
+					}
+				},
+				"additionalProperties": false
+			},
+			"PortableDocumentSchema": {
+				"type": "object",
+				"description": "The body of an import: any of the documents `import` accepts.",
+				"required": ["kind"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"description": "`gameweaver-profile` or `gameweaver-game`; a catalogue bundle uses `format`\n`gameweaver-catalogue` instead and an original export has neither."
+					}
+				}
+			},
+			"PortableReport": {
+				"type": "object",
+				"description": "What an import did, or with `dry_run` would do.",
+				"required": ["kind", "dry_run", "origin", "review_required", "report", "shared_profile", "diff", "issues"],
+				"properties": {
+					"diff": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/DiffEntry"
+						},
+						"description": "How the imported default profile differs from the stored one; for single documents."
+					},
+					"dry_run": {
+						"type": "boolean",
+						"description": "Nothing was written."
+					},
+					"issues": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "What the conversion of an original export dropped or changed."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`profile`, `game`, `catalogue` or `legacy`."
+					},
+					"origin": {
+						"type": ["string", "null"],
+						"description": "`legacy` for a converted original export: its profiles are best-effort and need a\nreview; null otherwise."
+					},
+					"report": {
+						"$ref": "#/components/schemas/ImportReport",
+						"description": "Games and default profiles added, changed, unchanged or turned down."
+					},
+					"review_required": {
+						"type": "boolean",
+						"description": "The imported definitions should be reviewed before servers use them."
+					},
+					"shared_profile": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/SharedProfileEntry",
+								"description": "The shared profile a `gameweaver-profile` document of kind `shared` adds."
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				}
+			},
+			"PortsView": {
+				"type": "object",
+				"description": "Ports of a server; null while unassigned.",
+				"required": ["game", "peer", "query", "rcon"],
+				"properties": {
+					"game": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Game port."
+					},
+					"peer": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Peer port."
+					},
+					"query": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Query port."
+					},
+					"rcon": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "RCON port."
+					}
+				}
+			},
+			"PreviewRequest": {
+				"type": "object",
+				"description": "What to resolve.",
+				"required": ["game_id"],
+				"properties": {
+					"game_id": {
+						"type": "string",
+						"description": "The game whose default profile is the base layer."
+					},
+					"override": {
+						"type": ["object", "null"],
+						"description": "The server override overlay to apply last; empty when absent."
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "A shared profile of the game to apply on top of the default."
+					}
+				},
+				"additionalProperties": false
+			},
+			"PreviewView": {
+				"type": "object",
+				"description": "The effective configuration.",
+				"required": ["game_id", "shared_profile_id", "resolved", "issues"],
+				"properties": {
+					"game_id": {
+						"type": "string",
+						"description": "The game."
+					},
+					"issues": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/IssueView"
+						},
+						"description": "Problems with the overlays or the resolved definition; empty when it is valid."
+					},
+					"resolved": {
+						"type": "object",
+						"description": "The resolved definition: every resource, item, launch option and the stall timeout\ncarry a `provenance` of `game_default`, `shared_profile` or `server_override`;\n`removals` and `warnings` list what later layers removed or could not apply. Values\nare templates; secrets stay as `{{gw.password}}` style placeholders."
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "The shared profile applied, if any."
+					}
+				}
+			},
+			"ProfileConflict": {
+				"type": "object",
+				"description": "Body of the 412 `version_conflict` answer.",
+				"required": ["code", "message", "current"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "`version_conflict`."
+					},
+					"current": {
+						"$ref": "#/components/schemas/ProfileView",
+						"description": "The profile as it is now."
+					},
+					"message": {
+						"type": "string",
+						"description": "What happened."
+					}
+				}
+			},
+			"ProfileExport": {
+				"type": "object",
+				"description": "A profile as a portable document.",
+				"required": ["kind", "schema_version", "game", "profile", "definition"],
+				"properties": {
+					"definition": {
+						"type": "object",
+						"description": "A game definition for `default`, a profile overlay for `shared`; see\n`docs/dev/game-definitions.md`."
+					},
+					"game": {
+						"$ref": "#/components/schemas/GameRef",
+						"description": "The game the profile belongs to."
+					},
+					"kind": {
+						"type": "string",
+						"description": "Always `gameweaver-profile`."
+					},
+					"profile": {
+						"$ref": "#/components/schemas/ProfileMeta",
+						"description": "Kind and name."
+					},
+					"schema_version": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Always 1.",
+						"minimum": 0
+					}
+				}
+			},
+			"ProfileMeta": {
+				"type": "object",
+				"description": "Kind and name of the exported profile.",
+				"required": ["kind", "name"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"description": "`default` (a full definition) or `shared` (an overlay)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Profile name, 1 to 128 characters."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ProfileSummary": {
+				"type": "object",
+				"description": "A profile in the list, without its document.",
+				"required": [
+					"id",
+					"game_id",
+					"kind",
+					"name",
+					"owner_id",
+					"allow_auto_delete",
+					"origin",
+					"review_required",
+					"schema_version",
+					"version",
+					"size_bytes",
+					"created_at",
+					"updated_at"
+				],
+				"properties": {
+					"allow_auto_delete": {
+						"type": "boolean",
+						"description": "The cleanup job may delete it once no server uses it."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game it belongs to."
+					},
+					"id": {
+						"type": "string",
+						"description": "Profile id."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`default`, `shared` or `server`."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"origin": {
+						"type": "string",
+						"description": "`native`, or `legacy` for a conversion of an original `GameWeaver` export."
+					},
+					"owner_id": {
+						"type": ["string", "null"],
+						"description": "The account that created it; null once that account is gone."
+					},
+					"review_required": {
+						"type": "boolean",
+						"description": "A converted profile needs a review; clear it with `PATCH` once reviewed."
+					},
+					"schema_version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Schema version of the document."
+					},
+					"size_bytes": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size of the stored document in bytes."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Version for `If-Match`; also the `ETag` of the profile."
+					}
+				}
+			},
+			"ProfileView": {
+				"type": "object",
+				"description": "A profile with its document.",
+				"required": [
+					"id",
+					"game_id",
+					"kind",
+					"name",
+					"owner_id",
+					"allow_auto_delete",
+					"origin",
+					"review_required",
+					"schema_version",
+					"version",
+					"definition",
+					"created_at",
+					"updated_at"
+				],
+				"properties": {
+					"allow_auto_delete": {
+						"type": "boolean",
+						"description": "The cleanup job may delete it once no server uses it."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"definition": {
+						"type": "object",
+						"description": "A game definition for `default` profiles, a profile overlay for the others; see\n`docs/dev/game-definitions.md`."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game it belongs to."
+					},
+					"id": {
+						"type": "string",
+						"description": "Profile id."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`default`, `shared` or `server`."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"origin": {
+						"type": "string",
+						"description": "`native`, or `legacy` for a conversion of an original `GameWeaver` export."
+					},
+					"owner_id": {
+						"type": ["string", "null"],
+						"description": "The account that created it; null once that account is gone."
+					},
+					"review_required": {
+						"type": "boolean",
+						"description": "A converted profile needs a review; clear it with `PATCH` once reviewed."
+					},
+					"schema_version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Schema version of the document."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Version for `If-Match`; also the `ETag` of the profile."
+					}
+				}
 			},
 			"ProofRequest": {
 				"type": "object",
@@ -7968,6 +13785,171 @@
 				"description": "Kind of entity a grant can be scoped to.",
 				"enum": ["host", "server", "profile"]
 			},
+			"SecretBody": {
+				"type": "object",
+				"description": "A write-only password.",
+				"properties": {
+					"value": {
+						"type": ["string", "null"],
+						"description": "The password, 1 to 128 characters without control characters and not starting with\n`-` or `@`; null clears it."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ServerConflict": {
+				"type": "object",
+				"description": "Body of the 412 `version_conflict` answer.",
+				"required": ["code", "message", "current"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "`version_conflict`."
+					},
+					"current": {
+						"$ref": "#/components/schemas/ServerView",
+						"description": "The server as it is now."
+					},
+					"message": {
+						"type": "string",
+						"description": "What happened."
+					}
+				}
+			},
+			"ServerView": {
+				"type": "object",
+				"description": "A game server. Passwords are never included; only whether each is set.",
+				"required": [
+					"id",
+					"name",
+					"owner_id",
+					"host_id",
+					"game_id",
+					"override_profile_id",
+					"shared_profile_id",
+					"desired_state",
+					"actual_state",
+					"state_reason",
+					"state_changed_at",
+					"build_version",
+					"config_revision",
+					"ports",
+					"password_set",
+					"admin_password_set",
+					"rcon_password_set",
+					"is_private",
+					"eula_accepted_at",
+					"eula_accepted_by",
+					"deleting",
+					"favorite",
+					"version",
+					"created_at",
+					"updated_at"
+				],
+				"properties": {
+					"actual_state": {
+						"type": "string",
+						"description": "Last state the host reported: `not_installed`, `installing`, `stopped`, `starting`,\n`running`, `stopping`, `updating`, `crashed` or `failed`."
+					},
+					"admin_password_set": {
+						"type": "boolean",
+						"description": "Whether an admin password is set."
+					},
+					"build_version": {
+						"type": "string",
+						"description": "Installed build or version."
+					},
+					"config_revision": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Revision of the configuration the host should have."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"deleting": {
+						"type": "boolean",
+						"description": "The server is being deleted."
+					},
+					"desired_state": {
+						"type": "string",
+						"description": "`running` or `stopped`: what the server should be. A running server is started again\nafter its host reboots."
+					},
+					"eula_accepted_at": {
+						"type": ["string", "null"],
+						"description": "When the game's EULA was accepted."
+					},
+					"eula_accepted_by": {
+						"type": ["string", "null"],
+						"description": "Who accepted it."
+					},
+					"favorite": {
+						"type": "boolean",
+						"description": "The caller marked it as a favourite."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game it runs."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host it runs on."
+					},
+					"id": {
+						"type": "string",
+						"description": "Server id."
+					},
+					"is_private": {
+						"type": "boolean",
+						"description": "Hidden from lists of users without a grant on it."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name."
+					},
+					"override_profile_id": {
+						"type": "string",
+						"description": "Its own override profile."
+					},
+					"owner_id": {
+						"type": ["string", "null"],
+						"description": "The owning account; null once that account is gone."
+					},
+					"password_set": {
+						"type": "boolean",
+						"description": "Whether a join password is set."
+					},
+					"ports": {
+						"$ref": "#/components/schemas/PortsView",
+						"description": "Ports."
+					},
+					"rcon_password_set": {
+						"type": "boolean",
+						"description": "Whether an RCON password is set."
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "The shared profile it inherits from."
+					},
+					"state_changed_at": {
+						"type": ["string", "null"],
+						"description": "When the actual state last changed."
+					},
+					"state_reason": {
+						"type": ["string", "null"],
+						"description": "Why it is in that state, such as `crash`, `host_reboot` or `user`."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change of its settings or desired state."
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Version for `If-Match`; also the `ETag` of the server."
+					}
+				}
+			},
 			"ServiceAccountView": {
 				"type": "object",
 				"description": "A service account.",
@@ -8174,6 +14156,25 @@
 					}
 				}
 			},
+			"SharedProfileEntry": {
+				"type": "object",
+				"description": "A shared profile an import added.",
+				"required": ["id", "name", "game_slug"],
+				"properties": {
+					"game_slug": {
+						"type": "string",
+						"description": "Slug of the game it belongs to."
+					},
+					"id": {
+						"type": ["string", "null"],
+						"description": "The new profile's id; null on a dry run."
+					},
+					"name": {
+						"type": "string",
+						"description": "Profile name."
+					}
+				}
+			},
 			"SignedIn": {
 				"type": "object",
 				"description": "The account a sign-in or password change applies to; the session cookie is set on the response.",
@@ -8306,6 +14307,17 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"SyncStarted": {
+				"type": "object",
+				"description": "Answer of a started sync.",
+				"required": ["status"],
+				"properties": {
+					"status": {
+						"type": "string",
+						"description": "Always `started`; the result is in the server log and the games list."
+					}
+				}
 			},
 			"TestRequest": {
 				"type": "object",
@@ -8501,6 +14513,34 @@
 					}
 				}
 			},
+			"UploadBody": {
+				"type": "object",
+				"description": "Body of an upload, for the API document.",
+				"required": ["version", "file"],
+				"properties": {
+					"file": {
+						"type": "string",
+						"format": "binary",
+						"description": "The file content, last."
+					},
+					"format": {
+						"type": ["string", "null"],
+						"description": "`binary`, `zip` or `tar_gz`; chosen from the file name when absent. Send before `file`."
+					},
+					"make_current": {
+						"type": ["boolean", "null"],
+						"description": "`true` to make the file current. Send before `file`."
+					},
+					"notes": {
+						"type": ["string", "null"],
+						"description": "Notes; send before `file`."
+					},
+					"version": {
+						"type": "string",
+						"description": "Version of the file; send before `file`."
+					}
+				}
+			},
 			"UserView": {
 				"type": "object",
 				"description": "An account as shown to its owner and to admins.",
@@ -8600,6 +14640,80 @@
 					"status": {
 						"$ref": "#/components/schemas/SmtpStatus",
 						"description": "The saved settings' status after the check."
+					}
+				}
+			},
+			"VersionCheckConfig": {
+				"type": "object",
+				"description": "What to fetch and which parts of the answer to use.",
+				"required": ["url", "version_selector"],
+				"properties": {
+					"download_url_selector": {
+						"type": ["string", "null"],
+						"description": "Selector of the download URL, in the second response when `follow` is set."
+					},
+					"follow": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/Follow",
+								"description": "One further request whose response the download selectors read."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"hash_algo": {
+						"$ref": "#/components/schemas/HashAlgo",
+						"description": "Algorithm of the published hash."
+					},
+					"hash_selector": {
+						"type": ["string", "null"],
+						"description": "Selector of the published hash of the download, in the same response."
+					},
+					"url": {
+						"type": "string",
+						"description": "URL to fetch; https unless the host is on `net.allowed_private_hosts`."
+					},
+					"version_selector": {
+						"type": "string",
+						"description": "Selector of the version in the first response: `.` for the whole body or a `JSONPath`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"VersionView": {
+				"type": "object",
+				"description": "One version a game was seen at.",
+				"required": ["id", "version", "build_id", "detected_at", "source", "notes", "is_current"],
+				"properties": {
+					"build_id": {
+						"type": "string",
+						"description": "Build id; empty when the source has none."
+					},
+					"detected_at": {
+						"type": "string",
+						"description": "When the version was detected."
+					},
+					"id": {
+						"type": "string",
+						"description": "Version row id."
+					},
+					"is_current": {
+						"type": "boolean",
+						"description": "The game is at this version now."
+					},
+					"notes": {
+						"type": "string",
+						"description": "Free text."
+					},
+					"source": {
+						"type": "string",
+						"description": "`steam`, `manual_url`, `manual_upload` or `manual`."
+					},
+					"version": {
+						"type": "string",
+						"description": "Version text."
 					}
 				}
 			}

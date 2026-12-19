@@ -65,4 +65,36 @@ net_tx_bytes_per_sec: number, } | { "type": "activity",
 /**
  * What changed.
  */
-activity: ActivityEvent, };
+activity: ActivityEvent, } | { "type": "game_version", 
+/**
+ * The newest version, which for Steam games is the public build id.
+ */
+latest_version: string, 
+/**
+ * When the change was detected, RFC 3339 UTC.
+ */
+at: string, } | { "type": "server_state", 
+/**
+ * Last state the host reported, such as `running` or `crashed`.
+ */
+state: string, 
+/**
+ * `running` or `stopped`: what the server should be.
+ */
+desired_state: string, 
+/**
+ * Why it is in that state, such as `crash`, `host_reboot` or `user`.
+ */
+reason?: string, 
+/**
+ * The server is being deleted.
+ */
+deleting: boolean, 
+/**
+ * The server was removed; this is its last event.
+ */
+removed: boolean, 
+/**
+ * When the state changed, RFC 3339 UTC.
+ */
+at: string, };

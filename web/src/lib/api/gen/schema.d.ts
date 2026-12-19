@@ -429,6 +429,381 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/catalogue/builtins": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The games compiled into the server, with whether each is in the catalogue already. Needs
+		 *     `game.view`.
+		 */
+		get: operations["builtins_list"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/builtins/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Add a built-in game: the game, its default profile and its version check. 409 when the slug
+		 *     is taken, 404 for an unknown id. The licence the game names is never accepted here. Needs
+		 *     `game.manage`.
+		 */
+		post: operations["builtins_add"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/changes": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Games created or changed since a time, as a catalogue bundle.
+		 * @description `since` is an RFC 3339 timestamp and defaults to 26 hours ago. A game counts as changed
+		 *     when its record or its default profile changed. Needs `game.view`, or no sign-in while
+		 *     `catalogue.public_export` is on.
+		 */
+		get: operations["catalogue_changes"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/export": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The whole catalogue, or the games named in `games`, as a catalogue bundle.
+		 * @description `games` is a comma-separated list of slugs (at most 200); slugs that do not exist are
+		 *     skipped. Needs `game.view`, or no sign-in while `catalogue.public_export` is on.
+		 */
+		get: operations["catalogue_export"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/import": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Import a catalogue bundle, JSON or gzip.
+		 * @description Every game is checked on its own with the rules of the games and profiles APIs; invalid
+		 *     games are rejected with their reasons and the others are imported. Games match an existing
+		 *     one by slug or Steam ids. With `dry_run=true` nothing is written and the report shows what
+		 *     would happen. Free-form launch arguments are removed from imported definitions unless the
+		 *     caller holds `settings.manage`. The upload is limited by `catalogue.max_import_bytes`, also after
+		 *     decompression. Needs `game.manage`.
+		 */
+		post: operations["catalogue_import"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/steam/check/{game_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Check the public build of one Steam game now and record a new one. Needs `game.manage`. */
+		post: operations["steam_check"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/steam/failures": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Steam apps the sync gave up on or is skipping.
+		 * @description Filters: `filter[reason]` (`not_game`, `no_server`, `no_match`, `ambiguous` or `error`) and
+		 *     `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
+		 *     `app_id` or `failure_count`. Needs `game.manage`.
+		 */
+		get: operations["steam_failures_list"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/steam/failures/{app_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Forget a failed app, so the next sync looks at it again. Needs `game.manage`. */
+		delete: operations["steam_failures_clear"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalogue/steam/sync": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Start a Steam sync in the background. It runs even when the daily run is off, but the
+		 *     operator must have turned `steam.sync_enabled` on to opt in to contacting Steam. Needs
+		 *     `game.manage`.
+		 */
+		post: operations["steam_sync_start"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Games in the catalogue.
+		 * @description Filters: `filter[source]` (`steam` or `manual`), `filter[os]` (`windows` or `linux`) and
+		 *     `filter[has_servers]` (`true` or `false`). `q` matches the name or slug. Sort by `name`
+		 *     (default), `created_at`, `updated_at` or `source`.
+		 */
+		get: operations["games_list"];
+		put?: never;
+		/**
+		 * Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`.
+		 *     Needs `game.manage`.
+		 */
+		post: operations["games_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/export.csv": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The game list as CSV, replacing the spreadsheet export of the original `GameWeaver`.
+		 * @description Columns: name, slug, source, Steam app ids, supported systems, latest version, genres,
+		 *     developers, publishers, store URL and last change. Cells that start with `=`, `+`, `-`,
+		 *     `@`, a tab or a carriage return get a leading `'` so a spreadsheet shows them as text.
+		 *     Needs `game.view`.
+		 */
+		get: operations["games_export_csv"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One game. */
+		get: operations["games_get"];
+		put?: never;
+		post?: never;
+		/** Remove a game. Refused with 409 while servers use it. Needs `game.manage`. */
+		delete: operations["games_delete"];
+		options?: never;
+		head?: never;
+		/** Change a game. Needs `game.manage`. */
+		patch: operations["games_patch"];
+		trace?: never;
+	};
+	"/api/v1/games/{id}/export": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Export one game with its metadata and default profile as a `gameweaver-game` document.
+		 *     Needs `game.view`.
+		 */
+		get: operations["games_export"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/files": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Files of a manual game, newest first. */
+		get: operations["game_files_list"];
+		put?: never;
+		/**
+		 * Upload a file of a manual game as `multipart/form-data`.
+		 * @description Fields: `version` (required), `notes`, `format`, `make_current`, then `file`. The text
+		 *     fields must come before `file`. Needs `game.manage`.
+		 */
+		post: operations["game_files_upload"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/files/{file_id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Delete a file. Refused with 409 when it is the current file and servers use the game.
+		 *     Needs `game.manage`.
+		 */
+		delete: operations["game_files_delete"];
+		options?: never;
+		head?: never;
+		/** Change a file's version or notes, or make it the current file. Needs `game.manage`. */
+		patch: operations["game_files_patch"];
+		trace?: never;
+	};
+	"/api/v1/games/{id}/version-check": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The version check setup of a manual game. Needs `game.manage`. */
+		get: operations["game_version_check_get"];
+		/**
+		 * Set up or replace the version check of a manual game. The URL, selectors and hosts are
+		 *     validated; nothing is fetched. Needs `game.manage`.
+		 */
+		put: operations["game_version_check_put"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/version-check/test": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Run a version check without saving anything and report what each selector found and
+		 *     which errors occurred. Needs `game.manage`.
+		 */
+		post: operations["game_version_check_test"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/versions": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Version history of a game, newest detection first. */
+		get: operations["games_versions"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/grants": {
 		parameters: {
 			query?: never;
@@ -1051,6 +1426,152 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/portable/import": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Import a profile, a game, a catalogue bundle or an original `GameWeaver` game export.
+		 * @description The document is JSON or gzip, told apart by its `kind` (`gameweaver-profile`,
+		 *     `gameweaver-game`), its `format` (`gameweaver-catalogue`) or the property names of the
+		 *     original export. Everything is validated with the rules of the games and profiles APIs;
+		 *     the report lists what is new, changed, unchanged or turned down (with the reasons), the
+		 *     diff of the default profile and, for an original export, what the conversion dropped.
+		 *     Original exports are marked `origin: legacy` and need a review. With `dry_run=true`
+		 *     nothing is written. Games and default profiles need `game.manage`, shared profiles
+		 *     `profile.edit`; free-form launch arguments and new resources are removed or refused unless
+		 *     the caller holds `settings.manage`. The size cap is `catalogue.max_import_bytes` after
+		 *     decompression, and `profiles.max_file_bytes` applies to every profile document.
+		 */
+		post: operations["portable_import"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/profiles": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Profiles the caller can see.
+		 * @description Filters: `filter[game_id]` and `filter[kind]` (`default`, `shared` or `server`). `q`
+		 *     matches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.
+		 */
+		get: operations["profiles_list"];
+		put?: never;
+		/**
+		 * Add a profile. A `default` profile needs `game.manage`; a `shared` profile needs
+		 *     `profile.edit` and the game's default profile to exist, and the caller owns it.
+		 */
+		post: operations["profiles_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/profiles/preview": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Resolve a game default, an optional shared profile and a server override into the
+		 *     effective configuration with the layer each value came from. Nothing is stored. Needs
+		 *     `game.view`, and `profile.view` on the shared profile.
+		 */
+		post: operations["profiles_preview"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/profiles/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * One profile with its document. The `ETag` header holds its version. Needs `profile.view`
+		 *     on the profile.
+		 */
+		get: operations["profiles_get"];
+		put?: never;
+		post?: never;
+		/**
+		 * Remove a profile. Refused with 409 `profile_in_use` while servers use it. Needs
+		 *     `profile.edit` on the profile, or `game.manage` for a default profile.
+		 */
+		delete: operations["profiles_delete"];
+		options?: never;
+		head?: never;
+		/**
+		 * Change a profile. Send the version you read as `If-Match` or `expected_version`; a stale
+		 *     version gets 412 `version_conflict` with the current profile. Needs `profile.edit` on the
+		 *     profile, or `game.manage` for a default profile.
+		 */
+		patch: operations["profiles_patch"];
+		trace?: never;
+	};
+	"/api/v1/profiles/{id}/clone": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Copy a shared or server profile into a new shared profile owned by the caller. Needs
+		 *     `profile.view` on the original and the global `profile.edit`.
+		 */
+		post: operations["profiles_clone"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/profiles/{id}/export": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Export one profile as a `gameweaver-profile` document.
+		 * @description A `default` profile holds a full definition, a `shared` profile an overlay. The document
+		 *     names the game by slug and Steam ids and holds placeholders only, never values. Server
+		 *     profiles cannot be exported. Needs `profile.view` on the profile.
+		 */
+		get: operations["profiles_export"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/roles": {
 		parameters: {
 			query?: never;
@@ -1086,6 +1607,248 @@ export interface paths {
 		head?: never;
 		/** Change a role; refused with 412 `version_conflict` when `expected_version` is stale. */
 		patch: operations["roles_update"];
+		trace?: never;
+	};
+	"/api/v1/servers": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Game servers the caller can see.
+		 * @description Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),
+		 *     `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
+		 *     favourites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
+		 *     or `state`. Private servers appear only to callers with a grant on them or their host.
+		 */
+		get: operations["servers_list"];
+		put?: never;
+		/**
+		 * Create a server and queue its install. Needs `server.create` granted on the host, or held
+		 *     globally together with `host.view` on the host. The caller owns the server. An
+		 *     `Idempotency-Key` header is passed to the create hooks.
+		 */
+		post: operations["servers_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One server. The `ETag` header holds its version. Needs `server.view`. */
+		get: operations["servers_get"];
+		put?: never;
+		post?: never;
+		/**
+		 * Delete a server: it is stopped and uninstalled on its host, then removed. Backups are kept
+		 *     unless `delete_backups=true`. A server on a disabled host is removed at once (204).
+		 *     Needs `server.delete`.
+		 */
+		delete: operations["servers_delete"];
+		options?: never;
+		head?: never;
+		/**
+		 * Change a server's settings. Send the version you read as `If-Match` or
+		 *     `expected_version`. Ports change through the port routes. Needs `server.edit`; an override
+		 *     with free-form extra arguments or new resources also needs `settings.manage`.
+		 */
+		patch: operations["servers_patch"];
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/effective-config": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The server's effective configuration: the game default, its shared profile and its
+		 *     override, with the layer each value came from. Never contains password values. Needs
+		 *     `server.view`.
+		 */
+		get: operations["servers_effective_config"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/favorite": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Mark the server as a favourite of the caller. Needs `server.view`. */
+		post: operations["servers_favorite"];
+		/** Remove the server from the caller's favourites. Needs `server.view`. */
+		delete: operations["servers_unfavorite"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/install": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Install the game files. Needs `server.edit`. */
+		post: operations["servers_install"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/kill": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Kill the server's processes at once; it should not run. A kill cannot be cancelled once
+		 *     queued. Needs `server.stop`.
+		 */
+		post: operations["servers_kill"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/owner": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the
+		 *     Admin level on it and the previous owner loses theirs.
+		 */
+		post: operations["servers_transfer_owner"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/restart": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Stop and start the server; it should run. Needs `server.start` and `server.stop`. */
+		post: operations["servers_restart"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/secrets/{kind}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		/**
+		 * Set or clear a password of the server: `password`, `admin_password` or `rcon_password`.
+		 *     The value is sealed and never returned. Needs `server.edit`.
+		 */
+		put: operations["servers_set_secret"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/start": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Start the server; it should run from now on, also after its host reboots. Needs
+		 *     `server.start`.
+		 */
+		post: operations["servers_start"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/stop": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Stop the server gracefully; it should not run. Needs `server.stop`. */
+		post: operations["servers_stop"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/update": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Update the game files. Needs `server.edit`. */
+		post: operations["servers_update"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
 		trace?: never;
 	};
 	"/api/v1/service-accounts": {
@@ -1385,6 +2148,11 @@ export interface components {
 			/** @description The new account; it signs in with the password it just chose. */
 			user: components["schemas"]["UserView"];
 		};
+		/** @description A queued action. */
+		ActionAccepted: {
+			/** @description The activity that carries it out. */
+			activity_id: string;
+		};
 		/** @description One activity: a command for a Woven host. */
 		ActivityView: {
 			/** @description The account that started it; null for activities the server started. */
@@ -1460,6 +2228,91 @@ export interface components {
 			 */
 			password?: string | null;
 		};
+		/** @description A built-in game and whether the catalogue has it already. */
+		BuiltinView: {
+			/** @description Whether a game with this slug is in the catalogue. */
+			added: boolean;
+			/** @description Free text. */
+			description: string;
+			/** @description Where the licence agreement the user must accept is published. */
+			eula_url: string | null;
+			/** @description Stable id of the built-in; send it to the add operation. */
+			id: string;
+			/**
+			 * Format: int32
+			 * @description Lowest Java major version the game needs on the host, if it needs Java.
+			 */
+			java_min_major: number | null;
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description Slug the game gets in the catalogue. */
+			slug: string;
+		};
+		/** @description A catalogue bundle. */
+		Bundle: {
+			/** @description Always `gameweaver-catalogue`. */
+			format: string;
+			/** @description The games. */
+			games: components["schemas"]["BundleGame"][];
+			/** @description When the bundle was made. */
+			generated_at: string;
+			/**
+			 * Format: int32
+			 * @description Always 1.
+			 */
+			schema_version: number;
+			/** @description Which program produced it. */
+			source_instance: string;
+		};
+		/** @description One game of a bundle. */
+		BundleGame: {
+			/**
+			 * @description The game's default profile, a game definition (`schema_version` 1); null when the
+			 *     game has none.
+			 */
+			default_profile: Record<string, never> | null;
+			/** @description Descriptive data. */
+			metadata?: components["schemas"]["BundleMetadata"];
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description Unique URL-safe name; the primary match key. */
+			slug: string;
+			/** @description `steam` or `manual`. */
+			source_kind: string;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the game.
+			 */
+			steam_app_id: number | null;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the dedicated server; required for Steam games.
+			 */
+			steam_server_app_id: number | null;
+			/** @description When the game last changed on the producing instance; informational on import. */
+			updated_at?: string;
+		};
+		/** @description Descriptive data of a bundled game. */
+		BundleMetadata: {
+			/** @description Cover image URL; empty when none. */
+			cover_image_url?: string;
+			/** @description Free text. */
+			description?: string;
+			/** @description Developers. */
+			developers?: string[];
+			/** @description Genres. */
+			genres?: string[];
+			/** @description Header image URL; empty when none. */
+			header_image_url?: string;
+			/** @description Publishers. */
+			publishers?: string[];
+			/** @description Store page URL; empty when none. */
+			store_url?: string;
+			/** @description A Linux build exists. */
+			supports_linux?: boolean;
+			/** @description A Windows build exists. */
+			supports_windows?: boolean;
+		};
 		/** @description The permission catalogue. */
 		Catalog: {
 			levels: components["schemas"]["CatalogLevel"][];
@@ -1498,6 +2351,52 @@ export interface components {
 			/** Format: password */
 			new_password: string;
 		};
+		/** @description What a check found. */
+		CheckReport: {
+			/** @description The selected download URL. */
+			download_url: string | null;
+			/** @description What went wrong, one entry per failed step or selector. */
+			errors: string[];
+			/** @description URL of the second request, when `follow` is set. */
+			follow_url: string | null;
+			/** @description The selected hash, lowercase hex. */
+			hash: string | null;
+			/** @description The selected version. */
+			version: string | null;
+		};
+		/** @description The complete check setup of a game. */
+		CheckSetup: {
+			/** @description Host names (or `*.suffix`) every request and redirect hop must stay within. */
+			allowed_download_hosts: string[];
+			/** @description A new version's file is downloaded and stored; needs both download selectors. */
+			auto_fetch?: boolean;
+			/** @description What to fetch. */
+			config: components["schemas"]["VersionCheckConfig"];
+			/** @description The hourly job runs the check. */
+			enabled: boolean;
+		};
+		/** @description The version check of a game and how its last run went. */
+		CheckView: {
+			/** @description Hosts every request must stay within. */
+			allowed_download_hosts: string[];
+			/** @description New versions are downloaded. */
+			auto_fetch: boolean;
+			/** @description What to fetch and select. */
+			config: components["schemas"]["VersionCheckConfig"];
+			/** @description The hourly job runs the check. */
+			enabled: boolean;
+			/** @description When the last check ran. */
+			last_checked_at: string | null;
+			/** @description Why the last check failed; empty when it did not. */
+			last_error: string;
+			/** @description Last change of the setup. */
+			updated_at: string;
+		};
+		/** @description Options of a clone. */
+		CloneProfile: {
+			/** @description Name of the copy; defaults to the original's name followed by ` (copy)`. */
+			name?: string | null;
+		};
 		/** @description Body with one authenticator code. */
 		CodeRequest: {
 			/**
@@ -1523,12 +2422,90 @@ export interface components {
 			/** @description Where it failed: `tls`, `certificate`, `handshake` or `session`. */
 			stage: string;
 		};
+		/** @description A queued create. */
+		CreateAccepted: {
+			/** @description The install activity. */
+			activity_id: string;
+			/** @description The new server. */
+			server: components["schemas"]["ServerView"];
+		};
+		/** @description A game to add. */
+		CreateGame: {
+			/** @description Cover image: empty or an https URL on an allowed image host. */
+			cover_image_url?: string;
+			/** @description Free text, at most 4000 characters. */
+			description?: string;
+			/** @description Developers, at most 16 entries. */
+			developers?: string[];
+			/** @description Genres, at most 16 entries. */
+			genres?: string[];
+			/** @description Header image: empty or an https URL on an allowed image host. */
+			header_image_url?: string;
+			/** @description Name, 1 to 128 characters. */
+			name: string;
+			/** @description Publishers, at most 16 entries. */
+			publishers?: string[];
+			/** @description URL-safe name; derived from the name when absent. */
+			slug?: string | null;
+			/** @description `steam` or `manual`. */
+			source_kind: string;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the game.
+			 */
+			steam_app_id?: number | null;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the dedicated server; required for Steam games, not needed for manual.
+			 */
+			steam_server_app_id?: number | null;
+			/** @description Store page: empty or an https URL. */
+			store_url?: string;
+			/** @description A Linux build exists. */
+			supports_linux?: boolean;
+			/** @description A Windows build exists. */
+			supports_windows?: boolean;
+		};
 		/** @description Body of `POST /api/v1/invitations`. */
 		CreateInvitationRequest: {
 			/** @description The address to invite. */
 			email: string;
 			/** @description Ids of the global roles the new account receives. */
 			roles?: string[];
+		};
+		/** @description A profile to add. */
+		CreateProfile: {
+			/** @description The cleanup job may delete the profile once no server uses it; shared profiles only. */
+			allow_auto_delete?: boolean;
+			/** @description A game definition for `default`, a profile overlay for `shared`. */
+			definition: Record<string, never>;
+			/** @description The game the profile belongs to. */
+			game_id: string;
+			/** @description `shared` (default) or `default`; a game has one default profile. */
+			kind?: string;
+			/** @description Name, 1 to 128 characters. */
+			name: string;
+		};
+		/** @description A server to create. */
+		CreateServer: {
+			/** @description Admin password, write-only. */
+			admin_password?: string | null;
+			/** @description The creator accepts the game's EULA. */
+			eula_accepted?: boolean;
+			/** @description The game it runs; it must support the host's operating system. */
+			game_id: string;
+			/** @description The host it goes on. */
+			host_id: string;
+			/** @description Hide it from lists of users without a grant on it. */
+			is_private?: boolean;
+			/** @description Name, 1 to 64 characters. */
+			name: string;
+			/** @description Join password, write-only. */
+			password?: string | null;
+			/** @description RCON password, write-only; a random one is generated when absent. */
+			rcon_password?: string | null;
+			/** @description A shared profile of the game to inherit from. */
+			shared_profile_id?: string | null;
 		};
 		/** @description A token just created: its details and, once, its text. */
 		CreatedToken: {
@@ -1549,6 +2526,15 @@ export interface components {
 			/** @description Header value. */
 			value: string;
 		};
+		/** @description One change between the stored default profile and the imported one. */
+		DiffEntry: {
+			/** @description `added`, `removed` or `changed`. */
+			change: string;
+			/** @description The resource or step key; `resource: path[category]key` for items. */
+			key: string;
+			/** @description `resources`, `launch`, `items` or another top-level section of the definition. */
+			section: string;
+		};
 		/** @description Capacity of one disk. */
 		DiskView: {
 			/** Format: int64 */
@@ -1557,6 +2543,23 @@ export interface components {
 			mount: string;
 			/** Format: int64 */
 			total_bytes: number;
+		};
+		/** @description The effective configuration of a server. */
+		EffectiveConfigView: {
+			/** @description Its game. */
+			game_id: string;
+			/** @description Problems with the overlays or the resolved definition; empty when it is valid. */
+			issues: components["schemas"]["IssueView"][];
+			/**
+			 * @description The resolved definition with a `provenance` of `game_default`, `shared_profile` or
+			 *     `server_override` on every resource, item, launch option and the stall timeout.
+			 *     Values are templates; passwords stay as `{{gw.password}}` style placeholders.
+			 */
+			resolved: Record<string, never>;
+			/** @description The server. */
+			server_id: string;
+			/** @description The shared profile applied, if any. */
+			shared_profile_id: string | null;
 		};
 		/** @description Body of `POST /api/v1/auth/forgot` and `POST /api/v1/auth/verify-email/resend`. */
 		EmailRequest: {
@@ -1601,6 +2604,148 @@ export interface components {
 			target_id: string | null;
 			target_type: string | null;
 		};
+		/** @description A Steam app the sync could not import. */
+		FailureView: {
+			/**
+			 * Format: int64
+			 * @description Steam app id.
+			 */
+			app_id: number;
+			/** @description The sync skips the app. */
+			excluded: boolean;
+			/**
+			 * Format: int32
+			 * @description Failed attempts so far.
+			 */
+			failure_count: number;
+			/** @description When the last attempt failed. */
+			last_attempt_at: string;
+			/** @description Name Steam gave the app. */
+			name: string;
+			/** @description When an excluded app is tried again; null excludes it for good. */
+			next_recheck_at: string | null;
+			/** @description `not_game`, `no_server`, `no_match`, `ambiguous` or `error`. */
+			reason: string;
+		};
+		/** @description A file of a manual game. */
+		FileView: {
+			/** @description Upload time. */
+			created_at: string;
+			/** @description Name the upload had; never used as a path. */
+			filename: string;
+			/** @description `binary`, `zip` or `tar_gz`. */
+			format: string;
+			/** @description The game. */
+			game_id: string;
+			/** @description File id. */
+			id: string;
+			/** @description Servers install this file. */
+			is_current: boolean;
+			/** @description Free text. */
+			notes: string;
+			/** @description SHA-256 of the content, lowercase hex. */
+			sha256: string;
+			/**
+			 * Format: int64
+			 * @description Size in bytes.
+			 */
+			size: number;
+			/** @description The account that uploaded it; null when the server fetched it. */
+			uploaded_by: string | null;
+			/** @description Version the file carries. */
+			version: string;
+		};
+		/**
+		 * @description A second request to make after the first, such as Minecraft's version manifest pointing at
+		 *     one JSON document per version.
+		 */
+		Follow: {
+			/**
+			 * @description Selector on the first response giving the URL of the second. `{version}` stands for
+			 *     the selected version, for example `$.versions[?@.id=='{version}'].url`.
+			 */
+			url_selector: string;
+		};
+		/** @description A game and its default profile as a portable document. */
+		GameExport: {
+			/** @description The game with its metadata and default profile. */
+			game: components["schemas"]["BundleGame"];
+			/** @description Always `gameweaver-game`. */
+			kind: string;
+			/**
+			 * Format: int32
+			 * @description Always 1.
+			 */
+			schema_version: number;
+		};
+		/** @description The identity of a game inside a profile document. */
+		GameRef: {
+			/** @description Name shown in the UI; informational. */
+			name?: string;
+			/** @description The game's slug; the first match key. */
+			slug: string;
+			/** @description `steam` or `manual`; informational. */
+			source_kind?: string;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the game.
+			 */
+			steam_app_id: number | null;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the dedicated server; the second match key.
+			 */
+			steam_server_app_id: number | null;
+		};
+		/** @description A game. */
+		GameView: {
+			/** @description Cover image URL; empty when none. */
+			cover_image_url: string;
+			/** @description Creation time. */
+			created_at: string;
+			/** @description Profile new servers start from. */
+			default_profile_id: string | null;
+			/** @description Free text. */
+			description: string;
+			/** @description Developers. */
+			developers: string[];
+			/** @description Genres. */
+			genres: string[];
+			/** @description Header image URL; empty when none. */
+			header_image_url: string;
+			/** @description Game id. */
+			id: string;
+			/** @description Newest known version; empty before the first check. */
+			latest_version: string;
+			/** @description When the newest version was last checked. */
+			latest_version_checked_at: string | null;
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description Publishers. */
+			publishers: string[];
+			/** @description Unique URL-safe name. */
+			slug: string;
+			/** @description `steam` or `manual`. */
+			source_kind: string;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the game; null when unknown.
+			 */
+			steam_app_id: number | null;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the dedicated server; null for manual games.
+			 */
+			steam_server_app_id: number | null;
+			/** @description Store page URL; empty when none. */
+			store_url: string;
+			/** @description A Linux build exists. */
+			supports_linux: boolean;
+			/** @description A Windows build exists. */
+			supports_windows: boolean;
+			/** @description Last change. */
+			updated_at: string;
+		};
 		/** @description A grant as returned by the API. */
 		GrantView: {
 			/** @description When. */
@@ -1627,6 +2772,12 @@ export interface components {
 			name: string;
 			settings: components["schemas"]["Entry"][];
 		};
+		/**
+		 * @description Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no
+		 *     defence against a malicious mirror.
+		 * @enum {string}
+		 */
+		HashAlgo: "sha1" | "sha256";
 		/** @description One host in full. */
 		HostDetail: components["schemas"]["HostSummary"] & {
 			/** @description When the live session started; null while offline. */
@@ -1723,6 +2874,40 @@ export interface components {
 			/** @description The provider can confirm the account again (`POST .../reauth`). */
 			reauth_supported: boolean;
 		};
+		/** @description One game the import accepted. */
+		ImportEntry: {
+			/**
+			 * @description Fields that change (`default_profile` for the profile); empty for new and unchanged
+			 *     games.
+			 */
+			changed: string[];
+			/** @description The game's name. */
+			name: string;
+			/** @description The game's slug in this catalogue. */
+			slug: string;
+			/** @description Things the importer adjusted, such as stripped extra arguments. */
+			warnings: string[];
+		};
+		/** @description One game the import turned down. */
+		ImportRejection: {
+			/** @description Every problem found. */
+			reasons: string[];
+			/** @description The slug the bundle gave it; may be empty or shortened. */
+			slug: string;
+		};
+		/** @description What an import did, or with `dry_run` would do. */
+		ImportReport: {
+			/** @description Nothing was written. */
+			dry_run: boolean;
+			/** @description Games added. */
+			new: components["schemas"]["ImportEntry"][];
+			/** @description Games turned down with the reasons. */
+			rejected: components["schemas"]["ImportRejection"][];
+			/** @description Games that already match. */
+			unchanged: components["schemas"]["ImportEntry"][];
+			/** @description Games that change. */
+			updated: components["schemas"]["ImportEntry"][];
+		};
 		/** @description Commands that enroll a host with the token, ready to copy. */
 		InstallCommands: {
 			/** @description For a Linux shell. */
@@ -1746,6 +2931,15 @@ export interface components {
 			invited_by: string;
 			/** @description Ids of the global roles the new account receives. */
 			roles: string[];
+		};
+		/** @description One problem found in the resolved configuration. */
+		IssueView: {
+			/** @description Category, such as `template` or `invalid_path`. */
+			code: string;
+			/** @description Where, for example `resources[2].items[0].value`. */
+			location: string;
+			/** @description What is wrong. */
+			message: string;
 		};
 		/** @description A job's state for the admin API. */
 		JobView: {
@@ -1902,6 +3096,114 @@ export interface components {
 			total: number;
 		};
 		/** @description One page of a list endpoint. */
+		ListPage_FailureView: {
+			/** @description The items of this page. */
+			items: {
+				/**
+				 * Format: int64
+				 * @description Steam app id.
+				 */
+				app_id: number;
+				/** @description The sync skips the app. */
+				excluded: boolean;
+				/**
+				 * Format: int32
+				 * @description Failed attempts so far.
+				 */
+				failure_count: number;
+				/** @description When the last attempt failed. */
+				last_attempt_at: string;
+				/** @description Name Steam gave the app. */
+				name: string;
+				/** @description When an excluded app is tried again; null excludes it for good. */
+				next_recheck_at: string | null;
+				/** @description `not_game`, `no_server`, `no_match`, `ambiguous` or `error`. */
+				reason: string;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
+		/** @description One page of a list endpoint. */
+		ListPage_GameView: {
+			/** @description The items of this page. */
+			items: {
+				/** @description Cover image URL; empty when none. */
+				cover_image_url: string;
+				/** @description Creation time. */
+				created_at: string;
+				/** @description Profile new servers start from. */
+				default_profile_id: string | null;
+				/** @description Free text. */
+				description: string;
+				/** @description Developers. */
+				developers: string[];
+				/** @description Genres. */
+				genres: string[];
+				/** @description Header image URL; empty when none. */
+				header_image_url: string;
+				/** @description Game id. */
+				id: string;
+				/** @description Newest known version; empty before the first check. */
+				latest_version: string;
+				/** @description When the newest version was last checked. */
+				latest_version_checked_at: string | null;
+				/** @description Name shown in the UI. */
+				name: string;
+				/** @description Publishers. */
+				publishers: string[];
+				/** @description Unique URL-safe name. */
+				slug: string;
+				/** @description `steam` or `manual`. */
+				source_kind: string;
+				/**
+				 * Format: int64
+				 * @description Steam app id of the game; null when unknown.
+				 */
+				steam_app_id: number | null;
+				/**
+				 * Format: int64
+				 * @description Steam app id of the dedicated server; null for manual games.
+				 */
+				steam_server_app_id: number | null;
+				/** @description Store page URL; empty when none. */
+				store_url: string;
+				/** @description A Linux build exists. */
+				supports_linux: boolean;
+				/** @description A Windows build exists. */
+				supports_windows: boolean;
+				/** @description Last change. */
+				updated_at: string;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
+		/** @description One page of a list endpoint. */
 		ListPage_HostSummary: {
 			/** @description The items of this page. */
 			items: {
@@ -1939,6 +3241,145 @@ export interface components {
 				update_available: boolean;
 				/** @description Woven version last reported. */
 				woven_version: string;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
+		/** @description One page of a list endpoint. */
+		ListPage_ProfileSummary: {
+			/** @description The items of this page. */
+			items: {
+				/** @description The cleanup job may delete it once no server uses it. */
+				allow_auto_delete: boolean;
+				/** @description Creation time. */
+				created_at: string;
+				/** @description The game it belongs to. */
+				game_id: string;
+				/** @description Profile id. */
+				id: string;
+				/** @description `default`, `shared` or `server`. */
+				kind: string;
+				/** @description Name shown in the UI. */
+				name: string;
+				/** @description `native`, or `legacy` for a conversion of an original `GameWeaver` export. */
+				origin: string;
+				/** @description The account that created it; null once that account is gone. */
+				owner_id: string | null;
+				/** @description A converted profile needs a review; clear it with `PATCH` once reviewed. */
+				review_required: boolean;
+				/**
+				 * Format: int64
+				 * @description Schema version of the document.
+				 */
+				schema_version: number;
+				/**
+				 * Format: int64
+				 * @description Size of the stored document in bytes.
+				 */
+				size_bytes: number;
+				/** @description Last change. */
+				updated_at: string;
+				/**
+				 * Format: int64
+				 * @description Version for `If-Match`; also the `ETag` of the profile.
+				 */
+				version: number;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
+		/** @description One page of a list endpoint. */
+		ListPage_ServerView: {
+			/** @description The items of this page. */
+			items: {
+				/**
+				 * @description Last state the host reported: `not_installed`, `installing`, `stopped`, `starting`,
+				 *     `running`, `stopping`, `updating`, `crashed` or `failed`.
+				 */
+				actual_state: string;
+				/** @description Whether an admin password is set. */
+				admin_password_set: boolean;
+				/** @description Installed build or version. */
+				build_version: string;
+				/**
+				 * Format: int64
+				 * @description Revision of the configuration the host should have.
+				 */
+				config_revision: number;
+				/** @description Creation time. */
+				created_at: string;
+				/** @description The server is being deleted. */
+				deleting: boolean;
+				/**
+				 * @description `running` or `stopped`: what the server should be. A running server is started again
+				 *     after its host reboots.
+				 */
+				desired_state: string;
+				/** @description When the game's EULA was accepted. */
+				eula_accepted_at: string | null;
+				/** @description Who accepted it. */
+				eula_accepted_by: string | null;
+				/** @description The caller marked it as a favourite. */
+				favorite: boolean;
+				/** @description The game it runs. */
+				game_id: string;
+				/** @description The host it runs on. */
+				host_id: string;
+				/** @description Server id. */
+				id: string;
+				/** @description Hidden from lists of users without a grant on it. */
+				is_private: boolean;
+				/** @description Name. */
+				name: string;
+				/** @description Its own override profile. */
+				override_profile_id: string;
+				/** @description The owning account; null once that account is gone. */
+				owner_id: string | null;
+				/** @description Whether a join password is set. */
+				password_set: boolean;
+				/** @description Ports. */
+				ports: components["schemas"]["PortsView"];
+				/** @description Whether an RCON password is set. */
+				rcon_password_set: boolean;
+				/** @description The shared profile it inherits from. */
+				shared_profile_id: string | null;
+				/** @description When the actual state last changed. */
+				state_changed_at: string | null;
+				/** @description Why it is in that state, such as `crash`, `host_reboot` or `user`. */
+				state_reason: string | null;
+				/** @description Last change of its settings or desired state. */
+				updated_at: string;
+				/**
+				 * Format: int64
+				 * @description Version for `If-Match`; also the `ETag` of the server.
+				 */
+				version: number;
 			}[];
 			/**
 			 * Format: int32
@@ -2070,6 +3511,11 @@ export interface components {
 			/** @description `global`, `host`, `server` or `profile`. */
 			scope_type: string;
 		};
+		/** @description The new owner. */
+		NewOwner: {
+			/** @description A user account. */
+			user_id: string;
+		};
 		/** @description Body of `POST /api/v1/identity-providers`. */
 		NewProvider: components["schemas"]["ProviderInput"] & {
 			/** @description Provider kind. */
@@ -2170,6 +3616,53 @@ export interface components {
 			next_cursor: string | null;
 		};
 		/** @description Fields to change; at least one. */
+		PatchFile: {
+			/**
+			 * @description `true` makes this the file servers install; another file can only be replaced, never
+			 *     unset.
+			 */
+			current?: boolean | null;
+			/** @description New notes. */
+			notes?: string | null;
+			/** @description New version. */
+			version?: string | null;
+		};
+		/** @description Fields to change; at least one. The source kind never changes. */
+		PatchGame: {
+			/** @description Cover image; empty clears it. */
+			cover_image_url?: string | null;
+			/** @description New description. */
+			description?: string | null;
+			/** @description Replaces the developers. */
+			developers?: string[] | null;
+			/** @description Replaces the genres. */
+			genres?: string[] | null;
+			/** @description Header image; empty clears it. */
+			header_image_url?: string | null;
+			/** @description New name. */
+			name?: string | null;
+			/** @description Replaces the publishers. */
+			publishers?: string[] | null;
+			/** @description New slug. */
+			slug?: string | null;
+			/**
+			 * Format: int64
+			 * @description New Steam app id of the game.
+			 */
+			steam_app_id?: number | null;
+			/**
+			 * Format: int64
+			 * @description New Steam app id of the dedicated server.
+			 */
+			steam_server_app_id?: number | null;
+			/** @description Store page; empty clears it. */
+			store_url?: string | null;
+			/** @description A Linux build exists. */
+			supports_linux?: boolean | null;
+			/** @description A Windows build exists. */
+			supports_windows?: boolean | null;
+		};
+		/** @description Fields to change; at least one. */
 		PatchHost: {
 			/** @description The new name, 1 to 128 characters without control characters. */
 			name?: string | null;
@@ -2180,6 +3673,231 @@ export interface components {
 			 *     them.
 			 */
 			port_ranges?: string | null;
+		};
+		/** @description Fields to change; at least one of the first three. */
+		PatchProfile: {
+			/** @description New auto-delete flag; shared profiles only. */
+			allow_auto_delete?: boolean | null;
+			/** @description New document, replacing the old one. */
+			definition?: Record<string, never> | null;
+			/**
+			 * Format: int64
+			 * @description The version the change is based on, when no `If-Match` header is sent.
+			 */
+			expected_version?: number | null;
+			/** @description New name. */
+			name?: string | null;
+			/** @description Only `false` is accepted: it marks a converted profile as reviewed. */
+			review_required?: boolean | null;
+		};
+		/** @description Settings to change; absent fields stay. */
+		PatchServer: {
+			/** @description `true` accepts the game's EULA. */
+			eula_accepted?: boolean | null;
+			/**
+			 * Format: int64
+			 * @description The version the change is based on, when no `If-Match` header is sent.
+			 */
+			expected_version?: number | null;
+			/** @description New private flag. */
+			is_private?: boolean | null;
+			/** @description New name. */
+			name?: string | null;
+			/**
+			 * @description New override overlay of the server, replacing the old one; see
+			 *     `docs/dev/game-definitions.md`.
+			 */
+			override?: Record<string, never> | null;
+			/** @description New shared profile of the server's game; null removes it. */
+			shared_profile_id?: string | null;
+		};
+		/** @description The body of an import: any of the documents `import` accepts. */
+		PortableDocumentSchema: {
+			/**
+			 * @description `gameweaver-profile` or `gameweaver-game`; a catalogue bundle uses `format`
+			 *     `gameweaver-catalogue` instead and an original export has neither.
+			 */
+			kind: string;
+		};
+		/** @description What an import did, or with `dry_run` would do. */
+		PortableReport: {
+			/** @description How the imported default profile differs from the stored one; for single documents. */
+			diff: components["schemas"]["DiffEntry"][];
+			/** @description Nothing was written. */
+			dry_run: boolean;
+			/** @description What the conversion of an original export dropped or changed. */
+			issues: string[];
+			/** @description `profile`, `game`, `catalogue` or `legacy`. */
+			kind: string;
+			/**
+			 * @description `legacy` for a converted original export: its profiles are best-effort and need a
+			 *     review; null otherwise.
+			 */
+			origin: string | null;
+			/** @description Games and default profiles added, changed, unchanged or turned down. */
+			report: components["schemas"]["ImportReport"];
+			/** @description The imported definitions should be reviewed before servers use them. */
+			review_required: boolean;
+			shared_profile: components["schemas"]["SharedProfileEntry"] | null;
+		};
+		/** @description Ports of a server; null while unassigned. */
+		PortsView: {
+			/**
+			 * Format: int64
+			 * @description Game port.
+			 */
+			game: number | null;
+			/**
+			 * Format: int64
+			 * @description Peer port.
+			 */
+			peer: number | null;
+			/**
+			 * Format: int64
+			 * @description Query port.
+			 */
+			query: number | null;
+			/**
+			 * Format: int64
+			 * @description RCON port.
+			 */
+			rcon: number | null;
+		};
+		/** @description What to resolve. */
+		PreviewRequest: {
+			/** @description The game whose default profile is the base layer. */
+			game_id: string;
+			/** @description The server override overlay to apply last; empty when absent. */
+			override?: Record<string, never> | null;
+			/** @description A shared profile of the game to apply on top of the default. */
+			shared_profile_id?: string | null;
+		};
+		/** @description The effective configuration. */
+		PreviewView: {
+			/** @description The game. */
+			game_id: string;
+			/** @description Problems with the overlays or the resolved definition; empty when it is valid. */
+			issues: components["schemas"]["IssueView"][];
+			/**
+			 * @description The resolved definition: every resource, item, launch option and the stall timeout
+			 *     carry a `provenance` of `game_default`, `shared_profile` or `server_override`;
+			 *     `removals` and `warnings` list what later layers removed or could not apply. Values
+			 *     are templates; secrets stay as `{{gw.password}}` style placeholders.
+			 */
+			resolved: Record<string, never>;
+			/** @description The shared profile applied, if any. */
+			shared_profile_id: string | null;
+		};
+		/** @description Body of the 412 `version_conflict` answer. */
+		ProfileConflict: {
+			/** @description `version_conflict`. */
+			code: string;
+			/** @description The profile as it is now. */
+			current: components["schemas"]["ProfileView"];
+			/** @description What happened. */
+			message: string;
+		};
+		/** @description A profile as a portable document. */
+		ProfileExport: {
+			/**
+			 * @description A game definition for `default`, a profile overlay for `shared`; see
+			 *     `docs/dev/game-definitions.md`.
+			 */
+			definition: Record<string, never>;
+			/** @description The game the profile belongs to. */
+			game: components["schemas"]["GameRef"];
+			/** @description Always `gameweaver-profile`. */
+			kind: string;
+			/** @description Kind and name. */
+			profile: components["schemas"]["ProfileMeta"];
+			/**
+			 * Format: int32
+			 * @description Always 1.
+			 */
+			schema_version: number;
+		};
+		/** @description Kind and name of the exported profile. */
+		ProfileMeta: {
+			/** @description `default` (a full definition) or `shared` (an overlay). */
+			kind: string;
+			/** @description Profile name, 1 to 128 characters. */
+			name: string;
+		};
+		/** @description A profile in the list, without its document. */
+		ProfileSummary: {
+			/** @description The cleanup job may delete it once no server uses it. */
+			allow_auto_delete: boolean;
+			/** @description Creation time. */
+			created_at: string;
+			/** @description The game it belongs to. */
+			game_id: string;
+			/** @description Profile id. */
+			id: string;
+			/** @description `default`, `shared` or `server`. */
+			kind: string;
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description `native`, or `legacy` for a conversion of an original `GameWeaver` export. */
+			origin: string;
+			/** @description The account that created it; null once that account is gone. */
+			owner_id: string | null;
+			/** @description A converted profile needs a review; clear it with `PATCH` once reviewed. */
+			review_required: boolean;
+			/**
+			 * Format: int64
+			 * @description Schema version of the document.
+			 */
+			schema_version: number;
+			/**
+			 * Format: int64
+			 * @description Size of the stored document in bytes.
+			 */
+			size_bytes: number;
+			/** @description Last change. */
+			updated_at: string;
+			/**
+			 * Format: int64
+			 * @description Version for `If-Match`; also the `ETag` of the profile.
+			 */
+			version: number;
+		};
+		/** @description A profile with its document. */
+		ProfileView: {
+			/** @description The cleanup job may delete it once no server uses it. */
+			allow_auto_delete: boolean;
+			/** @description Creation time. */
+			created_at: string;
+			/**
+			 * @description A game definition for `default` profiles, a profile overlay for the others; see
+			 *     `docs/dev/game-definitions.md`.
+			 */
+			definition: Record<string, never>;
+			/** @description The game it belongs to. */
+			game_id: string;
+			/** @description Profile id. */
+			id: string;
+			/** @description `default`, `shared` or `server`. */
+			kind: string;
+			/** @description Name shown in the UI. */
+			name: string;
+			/** @description `native`, or `legacy` for a conversion of an original `GameWeaver` export. */
+			origin: string;
+			/** @description The account that created it; null once that account is gone. */
+			owner_id: string | null;
+			/** @description A converted profile needs a review; clear it with `PATCH` once reviewed. */
+			review_required: boolean;
+			/**
+			 * Format: int64
+			 * @description Schema version of the document.
+			 */
+			schema_version: number;
+			/** @description Last change. */
+			updated_at: string;
+			/**
+			 * Format: int64
+			 * @description Version for `If-Match`; also the `ETag` of the profile.
+			 */
+			version: number;
 		};
 		/** @description Body with an authenticator code or a recovery code. */
 		ProofRequest: {
@@ -2429,6 +4147,88 @@ export interface components {
 		 * @enum {string}
 		 */
 		ScopeKind: "host" | "server" | "profile";
+		/** @description A write-only password. */
+		SecretBody: {
+			/**
+			 * @description The password, 1 to 128 characters without control characters and not starting with
+			 *     `-` or `@`; null clears it.
+			 */
+			value?: string | null;
+		};
+		/** @description Body of the 412 `version_conflict` answer. */
+		ServerConflict: {
+			/** @description `version_conflict`. */
+			code: string;
+			/** @description The server as it is now. */
+			current: components["schemas"]["ServerView"];
+			/** @description What happened. */
+			message: string;
+		};
+		/** @description A game server. Passwords are never included; only whether each is set. */
+		ServerView: {
+			/**
+			 * @description Last state the host reported: `not_installed`, `installing`, `stopped`, `starting`,
+			 *     `running`, `stopping`, `updating`, `crashed` or `failed`.
+			 */
+			actual_state: string;
+			/** @description Whether an admin password is set. */
+			admin_password_set: boolean;
+			/** @description Installed build or version. */
+			build_version: string;
+			/**
+			 * Format: int64
+			 * @description Revision of the configuration the host should have.
+			 */
+			config_revision: number;
+			/** @description Creation time. */
+			created_at: string;
+			/** @description The server is being deleted. */
+			deleting: boolean;
+			/**
+			 * @description `running` or `stopped`: what the server should be. A running server is started again
+			 *     after its host reboots.
+			 */
+			desired_state: string;
+			/** @description When the game's EULA was accepted. */
+			eula_accepted_at: string | null;
+			/** @description Who accepted it. */
+			eula_accepted_by: string | null;
+			/** @description The caller marked it as a favourite. */
+			favorite: boolean;
+			/** @description The game it runs. */
+			game_id: string;
+			/** @description The host it runs on. */
+			host_id: string;
+			/** @description Server id. */
+			id: string;
+			/** @description Hidden from lists of users without a grant on it. */
+			is_private: boolean;
+			/** @description Name. */
+			name: string;
+			/** @description Its own override profile. */
+			override_profile_id: string;
+			/** @description The owning account; null once that account is gone. */
+			owner_id: string | null;
+			/** @description Whether a join password is set. */
+			password_set: boolean;
+			/** @description Ports. */
+			ports: components["schemas"]["PortsView"];
+			/** @description Whether an RCON password is set. */
+			rcon_password_set: boolean;
+			/** @description The shared profile it inherits from. */
+			shared_profile_id: string | null;
+			/** @description When the actual state last changed. */
+			state_changed_at: string | null;
+			/** @description Why it is in that state, such as `crash`, `host_reboot` or `user`. */
+			state_reason: string | null;
+			/** @description Last change of its settings or desired state. */
+			updated_at: string;
+			/**
+			 * Format: int64
+			 * @description Version for `If-Match`; also the `ETag` of the server.
+			 */
+			version: number;
+		};
 		/** @description A service account. */
 		ServiceAccountView: {
 			/** @description Creation time. */
@@ -2529,6 +4329,15 @@ export interface components {
 			/** @description No account exists yet. */
 			required: boolean;
 		};
+		/** @description A shared profile an import added. */
+		SharedProfileEntry: {
+			/** @description Slug of the game it belongs to. */
+			game_slug: string;
+			/** @description The new profile's id; null on a dry run. */
+			id: string | null;
+			/** @description Profile name. */
+			name: string;
+		};
 		/** @description The account a sign-in or password change applies to; the session cookie is set on the response. */
 		SignedIn: {
 			/**
@@ -2604,6 +4413,11 @@ export interface components {
 			 * @description The one-time code from the Steam Guard email or app.
 			 */
 			code: string;
+		};
+		/** @description Answer of a started sync. */
+		SyncStarted: {
+			/** @description Always `started`; the result is in the server log and the games list. */
+			status: string;
 		};
 		/** @description Body of `POST /api/v1/admin/smtp/test`. */
 		TestRequest: {
@@ -2703,6 +4517,22 @@ export interface components {
 			/** @description The target version, when there is one. */
 			version: string | null;
 		};
+		/** @description Body of an upload, for the API document. */
+		UploadBody: {
+			/**
+			 * Format: binary
+			 * @description The file content, last.
+			 */
+			file: string;
+			/** @description `binary`, `zip` or `tar_gz`; chosen from the file name when absent. Send before `file`. */
+			format?: string | null;
+			/** @description `true` to make the file current. Send before `file`. */
+			make_current?: boolean | null;
+			/** @description Notes; send before `file`. */
+			notes?: string | null;
+			/** @description Version of the file; send before `file`. */
+			version: string;
+		};
 		/** @description An account as shown to its owner and to admins. */
 		UserView: {
 			display_name: string;
@@ -2745,6 +4575,37 @@ export interface components {
 			stages: components["schemas"]["StageResult"][];
 			/** @description The saved settings' status after the check. */
 			status: components["schemas"]["SmtpStatus"];
+		};
+		/** @description What to fetch and which parts of the answer to use. */
+		VersionCheckConfig: {
+			/** @description Selector of the download URL, in the second response when `follow` is set. */
+			download_url_selector?: string | null;
+			follow?: components["schemas"]["Follow"] | null;
+			/** @description Algorithm of the published hash. */
+			hash_algo?: components["schemas"]["HashAlgo"];
+			/** @description Selector of the published hash of the download, in the same response. */
+			hash_selector?: string | null;
+			/** @description URL to fetch; https unless the host is on `net.allowed_private_hosts`. */
+			url: string;
+			/** @description Selector of the version in the first response: `.` for the whole body or a `JSONPath`. */
+			version_selector: string;
+		};
+		/** @description One version a game was seen at. */
+		VersionView: {
+			/** @description Build id; empty when the source has none. */
+			build_id: string;
+			/** @description When the version was detected. */
+			detected_at: string;
+			/** @description Version row id. */
+			id: string;
+			/** @description The game is at this version now. */
+			is_current: boolean;
+			/** @description Free text. */
+			notes: string;
+			/** @description `steam`, `manual_url`, `manual_upload` or `manual`. */
+			source: string;
+			/** @description Version text. */
+			version: string;
 		};
 	};
 	responses: never;
@@ -3800,6 +5661,1343 @@ export interface operations {
 			};
 			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
 			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	builtins_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The built-in games */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["BuiltinView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	builtins_add: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Built-in id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The new game */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	catalogue_changes: {
+		parameters: {
+			query?: {
+				/** @description RFC 3339 timestamp; default 26 hours ago */
+				since?: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The changed games */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Bundle"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	catalogue_export: {
+		parameters: {
+			query?: {
+				/** @description Comma-separated slugs; all games when absent */
+				games?: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The games */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Bundle"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	catalogue_import: {
+		parameters: {
+			query?: {
+				/** @description Report only; write nothing */
+				dry_run?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description A catalogue bundle; gzip data is detected by its header */
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["Bundle"];
+			};
+		};
+		responses: {
+			/** @description What was or would be imported */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ImportReport"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The bundle is over the size cap (`payload_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_check: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				game_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The result of the check */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CheckView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_failures_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of failures */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_FailureView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_failures_clear: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Steam app id */
+				app_id: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The entry is removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	steam_sync_start: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The sync started */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SyncStarted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of games */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_GameView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CreateGame"];
+			};
+		};
+		responses: {
+			/** @description The new game */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_export_csv: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The games as CSV */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"text/csv": string;
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The game */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The game is removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PatchGame"];
+			};
+		};
+		responses: {
+			/** @description The game after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_export: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The game document, sent as a download */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameExport"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_files_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The files */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["FileView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_files_upload: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"multipart/form-data": components["schemas"]["UploadBody"];
+			};
+		};
+		responses: {
+			/** @description The stored file */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["FileView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The file exceeds files.max_upload_bytes */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+		};
+	};
+	game_files_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description File id */
+				file_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The file is removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_files_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description File id */
+				file_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PatchFile"];
+			};
+		};
+		responses: {
+			/** @description The file after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["FileView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_version_check_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The setup */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CheckView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_version_check_put: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CheckSetup"];
+			};
+		};
+		responses: {
+			/** @description The setup */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CheckView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_version_check_test: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CheckSetup"];
+			};
+		};
+		responses: {
+			/** @description What the selectors found */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CheckReport"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_versions: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The versions */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["VersionView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -5933,6 +9131,612 @@ export interface operations {
 			};
 		};
 	};
+	portable_import: {
+		parameters: {
+			query?: {
+				/** @description Report only; write nothing */
+				dry_run?: boolean;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** @description A profile, game or catalogue document, or an original GameWeaver game export; gzip data is detected by its header */
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PortableDocumentSchema"];
+			};
+		};
+		responses: {
+			/** @description What was or would be imported */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PortableReport"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The document is over the size cap (`payload_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of profiles */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_ProfileSummary"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CreateProfile"];
+			};
+		};
+		responses: {
+			/** @description The new profile */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProfileView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The document or a raw file is over `profiles.max_file_bytes` (`payload_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_preview: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PreviewRequest"];
+			};
+		};
+		responses: {
+			/** @description The effective configuration */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PreviewView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The override is over `profiles.max_file_bytes` (`payload_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Profile id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The profile */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProfileView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Profile id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The profile is removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Profile id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PatchProfile"];
+			};
+		};
+		responses: {
+			/** @description The profile after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProfileView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The profile changed since the given version (`version_conflict`) */
+			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProfileConflict"];
+				};
+			};
+			/** @description The document or a raw file is over `profiles.max_file_bytes` (`payload_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Neither `If-Match` nor `expected_version` was sent (`precondition_required`) */
+			428: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_clone: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Profile id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CloneProfile"];
+			};
+		};
+		responses: {
+			/** @description The copy */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProfileView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The copy is over `profiles.max_file_bytes` (`payload_too_large`) */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	profiles_export: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Profile id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The profile document, sent as a download */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ProfileExport"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	roles_list: {
 		parameters: {
 			query?: never;
@@ -6210,6 +10014,936 @@ export interface operations {
 			};
 			/** @description The role changed since `expected_version` (`version_conflict`) */
 			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of servers */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_ServerView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_create: {
+		parameters: {
+			query?: never;
+			header?: {
+				/** @description Repeats of a request with the same key answer with the first result */
+				"Idempotency-Key"?: string | null;
+			};
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CreateServer"];
+			};
+		};
+		responses: {
+			/** @description The server, with its install activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CreateAccepted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The server */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_delete: {
+		parameters: {
+			query?: {
+				/** @description Also delete the server's backups; they are kept by default. */
+				delete_backups?: boolean;
+			};
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The uninstall activity; the server goes when it succeeds */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description The server is removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PatchServer"];
+			};
+		};
+		responses: {
+			/** @description The server after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The server changed since the given version (`version_conflict`) */
+			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ServerConflict"];
+				};
+			};
+			/** @description Neither `If-Match` nor `expected_version` was sent (`precondition_required`) */
+			428: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_effective_config: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The effective configuration */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["EffectiveConfigView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_favorite: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Marked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_unfavorite: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Unmarked */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_install: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The install activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_kill: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The kill activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_transfer_owner: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewOwner"];
+			};
+		};
+		responses: {
+			/** @description Transferred */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_restart: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The restart activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_set_secret: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+				/** @description `password`, `admin_password` or `rcon_password` */
+				kind: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["SecretBody"];
+			};
+		};
+		responses: {
+			/** @description Saved */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_start: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The start activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_stop: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The stop activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_update: {
+		parameters: {
+			query?: {
+				/** @description Verify existing files while updating. */
+				validate?: boolean;
+			};
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The update activity */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ActionAccepted"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};
