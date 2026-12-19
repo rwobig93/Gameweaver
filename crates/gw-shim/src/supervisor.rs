@@ -77,7 +77,7 @@ pub async fn run(
     let client = ipc_client::spawn(
         ClientConfig {
             endpoint: spec.ipc_endpoint.clone(),
-            server_id: spec.server_id,
+            server_id: spec.ipc_id(),
             launch_id: spec.launch_id,
             secret: Arc::new(secret),
             policy: options.policy,
@@ -220,7 +220,7 @@ fn game_command(spec: &LaunchSpec) -> Command {
 }
 
 fn record_exit(state: &Confined, spec: &LaunchSpec, report: &ExitReport) -> anyhow::Result<()> {
-    let record = LastExit::new(spec.server_id, spec.launch_id, report);
+    let record = LastExit::new(spec.ipc_id(), spec.launch_id, report);
     gw_common::atomic::write(state, LAST_EXIT_FILE, &record.to_json())
         .context("cannot write last-exit.json")
 }

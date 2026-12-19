@@ -43,6 +43,8 @@ pub const MAX_HEARTBEAT_SECS: u32 = 3600;
 pub const MAX_GRACEFUL_TIMEOUT_SECS: u32 = 3600;
 /// Most lines one log fetch may ask for.
 pub const MAX_LOG_TAIL_LINES: u32 = 10_000;
+/// Most bytes one log chunk read may return.
+pub const MAX_LOG_CHUNK_BYTES: u32 = 256 * 1024;
 /// Most frame ids one `receipt` names.
 pub const MAX_RECEIPT_IDS: usize = 256;
 /// Longest RCON reply Woven returns, in bytes; longer replies are cut.

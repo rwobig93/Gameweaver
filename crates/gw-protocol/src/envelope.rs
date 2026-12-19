@@ -60,6 +60,15 @@ pub enum Body {
     Receipt(Receipt),
 }
 
+/// Names of optional features Woven announces in [`Hello::capabilities`]. The server uses a
+/// feature only with a Woven that announces it, so it never sends a field an older Woven would
+/// ignore and act on wrongly.
+pub mod capability {
+    /// `console_input` honours its `step` field (input to a launch step other than the
+    /// primary). A Woven without it ignores `step` and would write the line to the primary.
+    pub const CONSOLE_STEPS: &str = "console_steps";
+}
+
 /// Woven's opening message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -75,7 +84,7 @@ pub struct Hello {
     pub arch: String,
     /// Host name as the host reports it.
     pub hostname: String,
-    /// Optional features Woven supports.
+    /// Optional features Woven supports ([`capability`]).
     #[serde(default)]
     pub capabilities: Vec<String>,
     /// Result of the last update the host update helper applied.

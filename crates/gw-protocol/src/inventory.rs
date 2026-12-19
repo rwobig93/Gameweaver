@@ -126,7 +126,7 @@ pub struct WovenBuild {
 }
 
 /// A game server installation found on the host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "woven/")]
 pub struct InstalledServer {
     /// The server's id.
@@ -141,6 +141,24 @@ pub struct InstalledServer {
     /// Disk space the installation uses, in bytes.
     #[ts(type = "number")]
     pub size_bytes: u64,
+    /// SHA-256 of the launch values Woven holds for the server (see
+    /// [`crate::launch::launch_values_hash`]), lowercase hex; absent when it holds none. The
+    /// server compares it with its own set and never stores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_values_hash: Option<String>,
+}
+
+impl std::fmt::Debug for InstalledServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InstalledServer")
+            .field("server_id", &self.server_id)
+            .field("game_id", &self.game_id)
+            .field("version", &self.version)
+            .field("size_bytes", &self.size_bytes)
+            .field("has_launch_values_hash", &self.launch_values_hash.is_some())
+            .finish()
+    }
 }
 
 impl Validate for Inventory {
@@ -197,7 +215,16 @@ impl Validate for WovenBuild {
 impl Validate for InstalledServer {
     fn validate(&self) -> ValidationResult {
         limits::name("game_id", &self.game_id)?;
-        limits::opt_name("version", self.version.as_ref())
+        limits::opt_name("version", self.version.as_ref())?;
+        match &self.launch_values_hash {
+            Some(hash) if !crate::launch::is_hash(hash) => {
+                Err(crate::limits::ValidationError::new(
+                    "launch_values_hash",
+                    "not a SHA-256 hex digest",
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 }
 

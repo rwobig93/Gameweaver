@@ -126,6 +126,59 @@ pub struct LaunchSpec {
     pub log: LogLimits,
     /// Woven's runtime endpoint: a Unix socket path, or a `\\.\pipe\` name on Windows.
     pub ipc_endpoint: String,
+    /// Set for a launch step other than the server's primary one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<SpecStep>,
+}
+
+/// Highest start-order index of a launch step besides the primary.
+pub const MAX_STEP_INDEX: u8 = 3;
+
+/// A launch step that runs besides the server's primary step under its own shim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpecStep {
+    /// Position in start order, 1 to [`MAX_STEP_INDEX`]: the shim runs as `--server
+    /// <id>-s<index>` and keeps its console log and exit record in `.gameweaver/s<index>`.
+    pub index: u8,
+    /// The launch step key from the game definition (1 to 64 characters of `A-Z`, `a-z`,
+    /// `0-9`, `_`, `-` and `.`); for logs and Woven's records only, never part of a path.
+    pub key: String,
+    /// The id the shim attaches to Woven with and records its exit under, instead of the
+    /// server id.
+    pub channel_id: Uuid,
+}
+
+/// The instance name of a launch: `<server id>` for the primary step, `<server id>-s<index>`
+/// for other steps. It names the Linux unit instance and the Windows job.
+pub fn instance_name(server_id: Uuid, step: Option<u8>) -> String {
+    match step {
+        None => server_id.as_hyphenated().to_string(),
+        Some(index) => format!("{}-s{index}", server_id.as_hyphenated()),
+    }
+}
+
+/// Parses an instance name: the lowercase hyphenated server id, optionally followed by
+/// `-s1` to `-s3`. Every other form is refused.
+pub fn parse_instance(name: &str) -> Option<(Uuid, Option<u8>)> {
+    let (id, step) = match name.len() {
+        36 => (name, None),
+        39 => {
+            let (id, suffix) = name.split_at(36);
+            let index = suffix.strip_prefix("-s")?;
+            let index = match index.as_bytes() {
+                [digit @ b'1'..=b'9'] => digit - b'0',
+                _ => return None,
+            };
+            if index > MAX_STEP_INDEX {
+                return None;
+            }
+            (id, Some(index))
+        }
+        _ => return None,
+    };
+    let parsed = Uuid::parse_str(id).ok()?;
+    (parsed.as_hyphenated().to_string() == id).then_some((parsed, step))
 }
 
 /// A spec that cannot be used.
@@ -225,7 +278,38 @@ impl LaunchSpec {
         }
         self.validate_stop()?;
         self.validate_log()?;
+        if let Some(step) = &self.step {
+            if !(1..=MAX_STEP_INDEX).contains(&step.index) {
+                return Err(invalid(
+                    "step.index",
+                    format!("must be 1 to {MAX_STEP_INDEX}"),
+                ));
+            }
+            if step.channel_id == self.server_id || step.channel_id.is_nil() {
+                return Err(invalid("step.channel_id", "must be its own id"));
+            }
+            let key_ok = !step.key.is_empty()
+                && step.key.len() <= 64
+                && step
+                    .key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+            if !key_ok {
+                return Err(invalid("step.key", "not a launch step key"));
+            }
+        }
         validate_endpoint(&self.ipc_endpoint)
+    }
+
+    /// The instance name the shim runs as (`--server`): see [`instance_name`].
+    pub fn instance(&self) -> String {
+        instance_name(self.server_id, self.step.as_ref().map(|s| s.index))
+    }
+
+    /// The id the shim attaches to Woven with and records its exit under: the server id, or
+    /// the step's channel id.
+    pub fn ipc_id(&self) -> Uuid {
+        self.step.as_ref().map_or(self.server_id, |s| s.channel_id)
     }
 
     fn validate_stop(&self) -> Result<(), SpecError> {
@@ -268,9 +352,20 @@ impl LaunchSpec {
         Ok(())
     }
 
-    /// `<server_dir>/.gameweaver`.
+    /// `<server_dir>/.gameweaver`, or `<server_dir>/.gameweaver/s<index>` for a launch step
+    /// besides the primary.
     pub fn state_dir(&self) -> PathBuf {
-        self.server_dir.join(STATE_DIR)
+        state_dir(&self.server_dir, self.step.as_ref().map(|s| s.index))
+    }
+}
+
+/// The directory of the console log and the exit record of a launch in `server_dir`; see
+/// [`LaunchSpec::state_dir`].
+pub fn state_dir(server_dir: &Path, step: Option<u8>) -> PathBuf {
+    let dir = server_dir.join(STATE_DIR);
+    match step {
+        None => dir,
+        Some(index) => dir.join(format!("s{index}")),
     }
 }
 
@@ -359,6 +454,7 @@ mod tests {
             },
             log: LogLimits::default(),
             ipc_endpoint: endpoint(),
+            step: None,
         }
     }
 
@@ -370,6 +466,94 @@ mod tests {
         assert_eq!(parsed.log.ring_lines, 5000);
         assert_eq!(parsed.log.max_file_bytes, 10 * 1024 * 1024);
         assert_eq!(parsed.log.files, 3);
+    }
+
+    #[test]
+    fn a_step_spec_names_its_instance_state_dir_and_channel() {
+        let mut spec = spec();
+        let plain = String::from_utf8(spec.to_json().unwrap()).unwrap();
+        assert!(
+            !plain.contains("\"step\""),
+            "a primary spec has no step field"
+        );
+        assert_eq!(spec.instance(), spec.server_id.to_string());
+        assert_eq!(spec.ipc_id(), spec.server_id);
+        assert_eq!(spec.state_dir(), root().join("game").join(STATE_DIR));
+
+        let channel = Uuid::new_v4();
+        spec.step = Some(SpecStep {
+            index: 2,
+            key: "db.proxy-1".to_owned(),
+            channel_id: channel,
+        });
+        let parsed = LaunchSpec::parse(&spec.to_json().unwrap()).unwrap();
+        assert_eq!(parsed, spec);
+        assert_eq!(spec.instance(), format!("{}-s2", spec.server_id));
+        assert_eq!(spec.ipc_id(), channel);
+        assert_eq!(
+            spec.state_dir(),
+            root().join("game").join(STATE_DIR).join("s2")
+        );
+        assert_eq!(
+            parse_instance(&spec.instance()),
+            Some((spec.server_id, Some(2)))
+        );
+
+        for bad in [0, 4, 9] {
+            spec.step = Some(SpecStep {
+                index: bad,
+                key: "db".to_owned(),
+                channel_id: channel,
+            });
+            assert!(spec.validate().is_err(), "index {bad}");
+        }
+        for bad in ["", "../x", "a b", "a/b"] {
+            spec.step = Some(SpecStep {
+                index: 1,
+                key: bad.to_owned(),
+                channel_id: channel,
+            });
+            assert!(spec.validate().is_err(), "key {bad:?}");
+        }
+        let server = spec.server_id;
+        spec.step = Some(SpecStep {
+            index: 1,
+            key: "db".to_owned(),
+            channel_id: server,
+        });
+        assert!(spec.validate().is_err());
+    }
+
+    #[test]
+    fn instance_names_accept_only_the_two_exact_shapes() {
+        let id = Uuid::new_v4();
+        let lower = id.as_hyphenated().to_string();
+        assert_eq!(parse_instance(&lower), Some((id, None)));
+        for index in 1..=3 {
+            assert_eq!(
+                parse_instance(&format!("{lower}-s{index}")),
+                Some((id, Some(index)))
+            );
+        }
+        let upper = lower.to_uppercase();
+        for bad in [
+            format!("{lower}-s0"),
+            format!("{lower}-s4"),
+            format!("{lower}-s10"),
+            format!("{lower}-s1x"),
+            format!("{lower}-S1"),
+            format!("{lower}s1"),
+            format!("{lower}-s"),
+            format!("{lower}-s1-s1"),
+            format!("{upper}-s1"),
+            upper,
+            id.simple().to_string(),
+            format!("{{{lower}}}"),
+            format!("../{lower}"),
+            String::new(),
+        ] {
+            assert_eq!(parse_instance(&bad), None, "{bad}");
+        }
     }
 
     type Change = Box<dyn Fn(&mut LaunchSpec)>;

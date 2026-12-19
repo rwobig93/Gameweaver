@@ -96,6 +96,16 @@ pub enum ResultData {
         size_bytes: u64,
         /// SHA-256 of the archive, lowercase hex.
         sha256: String,
+        /// Regular files archived.
+        #[serde(default)]
+        files: u64,
+        /// Entries left out (links, hard-linked or foreign files, missing includes), at most
+        /// [`crate::backup::MAX_BACKUP_SKIPPED`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<crate::backup::BackupSkipped>,
+        /// Every entry left out, also those beyond the list.
+        #[serde(default)]
+        skipped_total: u64,
     },
     /// Configuration files that were written or deleted.
     ConfigApplied {
@@ -141,6 +151,58 @@ pub enum ResultData {
         /// Links planted in the install directory that Woven removed before the run.
         #[serde(default)]
         removed_links: u32,
+    },
+    /// A mod was installed or updated.
+    ModInstalled {
+        /// The mod.
+        mod_id: Uuid,
+        /// The version now installed: the workshop item's update time (Unix seconds) or the
+        /// version of the file.
+        version: String,
+        /// Files placed for the mod.
+        files: u32,
+    },
+    /// The files of a mod were removed.
+    ModUninstalled {
+        /// The mod.
+        mod_id: Uuid,
+        /// Files removed.
+        removed: u32,
+        /// Recorded files and folders left in place because they are no longer what the
+        /// install placed (a folder where a file was, or a folder the game wrote into).
+        kept: u32,
+    },
+    /// Entries of a directory, for the file manager.
+    DirListing {
+        /// The entries, sorted by name.
+        entries: Vec<crate::files::DirEntry>,
+        /// The directory has more entries than one listing carries.
+        #[serde(default)]
+        truncated: bool,
+        /// Entries left out because their names are not valid relative paths.
+        #[serde(default)]
+        skipped: u32,
+    },
+    /// A file was sent to the server over its transfer.
+    FileSent {
+        /// Size in bytes.
+        size_bytes: u64,
+        /// Modification time in milliseconds since the Unix epoch.
+        modified_at: i64,
+    },
+    /// A file was written from a transfer.
+    FileWritten {
+        /// Size in bytes.
+        size_bytes: u64,
+        /// Modification time after the write, in milliseconds since the Unix epoch.
+        modified_at: i64,
+    },
+    /// The ownership policy was applied to a server's directory again.
+    PermissionsRepaired {
+        /// Entries that were fixed.
+        fixed: u32,
+        /// Entries that could not be fixed.
+        failed: u32,
     },
 }
 
@@ -196,6 +258,12 @@ pub enum Event {
         /// [`MAX_CRASH_TAIL_LINES`].
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         console_tail: Vec<ConsoleLine>,
+        /// Keys of the launch steps that are down while the primary step runs, in start
+        /// order; at most [`crate::launch::MAX_LAUNCH_STEPS`]. Empty when every step runs,
+        /// the server has one step or the sender predates launch steps. `detail` says the
+        /// same as text (`degraded: <keys>`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        degraded_steps: Vec<String>,
     },
     /// New console output of a game server.
     ConsoleLines {
@@ -205,6 +273,10 @@ pub enum Event {
         from_seq: u64,
         /// The lines, oldest first.
         lines: Vec<ConsoleLine>,
+        /// The launch step whose output this is, for a step other than the primary; absent
+        /// for the primary step. Each step has its own sequence numbers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
     },
     /// Resource use of the host.
     HostMetrics(HostMetrics),
@@ -234,6 +306,9 @@ pub enum Event {
         /// Lines of the launch that were lost, when any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lost: Option<SeqRange>,
+        /// The launch step the mark is for, as in `console_lines`; absent for the primary.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
     },
 }
 
@@ -386,7 +461,13 @@ impl Validate for ResultData {
                 limits::max_len("data_base64", data_base64, MAX_FILE_CHUNK_BYTES)
             }
             Self::Logs { lines } => validate_lines(lines),
-            Self::Backup { sha256, .. } => hex_digest("sha256", sha256),
+            Self::Backup {
+                sha256, skipped, ..
+            } => {
+                hex_digest("sha256", sha256)?;
+                limits::count("skipped", skipped.len(), crate::backup::MAX_BACKUP_SKIPPED)?;
+                skipped.iter().try_for_each(Validate::validate)
+            }
             Self::ConfigApplied {
                 config_hash, files, ..
             } => {
@@ -420,6 +501,12 @@ impl Validate for ResultData {
             Self::SteamInstalled { build_version, .. } => {
                 limits::name("build_version", build_version)
             }
+            Self::ModInstalled { version, .. } => limits::name("version", version),
+            Self::ModUninstalled { .. } | Self::PermissionsRepaired { .. } => Ok(()),
+            Self::DirListing { entries, .. } => crate::files::validate_entries(entries),
+            Self::FileSent { size_bytes, .. } | Self::FileWritten { size_bytes, .. } => {
+                crate::files::validate_size("size_bytes", *size_bytes)
+            }
         }
     }
 }
@@ -430,6 +517,10 @@ fn hex_digest(field: &'static str, value: &str) -> ValidationResult {
     } else {
         Err(ValidationError::new(field, "not a SHA-256 hex digest"))
     }
+}
+
+fn validate_step(step: Option<&str>) -> ValidationResult {
+    crate::launch::validate_step("step", step)
 }
 
 fn validate_lines(lines: &[ConsoleLine]) -> ValidationResult {
@@ -446,6 +537,7 @@ impl Validate for Event {
                 detail,
                 config_hash,
                 console_tail,
+                degraded_steps,
                 ..
             } => {
                 detail
@@ -455,19 +547,33 @@ impl Validate for Event {
                     .as_deref()
                     .map_or(Ok(()), |h| hex_digest("config_hash", h))?;
                 limits::count("console_tail", console_tail.len(), MAX_CRASH_TAIL_LINES)?;
+                limits::count(
+                    "degraded_steps",
+                    degraded_steps.len(),
+                    crate::launch::MAX_LAUNCH_STEPS,
+                )?;
+                for key in degraded_steps {
+                    crate::launch::validate_step("degraded_steps", Some(key))?;
+                }
                 validate_lines(console_tail)
             }
-            Self::ConsoleLines { lines, .. } => validate_lines(lines),
+            Self::ConsoleLines { lines, step, .. } => {
+                validate_step(step.as_deref())?;
+                validate_lines(lines)
+            }
             Self::HostMetrics(m) => m.validate(),
             Self::ServerMetrics(m) => m.validate(),
             Self::Inventory(m) => m.validate(),
             Self::Log { message, .. } => limits::message("message", message),
-            Self::ConsoleMark { lost, .. } => match lost {
-                Some(range) if range.from_seq == 0 || range.to_seq < range.from_seq => {
-                    Err(ValidationError::new("lost", "not a sequence range"))
+            Self::ConsoleMark { lost, step, .. } => {
+                validate_step(step.as_deref())?;
+                match lost {
+                    Some(range) if range.from_seq == 0 || range.to_seq < range.from_seq => {
+                        Err(ValidationError::new("lost", "not a sequence range"))
+                    }
+                    _ => Ok(()),
                 }
-                _ => Ok(()),
-            },
+            }
         }
     }
 }

@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     ContentType, Definition, Interpreter, ItemPatch, LaunchStep, Os, PortRole, ProfileOverlay,
-    QueryProtocol, ReadinessCheck, Resource, ResourceFile, SCHEMA_VERSION, StopMethod,
+    QueryProtocol, ReadinessCheck, Resource, ResourceFile, ResourceType, SCHEMA_VERSION,
+    StopMethod,
 };
 use crate::placeholders::{Escape, Segment, Template};
 
@@ -22,6 +23,9 @@ pub const MAX_RESOURCES: usize = 512;
 pub const MAX_ITEMS: usize = 4096;
 /// Maximum launch steps.
 pub const MAX_LAUNCH_STEPS: usize = 16;
+/// Maximum launch steps that apply to one OS: each runs as its own process under its own
+/// supervisor, unit or job.
+pub const MAX_STEPS_PER_OS: usize = 4;
 /// Maximum arguments per list (args, interpreter args, option args, extra args).
 pub const MAX_ARGS: usize = 256;
 /// Maximum options per launch step.
@@ -195,6 +199,12 @@ pub enum IssueCode {
     InvalidValue,
     /// Two definitions of the same thing conflict.
     Conflict,
+    /// More launch steps apply to one OS than Woven runs per server.
+    #[serde(rename = "launch.too_many_steps")]
+    TooManySteps,
+    /// More than one launch step applying to one OS is marked primary.
+    #[serde(rename = "launch.multiple_primary")]
+    MultiplePrimary,
 }
 
 /// One validation problem with its location in the document.
@@ -382,6 +392,7 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
             }
             check_launch_step(&mut c, &loc, step);
         }
+        check_step_counts(&mut c, def);
     }
 
     check_no_overwrite_of_executables(&mut c, def);
@@ -395,7 +406,38 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
             format!("must be 1 to {MAX_JAVA_MAJOR}"),
         );
     }
+    check_mods(&mut c, def);
+    for (location, message) in crate::backup::BackupSpec::issues(def) {
+        c.push(location, IssueCode::InvalidValue, message);
+    }
     c.finish()
+}
+
+/// The mod spec names an existing `mod_path_root` resource and a real workshop app.
+fn check_mods(c: &mut Collector, def: &Definition) {
+    let Some(mods) = &def.mods else {
+        return;
+    };
+    match def.resource(&mods.mod_dir) {
+        Some(res) if res.kind == ResourceType::ModPathRoot => {}
+        Some(_) => c.push(
+            "mods.mod_dir",
+            IssueCode::InvalidValue,
+            "must name a resource of kind mod_path_root",
+        ),
+        None => c.push(
+            "mods.mod_dir",
+            IssueCode::InvalidValue,
+            format!("no resource has the key `{}`", mods.mod_dir),
+        ),
+    }
+    if mods.workshop_app_id == Some(0) {
+        c.push(
+            "mods.workshop_app_id",
+            IssueCode::InvalidValue,
+            "must not be zero",
+        );
+    }
 }
 
 /// Validates an overlay on its own: structure, keys, paths of new resources and admin flags.
@@ -656,6 +698,39 @@ fn check_item_patches(c: &mut Collector, loc: &str, items: &[ItemPatch], escape:
             IssueCode::Conflict,
             format!("item `{id}` is both removed and set"),
         );
+    }
+}
+
+/// Per OS (a step without `os` counts for both): at most [`MAX_STEPS_PER_OS`] steps and at
+/// most one `primary`. No applicable step is not an error here; a start reports it.
+fn check_step_counts(c: &mut Collector, def: &Definition) {
+    for os in [Os::Linux, Os::Windows] {
+        let applicable = def.launch.iter().filter(|s| s.os.is_none_or(|o| o == os));
+        let (steps, primaries) = applicable.fold((0_usize, 0_usize), |(n, p), s| {
+            (n + 1, p + usize::from(s.primary == Some(true)))
+        });
+        let name = match os {
+            Os::Linux => "linux",
+            Os::Windows => "windows",
+        };
+        if steps > MAX_STEPS_PER_OS {
+            c.push(
+                "launch",
+                IssueCode::TooManySteps,
+                format!(
+                    "{steps} launch steps apply to {name}; at most {MAX_STEPS_PER_OS} run per server"
+                ),
+            );
+        }
+        if primaries > 1 {
+            c.push(
+                "launch",
+                IssueCode::MultiplePrimary,
+                format!(
+                    "{primaries} launch steps for {name} are marked primary; at most one may be"
+                ),
+            );
+        }
     }
 }
 

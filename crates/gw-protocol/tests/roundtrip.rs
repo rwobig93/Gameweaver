@@ -8,17 +8,20 @@ use gw_protocol::envelope::{
 };
 use gw_protocol::event::{
     Ack, Busy, BusyReason, CommandResult, ConsoleLine, ConsoleStream, Event, FileEntry, Heartbeat,
-    LogLevel, Outcome, Progress, Receipt, ResultData, ServerRunState,
+    LogLevel, Outcome, Progress, Receipt, ResultData, SeqRange, ServerRunState,
 };
 use gw_protocol::install::{
     Acceptance, Artifact, ArtifactSource, DiscoverySpec, HashKind, Layout, MAX_ARTIFACT_BYTES,
     ManualInstallPlan,
 };
 use gw_protocol::inventory::{InstalledServer, Inventory};
+use gw_protocol::launch::{LaunchValue, PortState, PortTransport};
 use gw_protocol::limits::{
-    MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FRAME_BYTES, MAX_RECEIPT_IDS, Validate,
+    MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FRAME_BYTES, MAX_LOG_CHUNK_BYTES,
+    MAX_RECEIPT_IDS, Validate,
 };
 use gw_protocol::metrics::{DiskUsage, HostMetrics, ServerMetrics};
+use gw_protocol::mods::{ModArchive, ModInstallPlan, ModSource};
 use proptest::prelude::*;
 use uuid::Uuid;
 
@@ -196,6 +199,81 @@ fn manual_plan() -> impl Strategy<Value = ManualInstallPlan> {
         )
 }
 
+fn step_key() -> impl Strategy<Value = String> {
+    "[a-z0-9][a-z0-9_.-]{0,15}"
+}
+
+fn mod_plan() -> impl Strategy<Value = ModInstallPlan> {
+    let workshop =
+        (1u32.., 1u64..).prop_map(|(app_id, item_id)| ModSource::Workshop { app_id, item_id });
+    let file =
+        (
+            word(),
+            uuid(),
+            "[0-9a-f]{64}",
+            1u64..=MAX_ARTIFACT_BYTES,
+            "[a-z0-9_]{1,12}\\.jar",
+            opt((0u32..4, opt(1u64..1 << 40)).prop_map(
+                |(strip_components, max_extracted_bytes)| ModArchive {
+                    strip_components,
+                    max_extracted_bytes,
+                },
+            )),
+        )
+            .prop_map(|(version, file_id, hash, max_bytes, file_name, archive)| {
+                ModSource::File {
+                    version,
+                    artifact: Artifact {
+                        source: ArtifactSource::ServerFile { file_id },
+                        hash_kind: HashKind::Sha256,
+                        hash,
+                        max_bytes,
+                    },
+                    file_name,
+                    archive,
+                }
+            });
+    (uuid(), prop_oneof![workshop, file], path(), any::<bool>()).prop_map(
+        |(mod_id, source, target_dir, stop_first)| ModInstallPlan {
+            mod_id,
+            source,
+            target_dir,
+            stop_first,
+        },
+    )
+}
+
+fn launch_values() -> impl Strategy<Value = Vec<LaunchValue>> {
+    const NAMES: [&str; 4] = ["server_name", "password", "admin_password", "rcon_password"];
+    (
+        proptest::sample::subsequence(NAMES.to_vec(), 0..=NAMES.len()),
+        proptest::collection::vec("[a-zA-Z0-9]{1,16}", NAMES.len()),
+    )
+        .prop_map(|(names, values)| {
+            names
+                .into_iter()
+                .zip(values)
+                .map(|(name, value)| LaunchValue::new(name, value))
+                .collect()
+        })
+}
+
+fn log_source() -> impl Strategy<Value = LogSource> {
+    prop_oneof![
+        Just(LogSource::Console),
+        Just(LogSource::Woven),
+        path().prop_map(|path| LogSource::File { path }),
+        path().prop_map(|path| LogSource::Directory { path }),
+        (path(), any::<u64>(), 1..=MAX_LOG_CHUNK_BYTES).prop_map(|(path, offset, max_bytes)| {
+            LogSource::Chunk {
+                path,
+                offset,
+                max_bytes,
+            }
+        }),
+    ]
+}
+
 fn command_kind() -> BoxedStrategy<CommandKind> {
     let id = uuid();
     let simple = prop_oneof![
@@ -239,52 +317,101 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
         }),
         id.clone()
             .prop_map(|server_id| CommandKind::ServerKill { server_id }),
-        (id.clone(), text()).prop_map(|(server_id, line)| CommandKind::ConsoleInput {
-            server_id,
-            line: Sensitive::new(line)
+        (id.clone(), text(), opt(step_key())).prop_map(|(server_id, line, step)| {
+            CommandKind::ConsoleInput {
+                server_id,
+                line: Sensitive::new(line),
+                step,
+            }
         }),
         (id.clone(), "[a-z]{1,20}".prop_map(Sensitive::new))
             .prop_map(|(server_id, command)| CommandKind::RconCommand { server_id, command }),
         (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupCreate {
             server_id,
-            backup_id
+            backup_id,
+            plan: Box::new(gw_protocol::backup::BackupPlan {
+                include: vec!["world".to_owned()],
+                ..Default::default()
+            }),
         }),
         (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupRestore {
             server_id,
-            backup_id
+            backup_id,
+            source_server_id: None,
+            sha256: "0".repeat(64),
+            include: vec!["world".to_owned()],
         }),
         (id.clone(), id.clone()).prop_map(|(server_id, backup_id)| CommandKind::BackupDelete {
             server_id,
             backup_id
         }),
+        (
+            id.clone(),
+            id.clone(),
+            any::<u64>(),
+            1..=gw_protocol::backup::MAX_BACKUP_CHUNK_BYTES
+        )
+            .prop_map(|(server_id, backup_id, offset, max_bytes)| {
+                CommandKind::BackupRead {
+                    server_id,
+                    backup_id,
+                    offset,
+                    max_bytes,
+                }
+            }),
     ];
     let files = prop_oneof![
         (id.clone(), path())
             .prop_map(|(server_id, path)| CommandKind::FileList { server_id, path }),
-        (id.clone(), path(), any::<u64>(), 0u32..4096).prop_map(
-            |(server_id, path, offset, max_bytes)| CommandKind::FileRead {
-                server_id,
-                path,
-                offset,
-                max_bytes
-            }
-        ),
         (
             id.clone(),
             path(),
-            any::<u64>(),
-            "[A-Za-z0-9+/]{0,64}",
-            any::<bool>()
+            id.clone(),
+            0u64..=gw_protocol::files::MAX_TRANSFER_BYTES
         )
-            .prop_map(|(server_id, path, offset, data_base64, truncate)| {
-                CommandKind::FileWrite {
+            .prop_map(
+                |(server_id, path, transfer_id, max_bytes)| CommandKind::FileRead {
                     server_id,
                     path,
-                    offset,
-                    data_base64,
-                    truncate,
+                    transfer_id,
+                    max_bytes
                 }
-            }),
+            ),
+        (
+            id.clone(),
+            path(),
+            id.clone(),
+            (
+                0u64..=gw_protocol::files::MAX_TRANSFER_BYTES,
+                "[0-9a-f]{64}"
+            ),
+            proptest::option::of(any::<i64>()),
+            any::<bool>()
+        )
+            .prop_map(
+                |(server_id, path, transfer_id, (size_bytes, sha256), expected, overwrite)| {
+                    CommandKind::FileWrite {
+                        server_id,
+                        path,
+                        transfer_id,
+                        size_bytes,
+                        sha256,
+                        expected_modified_at: expected,
+                        overwrite,
+                    }
+                }
+            ),
+        (id.clone(), path(), path()).prop_map(|(server_id, from, to)| {
+            CommandKind::FileRename {
+                server_id,
+                from,
+                to,
+            }
+        }),
+        (id.clone(), path())
+            .prop_map(|(server_id, path)| CommandKind::FileMkdir { server_id, path }),
+        id.clone()
+            .prop_map(|server_id| CommandKind::RepairPermissions { server_id }),
         (id.clone(), path(), any::<bool>()).prop_map(|(server_id, path, recursive)| {
             CommandKind::FileDelete {
                 server_id,
@@ -292,16 +419,13 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
                 recursive,
             }
         }),
-        (
-            id.clone(),
-            prop_oneof![Just(LogSource::Console), Just(LogSource::Woven)],
-            0u32..10_000
-        )
-            .prop_map(|(server_id, source, tail_lines)| CommandKind::LogFetch {
+        (id.clone(), log_source(), 0u32..=10_000).prop_map(|(server_id, source, tail_lines)| {
+            CommandKind::LogFetch {
                 server_id,
                 source,
-                tail_lines
-            }),
+                tail_lines,
+            }
+        }),
         (
             id.clone(),
             prop_oneof![
@@ -339,7 +463,7 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             .prop_map(|(command_id, code)| CommandKind::SteamGuardCode { command_id, code }),
         (
             proptest::collection::vec(
-                (id, any::<bool>(), any::<u64>()).prop_map(
+                (id.clone(), any::<bool>(), any::<u64>()).prop_map(
                     |(server_id, running, config_revision)| DesiredServer {
                         server_id,
                         running,
@@ -355,6 +479,21 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
                 generation
             }),
         uuid().prop_map(|command_id| CommandKind::Cancel { command_id }),
+        (id.clone(), launch_values())
+            .prop_map(|(server_id, values)| CommandKind::LaunchValuesSet { server_id, values }),
+        id.clone()
+            .prop_map(|server_id| CommandKind::PortStatus { server_id }),
+        (id.clone(), mod_plan()).prop_map(|(server_id, plan)| CommandKind::ModInstall {
+            server_id,
+            plan: Box::new(plan),
+        }),
+        (id.clone(), uuid(), any::<bool>()).prop_map(|(server_id, mod_id, stop_first)| {
+            CommandKind::ModUninstall {
+                server_id,
+                mod_id,
+                stop_first,
+            }
+        }),
     ];
     prop_oneof![simple, files].boxed()
 }
@@ -388,11 +527,105 @@ fn result_data() -> impl Strategy<Value = ResultData> {
             .prop_map(|(data_base64, eof)| ResultData::FileContent { data_base64, eof }),
         proptest::collection::vec(console_line(), 0..4)
             .prop_map(|lines| ResultData::Logs { lines }),
+        (
+            proptest::collection::vec(
+                (word(), 0u64..1 << 40, proptest::option::of(any::<i64>())).prop_map(
+                    |(name, size_bytes, modified_at)| gw_protocol::files::DirEntry {
+                        name,
+                        kind: gw_protocol::files::FileKind::File,
+                        size_bytes,
+                        modified_at,
+                    }
+                ),
+                0..4
+            ),
+            any::<bool>(),
+            any::<u32>()
+        )
+            .prop_map(|(entries, truncated, skipped)| ResultData::DirListing {
+                entries,
+                truncated,
+                skipped,
+            }),
+        (0u64..=gw_protocol::files::MAX_TRANSFER_BYTES, any::<i64>()).prop_map(
+            |(size_bytes, modified_at)| {
+                ResultData::FileWritten {
+                    size_bytes,
+                    modified_at,
+                }
+            }
+        ),
+        (uuid(), word(), any::<u32>()).prop_map(|(mod_id, version, files)| {
+            ResultData::ModInstalled {
+                mod_id,
+                version,
+                files,
+            }
+        }),
+        (uuid(), any::<u32>(), any::<u32>()).prop_map(|(mod_id, removed, kept)| {
+            ResultData::ModUninstalled {
+                mod_id,
+                removed,
+                kept,
+            }
+        }),
+        (0u64..=gw_protocol::files::MAX_TRANSFER_BYTES, any::<i64>()).prop_map(
+            |(size_bytes, modified_at)| ResultData::FileSent {
+                size_bytes,
+                modified_at,
+            }
+        ),
+        (any::<u32>(), any::<u32>())
+            .prop_map(|(fixed, failed)| ResultData::PermissionsRepaired { fixed, failed }),
+        (
+            word(),
+            "[0-9a-f]{64}",
+            any::<bool>(),
+            proptest::collection::vec(path(), 0..3)
+        )
+            .prop_map(
+                |(build_version, artifact_sha256, previous_kept, discovered_files)| {
+                    ResultData::ManualInstalled {
+                        build_version,
+                        artifact_sha256,
+                        previous_kept,
+                        discovered_files,
+                    }
+                }
+            ),
+        (word(), any::<u32>(), any::<u32>()).prop_map(|(build_version, app_id, removed_links)| {
+            ResultData::SteamInstalled {
+                build_version,
+                app_id,
+                removed_links,
+            }
+        }),
+        (text(), any::<bool>())
+            .prop_map(|(text, truncated)| ResultData::RconReply { text, truncated }),
+        proptest::collection::vec(
+            (
+                word(),
+                any::<u16>(),
+                prop_oneof![Just(PortTransport::Tcp), Just(PortTransport::Udp)],
+                any::<bool>()
+            )
+                .prop_map(|(role, port, transport, listening)| PortState {
+                    role,
+                    port,
+                    transport,
+                    listening
+                }),
+            0..4
+        )
+        .prop_map(|ports| ResultData::PortStatus { ports }),
         (uuid(), any::<u64>(), "[0-9a-f]{64}").prop_map(|(backup_id, size_bytes, sha256)| {
             ResultData::Backup {
                 backup_id,
                 size_bytes,
                 sha256,
+                files: 0,
+                skipped: Vec::new(),
+                skipped_total: 0,
             }
         }),
     ]
@@ -440,10 +673,19 @@ fn event() -> impl Strategy<Value = Event> {
             opt(text()),
             opt(any::<i32>()),
             opt("[0-9a-f]{64}"),
-            proptest::collection::vec(console_line(), 0..4)
+            proptest::collection::vec(console_line(), 0..4),
+            proptest::collection::vec(step_key(), 0..4)
         )
             .prop_map(
-                |(server_id, state, detail, exit_code, config_hash, console_tail)| {
+                |(
+                    server_id,
+                    state,
+                    detail,
+                    exit_code,
+                    config_hash,
+                    console_tail,
+                    degraded_steps,
+                )| {
                     Event::ServerState {
                         server_id,
                         state,
@@ -451,6 +693,7 @@ fn event() -> impl Strategy<Value = Event> {
                         exit_code,
                         config_hash,
                         console_tail,
+                        degraded_steps,
                     }
                 }
             ),
@@ -462,7 +705,37 @@ fn event() -> impl Strategy<Value = Event> {
             .prop_map(|(server_id, from_seq, lines)| Event::ConsoleLines {
                 server_id,
                 from_seq,
-                lines
+                lines,
+                step: None,
+            }),
+        (
+            uuid(),
+            any::<u64>(),
+            proptest::collection::vec(console_line(), 0..3),
+            step_key()
+        )
+            .prop_map(|(server_id, from_seq, lines, step)| Event::ConsoleLines {
+                server_id,
+                from_seq,
+                lines,
+                step: Some(step),
+            }),
+        (
+            uuid(),
+            uuid(),
+            opt(
+                (1u64..1 << 40, 0u64..1 << 20).prop_map(|(from_seq, span)| SeqRange {
+                    from_seq,
+                    to_seq: from_seq + span,
+                })
+            ),
+            opt(step_key())
+        )
+            .prop_map(|(server_id, launch_id, lost, step)| Event::ConsoleMark {
+                server_id,
+                launch_id,
+                lost,
+                step,
             }),
         (
             percent(),
@@ -512,6 +785,8 @@ fn event() -> impl Strategy<Value = Event> {
                         uptime_secs,
                         players,
                         max_players,
+                        net_rx_bytes_per_sec: None,
+                        net_tx_bytes_per_sec: None,
                     })
                 }
             ),
@@ -528,6 +803,7 @@ fn event() -> impl Strategy<Value = Event> {
                             game_id,
                             version,
                             size_bytes,
+                            launch_values_hash: None,
                         }
                     }
                 ),
@@ -718,12 +994,14 @@ fn oversized_console_batch_and_line_are_invalid() {
         lines: (0..=MAX_CONSOLE_BATCH)
             .map(|_| line(String::new()))
             .collect(),
+        step: None,
     };
     assert!(batch.validate().is_err());
     let long = Event::ConsoleLines {
         server_id: Uuid::nil(),
         from_seq: 0,
         lines: vec![line("a".repeat(MAX_CONSOLE_LINE_BYTES + 1))],
+        step: None,
     };
     assert!(long.validate().is_err());
 }
@@ -740,12 +1018,18 @@ fn encode_refuses_an_oversized_frame() {
             command_id: Uuid::nil(),
             lease_secs: 30,
             attempt: 1,
-            kind: CommandKind::FileWrite {
+            kind: CommandKind::ConfigApply {
                 server_id: Uuid::nil(),
-                path: "a".into(),
-                offset: 0,
-                data_base64: "A".repeat(600 * 1024),
-                truncate: false,
+                scope: gw_protocol::command::ConfigScope::Full,
+                revision: 1,
+                files: (0..10)
+                    .map(|i| {
+                        gw_protocol::command::ConfigFile::whole(
+                            format!("f{i}.txt"),
+                            "A".repeat(120 * 1024),
+                        )
+                    })
+                    .collect(),
             },
         }),
     };
@@ -766,6 +1050,7 @@ fn console_input_is_sensitive_and_keeps_its_wire_shape() {
     let mut kind = CommandKind::ConsoleInput {
         server_id: Uuid::nil(),
         line: "set password zzqq2".into(),
+        step: None,
     };
     assert!(!format!("{kind:?}").contains("zzqq2"));
     let text = serde_json::to_string(&kind).unwrap();
@@ -779,8 +1064,73 @@ fn console_input_is_sensitive_and_keeps_its_wire_shape() {
     let broken = CommandKind::ConsoleInput {
         server_id: Uuid::nil(),
         line: "two\nlines".into(),
+        step: None,
     };
     assert!(broken.validate().is_err());
+}
+
+#[test]
+fn console_input_names_a_step_by_key_and_stays_compatible_without_one() {
+    let primary = CommandKind::ConsoleInput {
+        server_id: Uuid::nil(),
+        line: "status".into(),
+        step: None,
+    };
+    let text = serde_json::to_string(&primary).unwrap();
+    assert!(!text.contains("step"), "{text}");
+    let old: CommandKind =
+        serde_json::from_str(r#"{"kind":"console_input","server_id":"00000000-0000-0000-0000-000000000000","line":"status"}"#)
+            .unwrap();
+    assert_eq!(old, primary);
+
+    let to_step = CommandKind::ConsoleInput {
+        server_id: Uuid::nil(),
+        line: "status".into(),
+        step: Some("db".to_owned()),
+    };
+    let text = serde_json::to_string(&to_step).unwrap();
+    assert!(text.contains(r#""step":"db""#), "{text}");
+    assert_eq!(serde_json::from_str::<CommandKind>(&text).unwrap(), to_step);
+    assert!(to_step.validate().is_ok());
+    for bad in ["", "../db", "a b", "db\n"] {
+        let kind = CommandKind::ConsoleInput {
+            server_id: Uuid::nil(),
+            line: "status".into(),
+            step: Some(bad.to_owned()),
+        };
+        assert!(kind.validate().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn server_state_carries_degraded_steps_only_when_there_are_some() {
+    let state = |degraded_steps: Vec<String>| Event::ServerState {
+        server_id: Uuid::nil(),
+        state: ServerRunState::Running,
+        detail: Some("degraded: db".to_owned()),
+        exit_code: None,
+        config_hash: None,
+        console_tail: Vec::new(),
+        degraded_steps,
+    };
+    let none = serde_json::to_string(&state(Vec::new())).unwrap();
+    assert!(!none.contains("degraded_steps"), "{none}");
+    let old: Event = serde_json::from_str(
+        r#"{"kind":"server_state","server_id":"00000000-0000-0000-0000-000000000000","state":"running","detail":"degraded: db"}"#,
+    )
+    .unwrap();
+    assert_eq!(old, state(Vec::new()));
+
+    let some = state(vec!["db".to_owned(), "proxy".to_owned()]);
+    let text = serde_json::to_string(&some).unwrap();
+    assert!(
+        text.contains(r#""degraded_steps":["db","proxy"]"#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Event>(&text).unwrap(), some);
+    assert!(some.validate().is_ok());
+    assert!(state(vec!["../x".to_owned()]).validate().is_err());
+    assert!(state(vec!["s".to_owned(); 17]).validate().is_err());
 }
 
 #[test]

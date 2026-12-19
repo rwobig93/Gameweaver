@@ -53,6 +53,8 @@ pub struct LaunchCommand {
     pub args: Vec<String>,
     /// Environment variables to add to the minimal base environment.
     pub env: BTreeMap<String, String>,
+    /// The step is marked primary in the definition (see [`primary_index`]).
+    pub primary: bool,
 }
 
 impl fmt::Debug for LaunchCommand {
@@ -63,6 +65,7 @@ impl fmt::Debug for LaunchCommand {
             .field("program", &self.program)
             .field("args", &format_args!("<{} redacted>", self.args.len()))
             .field("env", &self.env.keys().collect::<Vec<_>>())
+            .field("primary", &self.primary)
             .finish()
     }
 }
@@ -106,6 +109,15 @@ pub fn build_launch(
     values: &PlaceholderValues,
 ) -> Result<Vec<LaunchCommand>, LaunchError> {
     validate_definition(def)?;
+    launch_order(def, os)
+        .into_iter()
+        .map(|step| build_step(step, values))
+        .collect()
+}
+
+/// The launch steps that apply to `os`, in start order (ascending priority, ties in
+/// declaration order). Nothing is validated or rendered.
+pub fn launch_order(def: &Definition, os: Os) -> Vec<&LaunchStep> {
     let mut steps: Vec<&LaunchStep> = def
         .launch
         .iter()
@@ -113,8 +125,44 @@ pub fn build_launch(
         .collect();
     steps.sort_by_key(|s| s.priority);
     steps
+}
+
+/// Index of the primary step among `primary` flags in start order: the one marked primary,
+/// otherwise the last (helpers start first, the game last). `None` for no steps.
+pub fn primary_position(primary: impl IntoIterator<Item = bool>) -> Option<usize> {
+    let mut last = None;
+    for (index, marked) in primary.into_iter().enumerate() {
+        if marked {
+            return Some(index);
+        }
+        last = Some(index);
+    }
+    last
+}
+
+/// Index of the primary command in `commands` (start order, as [`build_launch`] returns them).
+pub fn primary_index(commands: &[LaunchCommand]) -> Option<usize> {
+    primary_position(commands.iter().map(|c| c.primary))
+}
+
+/// The primary launch step of `def` on `os`, when any step applies.
+pub fn primary_step(def: &Definition, os: Os) -> Option<&LaunchStep> {
+    let steps = launch_order(def, os);
+    primary_position(steps.iter().map(|s| s.primary == Some(true))).map(|i| steps[i])
+}
+
+/// The launch steps of `def` on `os` other than the primary, in start order, each with its
+/// index (1, 2, ...). The index, never the key, names a step's unit, job and state directory
+/// (`.gameweaver/s<index>`) on the host.
+pub fn secondary_steps(def: &Definition, os: Os) -> Vec<(&LaunchStep, u8)> {
+    let steps = launch_order(def, os);
+    let primary = primary_position(steps.iter().map(|s| s.primary == Some(true)));
+    steps
         .into_iter()
-        .map(|step| build_step(step, values))
+        .enumerate()
+        .filter(|(position, _)| Some(*position) != primary)
+        .zip(1_u8..)
+        .map(|((_, step), index)| (step, index))
         .collect()
 }
 
@@ -198,5 +246,6 @@ fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCom
         program,
         args,
         env,
+        primary: step.primary == Some(true),
     })
 }

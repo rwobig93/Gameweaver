@@ -76,6 +76,15 @@ pub struct ServerMetrics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub max_players: Option<u32>,
+    /// Network receive rate of the server in bytes per second; absent where the host cannot
+    /// account network use per server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub net_rx_bytes_per_sec: Option<u64>,
+    /// Network send rate of the server in bytes per second; absent with the receive rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub net_tx_bytes_per_sec: Option<u64>,
 }
 
 impl Validate for DiskUsage {

@@ -445,3 +445,30 @@ fn the_java_requirement_is_parsed_range_checked_and_exported() {
         "the schema lists the requirement"
     );
 }
+
+#[test]
+fn mod_specs_name_a_mod_root_and_a_real_workshop_app() {
+    let resources = r#""resources": [
+        { "key": "mods", "kind": "mod_path_root", "content": "ignore", "path_linux": "mods", "path_windows": "mods" },
+        { "key": "cfg", "kind": "config_file", "content": "ini", "path_linux": "a.ini" }
+    ]"#;
+    assert_valid(&format!(
+        r#"{{"schema_version": 1, {resources}, "mods": {{ "mod_dir": "mods", "workshop_app_id": 107410, "file_layout": "flat" }}}}"#
+    ));
+    for (mods, location) in [
+        (r#"{ "mod_dir": "cfg" }"#, "mods.mod_dir"),
+        (r#"{ "mod_dir": "missing" }"#, "mods.mod_dir"),
+        (
+            r#"{ "mod_dir": "mods", "workshop_app_id": 0 }"#,
+            "mods.workshop_app_id",
+        ),
+    ] {
+        let found = codes(&format!(
+            r#"{{"schema_version": 1, {resources}, "mods": {mods}}}"#
+        ));
+        assert!(
+            found.contains(&(location.to_owned(), IssueCode::InvalidValue)),
+            "{mods}: {found:?}"
+        );
+    }
+}

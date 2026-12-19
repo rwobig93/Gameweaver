@@ -9,6 +9,7 @@
 //!
 //! The crate performs no IO.
 
+pub mod backup;
 pub mod formats;
 pub mod launch;
 pub mod model;
@@ -16,13 +17,16 @@ pub mod placeholders;
 pub mod resolve;
 pub mod validate;
 
-pub use launch::{LaunchCommand, LaunchError, Program, build_launch};
+pub use launch::{
+    LaunchCommand, LaunchError, Program, build_launch, launch_order, primary_index, primary_step,
+    secondary_steps,
+};
 pub use model::{
     ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch, LaunchOption, LaunchPatch,
-    LaunchStep, Os, ParseError, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec,
-    ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec,
-    Requirements, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StopMethod,
-    StopSpec,
+    LaunchStep, ModFileLayout, ModSpec, Os, ParseError, PortOffset, PortProtocol, PortRequirement,
+    PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch,
+    ReadinessSpec, Requirements, Resource, ResourceFile, ResourcePatch, ResourceType,
+    SCHEMA_VERSION, StopMethod, StopSpec,
 };
 pub use placeholders::{
     Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,

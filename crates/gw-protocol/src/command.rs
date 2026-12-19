@@ -8,14 +8,16 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::backup::{BackupPlan, MAX_BACKUP_CHUNK_BYTES};
 use crate::install::ManualInstallPlan;
 use crate::launch::{LaunchValue, validate_launch_values};
 use crate::limits::{
     self, MAX_CONFIG_FILE_BYTES, MAX_CONFIG_FILES, MAX_CONFIG_ITEMS, MAX_CONSOLE_LINE_BYTES,
-    MAX_FILE_CHUNK_BYTES, MAX_GRACEFUL_TIMEOUT_SECS, MAX_LEASE_SECS, MAX_LIST_ITEMS,
+    MAX_GRACEFUL_TIMEOUT_SECS, MAX_LEASE_SECS, MAX_LIST_ITEMS, MAX_LOG_CHUNK_BYTES,
     MAX_LOG_TAIL_LINES, MAX_MANIFEST_BYTES, MAX_PATH_BYTES, MAX_URL_BYTES, Validate,
     ValidationError, ValidationResult,
 };
+use crate::mods::ModInstallPlan;
 
 /// A secret value. `Debug` never prints it; use [`Sensitive::expose`] to read it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,8 +145,14 @@ pub enum CommandKind {
         server_id: Uuid,
         /// The line, without a line ending; it can hold passwords (`rcon_password ...`).
         line: Sensitive<String>,
+        /// Key of the launch step whose stdin takes the line, for a step other than the
+        /// primary; absent for the primary. Sent only to a Woven that announces
+        /// [`crate::envelope::capability::CONSOLE_STEPS`]: an older one ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
     },
-    /// Send a command over a game server's RCON connection.
+    /// Send a command over a game server's RCON connection. RCON belongs to the game, so it
+    /// always goes to the primary launch step.
     RconCommand {
         /// The server.
         server_id: Uuid,
@@ -157,51 +165,87 @@ pub enum CommandKind {
         server_id: Uuid,
         /// Id to record the backup under.
         backup_id: Uuid,
+        /// What to archive.
+        #[serde(default)]
+        plan: Box<BackupPlan>,
     },
-    /// Restore a backup.
+    /// Restore a backup into a server. The server is stopped first; the reconciler starts it
+    /// again when it should run.
     BackupRestore {
-        /// The server.
+        /// The server restored into.
         server_id: Uuid,
         /// The backup.
         backup_id: Uuid,
+        /// The server the backup was taken of, when it is another one; its archive lives
+        /// under that server's id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_server_id: Option<Uuid>,
+        /// SHA-256 the archive must have, lowercase hex; checked before any file changes.
+        #[serde(default)]
+        sha256: String,
+        /// The paths the backup included; each is replaced by its archived copy, or removed
+        /// when the backup has none.
+        #[serde(default)]
+        include: Vec<String>,
     },
     /// Delete a backup from the host.
     BackupDelete {
-        /// The server.
+        /// The server the backup was taken of.
         server_id: Uuid,
         /// The backup.
         backup_id: Uuid,
     },
-    /// List a directory in a server's directory.
+    /// Read a chunk of a backup archive; the result is `FileContent`.
+    BackupRead {
+        /// The server the backup was taken of.
+        server_id: Uuid,
+        /// The backup.
+        backup_id: Uuid,
+        /// Byte offset to start at.
+        offset: u64,
+        /// Most bytes to return, at most [`MAX_BACKUP_CHUNK_BYTES`].
+        max_bytes: u32,
+    },
+    /// List a directory in a server's directory; the result is `DirListing`.
     FileList {
         /// The server.
         server_id: Uuid,
-        /// Directory, relative to the server directory.
+        /// Directory, relative to the server directory; empty for the directory itself.
         path: String,
     },
-    /// Read a chunk of a file.
+    /// Send a file to the server in chunks over the Woven listener
+    /// ([`crate::files::TRANSFER_PATH`]); the result is `FileSent`.
     FileRead {
         /// The server.
         server_id: Uuid,
         /// File, relative to the server directory.
         path: String,
-        /// Byte offset to start at.
-        offset: u64,
-        /// Most bytes to return.
-        max_bytes: u32,
+        /// The transfer the server opened for this command.
+        transfer_id: Uuid,
+        /// Refuse a larger file, in bytes.
+        max_bytes: u64,
     },
-    /// Write a chunk of a file.
+    /// Replace or create a file with content Woven fetches from the server over the Woven
+    /// listener ([`crate::files::TRANSFER_PATH`]); the result is `FileWritten`.
     FileWrite {
         /// The server.
         server_id: Uuid,
         /// File, relative to the server directory.
         path: String,
-        /// Byte offset to write at.
-        offset: u64,
-        /// The chunk, base64 encoded.
-        data_base64: String,
-        /// Cut the file to the end of this chunk.
-        truncate: bool,
+        /// The transfer the server opened for this command.
+        transfer_id: Uuid,
+        /// Size of the new content in bytes.
+        size_bytes: u64,
+        /// SHA-256 of the new content, lowercase hex; anything else is never written.
+        sha256: String,
+        /// Write only when the file still has this modification time (milliseconds since
+        /// the Unix epoch); otherwise the command fails with `stale_file`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_modified_at: Option<i64>,
+        /// Without `expected_modified_at`: replace an existing file. When false an existing
+        /// file fails the command with `exists`.
+        #[serde(default)]
+        overwrite: bool,
     },
     /// Delete a file or directory.
     FileDelete {
@@ -272,6 +316,48 @@ pub enum CommandKind {
         /// The server.
         server_id: Uuid,
     },
+    /// Install or update one mod of a game server; the files of an earlier install of the
+    /// same mod are replaced.
+    ModInstall {
+        /// The server.
+        server_id: Uuid,
+        /// What to install and where.
+        plan: Box<ModInstallPlan>,
+    },
+    /// Remove the files an earlier `mod_install` placed for a mod, and nothing else.
+    ModUninstall {
+        /// The server.
+        server_id: Uuid,
+        /// The mod.
+        mod_id: Uuid,
+        /// Stop the server through the runtime when it runs. Without it a running server
+        /// refuses the uninstall.
+        #[serde(default)]
+        stop_first: bool,
+    },
+    /// Rename or move a file or directory inside a server's directory; an existing target
+    /// fails with `exists`.
+    FileRename {
+        /// The server.
+        server_id: Uuid,
+        /// Current path, relative to the server directory.
+        from: String,
+        /// New path, relative to the server directory; its parent must exist.
+        to: String,
+    },
+    /// Create a directory and its missing parents in a server's directory.
+    FileMkdir {
+        /// The server.
+        server_id: Uuid,
+        /// Directory, relative to the server directory.
+        path: String,
+    },
+    /// Apply the host's ownership policy to a server's directory again, so the game account
+    /// can use every file; the result is `PermissionsRepaired`.
+    RepairPermissions {
+        /// The server.
+        server_id: Uuid,
+    },
 }
 
 impl CommandKind {
@@ -291,6 +377,7 @@ impl CommandKind {
             Self::BackupCreate { .. } => "backup_create",
             Self::BackupRestore { .. } => "backup_restore",
             Self::BackupDelete { .. } => "backup_delete",
+            Self::BackupRead { .. } => "backup_read",
             Self::FileList { .. } => "file_list",
             Self::FileRead { .. } => "file_read",
             Self::FileWrite { .. } => "file_write",
@@ -304,6 +391,11 @@ impl CommandKind {
             Self::LaunchValuesSet { .. } => "launch_values_set",
             Self::PortStatus { .. } => "port_status",
             Self::ServerRollback { .. } => "server_rollback",
+            Self::ModInstall { .. } => "mod_install",
+            Self::ModUninstall { .. } => "mod_uninstall",
+            Self::FileRename { .. } => "file_rename",
+            Self::FileMkdir { .. } => "file_mkdir",
+            Self::RepairPermissions { .. } => "repair_permissions",
         }
     }
 
@@ -324,6 +416,7 @@ impl CommandKind {
             | Self::BackupCreate { server_id, .. }
             | Self::BackupRestore { server_id, .. }
             | Self::BackupDelete { server_id, .. }
+            | Self::BackupRead { server_id, .. }
             | Self::FileList { server_id, .. }
             | Self::FileRead { server_id, .. }
             | Self::FileWrite { server_id, .. }
@@ -331,7 +424,12 @@ impl CommandKind {
             | Self::LogFetch { server_id, .. }
             | Self::LaunchValuesSet { server_id, .. }
             | Self::PortStatus { server_id }
-            | Self::ServerRollback { server_id } => Some(*server_id),
+            | Self::ServerRollback { server_id }
+            | Self::ModInstall { server_id, .. }
+            | Self::ModUninstall { server_id, .. }
+            | Self::FileRename { server_id, .. }
+            | Self::FileMkdir { server_id, .. }
+            | Self::RepairPermissions { server_id } => Some(*server_id),
             Self::WovenUpdate { .. }
             | Self::InventoryRefresh
             | Self::SteamGuardCode { .. }
@@ -480,13 +578,32 @@ pub struct ConfigEditItem {
 }
 
 /// Which log a `LogFetch` reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LogSource {
     /// The game server's console log.
     Console,
     /// Woven's own log.
     Woven,
+    /// The last lines of a log file of the server; the result is `Logs`.
+    File {
+        /// File, relative to the server directory.
+        path: String,
+    },
+    /// The regular files of a log directory of the server; the result is `FileList`.
+    Directory {
+        /// Directory, relative to the server directory.
+        path: String,
+    },
+    /// A byte range of a log file of the server; the result is `FileContent`.
+    Chunk {
+        /// File, relative to the server directory.
+        path: String,
+        /// Byte offset to start at.
+        offset: u64,
+        /// Most bytes to return, at most [`MAX_LOG_CHUNK_BYTES`].
+        max_bytes: u32,
+    },
 }
 
 /// Desired state of one server.
@@ -568,13 +685,14 @@ impl Validate for CommandKind {
             Self::ServerUninstall { .. }
             | Self::ServerStart { .. }
             | Self::ServerKill { .. }
-            | Self::BackupCreate { .. }
-            | Self::BackupRestore { .. }
             | Self::BackupDelete { .. }
             | Self::InventoryRefresh
             | Self::PortStatus { .. }
             | Self::ServerRollback { .. }
-            | Self::Cancel { .. } => Ok(()),
+            | Self::ModUninstall { .. }
+            | Self::Cancel { .. }
+            | Self::RepairPermissions { .. } => Ok(()),
+            Self::ModInstall { plan, .. } => plan.validate(),
             Self::ConfigApply { scope, files, .. } => {
                 if let ConfigScope::Resource { resource } = scope {
                     limits::name("resource", resource)?;
@@ -586,7 +704,8 @@ impl Validate for CommandKind {
                     f.edit.as_ref().map_or(Ok(()), Validate::validate)
                 })
             }
-            Self::ConsoleInput { line, .. } => {
+            Self::ConsoleInput { line, step, .. } => {
+                crate::launch::validate_step("step", step.as_deref())?;
                 let line = line.expose();
                 limits::max_len("line", line, MAX_CONSOLE_LINE_BYTES)?;
                 if line.contains(['\n', '\r']) {
@@ -597,30 +716,51 @@ impl Validate for CommandKind {
             Self::RconCommand { command, .. } => {
                 limits::non_empty("command", command.expose(), MAX_CONSOLE_LINE_BYTES)
             }
-            Self::FileList { path, .. } | Self::FileDelete { path, .. } => {
+            Self::FileList { path, .. } => crate::files::validate_dir_path("path", path),
+            Self::FileDelete { path, .. } | Self::FileMkdir { path, .. } => {
                 limits::path("path", path)
+            }
+            Self::FileRename { from, to, .. } => {
+                limits::path("from", from)?;
+                limits::path("to", to)
             }
             Self::FileRead {
                 path, max_bytes, ..
             } => {
                 limits::path("path", path)?;
-                if usize::try_from(*max_bytes).is_ok_and(|n| n <= MAX_FILE_CHUNK_BYTES) {
-                    Ok(())
-                } else {
-                    Err(ValidationError::new("max_bytes", "too large"))
-                }
+                crate::files::validate_size("max_bytes", *max_bytes)
             }
             Self::FileWrite {
-                path, data_base64, ..
+                path,
+                size_bytes,
+                sha256,
+                ..
             } => {
                 limits::path("path", path)?;
-                limits::max_len("data_base64", data_base64, MAX_FILE_CHUNK_BYTES)
+                crate::files::validate_size("size_bytes", *size_bytes)?;
+                crate::files::validate_sha256("sha256", sha256)
             }
-            Self::LogFetch { tail_lines, .. } => {
+            Self::LogFetch {
+                tail_lines, source, ..
+            } => {
                 if *tail_lines > MAX_LOG_TAIL_LINES {
                     return Err(ValidationError::new("tail_lines", "too many"));
                 }
-                Ok(())
+                match source {
+                    LogSource::Console | LogSource::Woven => Ok(()),
+                    LogSource::File { path } | LogSource::Directory { path } => {
+                        limits::path("source.path", path)
+                    }
+                    LogSource::Chunk {
+                        path, max_bytes, ..
+                    } => {
+                        limits::path("source.path", path)?;
+                        if *max_bytes == 0 || *max_bytes > MAX_LOG_CHUNK_BYTES {
+                            return Err(ValidationError::new("source.max_bytes", "out of range"));
+                        }
+                        Ok(())
+                    }
+                }
             }
             Self::WovenUpdate {
                 manifest,
@@ -638,6 +778,25 @@ impl Validate for CommandKind {
                 limits::count("servers", servers.len(), MAX_LIST_ITEMS)
             }
             Self::LaunchValuesSet { values, .. } => validate_launch_values(values),
+            Self::BackupCreate { plan, .. } => plan.validate(),
+            Self::BackupRestore {
+                sha256, include, ..
+            } => {
+                crate::backup::sha256_hex("sha256", sha256)?;
+                if include.is_empty() {
+                    return Err(ValidationError::new("include", "nothing to restore"));
+                }
+                limits::count("include", include.len(), crate::backup::MAX_BACKUP_INCLUDES)?;
+                include
+                    .iter()
+                    .try_for_each(|p| crate::backup::relative_path("include", p))
+            }
+            Self::BackupRead { max_bytes, .. } => {
+                if *max_bytes == 0 || *max_bytes > MAX_BACKUP_CHUNK_BYTES {
+                    return Err(ValidationError::new("max_bytes", "out of range"));
+                }
+                Ok(())
+            }
         }
     }
 }

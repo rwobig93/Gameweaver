@@ -183,6 +183,7 @@ impl Launch {
             stop,
             log: LogLimits::default(),
             ipc_endpoint: self.endpoint.clone(),
+            step: None,
         }
     }
 

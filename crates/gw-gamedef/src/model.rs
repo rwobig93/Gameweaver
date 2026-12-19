@@ -66,6 +66,37 @@ pub struct Definition {
     /// What the host must provide before the server can be installed or started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requirements>,
+    /// How the game loads mods; absent when it does not support them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<ModSpec>,
+    /// What backups include and how the game is quiesced for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<crate::backup::BackupSpec>,
+}
+
+/// Where and how a game loads mods.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModSpec {
+    /// Key of the `mod_path_root` resource whose path is the mods directory.
+    pub mod_dir: String,
+    /// Steam app whose workshop items the game loads; workshop mods need it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workshop_app_id: Option<u32>,
+    /// How each mod's files are placed in the mods directory.
+    #[serde(default)]
+    pub file_layout: ModFileLayout,
+}
+
+/// How each mod's files are placed in the mods directory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModFileLayout {
+    /// Every mod gets its own folder (named after the workshop item or the file).
+    #[default]
+    Folder,
+    /// Files go straight into the mods directory (plugin jars, flat archives).
+    Flat,
 }
 
 /// Host prerequisites of a game. The definition only carries them; Woven checks them.
@@ -89,6 +120,8 @@ impl Definition {
             query: None,
             ports: PortSpec::default(),
             requires: None,
+            mods: None,
+            backup: None,
         }
     }
 
@@ -372,6 +405,11 @@ pub struct LaunchStep {
     /// Free-form extra arguments; setting any requires an admin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<Template>,
+    /// The step whose process is the game: the server counts as running while it runs, and
+    /// readiness, stop, RCON and the query probe apply to it. At most one applicable step per
+    /// OS may set it; without one the last step in start order is the primary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<bool>,
 }
 
 /// An optional group of arguments declared by the definition.
@@ -674,6 +712,9 @@ pub struct LaunchPatch {
     /// Replaces the free-form extra args; a non-empty list requires an admin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_args: Option<Vec<Template>>,
+    /// Replaces the step's `primary` flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<bool>,
 }
 
 /// Changes to the readiness spec in an overlay.

@@ -19,6 +19,7 @@ fn console_marks_round_trip_and_check_their_range() {
             from_seq: 3,
             to_seq: 9,
         }),
+        step: None,
     };
     let text = serde_json::to_value(&mark).unwrap();
     assert_eq!(text["kind"], "console_mark");
@@ -30,6 +31,7 @@ fn console_marks_round_trip_and_check_their_range() {
         server_id,
         launch_id,
         lost: None,
+        step: None,
     };
     let text = serde_json::to_value(&plain).unwrap();
     assert!(text.get("lost").is_none());
@@ -40,8 +42,28 @@ fn console_marks_round_trip_and_check_their_range() {
             server_id,
             launch_id,
             lost: Some(SeqRange { from_seq, to_seq }),
+            step: None,
         };
         assert!(bad.validate().is_err(), "{from_seq}..{to_seq}");
+    }
+
+    let step = Event::ConsoleMark {
+        server_id,
+        launch_id,
+        lost: None,
+        step: Some("db-proxy.1".to_owned()),
+    };
+    let text = serde_json::to_value(&step).unwrap();
+    assert_eq!(text["step"], "db-proxy.1");
+    assert!(step.validate().is_ok());
+    for bad in ["", "a b", "a:b", "../x"] {
+        let bad = Event::ConsoleMark {
+            server_id,
+            launch_id,
+            lost: None,
+            step: Some(bad.to_owned()),
+        };
+        assert!(bad.validate().is_err());
     }
 }
 

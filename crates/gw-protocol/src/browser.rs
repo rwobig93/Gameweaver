@@ -264,6 +264,29 @@ pub enum EventPayload {
         #[ts(optional, type = "number")]
         lost: Option<u64>,
     },
+    /// The latest live sample of the topic's game server (`server:{id}`), published about
+    /// every 15 seconds while it runs.
+    ServerMetrics {
+        /// When the sample was received, RFC 3339 UTC.
+        at: String,
+        /// CPU use of the server's processes in tenths of a percent of one core.
+        cpu_tenths: u32,
+        /// Resident memory in bytes.
+        #[ts(type = "number")]
+        memory_bytes: u64,
+        /// Players online, when the game's query protocol reports it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        players: Option<u32>,
+        /// Network receive rate in bytes per second, where the host accounts it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        net_rx_bytes_per_sec: Option<u64>,
+        /// Network send rate in bytes per second, where the host accounts it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        net_tx_bytes_per_sec: Option<u64>,
+    },
 }
 
 /// The live part of an activity, as published on `server:{id}` and `jobs`.

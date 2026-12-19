@@ -165,6 +165,7 @@ impl UnitLaunch {
             stop: stop_stdin("stop", 10),
             log: gw_shim::spec::LogLimits::default(),
             ipc_endpoint: endpoint.clone(),
+            step: None,
         };
         std::fs::write(launch_dir.join("launch.json"), spec.to_json().unwrap()).unwrap();
 

@@ -126,7 +126,7 @@ fn is_reserved_name(stem: &str) -> bool {
 
 #[cfg(feature = "fs")]
 pub use confined::{
-    Confined, DirEntryInfo, FsError, PlantedLink, PlantedLinkKind, PlantedLinksError,
+    Confined, DirEntryInfo, EntryMeta, FsError, PlantedLink, PlantedLinkKind, PlantedLinksError,
     UntrustedReason, UntrustedWalk, WalkEntry,
 };
 
@@ -277,6 +277,17 @@ mod confined {
         pub name: String,
         /// Kind, without following links.
         pub kind: EntryKind,
+    }
+
+    /// What [`Confined::metadata`] reports about one entry.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct EntryMeta {
+        /// Kind, without following links.
+        pub kind: EntryKind,
+        /// Size in bytes of a regular file; zero for anything else.
+        pub len: u64,
+        /// Last modification time, when the file system reports one.
+        pub modified: Option<std::time::SystemTime>,
     }
 
     /// One link removed by [`Confined::remove_planted_links`].
@@ -483,6 +494,32 @@ mod confined {
             let rel = validate_relative(rel)?;
             match self.dir.symlink_metadata(&rel) {
                 Ok(meta) => Ok(Some(kind_of(meta.file_type()))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(FsError::io(&rel, e)),
+            }
+        }
+
+        /// Kind, size and modification time of `rel` without following a link at the final
+        /// component, or `None` if it does not exist. For listings only: open a handle and
+        /// check that before trusting what is read.
+        pub fn metadata(&self, rel: &str) -> Result<Option<EntryMeta>, FsError> {
+            let rel = validate_relative(rel)?;
+            match self.dir.symlink_metadata(&rel) {
+                Ok(meta) => {
+                    let kind = kind_of(meta.file_type());
+                    Ok(Some(EntryMeta {
+                        kind,
+                        len: if kind == EntryKind::File {
+                            meta.len()
+                        } else {
+                            0
+                        },
+                        modified: meta
+                            .modified()
+                            .ok()
+                            .map(cap_std::time::SystemTime::into_std),
+                    }))
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(FsError::io(&rel, e)),
             }

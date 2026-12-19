@@ -9,8 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchStep, PortSpec, ProfileOverlay,
-    QuerySpec, ReadinessSpec, Requirements, Resource, ResourceType, StopSpec,
+    ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchStep, ModSpec, PortSpec,
+    ProfileOverlay, QuerySpec, ReadinessSpec, Requirements, Resource, ResourceType, StopSpec,
 };
 
 /// The layer a value came from.
@@ -178,6 +178,12 @@ pub struct Resolved {
     /// Host prerequisites (game default only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<Requirements>,
+    /// Mod support (game default only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<ModSpec>,
+    /// Backup spec (game default only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<crate::backup::BackupSpec>,
     /// What later layers removed.
     pub removals: Vec<Removal>,
     /// Patches that were skipped.
@@ -200,6 +206,8 @@ impl Resolved {
             query: self.query,
             ports: self.ports.clone(),
             requires: self.requires,
+            mods: self.mods.clone(),
+            backup: self.backup.clone(),
         }
     }
 }
@@ -240,6 +248,8 @@ pub fn resolve(
         query: game_default.query,
         ports: game_default.ports.clone(),
         requires: game_default.requires,
+        mods: game_default.mods.clone(),
+        backup: game_default.backup.clone(),
         removals: Vec::new(),
         warnings: Vec::new(),
     };
@@ -307,6 +317,9 @@ fn apply_overlay(out: &mut Resolved, overlay: &ProfileOverlay, layer: Layer) {
         if let Some(extra) = &patch.extra_args {
             step.step.extra_args.clone_from(extra);
             step.extra_args_provenance = layer;
+        }
+        if let Some(primary) = patch.primary {
+            step.step.primary = Some(primary);
         }
         for target in unknown {
             out.warn(layer, WarningCode::UnknownOption, &target);

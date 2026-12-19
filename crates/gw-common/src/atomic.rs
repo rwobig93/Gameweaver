@@ -122,6 +122,25 @@ impl AtomicFile {
         &self.rel
     }
 
+    /// Drops the execute bits the new file would keep from the file it replaces, so content
+    /// from an untrusted source never becomes executable (Unix; does nothing on Windows).
+    pub fn clear_exec_bits(&mut self) -> Result<(), FsError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let rel = self.rel.clone();
+            let file = self.file_mut().map_err(|e| FsError::io(&rel, e))?;
+            let mode = file
+                .metadata()
+                .map_err(|e| FsError::io(&rel, e))?
+                .permissions()
+                .mode();
+            file.set_permissions(std::fs::Permissions::from_mode(mode & 0o666))
+                .map_err(|e| FsError::io(&rel, e))?;
+        }
+        Ok(())
+    }
+
     /// Flushes the content to disk, checks the digest if one was given, and renames the
     /// temporary file over the target.
     pub fn commit(mut self) -> Result<(), FsError> {

@@ -1,4 +1,5 @@
-//! `gw-shim --server <id> --spec <path>`: runs one launch of a game server for Woven.
+//! `gw-shim --server <id>[-s<n>] --spec <path>`: runs one launch of a game server, or of one
+//! of its launch steps, for Woven.
 //!
 //! Exit codes: 0 when the game ran and its exit is recorded in `last-exit.json` (whatever the
 //! game's own code), 2 when the game could not be started (also recorded), 1 when the shim
@@ -10,7 +11,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use clap::Parser;
 use gw_shim::secret::SecretSource;
-use gw_shim::spec::LaunchSpec;
+use gw_shim::spec::{LaunchSpec, instance_name};
 use gw_shim::supervisor::{self, Options, ShimOutcome};
 use uuid::Uuid;
 
@@ -18,9 +19,10 @@ use uuid::Uuid;
 #[derive(Debug, Parser)]
 #[command(name = "gw-shim", version, about)]
 struct Args {
-    /// The server this shim runs; must match the spec.
-    #[arg(long)]
-    server: Uuid,
+    /// The instance this shim runs: the server id, or `<server id>-s<n>` for a launch step
+    /// besides the primary; must match the spec.
+    #[arg(long, value_parser = parse_instance)]
+    server: (Uuid, Option<u8>),
     /// Launch spec written by Woven.
     #[arg(long)]
     spec: PathBuf,
@@ -68,14 +70,14 @@ fn run(args: &Args) -> anyhow::Result<ShimOutcome> {
     let secret = SecretSource::detect(args.secret_handle)?.load()?;
     let spec = LaunchSpec::load(&args.spec)
         .with_context(|| format!("cannot use the launch spec {}", args.spec.display()))?;
-    if spec.server_id != args.server {
+    if (spec.server_id, spec.step.as_ref().map(|s| s.index)) != args.server {
         anyhow::bail!(
-            "the launch spec is for server {}, not {}",
-            spec.server_id,
-            args.server
+            "the launch spec is for {}, not {}",
+            spec.instance(),
+            instance_name(args.server.0, args.server.1)
         );
     }
-    tracing::info!(server = %spec.server_id, launch = %spec.launch_id, "gw-shim starting");
+    tracing::info!(server = %spec.server_id, step = ?spec.step.as_ref().map(|s| s.key.as_str()), launch = %spec.launch_id, "gw-shim starting");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -86,4 +88,9 @@ fn run(args: &Args) -> anyhow::Result<ShimOutcome> {
     // reader blocked; waiting for it would keep the shim, and with it the game's job, alive.
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
     outcome
+}
+
+fn parse_instance(text: &str) -> Result<(Uuid, Option<u8>), String> {
+    gw_shim::spec::parse_instance(text)
+        .ok_or_else(|| "expected a lowercase server id, optionally with -s1 to -s3".to_owned())
 }
