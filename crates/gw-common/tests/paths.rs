@@ -652,6 +652,20 @@ fn remove_planted_links_removes_links_and_leaves_targets_intact() {
 // ---------------------------------------------------------------------------------------------
 // Atomic writes
 
+#[cfg(unix)]
+#[test]
+fn atomic_write_persists_inside_nested_directories() {
+    let fx = Fixture::new();
+    let c = fx.confined();
+    c.create_dir_all("a/b/c").unwrap();
+    atomic::write(&c, "a/b/c/game.ini", b"v1").unwrap();
+    atomic::write(&c, "a/b/c/game.ini", b"v2").unwrap();
+    assert_eq!(
+        fs::read(fx.root.join("a").join("b").join("c").join("game.ini")).unwrap(),
+        b"v2"
+    );
+}
+
 #[test]
 fn atomic_write_creates_and_replaces() {
     let fx = Fixture::new();

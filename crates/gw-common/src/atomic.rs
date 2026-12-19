@@ -151,6 +151,7 @@ impl AtomicFile {
         file.sync_all()?;
         #[cfg(unix)]
         {
+            use rustix::fs::{Mode, OFlags};
             crate::paths::rename_entry(
                 &self.dir,
                 OsStr::new(&self.temp_name),
@@ -158,8 +159,15 @@ impl AtomicFile {
                 OsStr::new(&self.name),
                 true,
             )?;
-            // Persist the rename itself.
-            self.dir.try_clone()?.into_std_file().sync_all()?;
+            // Persist the rename itself. The confined handle may be an O_PATH descriptor, which
+            // cannot be fsynced, so reopen the directory itself for reading.
+            let dir_fd = rustix::fs::openat(
+                &self.dir,
+                ".",
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            rustix::fs::fsync(&dir_fd)?;
         }
         #[cfg(windows)]
         {
