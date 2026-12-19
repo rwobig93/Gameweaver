@@ -244,7 +244,7 @@ The scheduled-task fallback was not needed.
 
 ## Limitations
 
-- **Shared trust boundary**: all servers on a host run as `gameweaver-game` and share `servers_root`. Any server's processes can read and write other servers' files and reach other servers' shims through their game processes. The peer check and HMAC stop impersonation of another server's shim, but not file access. Per-server isolation is in the backlog
+- **Shared trust boundary**: all servers on a host run as `gameweaver-game` and share `servers_root`. Any server's processes can read and write other servers' files and reach other servers' shims through their game processes. The peer check and HMAC stop impersonation of another server's shim, but not file access. A game runs as the same account as its own shim, so it can read that shim's memory and IPC secret and speak for it to Woven; Woven treats everything a shim sends as untrusted input for that one server. Per-server isolation is in the backlog
 - **Container evidence**: the Linux rows ran in privileged containers on the Docker Desktop kernel (6.18, cgroup v2), not on the distro kernels. Docker needed three adjustments that a real host does not:
   - `mount --make-rshared /`, because `LoadCredential=` failed under Docker's private mount propagation
   - a polkitd drop-in with `--log-level=info` to see rule logs
@@ -268,7 +268,7 @@ The spike harness is deleted, so these are re-checks by the owning items rather 
 
 Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". The server container is the distroless image (owner decision, 2026-12-17). Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation items 4-4 (unit, polkit rule and privileges) and 6-3 (detached start and re-attach).
 
-- Replacing a running Windows shim through the versioned copy under Woven's state dir is design only. 6-19 tests a shim upgrade while a game runs
+- Replacing a running Windows shim through the versioned copy under Woven's state dir: `crates/gw-shim/tests/shim.rs` places a new version while a game runs from the old copy and removes the old copy once that game has stopped. A full Woven update with a running game is still to be checked once the supervisor and installer use it
 - The package tests re-run the transient denial on Ubuntu (a validated platform); systemd and polkit versions there are unverified by the spike
 - arm64 Windows (best effort): unverified and not validated
 - SELinux enforcing on Rocky 10 (best effort): unverified for the credential source file, socket connect and SteamCMD under `/var/lib`; not validated
@@ -283,10 +283,27 @@ Woven keeps what it needs to re-attach in `runtime.db`, a SQLite file separate f
 - **N-1 reader**: every release reads the runtime schema of the previous release. Code names its columns in every query and ignores columns it does not know, and the migrator tolerates applied migrations it does not embed. A new column is written by the new release only; an older release leaves it at its default
 - **Tests**: a `runtime.db` migrated by a newer release (extra column and table) works with the current code, and a database at the previous schema with data opens and migrates
 - **Implemented columns**: the table in [Identity record](#identity-record) is kept, with these differences. The IPC secret is not a column but a row in `runtime_secrets` (sealed with the local key), named by `ipc_secret_name`; and `launched_at` is a Unix-seconds integer. The implementation adds `ports_json`, `console_log_path`, `shim_version`, `shim_protocol`, `restart_count`, `restart_window_started_at` and `last_attached_at`
-- **Other tables**: `command_journal` (command id, status, attempt, result and acknowledgement; finished rows pruned after 7 days), `runtime_secrets` and `host_boot` (the boot id recorded at each Woven start)
+- **Other tables**: `command_journal` (command id, status, attempt, result and acknowledgement; finished rows pruned after 7 days), `runtime_secrets`, `host_boot` (the boot id recorded at each Woven start) and `server_reconcile` (per server: crash restart count, start of the crash window, next allowed start, when restarts were given up)
 - **Secret sealing**: AES-256-GCM, with the row's table and name as associated data, under `state/identity/local.key` (owner-only file, not DPAPI: the ACL already limits it to the service, SYSTEM and Administrators, and a plain key restores on new hardware)
 
 Back up the whole state directory, both databases and `identity/local.key`: the secrets in either database cannot be read without the key.
+
+## Shim shutdown and host reboot
+
+The shim treats an operating system stop request like a graceful stop from Woven:
+
+- **Linux**: `systemctl stop`, a host shutdown or anything else that stops the unit sends `SIGTERM` to the shim only (`KillMode=mixed`). The shim runs the server's stop spec once (the stdin command, or `SIGTERM` to the game's process group), waits up to `graceful_timeout_secs`, then kills the game's process group. A second `SIGTERM` or `SIGINT` does not run the stop spec again
+- **Windows**: the shim handles console close, Ctrl+Break, Ctrl+C and system shutdown events the same way. The stop spec signal method sends `CTRL_BREAK_EVENT` to the game's process group. Logoff events are ignored because the shim runs in a service session. Windows waits only a limited time for a console process at shutdown (5 s by default for a process that is not a service, per the [HandlerRoutine](https://learn.microsoft.com/windows/console/handlerroutine) documentation) and skips the handler entirely in a process that loads `user32.dll` or `gdi32.dll`; the shim loads neither, but a longer graceful timeout is cut short. Woven, as a service, should therefore stop its servers itself during service pre-shutdown (6-3); this is not yet measured on a real host shutdown. The shim must be started with a console (`CREATE_NO_WINDOW`, not `DETACHED_PROCESS`), or neither the shutdown handler nor `CTRL_BREAK_EVENT` to the game's group works
+- **Exit record**: the shim writes `server_dir/.gameweaver/last-exit.json` before it reports and exits. A stop caused this way is a clean stop with `reason` `shutdown`; the other reasons are `exited` (the game ended by itself), `stop` (Woven asked for a graceful stop), `killed` (Woven asked for a kill) and `spawn_failed`. The record carries the server and launch ids, so Woven ignores a file left by an earlier launch
+- **Stop timeout**: the unit's `TimeoutStopSec` must be longer than the stop spec's `graceful_timeout_secs` plus a few seconds for the shim to write the record and report, otherwise systemd kills the shim before the game has stopped. The template unit (6-2) sets it from the stop spec
+
+On the next Woven start the reconciler compares the host boot id with the one stored in `host_boot`. A different boot id classifies servers that ended while Woven was down as stopped by a host reboot: no crash is counted and no crash event is raised.
+
+Nothing is held after a host reboot. The owner's answer (2026-12-18):
+
+> "If a server's wanted state is "running" then the server should be started after a host reboot since that is the desired state of the server, if the wanted state is running the server should always be started if it isn't running (with a maximum retry to prevent constant retries due to a failure)"
+
+So a server whose wanted state is running is started after a reboot like any other server that is not running, and the crash restart limit in `server_reconcile` stops endless retries. There is no per-server boot start flag.
 
 ## Evidence
 

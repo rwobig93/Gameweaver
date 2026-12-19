@@ -1,0 +1,450 @@
+//! The launch spec: everything the shim needs to run one launch of a game server.
+//!
+//! Woven writes the spec file before the launch (read-only to the game user) and starts the
+//! shim with `gw-shim --server <id> --spec <path>`. The per-launch IPC secret is never in the
+//! spec, argv or environment: on Linux it comes from the unit's credential `ipc-secret`, on
+//! Windows from an inherited pipe handle.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::protocol::valid_stdin_line;
+
+/// Spec format version this build reads and writes.
+pub const SPEC_VERSION: u32 = 1;
+/// Largest spec file the shim reads.
+pub const MAX_SPEC_BYTES: u64 = 1024 * 1024;
+/// Directory inside the server dir for the console log and the exit record.
+pub const STATE_DIR: &str = ".gameweaver";
+
+const MAX_ARGS: usize = 512;
+const MAX_ARG_BYTES: usize = 8192;
+const MAX_ENV: usize = 256;
+const MAX_ENV_NAME: usize = 128;
+const MAX_ENV_VALUE: usize = 32 * 1024;
+const MAX_ENDPOINT: usize = 512;
+const MAX_GRACEFUL_SECS: u32 = 3600;
+
+/// How the shim asks the game to stop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopMethod {
+    /// SIGTERM to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows).
+    #[default]
+    Signal,
+    /// Write `command` and a newline to the game's stdin.
+    Stdin,
+}
+
+/// The graceful stop. A definition's RCON stop is run by Woven; its spec here is `signal`,
+/// used when the unit or the host stops the shim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopSpec {
+    /// Stop method.
+    #[serde(default)]
+    pub method: StopMethod,
+    /// Single-line command for `stdin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Seconds the game gets before the shim kills it. The unit's `TimeoutStopSec` must be
+    /// longer.
+    pub graceful_timeout_secs: u32,
+}
+
+/// Console log limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogLimits {
+    /// Size at which `console.log` rolls over.
+    #[serde(default = "default_max_file_bytes")]
+    pub max_file_bytes: u64,
+    /// Files kept: `console.log`, `console.log.1`, ...
+    #[serde(default = "default_files")]
+    pub files: u32,
+    /// Lines kept in memory for replay.
+    #[serde(default = "default_ring_lines")]
+    pub ring_lines: usize,
+}
+
+const fn default_max_file_bytes() -> u64 {
+    10 * 1024 * 1024
+}
+
+const fn default_files() -> u32 {
+    3
+}
+
+const fn default_ring_lines() -> usize {
+    5000
+}
+
+impl Default for LogLimits {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: default_max_file_bytes(),
+            files: default_files(),
+            ring_lines: default_ring_lines(),
+        }
+    }
+}
+
+/// One launch of one game server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchSpec {
+    /// Must be [`SPEC_VERSION`].
+    pub version: u32,
+    /// The server; must match `--server`.
+    pub server_id: Uuid,
+    /// This launch; must match the runtime record.
+    pub launch_id: Uuid,
+    /// Absolute path of the game executable. Run directly, never through a shell.
+    pub program: PathBuf,
+    /// Arguments, one per entry.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Absolute working directory.
+    pub cwd: PathBuf,
+    /// Absolute server directory; the console log and `last-exit.json` live in its
+    /// `.gameweaver` subdirectory.
+    pub server_dir: PathBuf,
+    /// Environment of the game. The shim's own environment is not passed on.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Names copied from the shim's environment when set (for example `SystemRoot` on
+    /// Windows, which networking needs). Values in `env` win.
+    #[serde(default)]
+    pub inherit_env: Vec<String>,
+    /// Graceful stop.
+    pub stop: StopSpec,
+    /// Console log limits.
+    #[serde(default)]
+    pub log: LogLimits,
+    /// Woven's runtime endpoint: a Unix socket path, or a `\\.\pipe\` name on Windows.
+    pub ipc_endpoint: String,
+}
+
+/// A spec that cannot be used.
+#[derive(Debug, thiserror::Error)]
+pub enum SpecError {
+    /// The file could not be read.
+    #[error("cannot read the launch spec: {0}")]
+    Read(#[from] std::io::Error),
+    /// The file is larger than [`MAX_SPEC_BYTES`].
+    #[error("the launch spec is larger than {MAX_SPEC_BYTES} bytes")]
+    TooLarge,
+    /// The file is not a valid spec.
+    #[error("the launch spec is not valid JSON for this version: {0}")]
+    Parse(String),
+    /// A field breaks a rule.
+    #[error("launch spec field `{field}` is invalid: {reason}")]
+    Invalid {
+        /// The field.
+        field: &'static str,
+        /// What is wrong.
+        reason: String,
+    },
+}
+
+fn invalid(field: &'static str, reason: impl Into<String>) -> SpecError {
+    SpecError::Invalid {
+        field,
+        reason: reason.into(),
+    }
+}
+
+impl LaunchSpec {
+    /// Reads and validates the spec at `path`.
+    pub fn load(path: &Path) -> Result<Self, SpecError> {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_SPEC_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_SPEC_BYTES {
+            return Err(SpecError::TooLarge);
+        }
+        Self::parse(&bytes)
+    }
+
+    /// Parses and validates spec JSON.
+    pub fn parse(bytes: &[u8]) -> Result<Self, SpecError> {
+        let spec: Self =
+            serde_json::from_slice(bytes).map_err(|e| SpecError::Parse(e.to_string()))?;
+        spec.validate()?;
+        Ok(spec)
+    }
+
+    /// Serialises the spec for Woven to write.
+    pub fn to_json(&self) -> Result<Vec<u8>, SpecError> {
+        self.validate()?;
+        serde_json::to_vec_pretty(self).map_err(|e| SpecError::Parse(e.to_string()))
+    }
+
+    /// Checks every field against the limits.
+    pub fn validate(&self) -> Result<(), SpecError> {
+        if self.version != SPEC_VERSION {
+            return Err(invalid(
+                "version",
+                format!("expected {SPEC_VERSION}, found {}", self.version),
+            ));
+        }
+        absolute("program", &self.program)?;
+        absolute("cwd", &self.cwd)?;
+        absolute("server_dir", &self.server_dir)?;
+        if self.args.len() > MAX_ARGS {
+            return Err(invalid("args", format!("more than {MAX_ARGS} entries")));
+        }
+        if self
+            .args
+            .iter()
+            .any(|a| a.len() > MAX_ARG_BYTES || a.contains('\0'))
+        {
+            return Err(invalid(
+                "args",
+                format!("an entry is over {MAX_ARG_BYTES} bytes or holds NUL"),
+            ));
+        }
+        if self.env.len() + self.inherit_env.len() > MAX_ENV {
+            return Err(invalid("env", format!("more than {MAX_ENV} entries")));
+        }
+        for (name, value) in &self.env {
+            env_name("env", name)?;
+            if value.len() > MAX_ENV_VALUE || value.contains('\0') {
+                return Err(invalid(
+                    "env",
+                    format!("value of {name} is over {MAX_ENV_VALUE} bytes or holds NUL"),
+                ));
+            }
+        }
+        for name in &self.inherit_env {
+            env_name("inherit_env", name)?;
+        }
+        self.validate_stop()?;
+        self.validate_log()?;
+        validate_endpoint(&self.ipc_endpoint)
+    }
+
+    fn validate_stop(&self) -> Result<(), SpecError> {
+        if !(1..=MAX_GRACEFUL_SECS).contains(&self.stop.graceful_timeout_secs) {
+            return Err(invalid(
+                "stop.graceful_timeout_secs",
+                format!("must be 1 to {MAX_GRACEFUL_SECS}"),
+            ));
+        }
+        match (self.stop.method, self.stop.command.as_deref()) {
+            (StopMethod::Stdin, Some(command)) if !command.is_empty() => {
+                if !valid_stdin_line(command) {
+                    return Err(invalid(
+                        "stop.command",
+                        "must be one line without NUL, at most 4096 bytes",
+                    ));
+                }
+            }
+            (StopMethod::Stdin, _) => {
+                return Err(invalid("stop.command", "required for the stdin method"));
+            }
+            (StopMethod::Signal, Some(_)) => {
+                return Err(invalid("stop.command", "only allowed for the stdin method"));
+            }
+            (StopMethod::Signal, None) => {}
+        }
+        Ok(())
+    }
+
+    fn validate_log(&self) -> Result<(), SpecError> {
+        if !(64 * 1024..=1024 * 1024 * 1024).contains(&self.log.max_file_bytes) {
+            return Err(invalid("log.max_file_bytes", "must be 64 KiB to 1 GiB"));
+        }
+        if !(1..=10).contains(&self.log.files) {
+            return Err(invalid("log.files", "must be 1 to 10"));
+        }
+        if !(100..=100_000).contains(&self.log.ring_lines) {
+            return Err(invalid("log.ring_lines", "must be 100 to 100000"));
+        }
+        Ok(())
+    }
+
+    /// `<server_dir>/.gameweaver`.
+    pub fn state_dir(&self) -> PathBuf {
+        self.server_dir.join(STATE_DIR)
+    }
+}
+
+fn absolute(field: &'static str, path: &Path) -> Result<(), SpecError> {
+    let text = path.to_string_lossy();
+    if !path.is_absolute()
+        || text.contains('\0')
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(invalid(field, "must be an absolute path without `..`"));
+    }
+    Ok(())
+}
+
+fn env_name(field: &'static str, name: &str) -> Result<(), SpecError> {
+    let mut chars = name.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !first_ok
+        || name.len() > MAX_ENV_NAME
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(invalid(
+            field,
+            format!("`{name}` is not a variable name ([A-Za-z_][A-Za-z0-9_]*)"),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks an IPC endpoint for the current OS: an absolute socket path on Unix, a local
+/// `\\.\pipe\` name on Windows.
+pub fn validate_endpoint(endpoint: &str) -> Result<(), SpecError> {
+    if endpoint.is_empty() || endpoint.len() > MAX_ENDPOINT || endpoint.contains('\0') {
+        return Err(invalid("ipc_endpoint", "empty, too long or holds NUL"));
+    }
+    if cfg!(windows) {
+        let name = endpoint.strip_prefix(r"\\.\pipe\").unwrap_or("");
+        if name.is_empty() || name.contains(['/', '\\']) {
+            return Err(invalid("ipc_endpoint", r"must be \\.\pipe\<name>"));
+        }
+    } else if !Path::new(endpoint).is_absolute() || endpoint.contains("/../") {
+        return Err(invalid("ipc_endpoint", "must be an absolute socket path"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\srv")
+        } else {
+            PathBuf::from("/srv")
+        }
+    }
+
+    fn endpoint() -> String {
+        if cfg!(windows) {
+            r"\\.\pipe\gameweaver-woven-runtime".to_owned()
+        } else {
+            "/run/gameweaver-woven/runtime.sock".to_owned()
+        }
+    }
+
+    fn spec() -> LaunchSpec {
+        LaunchSpec {
+            version: SPEC_VERSION,
+            server_id: Uuid::new_v4(),
+            launch_id: Uuid::new_v4(),
+            program: root().join("game").join("server"),
+            args: vec!["-port".to_owned(), "27015".to_owned()],
+            cwd: root().join("game"),
+            server_dir: root().join("game"),
+            env: BTreeMap::from([("LANG".to_owned(), "C.UTF-8".to_owned())]),
+            inherit_env: vec!["SystemRoot".to_owned()],
+            stop: StopSpec {
+                method: StopMethod::Stdin,
+                command: Some("stop".to_owned()),
+                graceful_timeout_secs: 30,
+            },
+            log: LogLimits::default(),
+            ipc_endpoint: endpoint(),
+        }
+    }
+
+    #[test]
+    fn a_valid_spec_round_trips() {
+        let spec = spec();
+        let parsed = LaunchSpec::parse(&spec.to_json().unwrap()).unwrap();
+        assert_eq!(parsed, spec);
+        assert_eq!(parsed.log.ring_lines, 5000);
+        assert_eq!(parsed.log.max_file_bytes, 10 * 1024 * 1024);
+        assert_eq!(parsed.log.files, 3);
+    }
+
+    type Change = Box<dyn Fn(&mut LaunchSpec)>;
+
+    #[test]
+    fn rejects_bad_fields() {
+        let cases: Vec<(&str, Change)> = vec![
+            ("version", Box::new(|s| s.version = 2)),
+            ("program", Box::new(|s| s.program = PathBuf::from("server"))),
+            ("cwd", Box::new(|s| s.cwd = root().join("..").join("etc"))),
+            ("args", Box::new(|s| s.args.push("a\0b".to_owned()))),
+            (
+                "env",
+                Box::new(|s| {
+                    s.env.insert("BAD=NAME".to_owned(), "x".to_owned());
+                }),
+            ),
+            (
+                "env",
+                Box::new(|s| {
+                    s.env.insert("1ST".to_owned(), "x".to_owned());
+                }),
+            ),
+            (
+                "inherit_env",
+                Box::new(|s| s.inherit_env.push(String::new())),
+            ),
+            (
+                "stop.command",
+                Box::new(|s| s.stop.command = Some("a\nb".to_owned())),
+            ),
+            ("stop.command", Box::new(|s| s.stop.command = None)),
+            (
+                "stop.command",
+                Box::new(|s| s.stop.method = StopMethod::Signal),
+            ),
+            (
+                "stop.graceful_timeout_secs",
+                Box::new(|s| s.stop.graceful_timeout_secs = 0),
+            ),
+            ("log.files", Box::new(|s| s.log.files = 0)),
+            (
+                "log.max_file_bytes",
+                Box::new(|s| s.log.max_file_bytes = 10),
+            ),
+            ("log.ring_lines", Box::new(|s| s.log.ring_lines = 1_000_000)),
+            (
+                "ipc_endpoint",
+                Box::new(|s| s.ipc_endpoint = "relative".to_owned()),
+            ),
+        ];
+        for (field, change) in cases {
+            let mut spec = spec();
+            change(&mut spec);
+            match spec.validate() {
+                Err(SpecError::Invalid { field: got, .. }) => assert_eq!(got, field),
+                other => panic!("{field}: expected invalid, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_fields_and_oversized_files_are_refused() {
+        let mut value = serde_json::to_value(spec()).unwrap();
+        value["shell"] = serde_json::Value::Bool(true);
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert!(matches!(
+            LaunchSpec::parse(&bytes),
+            Err(SpecError::Parse(_))
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("launch.json");
+        let huge = vec![b' '; usize::try_from(MAX_SPEC_BYTES).unwrap() + 1];
+        std::fs::write(&path, huge).unwrap();
+        assert!(matches!(LaunchSpec::load(&path), Err(SpecError::TooLarge)));
+    }
+}

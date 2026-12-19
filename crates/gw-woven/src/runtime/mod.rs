@@ -21,6 +21,10 @@
 
 #[cfg(test)]
 pub mod fake;
+pub mod ipc_auth;
+pub mod ipc_server;
+#[cfg(windows)]
+mod ipc_windows_ffi;
 pub mod probe;
 
 use std::fmt;

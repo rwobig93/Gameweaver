@@ -2,7 +2,7 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers accounts and sign-in, the second factor, and secrets at rest: how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it.
+This page covers accounts and sign-in, the second factor, secrets at rest (how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it) and how far game servers on one host are kept apart.
 
 ## Accounts and sign-in
 
@@ -195,6 +195,16 @@ On Windows, use `"$env:ProgramData\Gameweaver\kek.new"` in steps 2 and 3, and in
 ## Limits
 
 Anyone with root or Administrator rights on the server host can read the KEK and decrypt the secrets. The protection covers copies of the database, backups and other users on the host, not a compromised host.
+
+## Game servers on one host share trust
+
+A Woven host belongs to one owner, and every game server on it runs as the same game account and keeps its files under the same servers folder. A game server is not isolated from the other servers on its host:
+
+- a server's processes, including any mod or plugin it loads, can read and change the files of every other server on the host
+- a server's processes can read the memory of its own supervisor and of other servers' supervisors, including the secret each supervisor uses to talk to Woven, and can send Woven console lines and exit reports on that server's behalf
+- they cannot reach Woven's own files, its keys or the server's secrets, and Woven treats everything a game server sends as untrusted input
+
+Only run mods and plugins you would trust with every game server on that host. Put game servers that must be kept apart on separate hosts.
 
 ## Fix start-up errors
 

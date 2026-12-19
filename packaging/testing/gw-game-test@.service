@@ -1,0 +1,20 @@
+# Test-only unit for the gw-shim systemd tests (crates/gw-shim/tests/systemd.rs). It is never
+# packaged; the production template gw-game@.service carries the hardening and limits.
+#
+# The test installs the shim and the test game to /usr/local/libexec/gw-shim-test, writes the
+# launch spec and the per-launch secret under /run/gw-shim-test/<server>, and removes all of it
+# afterwards. KillMode=mixed matches docs/dev/adr/0003: on stop, SIGTERM goes only to the shim,
+# which runs the stop spec; if the shim dies, systemd kills the rest of the cgroup.
+
+[Unit]
+Description=Gameweaver shim test instance %i
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/gw-shim-test/gw-shim --server %i --spec /run/gw-shim-test/%i/launch.json
+LoadCredential=ipc-secret:/run/gw-shim-test/%i/ipc-secret
+User=nobody
+Environment=GW_SHIM_LOG=debug
+KillMode=mixed
+TimeoutStopSec=20s
+NoNewPrivileges=yes

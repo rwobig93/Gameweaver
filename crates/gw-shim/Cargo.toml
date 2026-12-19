@@ -1,0 +1,79 @@
+[package]
+name = "gw-shim"
+description = "Per-server supervisor that owns a game server's stdio, console log and exit record"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["shim"]
+# The supervisor itself: stdio, console log, stop handling and the IPC client. Woven depends
+# on the crate without it and only uses the protocol, the launch spec and the exit record.
+shim = [
+  "dep:anyhow",
+  "dep:clap",
+  "dep:gw-common",
+  "dep:tracing-subscriber",
+  "tokio/process",
+  "tokio/signal",
+  "tokio/io-util",
+  "tokio/rt-multi-thread",
+  "tokio/macros",
+]
+# Builds the test game used by the crate's own tests; enabled through the dev-dependency below.
+test-game = ["shim", "tokio/io-std"]
+
+[[bin]]
+name = "gw-shim"
+path = "src/main.rs"
+required-features = ["shim"]
+
+[[bin]]
+name = "gw-shim-test-game"
+path = "src/bin/test_game.rs"
+required-features = ["test-game"]
+test = false
+doc = false
+
+[dependencies]
+aws-lc-rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "time", "sync", "io-util", "rt"] }
+tracing.workspace = true
+uuid = { workspace = true, features = ["serde", "std"] }
+zeroize.workspace = true
+anyhow = { workspace = true, optional = true }
+clap = { workspace = true, optional = true, features = ["derive", "help", "usage", "error-context"] }
+gw-common = { workspace = true, optional = true, features = ["fs"] }
+tracing-subscriber = { workspace = true, optional = true, features = ["fmt", "env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+# Enables the test game binary for the crate's own tests.
+gw-shim = { path = ".", features = ["test-game"] }
+gw-woven = { path = "../gw-woven" }
+futures-util.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process", "io-util"] }
+tokio-util.workspace = true
