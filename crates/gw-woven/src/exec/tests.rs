@@ -606,7 +606,6 @@ async fn busy_holds_rows_retries_with_backoff_and_deletes_only_after_receipt() {
     // The server answers busy before the row was receipted: it stays and is held.
     rig.busy(0).await;
     let held_at = Instant::now();
-    tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!(rig.outbox_len().await, 1);
     assert_eq!(
         link.results(cmd.command_id).len(),
@@ -760,6 +759,60 @@ async fn a_stale_restart_result_is_not_sent_after_the_command_ran_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn console_input_names_a_server_never_a_step_channel() {
+    use crate::state::{RuntimeKind, RuntimeRecord, StepRef};
+
+    let mut registry = HandlerRegistry::new();
+    let runs = counting(&mut registry, "console_input");
+    let mut rig = Rig::new(registry).await;
+    rig.connect(false).await;
+    let server = Uuid::new_v4();
+    rig.add_server(server).await;
+    // A recorded step of a managed server: its channel is the shim's local identity only.
+    let channel = gw_protocol::launch::step_channel(server, "db");
+    let mut record = RuntimeRecord::new(
+        server.to_string(),
+        Uuid::new_v4().to_string(),
+        RuntimeKind::Systemd,
+        1,
+    );
+    record.step = Some(StepRef {
+        key: "db".to_owned(),
+        index: 1,
+        channel_id: channel.to_string(),
+    });
+    rig.state
+        .runtime
+        .register_launch(&record, b"0123456789abcdef0123456789abcdef")
+        .await
+        .unwrap();
+    let input = |server_id, step: Option<&str>| {
+        command(CommandKind::ConsoleInput {
+            server_id,
+            line: Sensitive::new("status".to_owned()),
+            step: step.map(str::to_owned),
+        })
+    };
+
+    let by_channel = input(channel, None);
+    rig.send(&by_channel).await;
+    assert_eq!(
+        failed_code(&rig.result(by_channel.command_id).await),
+        codes::UNKNOWN_SERVER
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+
+    let by_key = input(server, Some("db"));
+    rig.send(&by_key).await;
+    assert_eq!(
+        rig.result(by_key.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unknown_servers_and_unsupported_kinds_fail_with_stable_codes() {
     let mut registry = HandlerRegistry::new();
     let runs = counting(&mut registry, "server_start");
@@ -867,13 +920,21 @@ async fn the_watchdog_fails_a_command_without_progress_past_its_lease() {
         tokio::time::sleep(Duration::from_secs(3600)).await;
         Ok(None)
     });
-    registry.register_fn("server_stop", |ctx, _kind| async move {
-        for _ in 0..6 {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+    // Keeps touching until the test has seen the stalled command fail, which cannot happen
+    // before a full lease has passed, so the lease is outlived by construction.
+    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let handler_release = Arc::clone(&release);
+    registry.register_fn("server_stop", move |ctx, _kind| {
+        let release = Arc::clone(&handler_release);
+        async move {
             ctx.progress("stopping", None, "waiting for the process")
                 .await?;
+            while !release.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                ctx.touch();
+            }
+            Ok(None)
         }
-        Ok(None)
     });
     let mut rig = Rig::new(registry).await;
     rig.connect(false).await;
@@ -893,6 +954,11 @@ async fn the_watchdog_fails_a_command_without_progress_past_its_lease() {
     rig.send(&alive).await;
     let result = rig.result(stuck.command_id).await;
     assert_eq!(failed_code(&result), codes::COMMAND_STALLED);
+    assert!(
+        rig.link.results(alive.command_id).is_empty(),
+        "a command that kept reporting was stopped"
+    );
+    release.store(true, Ordering::SeqCst);
     // Progress keeps a command alive past its lease.
     assert_eq!(
         rig.result(alive.command_id).await.outcome,

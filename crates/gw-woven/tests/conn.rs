@@ -68,6 +68,17 @@ async fn ended(conn: ConnectionHandle) -> ConnectionEnd {
         .unwrap()
 }
 
+async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn enrollment_pins_the_ca_and_never_sends_the_token_elsewhere() {
     with_each_backend(|db, _| async move {
@@ -87,12 +98,15 @@ async fn enrollment_pins_the_ca_and_never_sends_the_token_elsewhere() {
         assert!(err.to_string().contains("--ca-sha256"), "{err}");
         // The handshake failed, so no request reached the enrollment route.
         assert!(!world.app.audit.actions().contains(&"host.enroll"));
-        assert!(
+        // The client aborts the handshake, so the server records the failure only once it
+        // reads the abort, which can be after the client has returned.
+        eventually("the server to record the failed handshake", || {
             hub(&world)
                 .unattributed_errors()
                 .iter()
-                .any(|f| f.reason.starts_with("TLS handshake failed")),
-        );
+                .any(|f| f.reason.starts_with("TLS handshake failed"))
+        })
+        .await;
         assert_eq!(store.status().unwrap(), KeystoreStatus::NotEnrolled);
         assert!(
             store
