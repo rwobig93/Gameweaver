@@ -216,6 +216,31 @@ pub enum EventPayload {
         /// What changed.
         activity: Box<ActivityEvent>,
     },
+    /// A game's newest version changed; refetch the game over REST for the full record.
+    GameVersion {
+        /// The newest version, which for Steam games is the public build id.
+        latest_version: String,
+        /// When the change was detected, RFC 3339 UTC.
+        at: String,
+    },
+    /// A game server's state as stored after a report from its host or a user action;
+    /// refetch the server over REST for the full record.
+    ServerState {
+        /// Last state the host reported, such as `running` or `crashed`.
+        state: String,
+        /// `running` or `stopped`: what the server should be.
+        desired_state: String,
+        /// Why it is in that state, such as `crash`, `host_reboot` or `user`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reason: Option<String>,
+        /// The server is being deleted.
+        deleting: bool,
+        /// The server was removed; this is its last event.
+        removed: bool,
+        /// When the state changed, RFC 3339 UTC.
+        at: String,
+    },
 }
 
 /// The live part of an activity, as published on `server:{id}` and `jobs`.

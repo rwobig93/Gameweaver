@@ -95,6 +95,31 @@ pub enum ResultData {
         /// SHA-256 of the archive, lowercase hex.
         sha256: String,
     },
+    /// Configuration files that were written or deleted.
+    ConfigApplied {
+        /// SHA-256 over the per-file results (path and digest, sorted by path), lowercase hex.
+        config_hash: String,
+        /// A changed file needs a server restart to take effect.
+        restart_required: bool,
+        /// One entry per file of the command.
+        files: Vec<ConfigFileResult>,
+    },
+}
+
+/// What a config apply did to one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigFileResult {
+    /// Path relative to the server directory.
+    pub path: String,
+    /// Resource name, when the command named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    /// SHA-256 of the file after the apply, lowercase hex; absent when it was deleted or
+    /// did not exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Whether the apply changed the file on disk.
+    pub changed: bool,
 }
 
 /// One directory entry.
@@ -294,14 +319,28 @@ impl Validate for ResultData {
                 limits::max_len("data_base64", data_base64, MAX_FILE_CHUNK_BYTES)
             }
             Self::Logs { lines } => validate_lines(lines),
-            Self::Backup { sha256, .. } => {
-                if sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    Ok(())
-                } else {
-                    Err(ValidationError::new("sha256", "not a SHA-256 hex digest"))
-                }
+            Self::Backup { sha256, .. } => hex_digest("sha256", sha256),
+            Self::ConfigApplied {
+                config_hash, files, ..
+            } => {
+                hex_digest("config_hash", config_hash)?;
+                limits::count("files", files.len(), MAX_LIST_ITEMS)?;
+                files.iter().try_for_each(|f| {
+                    limits::path("files.path", &f.path)?;
+                    f.sha256
+                        .as_deref()
+                        .map_or(Ok(()), |d| hex_digest("files.sha256", d))
+                })
             }
         }
+    }
+}
+
+fn hex_digest(field: &'static str, value: &str) -> ValidationResult {
+    if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(ValidationError::new(field, "not a SHA-256 hex digest"))
     }
 }
 

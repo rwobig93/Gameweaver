@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::limits::{
-    self, MAX_CONFIG_FILE_BYTES, MAX_CONFIG_FILES, MAX_CONSOLE_LINE_BYTES, MAX_FILE_CHUNK_BYTES,
-    MAX_GRACEFUL_TIMEOUT_SECS, MAX_LEASE_SECS, MAX_LIST_ITEMS, MAX_LOG_TAIL_LINES,
-    MAX_MANIFEST_BYTES, MAX_URL_BYTES, Validate, ValidationError, ValidationResult,
+    self, MAX_CONFIG_FILE_BYTES, MAX_CONFIG_FILES, MAX_CONFIG_ITEMS, MAX_CONSOLE_LINE_BYTES,
+    MAX_FILE_CHUNK_BYTES, MAX_GRACEFUL_TIMEOUT_SECS, MAX_LEASE_SECS, MAX_LIST_ITEMS,
+    MAX_LOG_TAIL_LINES, MAX_MANIFEST_BYTES, MAX_PATH_BYTES, MAX_URL_BYTES, Validate,
+    ValidationError, ValidationResult,
 };
 
 /// A secret value. `Debug` never prints it; use [`Sensitive::expose`] to read it.
@@ -322,7 +323,16 @@ impl CommandKind {
             Self::ConsoleInput { line, .. } => vec![line],
             Self::RconCommand { command, .. } => vec![command],
             Self::SteamGuardCode { code, .. } => vec![code],
-            Self::ConfigApply { files, .. } => files.iter_mut().map(|f| &mut f.content).collect(),
+            Self::ConfigApply { files, .. } => {
+                let mut fields = Vec::new();
+                for file in files {
+                    fields.push(&mut file.content);
+                    if let Some(edit) = &mut file.edit {
+                        fields.extend(edit.items.iter_mut().map(|i| &mut i.value));
+                    }
+                }
+                fields
+            }
             _ => Vec::new(),
         }
     }
@@ -346,8 +356,90 @@ pub enum ConfigScope {
 pub struct ConfigFile {
     /// Path relative to the server directory.
     pub path: String,
-    /// File content; it can hold passwords.
+    /// File content; it can hold passwords. Without `edit` it is the whole new file; with
+    /// `edit` it is unused and empty.
     pub content: Sensitive<String>,
+    /// How to produce the file from rendered items instead of writing `content` as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<ConfigEdit>,
+}
+
+impl ConfigFile {
+    /// A file written as it is.
+    pub fn whole(path: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            content: Sensitive::new(content.into()),
+            edit: None,
+        }
+    }
+}
+
+/// Config items to merge into one file, or a request to delete it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigEdit {
+    /// The file format; decides how items are placed.
+    pub format: ConfigFormat,
+    /// Merge into the existing file or replace it.
+    pub mode: ConfigMode,
+    /// The rendered items, already escaped for the format.
+    #[serde(default)]
+    pub items: Vec<ConfigEditItem>,
+    /// Largest file Woven reads or writes for this resource, in bytes; Woven applies its own
+    /// cap when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
+    /// The game only reads this file at start, so a change needs a restart.
+    #[serde(default)]
+    pub restart_required: bool,
+    /// Resource name from the game definition, echoed in the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+}
+
+/// File format of a [`ConfigEdit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigFormat {
+    /// INI with sections, duplicate keys and tuple values.
+    Ini,
+    /// JSON edited by JSON Pointer.
+    Json,
+    /// XML edited by element and attribute path.
+    Xml,
+    /// Plain text edited by line.
+    Raw,
+    /// Delete the file.
+    Deleted,
+}
+
+/// How a [`ConfigEdit`] meets an existing file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigMode {
+    /// Keep what the items do not name.
+    Merge,
+    /// Write only the items.
+    Overwrite,
+}
+
+/// One rendered config item; the identity fields mean what they do in the game definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigEditItem {
+    /// Format-specific locator (XML path, JSON Pointer, raw line, INI tuple sub-key).
+    #[serde(default)]
+    pub path: String,
+    /// INI section.
+    #[serde(default)]
+    pub category: String,
+    /// Key inside the section or path.
+    #[serde(default)]
+    pub key: String,
+    /// The rendered value; it can hold passwords.
+    pub value: Sensitive<String>,
+    /// The key may repeat.
+    #[serde(default)]
+    pub duplicate_key: bool,
 }
 
 /// Which log a `LogFetch` reads.
@@ -380,6 +472,27 @@ impl Validate for Command {
             return Err(ValidationError::new("attempt", "must be at least 1"));
         }
         self.kind.validate()
+    }
+}
+
+impl Validate for ConfigEdit {
+    fn validate(&self) -> ValidationResult {
+        limits::count("edit.items", self.items.len(), MAX_CONFIG_ITEMS)?;
+        if let Some(resource) = &self.resource {
+            limits::name("edit.resource", resource)?;
+        }
+        let mut total = 0usize;
+        self.items.iter().try_for_each(|i| {
+            limits::max_len("edit.items.path", &i.path, MAX_PATH_BYTES)?;
+            limits::max_len("edit.items.category", &i.category, MAX_PATH_BYTES)?;
+            limits::max_len("edit.items.key", &i.key, MAX_PATH_BYTES)?;
+            limits::max_len("edit.items.value", i.value.expose(), MAX_CONFIG_FILE_BYTES)?;
+            total = total.saturating_add(i.value.expose().len());
+            if total > MAX_CONFIG_FILE_BYTES {
+                return Err(ValidationError::new("edit.items", "too long in total"));
+            }
+            Ok(())
+        })
     }
 }
 
@@ -423,7 +536,8 @@ impl Validate for CommandKind {
                 limits::count("files", files.len(), MAX_CONFIG_FILES)?;
                 files.iter().try_for_each(|f| {
                     limits::path("files.path", &f.path)?;
-                    limits::max_len("files.content", f.content.expose(), MAX_CONFIG_FILE_BYTES)
+                    limits::max_len("files.content", f.content.expose(), MAX_CONFIG_FILE_BYTES)?;
+                    f.edit.as_ref().map_or(Ok(()), Validate::validate)
                 })
             }
             Self::ConsoleInput { line, .. } => {

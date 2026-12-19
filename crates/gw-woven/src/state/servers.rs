@@ -124,6 +124,27 @@ impl ServerRepo {
         Ok(changed > 0)
     }
 
+    /// Record the hash of the configuration last applied, leaving every other column as it is.
+    pub async fn set_config_hash(
+        &self,
+        server_id: &str,
+        config_hash: &str,
+        now: i64,
+    ) -> Result<bool, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE servers SET config_hash = ?2, updated_at = ?3 WHERE server_id = ?1",
+        )
+        .bind(server_id)
+        .bind(config_hash)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(changed > 0)
+    }
+
     /// The server `server_id`, if managed.
     pub async fn get(&self, server_id: &str) -> Result<Option<ServerRecord>, StateError> {
         let row = sqlx::query(AssertSqlSafe(format!(

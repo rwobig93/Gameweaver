@@ -255,7 +255,11 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             ],
             any::<u64>(),
             proptest::collection::vec(
-                (path(), sensitive()).prop_map(|(path, content)| ConfigFile { path, content }),
+                (path(), sensitive()).prop_map(|(path, content)| ConfigFile {
+                    path,
+                    content,
+                    edit: None
+                }),
                 0..3
             )
         )
@@ -781,4 +785,68 @@ fn receipts_name_between_one_and_the_maximum_of_frames() {
         Envelope::decode(&empty),
         Err(ProtocolError::Invalid(_))
     ));
+}
+
+#[test]
+fn config_edit_items_round_trip_and_are_sensitive_fields() {
+    use gw_protocol::command::{ConfigEdit, ConfigEditItem, ConfigFormat, ConfigMode};
+
+    let mut kind = CommandKind::ConfigApply {
+        server_id: Uuid::from_u128(1),
+        scope: ConfigScope::Full,
+        revision: 3,
+        files: vec![
+            ConfigFile::whole("a.cfg", "whole"),
+            ConfigFile {
+                path: "b.ini".into(),
+                content: Sensitive::new(String::new()),
+                edit: Some(ConfigEdit {
+                    format: ConfigFormat::Ini,
+                    mode: ConfigMode::Merge,
+                    items: vec![ConfigEditItem {
+                        path: String::new(),
+                        category: "S".into(),
+                        key: "K".into(),
+                        value: Sensitive::new("v".into()),
+                        duplicate_key: false,
+                    }],
+                    max_bytes: Some(1024),
+                    restart_required: true,
+                    resource: Some("main".into()),
+                }),
+            },
+        ],
+    };
+    assert!(kind.validate().is_ok());
+    let text = serde_json::to_string(&kind).unwrap();
+    assert_eq!(serde_json::from_str::<CommandKind>(&text).unwrap(), kind);
+    assert_eq!(kind.sensitive_fields_mut().len(), 3);
+    // A file without an edit keeps the original wire shape.
+    let plain = serde_json::to_string(&ConfigFile::whole("a", "b")).unwrap();
+    assert!(!plain.contains("edit"), "{plain}");
+}
+
+#[test]
+fn config_applied_results_validate_their_digests() {
+    use gw_protocol::event::ConfigFileResult;
+
+    let ok = ResultData::ConfigApplied {
+        config_hash: "a".repeat(64),
+        restart_required: false,
+        files: vec![ConfigFileResult {
+            path: "a.cfg".into(),
+            resource: None,
+            sha256: Some("b".repeat(64)),
+            changed: true,
+        }],
+    };
+    assert!(ok.validate().is_ok());
+    let text = serde_json::to_string(&ok).unwrap();
+    assert_eq!(serde_json::from_str::<ResultData>(&text).unwrap(), ok);
+    let bad = ResultData::ConfigApplied {
+        config_hash: "nope".into(),
+        restart_required: false,
+        files: Vec::new(),
+    };
+    assert!(bad.validate().is_err());
 }

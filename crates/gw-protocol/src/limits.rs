@@ -25,6 +25,8 @@ pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 pub const MAX_FILE_CHUNK_BYTES: usize = 512 * 1024;
 /// Largest configuration file content carried in a `ConfigApply`, in bytes.
 pub const MAX_CONFIG_FILE_BYTES: usize = 128 * 1024;
+/// Most config items in one file edit of a `ConfigApply`.
+pub const MAX_CONFIG_ITEMS: usize = 4096;
 /// Most configuration files in one `ConfigApply`.
 pub const MAX_CONFIG_FILES: usize = 16;
 /// Most entries in a list field (capabilities, running commands, directory entries, disks, servers).

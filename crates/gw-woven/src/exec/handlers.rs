@@ -8,6 +8,8 @@
 //! `cancel` and `steam_guard_code` are handled by the executor itself. A kind without a
 //! handler fails with `unsupported_command`.
 
+pub mod config_apply;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -100,6 +102,7 @@ impl HandlerRegistry {
             "inventory_refresh",
             Arc::new(crate::inventory::RefreshHandler::default()),
         );
+        registry.register("config_apply", Arc::new(config_apply::ConfigApply::default()));
         registry
     }
 }
