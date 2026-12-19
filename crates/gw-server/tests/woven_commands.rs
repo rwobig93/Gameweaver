@@ -887,8 +887,104 @@ async fn cancelling_queued_and_running_activities() {
         assert_eq!(refused.status, StatusCode::CONFLICT);
         assert_eq!(refused.body["code"], "not_cancellable");
 
+        let kill = rig
+            .enqueue(
+                &offline_host,
+                CommandKind::ServerKill {
+                    server_id: Uuid::new_v4(),
+                },
+            )
+            .await;
+        let refused = cancel(&kill.id).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT);
+        assert_eq!(refused.body["code"], "not_cancellable");
+        assert_eq!(rig.row(&kill.id).await.state, states::QUEUED);
+
         woven.close().await;
         rig.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_retention_job_removes_old_finished_commands_only() {
+    use gw_db::repo::commands::{Finish, SqlCommandRepo};
+    use gw_server::jobs::{Job, JobContext, JobDeps, TokioClock};
+    use gw_server::woven::commands::{CommandRetention, DEFAULT_RETENTION_DAYS, RETENTION_SETTING};
+
+    with_each_backend(|db, _| async move {
+        let (world, settings) = rig(db.clone()).await;
+        assert_eq!(settings.get::<i64>(RETENTION_SETTING).unwrap(), 30);
+        assert_eq!(DEFAULT_RETENTION_DAYS, 30);
+        let commands = Arc::clone(world.app.state.woven.as_ref().unwrap().commands());
+        let host = world.entities.host_own.clone();
+        let admin = actor(&world.admin.0);
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let row = commands
+                .enqueue(NewCommand::new(&host, start(Uuid::new_v4()), admin.clone()))
+                .await
+                .unwrap();
+            ids.push(row.id);
+        }
+        let repo = SqlCommandRepo::new(db.clone());
+        let finish_id = ids[0].clone();
+        let done = db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    repo.finish_in(
+                        tx,
+                        &finish_id,
+                        &[states::QUEUED],
+                        &Finish {
+                            state: states::SUCCEEDED,
+                            at: timestamp(now()),
+                            error_code: None,
+                            message: None,
+                            result_json: None,
+                            completed_after_expiry: false,
+                        },
+                    )
+                    .await
+                })
+            })
+            .await
+            .unwrap();
+        assert!(done);
+
+        let deps = JobDeps::new(
+            db.clone(),
+            Arc::clone(&world.app.state.config),
+            Arc::clone(&world.app.state.auth),
+        )
+        .unwrap()
+        .with_settings(Some(Arc::clone(&settings)));
+        let job = CommandRetention::new(&deps);
+        let ctx_at = |days: i64| JobContext {
+            run_id: "test".into(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            clock: Arc::new(TokioClock::starting_at(
+                jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days),
+            )),
+        };
+
+        let report = job.run(&ctx_at(29)).await.unwrap();
+        assert!(report.message.starts_with("0 "), "{}", report.message);
+        let report = job.run(&ctx_at(31)).await.unwrap();
+        assert!(report.message.starts_with("1 "), "{}", report.message);
+        assert!(commands.get(&ids[0]).await.unwrap().is_none());
+        for id in &ids[1..] {
+            assert_eq!(
+                commands.get(id).await.unwrap().unwrap().state,
+                states::QUEUED
+            );
+        }
+        assert!(
+            gw_server::jobs::registry::build(&deps)
+                .unwrap()
+                .iter()
+                .any(|job| job.name() == "commands.retention")
+        );
     })
     .await;
 }

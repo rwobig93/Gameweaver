@@ -29,7 +29,11 @@ A Woven update has 15 minutes to finish. It succeeds when the host reconnects wi
 
 ## Cancel an activity
 
-A queued activity is cancelled at once. A running one is asked to stop and shows `cancelled` when the host confirms. To cancel you need the permission that matches the activity: stopping the server for starts, stops and restarts, editing it for installs, updates and configuration, deleting it for uninstalls, backups for backups, writing files for file changes, and managing the host for Woven updates. Console input, RCON commands and read-only activities such as file listings cannot be cancelled
+A queued activity is cancelled at once. A running one is asked to stop and shows `cancelled` when the host confirms. To cancel you need the permission that matches the activity: stopping the server for starts, stops and restarts, editing it for installs, updates and configuration, deleting it for uninstalls, backups for backups, writing files for file changes, and managing the host for Woven updates. Console input, RCON commands, read-only activities such as file listings and kills cannot be cancelled: a kill always runs once it is queued
+
+## History
+
+Finished activities are kept for 30 days. Once a day the `commands.retention` job deletes activities that succeeded, failed, were cancelled or expired more than that long ago; queued and running activities are never deleted. An Admin changes the period with the `commands.retention_days` setting (1 to 365); see [configuration](configuration.md#runtime-settings)
 
 ## Steam Guard codes
 

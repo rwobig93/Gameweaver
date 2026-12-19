@@ -45,10 +45,12 @@ use crate::auth::{AuthState, now, timestamp};
 use crate::crypto::{SecretBinding, SecretStore};
 use crate::error::ApiError;
 use crate::events::{EventBus, Topic};
+use crate::jobs::clock::stamp;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule, registry::JobDeps};
 use crate::notifications::{NewNotification, Notifier};
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authz, RbacState, Scope, ScopeKind, Verb};
+use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 
 /// Seconds Woven may hold a command without a heartbeat or progress naming it.
 pub const LEASE_SECS: u32 = 60;
@@ -66,6 +68,10 @@ const SECRET_TABLE: &str = "commands";
 const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
 /// Commands the lease job handles per batch.
 const LAPSED_BATCH: u32 = 500;
+/// Setting: days finished commands are kept.
+pub const RETENTION_SETTING: &str = "commands.retention_days";
+/// Days finished commands are kept unless the setting says otherwise.
+pub const DEFAULT_RETENTION_DAYS: i64 = 30;
 /// Finished commands a slow subscriber may fall behind by.
 const FINISHED_BUFFER: usize = 256;
 
@@ -142,8 +148,7 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
             dispatch_deadline: Some(WOVEN_UPDATE_TIMEOUT),
             ..row(true, false, false, Host)
         },
-        K::ServerKill { .. } => row(false, true, true, Server(Verb::ServerStop)),
-        K::Cancel { .. } => row(false, true, true, No),
+        K::ServerKill { .. } | K::Cancel { .. } => row(false, true, true, No),
         K::ConsoleInput { .. } | K::RconCommand { .. } => row(false, true, false, No),
         K::SteamGuardCode { .. } => KindPolicy {
             enqueue_deadline: Some(STEAM_GUARD_TTL),
@@ -1309,6 +1314,71 @@ pub(super) fn lease() -> Duration {
     Duration::from_secs(u64::from(LEASE_SECS))
 }
 
+/// Register the command queue settings.
+pub fn register_settings(registry: &mut SettingsRegistry) {
+    registry.add(
+        SettingDef::new(
+            RETENTION_SETTING,
+            SettingKind::Int { min: 1, max: 365 },
+            serde_json::json!(DEFAULT_RETENTION_DAYS),
+            "Days to keep finished commands, shown as activity history",
+        )
+        .admin_only(),
+    );
+}
+
+/// Deletes finished commands older than `commands.retention_days`.
+pub struct CommandRetention {
+    db: Db,
+    settings: Option<Arc<Settings>>,
+    schedule: Schedule,
+}
+
+impl CommandRetention {
+    /// The job, running at the configured daily time.
+    pub fn new(deps: &JobDeps) -> Self {
+        Self {
+            db: deps.db.clone(),
+            settings: deps.settings.clone(),
+            schedule: deps.daily.clone(),
+        }
+    }
+
+    fn days(&self) -> i64 {
+        self.settings
+            .as_ref()
+            .and_then(|s| s.get::<i64>(RETENTION_SETTING).ok())
+            .unwrap_or(DEFAULT_RETENTION_DAYS)
+    }
+}
+
+impl Job for CommandRetention {
+    fn name(&self) -> &'static str {
+        "commands.retention"
+    }
+
+    fn description(&self) -> &'static str {
+        "Delete finished Woven commands older than commands.retention_days"
+    }
+
+    fn schedule(&self) -> Schedule {
+        self.schedule.clone()
+    }
+
+    fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
+        Box::pin(async move {
+            let keep = jiff::SignedDuration::from_hours(24 * self.days());
+            let cutoff = ctx.clock.now().checked_sub(keep)?;
+            let removed = SqlCommandRepo::new(self.db.clone())
+                .delete_finished_before(&stamp(cutoff))
+                .await?;
+            Ok(JobReport::new(format!(
+                "{removed} finished commands removed"
+            )))
+        })
+    }
+}
+
 /// The job that takes back commands whose lease ran out.
 pub struct LeaseExpiry {
     commands: Option<Arc<CommandService>>,
@@ -1425,6 +1495,7 @@ mod tests {
         }
         let kill = policy(&CommandKind::ServerKill { server_id: s });
         assert!(!kill.mutating && kill.bypass && kill.retryable && kill.max_attempts == 3);
+        assert_eq!(kill.cancel, CancelRule::No);
         let cancel = policy(&CommandKind::Cancel { command_id: s });
         assert!(cancel.bypass && cancel.retryable && cancel.cancel == CancelRule::No);
         let guard = policy(&CommandKind::SteamGuardCode {

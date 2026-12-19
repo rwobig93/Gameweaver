@@ -15,7 +15,7 @@ use crate::auth::AuthState;
 use crate::config::ServerConfig;
 use crate::email::outbox::EmailRetention;
 use crate::notifications::retention::NotificationRetention;
-use crate::woven::commands::LeaseExpiry;
+use crate::woven::commands::{CommandRetention, LeaseExpiry};
 use crate::woven::hosts::EnrollTokenCleanup;
 use crate::woven::telemetry::HostMetricsRetention;
 
@@ -125,6 +125,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(EnrollTokenCleanup::new(deps));
     registry.add(LeaseExpiry::new(deps));
     registry.add(HostMetricsRetention::new(deps));
+    registry.add(CommandRetention::new(deps));
 }
 
 /// The registry of the server's jobs.

@@ -324,6 +324,13 @@ pub trait CommandRepo: Send + Sync {
         &self,
         filter: &CommandFilter,
     ) -> impl Future<Output = Result<(Vec<CommandRow>, u64), DbError>> + Send;
+    /// Delete commands in a final state that finished before `before`, with their sealed
+    /// fields. A command whose cancellation is still open is kept. Returns how many were
+    /// deleted.
+    fn delete_finished_before(
+        &self,
+        before: &str,
+    ) -> impl Future<Output = Result<u64, DbError>> + Send;
 }
 
 /// [`CommandRepo`] on the configured SQLite or PostgreSQL database.
@@ -397,6 +404,7 @@ mod sql {
     pub const CLAIM: &str = "UPDATE commands SET state = 'dispatched', attempt = attempt + 1, lease_until = $1, expires_at = COALESCE($2, expires_at), started_at = COALESCE(started_at, $3), updated_at = $3, phase = NULL, percent = NULL WHERE id = $4 AND state = 'queued' AND attempt < max_attempts";
     pub const RELEASE: &str = "UPDATE commands SET state = 'queued', attempt = attempt - 1, lease_until = NULL, updated_at = $1 WHERE id = $2 AND state = 'dispatched' AND attempt > 0";
     pub const OPEN_OF_KIND: &str = "SELECT * FROM commands WHERE host_id = $1 AND kind = $2 AND state IN ('queued', 'dispatched', 'acked', 'running') ORDER BY id";
+    pub const DELETE_FINISHED: &str = "DELETE FROM commands WHERE state IN ('succeeded', 'failed', 'cancelled', 'expired') AND COALESCE(finished_at, updated_at) < $1 AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.target_id = commands.id AND c.state IN ('queued', 'dispatched', 'acked', 'running'))";
     pub const LAPSED: &str = "SELECT * FROM commands WHERE (state IN ('dispatched', 'acked', 'running') AND lease_until < $1) OR (state IN ('queued', 'dispatched', 'acked', 'running') AND expires_at < $1) ORDER BY id LIMIT $2";
 }
 
@@ -842,6 +850,14 @@ impl CommandRepo for SqlCommandRepo {
             query.fetch_one(e).await?
         });
         Ok((rows, count(n)))
+    }
+
+    async fn delete_finished_before(&self, before: &str) -> Result<u64, DbError> {
+        Ok(on_writer!(&self.db, |e| sqlx::query(sql::DELETE_FINISHED)
+            .bind(before)
+            .execute(e)
+            .await?
+            .rows_affected()))
     }
 }
 

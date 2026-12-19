@@ -158,6 +158,8 @@ stateDiagram-v2
 - While ingest is closed, `result` and `progress` frames are withheld unhandled and the host is answered `busy` `maintenance` with `retry_after_secs` 5, at most once a second per host. A handler error withholds the frame as well, so Woven sends it again.
 - `woven_update` is resumable: its lease is a fixed 15-minute deadline from dispatch that heartbeats cannot extend, `woven_restarted` does not end it, and the next `hello` decides it (`woven_version` equals `expect_version` or the helper outcome is `confirmed` -> `succeeded`; `rolled_back` -> `failed` `update_rolled_back`; `failed`, or the version in `failed_versions` -> `failed` `update_failed`). Otherwise it expires at the deadline.
 - `steam_guard_code` must be delivered within 5 minutes of being queued.
+- A kill always runs once queued: `POST /api/v1/activity/{id}/cancel` on a `server_kill` answers `409 not_cancellable` like any other non-cancellable kind. Woven cancels whatever target it is asked to, so it needs no kill-specific rule.
+- The `commands.retention` job runs daily and deletes commands in `succeeded`, `failed`, `cancelled` or `expired` that finished more than `commands.retention_days` ago (admin-only runtime setting, default 30, 1 to 365), with their sealed fields. Open commands are never deleted, and a command whose cancellation is still open is kept until it ends.
 
 ### Kind policy
 
@@ -171,8 +173,7 @@ stateDiagram-v2
 | `backup_restore` | yes | no | 1 | `server.backup` |
 | `file_write`, `file_delete` | yes | no | 1 | `server.files.write` |
 | `woven_update` | no (host-wide) | no, resumable | 1 | `host.manage` on the host |
-| `server_kill` | bypass | yes | 3 | `server.stop` |
-| `cancel` | bypass | yes | 3 | not cancellable |
+| `server_kill`, `cancel` | bypass | yes | 3 | not cancellable |
 | `console_input`, `rcon_command`, `steam_guard_code` | bypass | no | 1 | not cancellable |
 | `file_list`, `file_read`, `log_fetch`, `inventory_refresh`, `desired_state_sync` | read-only | yes | 3 | not cancellable |
 

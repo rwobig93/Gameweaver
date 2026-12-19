@@ -355,6 +355,95 @@ repo_suite!(sealed_fields_go_with_their_command, |db: Db| async move {
     ));
 });
 
+repo_suite!(finished_commands_are_purged_by_age, |db: Db| async move {
+    let repo = SqlCommandRepo::new(db.clone());
+    let secrets = SqlSecretRepo::new(db.clone());
+    let host = host(&db).await;
+    let mut finished = Vec::new();
+    for state in [
+        states::SUCCEEDED,
+        states::FAILED,
+        states::CANCELLED,
+        states::EXPIRED,
+    ] {
+        let row = command(&host, Some(&new_id()), "server_start", true);
+        insert(&db, &row).await.expect("insert");
+        assert!(finish(&db, &row.id, &[states::QUEUED], state).await);
+        finished.push(row);
+    }
+    // One finished command still holds a sealed field; it goes with the command.
+    let sealed = SecretRow {
+        id: new_id(),
+        key_id: "k".into(),
+        wrapped_dek: vec![1; 60],
+        nonce: vec![1; 12],
+        ciphertext: vec![1; 24],
+        aad_hash: vec![1; 32],
+    };
+    let (r, s, id, secret) = (
+        repo.clone(),
+        secrets.clone(),
+        finished[0].id.clone(),
+        sealed.clone(),
+    );
+    db.tx(move |tx| {
+        Box::pin(async move {
+            s.insert_in(tx, &secret).await?;
+            r.insert_secret_in(tx, &id, 0, &secret.id).await
+        })
+    })
+    .await
+    .expect("secret");
+
+    let open = [
+        command(&host, Some(&new_id()), "server_start", true),
+        command(&host, Some(&new_id()), "server_start", true),
+    ];
+    for row in &open {
+        insert(&db, row).await.expect("insert");
+    }
+    assert_eq!(
+        repo.claim(&open[1].id, T0, T3, None).await.unwrap(),
+        ClaimOutcome::Claimed
+    );
+
+    // Nothing finished before the cutoff: nothing goes.
+    assert_eq!(repo.delete_finished_before(T1).await.unwrap(), 0);
+    assert_eq!(repo.delete_finished_before(T2).await.unwrap(), 0);
+    assert_eq!(repo.delete_finished_before(T3).await.unwrap(), 4);
+    for row in &finished {
+        assert_eq!(repo.get(&row.id).await.unwrap(), None);
+    }
+    assert!(matches!(
+        secrets.get(&sealed.id).await,
+        Err(DbError::NotFound)
+    ));
+    for row in &open {
+        assert!(repo.get(&row.id).await.unwrap().is_some(), "{}", row.id);
+    }
+    assert_eq!(repo.delete_finished_before("9999").await.unwrap(), 0);
+});
+
+repo_suite!(
+    a_finished_command_with_an_open_cancellation_is_kept,
+    |db: Db| async move {
+        let repo = SqlCommandRepo::new(db.clone());
+        let host = host(&db).await;
+        let target = command(&host, Some(&new_id()), "server_install", true);
+        insert(&db, &target).await.expect("insert");
+        let mut cancel = command(&host, target.server_id.as_deref(), "cancel", false);
+        cancel.target_id = Some(target.id.clone());
+        insert(&db, &cancel).await.expect("cancel");
+        assert!(finish(&db, &target.id, &[states::QUEUED], states::SUCCEEDED).await);
+        assert_eq!(repo.delete_finished_before(T3).await.unwrap(), 0);
+        assert!(finish(&db, &cancel.id, &[states::QUEUED], states::SUCCEEDED).await);
+        // Deleting the target removes its cancellation with it.
+        assert!(repo.delete_finished_before(T3).await.unwrap() >= 1);
+        assert_eq!(repo.get(&target.id).await.unwrap(), None);
+        assert_eq!(repo.get(&cancel.id).await.unwrap(), None);
+    }
+);
+
 repo_suite!(one_cancellation_per_command, |db: Db| async move {
     let repo = SqlCommandRepo::new(db.clone());
     let host = host(&db).await;
