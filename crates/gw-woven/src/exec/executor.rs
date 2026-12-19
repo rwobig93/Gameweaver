@@ -68,7 +68,8 @@ impl Schedule {
             | K::FileRead { .. }
             | K::LogFetch { .. }
             | K::InventoryRefresh
-            | K::DesiredStateSync { .. } => Self::ReadOnly,
+            | K::DesiredStateSync { .. }
+            | K::PortStatus { .. } => Self::ReadOnly,
             K::ServerInstall { .. }
             | K::ServerUpdate { .. }
             | K::ServerUninstall { .. }
@@ -76,6 +77,7 @@ impl Schedule {
             | K::ServerStop { .. }
             | K::ServerRestart { .. }
             | K::ConfigApply { .. }
+            | K::LaunchValuesSet { .. }
             | K::BackupCreate { .. }
             | K::BackupRestore { .. }
             | K::BackupDelete { .. }

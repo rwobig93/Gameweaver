@@ -746,3 +746,90 @@ async fn owner_inert(
     std::mem::forget(pending);
     println!("INERT prepared");
 }
+
+mod stored_values {
+    use std::net::{Ipv4Addr, TcpListener};
+
+    use gw_protocol::launch::LaunchValue;
+
+    use super::*;
+    use crate::runtime::launch_values::{LaunchValueStore, StoredLaunchValues, StoredValues};
+
+    async fn rig_with_stored_values() -> (Rig, NativeRuntime, ServerRecord) {
+        let rig = Rig::new().await;
+        let mut config = NativeConfig::new("endpoint", Interpreters::default());
+        config.os = Os::Linux;
+        let mut parts = NativeParts::new(
+            rig.state.clone(),
+            Arc::clone(&rig.host) as Arc<dyn ServerHost>,
+            Arc::clone(&rig.link) as Arc<dyn ShimLink>,
+            Observed::default(),
+            config,
+        );
+        parts.values = Arc::new(StoredLaunchValues::new(&rig.state));
+        let server = rig
+            .server(
+                serde_json::json!({
+                    "launch": [{
+                        "key": "server",
+                        "executable": "bin/game",
+                        "args": ["--port={{gw.game_port}}", "--name", "{{gw.server_name}}"],
+                    }],
+                    "ports": {"ports": [{"role": "game", "protocol": "both"}]},
+                }),
+                "stopped",
+            )
+            .await;
+        (rig, NativeRuntime::new(parts), server)
+    }
+
+    fn free_port() -> u16 {
+        TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    async fn push(rig: &Rig, port: u16) {
+        let values = StoredValues::from_wire(&[
+            LaunchValue::new("game_port", port.to_string()),
+            LaunchValue::new("server_name", "Home"),
+        ]);
+        LaunchValueStore::new(&rig.state)
+            .put(SERVER, &values)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_start_without_pushed_values_names_the_missing_one() {
+        let (rig, runtime, server) = rig_with_stored_values().await;
+        let err = runtime.start(&server).await.unwrap_err();
+        assert!(err.to_string().contains("game_port"), "{err}");
+        assert_eq!(rig.host.calls(), Vec::<&str>::new());
+    }
+
+    #[tokio::test]
+    async fn stored_values_start_the_server_without_the_server_online() {
+        let (rig, runtime, server) = rig_with_stored_values().await;
+        push(&rig, free_port()).await;
+        runtime.start(&server).await.unwrap();
+        assert_eq!(rig.host.calls(), ["launch"]);
+    }
+
+    #[tokio::test]
+    async fn a_port_held_by_another_program_fails_the_start() {
+        let (rig, runtime, server) = rig_with_stored_values().await;
+        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        push(&rig, port).await;
+        let err = runtime.start(&server).await.unwrap_err();
+        assert!(err.to_string().contains("port_in_use"), "{err}");
+        assert!(err.to_string().contains(&port.to_string()), "{err}");
+        assert_eq!(rig.host.calls(), Vec::<&str>::new());
+        drop(listener);
+        runtime.start(&server).await.unwrap();
+        assert_eq!(rig.host.calls(), ["launch"]);
+    }
+}

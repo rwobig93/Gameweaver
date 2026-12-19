@@ -1,0 +1,23 @@
+# Gameweaver SteamCMD task socket.
+#
+# Woven has no capabilities, so it cannot start SteamCMD as gameweaver-steam itself. It
+# connects here instead; systemd starts one gw-steam@.service instance per connection
+# (Accept=yes) as gameweaver-steam, with the connection as the instance's stdin and stdout.
+# Only gameweaver-woven may connect. Closing the connection ends the run, so SteamCMD never
+# outlives the Woven command that started it.
+
+[Unit]
+Description=Gameweaver SteamCMD task socket
+
+[Socket]
+ListenStream=/run/gameweaver-steam/task.sock
+Accept=yes
+SocketUser=gameweaver-woven
+SocketGroup=gameweaver-woven
+SocketMode=0600
+DirectoryMode=0755
+# Woven runs at most a few SteamCMD installs at once.
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

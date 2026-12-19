@@ -43,6 +43,10 @@ pub enum Command {
     Enroll(EnrollArgs),
     /// Print the version.
     Version,
+    /// Serve one `SteamCMD` run on stdin and stdout; the program of `gw-steam@.service`
+    /// (Linux), never run by hand.
+    #[command(hide = true)]
+    SteamTask,
 }
 
 /// Arguments of `enroll`.
@@ -130,6 +134,10 @@ pub fn execute(command: Command) -> anyhow::Result<()> {
             println!("gw-woven {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        #[cfg(unix)]
+        Command::SteamTask => crate::steamcmd::relay::main(),
+        #[cfg(not(unix))]
+        Command::SteamTask => anyhow::bail!("steam-task runs only in gw-steam@.service on Linux"),
     }
 }
 

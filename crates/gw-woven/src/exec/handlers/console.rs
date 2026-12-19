@@ -1,0 +1,172 @@
+//! `console_input` and `rcon_command`.
+//!
+//! Console input goes to the game's stdin through its shim; RCON commands go to the game's
+//! RCON port on loopback with the password from the server's launch values. Both kinds bypass
+//! the per-server order and the execution slots. Neither the line nor the command is ever
+//! logged or put into an error message: either may hold a password.
+
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use gw_protocol::command::CommandKind;
+use gw_protocol::console::is_bidi_control;
+use gw_protocol::event::ResultData;
+use uuid::Uuid;
+
+use super::{Handler, HandlerRegistry, HandlerResult};
+use crate::console::rcon::RconClient;
+use crate::console::{StdinError, StdinLink};
+use crate::exec::{CommandContext, CommandError, codes};
+
+/// The game is not running under Woven, so it has no console to write to.
+pub const SERVER_NOT_RUNNING: &str = "server_not_running";
+/// The game does not read its console input.
+pub const CONSOLE_BUSY: &str = "console_busy";
+/// The line or command cannot be sent.
+pub const INVALID_INPUT: &str = "invalid_input";
+
+/// Registers `console_input` over `stdin` and `rcon_command` over `rcon`.
+pub fn register(registry: &mut HandlerRegistry, stdin: Arc<dyn StdinLink>, rcon: Arc<RconClient>) {
+    registry.register("console_input", Arc::new(ConsoleInput { stdin }));
+    registry.register("rcon_command", Arc::new(RconCommand { rcon }));
+}
+
+struct ConsoleInput {
+    stdin: Arc<dyn StdinLink>,
+}
+
+impl Handler for ConsoleInput {
+    fn run(&self, ctx: CommandContext, kind: CommandKind) -> BoxFuture<'static, HandlerResult> {
+        let stdin = Arc::clone(&self.stdin);
+        Box::pin(async move {
+            let CommandKind::ConsoleInput { server_id, line } = kind else {
+                return Err(CommandError::new(
+                    codes::UNSUPPORTED_COMMAND,
+                    "not a console input",
+                ));
+            };
+            tokio::select! {
+                result = send_input(stdin.as_ref(), server_id, line.expose()) => result,
+                () = ctx.cancelled() => Err(CommandError::cancelled()),
+            }
+        })
+    }
+}
+
+/// Writes `line` to the game's stdin. A line break is refused by the protocol already; other
+/// control characters and bidi controls are refused here.
+pub async fn send_input(stdin: &dyn StdinLink, server_id: Uuid, line: &str) -> HandlerResult {
+    if line
+        .chars()
+        .any(|c| (c.is_control() && c != '\t') || is_bidi_control(c))
+    {
+        return Err(CommandError::new(
+            INVALID_INPUT,
+            "console input must not contain control characters",
+        ));
+    }
+    stdin
+        .send_stdin(server_id, line)
+        .await
+        .map_err(|error| match error {
+            StdinError::NotRunning => CommandError::new(SERVER_NOT_RUNNING, error.to_string()),
+            StdinError::Busy => CommandError::new(CONSOLE_BUSY, error.to_string()),
+            StdinError::Invalid(reason) => CommandError::new(INVALID_INPUT, reason),
+        })?;
+    Ok(None)
+}
+
+struct RconCommand {
+    rcon: Arc<RconClient>,
+}
+
+impl Handler for RconCommand {
+    fn run(&self, ctx: CommandContext, kind: CommandKind) -> BoxFuture<'static, HandlerResult> {
+        let rcon = Arc::clone(&self.rcon);
+        Box::pin(async move {
+            let CommandKind::RconCommand { server_id, command } = kind else {
+                return Err(CommandError::new(
+                    codes::UNSUPPORTED_COMMAND,
+                    "not an RCON command",
+                ));
+            };
+            tokio::select! {
+                result = run_rcon(&rcon, server_id, command.expose()) => result,
+                () = ctx.cancelled() => Err(CommandError::cancelled()),
+            }
+        })
+    }
+}
+
+/// Runs `command` over RCON and returns the reply.
+pub async fn run_rcon(rcon: &RconClient, server_id: Uuid, command: &str) -> HandlerResult {
+    let reply = rcon
+        .execute(server_id, command)
+        .await
+        .map_err(|error| CommandError::new(error.code(), error.to_string()))?;
+    Ok(Some(ResultData::RconReply {
+        text: reply.text,
+        truncated: reply.truncated,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Debug, Default)]
+    struct Recorder {
+        lines: Mutex<Vec<(Uuid, String)>>,
+        answer: Option<StdinError>,
+    }
+
+    impl StdinLink for Recorder {
+        fn send_stdin<'a>(
+            &'a self,
+            server_id: Uuid,
+            line: &'a str,
+        ) -> BoxFuture<'a, Result<(), StdinError>> {
+            self.lines
+                .lock()
+                .unwrap()
+                .push((server_id, line.to_owned()));
+            Box::pin(std::future::ready(self.answer.clone().map_or(Ok(()), Err)))
+        }
+    }
+
+    #[tokio::test]
+    async fn input_reaches_the_shim_and_controls_are_refused() {
+        let stdin = Recorder::default();
+        let server = Uuid::new_v4();
+        assert_eq!(send_input(&stdin, server, "say hi\tthere").await, Ok(None));
+        for bad in ["bell\u{7}", "esc\u{1B}[2J", "bidi\u{202E}", "nul\0"] {
+            let error = send_input(&stdin, server, bad).await.unwrap_err();
+            assert_eq!(error.code, INVALID_INPUT);
+            assert!(!error.message.contains(bad));
+        }
+        assert_eq!(
+            *stdin.lines.lock().unwrap(),
+            [(server, "say hi\tthere".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn shim_errors_map_to_stable_codes() {
+        for (answer, code) in [
+            (StdinError::NotRunning, SERVER_NOT_RUNNING),
+            (StdinError::Busy, CONSOLE_BUSY),
+            (StdinError::Invalid("too long"), INVALID_INPUT),
+        ] {
+            let stdin = Recorder {
+                answer: Some(answer),
+                ..Recorder::default()
+            };
+            let error = send_input(&stdin, Uuid::new_v4(), "status")
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, code);
+        }
+    }
+}

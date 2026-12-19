@@ -242,6 +242,7 @@ pub struct Woven {
     native_runtime: bool,
     host_shutdown: Option<CancellationToken>,
     supervisor: Option<Arc<Supervisor>>,
+    console: Option<crate::console::Console>,
 }
 
 impl Woven {
@@ -263,6 +264,7 @@ impl Woven {
             native_runtime: false,
             host_shutdown: None,
             supervisor: None,
+            console: None,
         })
     }
 
@@ -299,6 +301,7 @@ impl Woven {
             Ok(stack) => {
                 self.runtime = Some(stack.runtime as Arc<dyn Runtime>);
                 self.supervisor = Some(stack.supervisor);
+                self.console = Some(stack.console);
                 Some(stack.ipc)
             }
             Err(message) => {
@@ -455,6 +458,17 @@ impl Woven {
         let mut registry = HandlerRegistry::builtin();
         if let Some(runtime) = &self.runtime {
             crate::exec::handlers::lifecycle::register(&mut registry, &state, runtime);
+            crate::exec::handlers::install_steam::register_for_host(
+                &mut registry,
+                &self.paths,
+                &self.config,
+                &state,
+                runtime,
+                &self.keystore,
+            );
+        }
+        if let Some(console) = &self.console {
+            console.register(&mut registry);
         }
         if let Some(reconciler) = &self.reconciler {
             reconciler.install(&mut registry);
@@ -477,6 +491,9 @@ impl Woven {
         };
         if let Some(reconciler) = &self.reconciler {
             reconciler.attach_outbox(exec.outbox().clone());
+        }
+        if let Some(console) = &self.console {
+            console.attach_outbox(exec.outbox().clone());
         }
         let reporter_stop = stop.child_token();
         let reporter = tokio::spawn(crate::metrics::run(

@@ -273,6 +273,50 @@ pub fn prepare_layout(
             format!("{base}(A;OICI;FA;;;{woven_sid})"),
         ),
     ];
+    secure_dirs(plan)
+}
+
+/// Creates and secures the `SteamCMD` account's directories and lets it write below
+/// `servers_root`; run by the installer as an Administrator after [`prepare_layout`].
+///
+/// | Directory | Woven | `SteamCMD` account | Game account |
+/// | --- | --- | --- | --- |
+/// | `<woven_root>\steam` (per-login homes) | modify | modify | none |
+/// | `<state_dir>\steam-runscripts` | modify | read | none |
+/// | `<state_dir>\steamcmd` (the archive) | modify | none | none |
+/// | `servers_root` | full control | modify below it | as [`prepare_layout`] |
+pub fn prepare_steam_layout(
+    config: &IsolationConfig,
+    game_sid: &str,
+    woven_sid: &str,
+    steam_sid: &str,
+) -> Result<(), IsolationError> {
+    let base = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    secure_dirs([
+        (
+            config.woven_root.join("steam"),
+            format!("{base}(A;OICI;{MODIFY:#x};;;{woven_sid})(A;OICI;{MODIFY:#x};;;{steam_sid})"),
+        ),
+        (
+            config.state_dir.join("steam-runscripts"),
+            format!(
+                "{base}(A;OICI;{MODIFY:#x};;;{woven_sid})(A;OICI;{READ_EXECUTE:#x};;;{steam_sid})"
+            ),
+        ),
+        (
+            config.state_dir.join("steamcmd"),
+            format!("{base}(A;OICI;{MODIFY:#x};;;{woven_sid})"),
+        ),
+        (
+            config.servers_root.clone(),
+            format!(
+                "{base}(A;OICI;FA;;;{woven_sid})(A;;{READ_EXECUTE:#x};;;{game_sid})(A;OICIIO;{MODIFY:#x};;;{game_sid})(A;;{READ_EXECUTE:#x};;;{steam_sid})(A;OICIIO;{MODIFY:#x};;;{steam_sid})"
+            ),
+        ),
+    ])
+}
+
+fn secure_dirs(plan: impl IntoIterator<Item = (PathBuf, String)>) -> Result<(), IsolationError> {
     // A directory someone else created (any user can create folders in a custom location)
     // could have its permissions changed back by its owner, so only trusted owners pass.
     let me = keystore_windows_ffi::current_user_sid()

@@ -51,7 +51,7 @@ pub use super::isolation_linux::{LinuxAccounts, SystemdUnits, prepare_runtime_di
 #[cfg(windows)]
 pub use super::isolation_windows::{
     GameCredential, MODIFY, READ_EXECUTE, ServerJob, WindowsAccounts, prepare_layout,
-    process_owner_sid,
+    prepare_steam_layout, process_owner_sid,
 };
 #[cfg(windows)]
 pub use super::isolation_windows_ffi::JobReadback;
@@ -1051,6 +1051,252 @@ pub fn windows_shim_env(lookup: impl Fn(&str) -> Option<String>) -> BTreeMap<Str
     env
 }
 
+// ---------------------------------------------------------------------------------------------
+// The SteamCMD task unit (Linux), pure so every platform tests it.
+//
+// Woven cannot start a process as another account on Linux. `gw-steam.socket` (root's,
+// `Accept=yes`, a socket only `gameweaver-woven` may connect to) starts one
+// `gw-steam@.service` instance per connection as `gameweaver-steam`, with the connection as
+// its stdin and stdout. The instance runs `gw-woven steam-task`, which reads one
+// [`SteamTaskRequest`] line, runs `SteamCMD` from the named home with the named runscript,
+// relays stdin, and writes [`SteamFrame`]s back. A closed connection kills the run, so the
+// task still dies with Woven.
+
+/// Root of the `SteamCMD` account's files on Linux: the per-login homes, the runscripts and
+/// the downloaded `SteamCMD` archive.
+pub const LINUX_STEAM_ROOT: &str = "/var/lib/gameweaver-steam";
+/// The socket of `gw-steam.socket`.
+pub const STEAM_TASK_SOCKET: &str = "/run/gameweaver-steam/task.sock";
+/// Task environment entry naming the install directory whose files the `SteamCMD` account
+/// opens to the game group after the run (Linux).
+pub const STEAM_INSTALL_DIR_ENV: &str = "GW_STEAM_INSTALL_DIR";
+/// Longest request line.
+pub const MAX_STEAM_REQUEST: usize = 4096;
+/// Largest frame payload.
+pub const MAX_STEAM_FRAME: usize = 64 * 1024;
+
+/// What Woven asks the `SteamCMD` task unit to run. It names a login home and a runscript,
+/// never a program, arguments or environment: the unit builds the command itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamTaskRequest {
+    /// Protocol version, [`SteamTaskRequest::VERSION`].
+    pub version: u8,
+    /// The login home: `anonymous` or a lowercase hyphenated UUID.
+    pub home: String,
+    /// The runscript's file name in `runscripts/`: a lowercase hyphenated UUID plus `.txt`.
+    pub runscript: String,
+    /// The install directory to open to the game group after the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_dir: Option<PathBuf>,
+}
+
+impl SteamTaskRequest {
+    /// The current protocol version.
+    pub const VERSION: u8 = 1;
+
+    /// The request for `spec`, which must be the task `SteamLayout::task_spec` builds over
+    /// `root`: `<root>/<home>/steamcmd.sh +runscript <root>/runscripts/<name>` in
+    /// `<root>/<home>` with `HOME` set to it. Anything else is refused.
+    pub fn from_spec(spec: &TaskSpec, root: &Path) -> Result<Self, IsolationError> {
+        let refuse = |why: &str| {
+            IsolationError::Invalid(format!(
+                "the SteamCMD task unit runs only SteamCMD from a login home: {why}"
+            ))
+        };
+        let home = spec
+            .cwd
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| refuse("the working directory is not a home"))?
+            .to_owned();
+        let home_dir = root.join(&home);
+        if spec.program != home_dir.join("steamcmd.sh") {
+            return Err(refuse("the program is not the home's steamcmd.sh"));
+        }
+        let script = match spec.args.as_slice() {
+            [flag, script] if flag == "+runscript" => Path::new(script),
+            _ => return Err(refuse("the arguments are not `+runscript <file>`")),
+        };
+        if script.parent() != Some(root.join("runscripts").as_path()) {
+            return Err(refuse("the runscript is not in the runscript directory"));
+        }
+        let runscript = script
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| refuse("the runscript name is not UTF-8"))?
+            .to_owned();
+        for (name, value) in &spec.env {
+            let allowed = match name.as_str() {
+                "HOME" => Path::new(value) == home_dir,
+                STEAM_INSTALL_DIR_ENV => true,
+                _ => false,
+            };
+            if !allowed {
+                return Err(refuse(&format!("environment entry `{name}`")));
+            }
+        }
+        let request = Self {
+            version: Self::VERSION,
+            home,
+            runscript,
+            install_dir: spec.env.get(STEAM_INSTALL_DIR_ENV).map(PathBuf::from),
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    /// Checks every field.
+    pub fn validate(&self) -> Result<(), IsolationError> {
+        let invalid =
+            |what: &str| IsolationError::Invalid(format!("SteamCMD task: invalid {what}"));
+        if self.version != Self::VERSION {
+            return Err(invalid("version"));
+        }
+        let canonical = |text: &str| {
+            Uuid::parse_str(text).is_ok_and(|id| id.as_hyphenated().to_string() == text)
+        };
+        if self.home != "anonymous" && !canonical(&self.home) {
+            return Err(invalid("home"));
+        }
+        if !self.runscript.strip_suffix(".txt").is_some_and(canonical) {
+            return Err(invalid("runscript"));
+        }
+        if let Some(dir) = &self.install_dir {
+            let plain = dir.has_root()
+                && dir.components().all(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::RootDir | std::path::Component::Normal(_)
+                    )
+                });
+            if !plain || dir.to_str().is_none_or(|d| d.contains(['\n', '\0'])) {
+                return Err(invalid("install directory"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The request as one JSON line.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut line = serde_json::to_vec(self).unwrap_or_default();
+        line.push(b'\n');
+        line
+    }
+
+    /// Parses and checks one request line (without its line break).
+    pub fn decode(line: &[u8]) -> Result<Self, IsolationError> {
+        if line.len() > MAX_STEAM_REQUEST {
+            return Err(IsolationError::Invalid(
+                "SteamCMD task: request too long".to_owned(),
+            ));
+        }
+        let request: Self = serde_json::from_slice(line)
+            .map_err(|e| IsolationError::Invalid(format!("SteamCMD task: {e}")))?;
+        request.validate()?;
+        Ok(request)
+    }
+
+    /// The login home below `root`.
+    pub fn home_dir(&self, root: &Path) -> PathBuf {
+        root.join(&self.home)
+    }
+
+    /// The runscript below `root`.
+    pub fn runscript_path(&self, root: &Path) -> PathBuf {
+        root.join("runscripts").join(&self.runscript)
+    }
+}
+
+/// What the `SteamCMD` task unit sends back: `type` (1 byte), payload length (4 bytes, big
+/// endian), payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SteamFrame {
+    /// `SteamCMD` output (stdout and stderr merged).
+    Output(Vec<u8>),
+    /// `SteamCMD` ended; always the last frame of a run.
+    Exit(TaskExit),
+    /// The unit could not run `SteamCMD` (a bad request, a missing home); the last frame.
+    Failed(String),
+}
+
+impl SteamFrame {
+    /// The frame's bytes. Output longer than [`MAX_STEAM_FRAME`] must be split by the caller.
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, payload): (u8, Vec<u8>) = match self {
+            Self::Output(bytes) => (1, bytes.clone()),
+            Self::Exit(exit) => {
+                let mut payload = Vec::with_capacity(10);
+                payload.push(u8::from(exit.code.is_some()));
+                payload.extend_from_slice(&exit.code.unwrap_or(0).to_be_bytes());
+                payload.push(u8::from(exit.signal.is_some()));
+                payload.extend_from_slice(&exit.signal.unwrap_or(0).to_be_bytes());
+                (2, payload)
+            }
+            Self::Failed(message) => (3, message.as_bytes().to_vec()),
+        };
+        let len = u32::try_from(payload.len()).unwrap_or(u32::MAX);
+        let mut out = Vec::with_capacity(5 + payload.len());
+        out.push(kind);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(&payload);
+        out
+    }
+}
+
+/// Splits a byte stream into [`SteamFrame`]s.
+#[derive(Debug, Default)]
+pub struct SteamFrameDecoder {
+    buffer: Vec<u8>,
+}
+
+impl SteamFrameDecoder {
+    /// Adds `bytes` and returns every complete frame.
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<SteamFrame>, IsolationError> {
+        self.buffer.extend_from_slice(bytes);
+        let mut frames = Vec::new();
+        while let Some((&kind, rest)) = self.buffer.split_first() {
+            let Some(len) = rest.get(..4) else { break };
+            let len = u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize;
+            if len > MAX_STEAM_FRAME {
+                return Err(IsolationError::Invalid(
+                    "SteamCMD task: frame too large".to_owned(),
+                ));
+            }
+            let Some(payload) = rest.get(4..4 + len) else {
+                break;
+            };
+            let frame = match kind {
+                1 => SteamFrame::Output(payload.to_vec()),
+                2 if len == 10 => {
+                    let int = |at: usize| {
+                        i32::from_be_bytes([
+                            payload[at],
+                            payload[at + 1],
+                            payload[at + 2],
+                            payload[at + 3],
+                        ])
+                    };
+                    SteamFrame::Exit(TaskExit {
+                        code: (payload[0] == 1).then(|| int(1)),
+                        signal: (payload[5] == 1).then(|| int(6)),
+                    })
+                }
+                3 => SteamFrame::Failed(String::from_utf8_lossy(payload).into_owned()),
+                _ => {
+                    return Err(IsolationError::Invalid(
+                        "SteamCMD task: unknown frame".to_owned(),
+                    ));
+                }
+            };
+            frames.push(frame);
+            self.buffer.drain(..5 + len);
+        }
+        Ok(frames)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -1593,5 +1839,207 @@ mod tests {
         assert_eq!(IsolationMode::None.game_account(), WOVEN_ACCOUNT);
         assert_eq!(RunAs::Steam.account(), STEAM_ACCOUNT);
         assert_ne!(RunAs::Steam.account(), RunAs::GameUser.account());
+    }
+
+    const STEAM_SOCKET_UNIT: &str = include_str!("../../../../packaging/systemd/gw-steam.socket");
+    const STEAM_TEMPLATE: &str = include_str!("../../../../packaging/systemd/gw-steam@.service");
+    const STEAM_TMPFILES: &str =
+        include_str!("../../../../packaging/linux/tmpfiles.d/gameweaver-steam.conf");
+
+    #[test]
+    fn the_steam_socket_admits_only_woven_and_starts_one_instance_per_connection() {
+        let all = directives(STEAM_SOCKET_UNIT);
+        assert_eq!(values(&all, "ListenStream"), vec![STEAM_TASK_SOCKET]);
+        assert_eq!(values(&all, "Accept"), vec!["yes"]);
+        assert_eq!(values(&all, "SocketUser"), vec![WOVEN_ACCOUNT]);
+        assert_eq!(values(&all, "SocketMode"), vec!["0600"]);
+
+        let all = directives(STEAM_TEMPLATE);
+        assert_eq!(values(&all, "User"), vec![STEAM_ACCOUNT]);
+        assert_eq!(values(&all, "Group"), vec![STEAM_ACCOUNT]);
+        assert_eq!(values(&all, "SupplementaryGroups"), vec![GAME_ACCOUNT]);
+        assert_eq!(values(&all, "StandardInput"), vec!["socket"]);
+        assert_eq!(values(&all, "StandardOutput"), vec!["socket"]);
+        assert_eq!(
+            values(&all, "ExecStart"),
+            vec!["/opt/gameweaver/bin/gw-woven steam-task"]
+        );
+        for (key, value) in [
+            ("NoNewPrivileges", "yes"),
+            ("CapabilityBoundingSet", ""),
+            ("RestrictSUIDSGID", "yes"),
+            ("ProtectSystem", "strict"),
+            ("ProtectHome", "yes"),
+            ("UMask", "0007"),
+        ] {
+            assert_eq!(values(&all, key), vec![value], "{key}");
+        }
+        let hidden = values(&all, "InaccessiblePaths").join(" ");
+        assert!(hidden.contains("/var/lib/gameweaver-woven"));
+        assert!(hidden.contains("/etc/gameweaver-woven"));
+        assert!(values(&all, "ReadWritePaths")[0].starts_with(LINUX_STEAM_ROOT));
+        assert_eq!(values(&all, "SystemCallArchitectures"), Vec::<&str>::new());
+
+        let woven = values(&directives(WOVEN_UNIT), "ReadWritePaths").join(" ");
+        assert!(woven.contains("-/var/lib/gameweaver-steam/runscripts"));
+        assert!(woven.contains("-/var/lib/gameweaver-steam/steamcmd"));
+        assert!(!woven.contains("-/var/lib/gameweaver-steam "));
+
+        let lines: Vec<Vec<&str>> = STEAM_TMPFILES
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| l.split_whitespace().collect())
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                vec![
+                    "d",
+                    LINUX_STEAM_ROOT,
+                    "0711",
+                    STEAM_ACCOUNT,
+                    STEAM_ACCOUNT,
+                    "-"
+                ],
+                vec![
+                    "d",
+                    "/var/lib/gameweaver-steam/runscripts",
+                    "2750",
+                    WOVEN_ACCOUNT,
+                    STEAM_ACCOUNT,
+                    "-"
+                ],
+                vec![
+                    "d",
+                    "/var/lib/gameweaver-steam/steamcmd",
+                    "2750",
+                    WOVEN_ACCOUNT,
+                    STEAM_ACCOUNT,
+                    "-"
+                ],
+            ]
+        );
+    }
+
+    fn steam_task(root: &Path, home: &str, script: &str) -> TaskSpec {
+        let home_dir = root.join(home);
+        let mut spec = TaskSpec::new(home_dir.join("steamcmd.sh"), &home_dir);
+        spec.args = vec![
+            "+runscript".to_owned(),
+            root.join("runscripts")
+                .join(script)
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        spec.env
+            .insert("HOME".to_owned(), home_dir.to_string_lossy().into_owned());
+        spec
+    }
+
+    #[test]
+    fn steam_task_requests_name_only_a_home_and_a_runscript() {
+        let root = PathBuf::from(LINUX_STEAM_ROOT);
+        let script = "67e55044-10b1-426f-9247-bb680e5fe0c8.txt";
+        let account = "4ab0c92f-e353-4d23-9a97-0f2881ff3097";
+        let mut spec = steam_task(&root, account, script);
+        spec.env.insert(
+            STEAM_INSTALL_DIR_ENV.to_owned(),
+            "/srv/gameweaver-woven/servers/x".to_owned(),
+        );
+        let request = SteamTaskRequest::from_spec(&spec, &root).unwrap();
+        assert_eq!(request.home, account);
+        assert_eq!(request.runscript, script);
+        assert_eq!(
+            request.install_dir.as_deref(),
+            Some(Path::new("/srv/gameweaver-woven/servers/x"))
+        );
+        let line = request.encode();
+        assert_eq!(line.last(), Some(&b'\n'));
+        assert_eq!(
+            SteamTaskRequest::decode(&line[..line.len() - 1]).unwrap(),
+            request
+        );
+        assert_eq!(request.home_dir(&root), root.join(account));
+        assert_eq!(
+            request.runscript_path(&root),
+            root.join("runscripts").join(script)
+        );
+
+        let refused = |spec: &TaskSpec| SteamTaskRequest::from_spec(spec, &root).is_err();
+        let mut other = spec.clone();
+        other.program = PathBuf::from("/bin/sh");
+        assert!(refused(&other));
+        let mut other = spec.clone();
+        other.args.push("+quit".to_owned());
+        assert!(refused(&other));
+        let mut other = spec.clone();
+        other.args[1] = "/tmp/a.txt".to_owned();
+        assert!(refused(&other));
+        let mut other = spec.clone();
+        other.env.insert("LD_PRELOAD".to_owned(), "x".to_owned());
+        assert!(refused(&other));
+        let mut other = spec.clone();
+        other.env.insert("HOME".to_owned(), "/root".to_owned());
+        assert!(refused(&other));
+        for (home, script) in [
+            ("..", script),
+            ("Anonymous", script),
+            ("4AB0C92F-E353-4D23-9A97-0F2881FF3097", script),
+            ("anonymous", "../x.txt"),
+            ("anonymous", "a.txt"),
+            ("anonymous", "67e55044-10b1-426f-9247-bb680e5fe0c8.sh"),
+        ] {
+            assert!(refused(&steam_task(&root, home, script)), "{home} {script}");
+        }
+        let mut other = spec;
+        other
+            .env
+            .insert(STEAM_INSTALL_DIR_ENV.to_owned(), "/srv/../etc".to_owned());
+        assert!(refused(&other));
+
+        for bad in [
+            &br#"{"version":2,"home":"anonymous","runscript":"67e55044-10b1-426f-9247-bb680e5fe0c8.txt"}"#[..],
+            br#"{"version":1,"home":"anonymous","runscript":"67e55044-10b1-426f-9247-bb680e5fe0c8.txt","program":"/bin/sh"}"#,
+            br#"{"version":1,"home":"anonymous","runscript":"67e55044-10b1-426f-9247-bb680e5fe0c8.txt","install_dir":"rel"}"#,
+            b"not json",
+        ] {
+            assert!(SteamTaskRequest::decode(bad).is_err());
+        }
+        assert!(SteamTaskRequest::decode(&vec![b' '; MAX_STEAM_REQUEST + 1]).is_err());
+    }
+
+    #[test]
+    fn steam_frames_round_trip_in_any_split() {
+        let frames = vec![
+            SteamFrame::Output(b"Update state (0x61) downloading, progress: 1.00".to_vec()),
+            SteamFrame::Output(Vec::new()),
+            SteamFrame::Exit(TaskExit {
+                code: Some(-7),
+                signal: None,
+            }),
+            SteamFrame::Exit(TaskExit {
+                code: None,
+                signal: Some(9),
+            }),
+            SteamFrame::Failed("bad request".to_owned()),
+        ];
+        let bytes: Vec<u8> = frames.iter().flat_map(SteamFrame::encode).collect();
+        for step in [1, 2, 3, 7, bytes.len()] {
+            let mut decoder = SteamFrameDecoder::default();
+            let mut got = Vec::new();
+            for chunk in bytes.chunks(step) {
+                got.extend(decoder.push(chunk).unwrap());
+            }
+            assert_eq!(got, frames, "chunks of {step}");
+        }
+        let mut too_big = vec![1_u8];
+        too_big.extend_from_slice(&u32::try_from(MAX_STEAM_FRAME + 1).unwrap().to_be_bytes());
+        assert!(SteamFrameDecoder::default().push(&too_big).is_err());
+        assert!(SteamFrameDecoder::default().push(&[9, 0, 0, 0, 0]).is_err());
+        assert!(
+            SteamFrameDecoder::default()
+                .push(&[2, 0, 0, 0, 1, 0])
+                .is_err()
+        );
     }
 }

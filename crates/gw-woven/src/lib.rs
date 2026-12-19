@@ -6,7 +6,9 @@
 pub mod cli;
 pub mod config;
 pub mod conn;
+pub mod console;
 pub mod exec;
+pub mod install;
 pub mod inventory;
 pub mod keystore;
 #[cfg(windows)]
@@ -18,3 +20,4 @@ pub mod reconcile;
 pub mod runtime;
 pub mod service;
 pub mod state;
+pub mod steamcmd;

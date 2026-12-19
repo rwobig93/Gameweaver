@@ -194,7 +194,7 @@ impl ServerRepo {
         Ok(previous)
     }
 
-    /// Forget a server; returns whether it existed.
+    /// Forget a server and its sealed launch values; returns whether it existed.
     pub async fn delete(&self, server_id: &str) -> Result<bool, StateError> {
         let mut tx = self.pool.begin().await?;
         let removed = sqlx::query("DELETE FROM servers WHERE server_id = ?1")
@@ -202,6 +202,10 @@ impl ServerRepo {
             .execute(&mut *tx)
             .await?
             .rows_affected();
+        sqlx::query("DELETE FROM local_secrets WHERE name = ?1")
+            .bind(crate::runtime::launch_values::secret_name(server_id))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(removed > 0)
     }

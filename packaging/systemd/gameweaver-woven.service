@@ -27,6 +27,9 @@ StateDirectoryMode=0700
 # The default servers_root lives outside the 0700 state directory so the game account can reach
 # it; the leading "-" keeps the unit startable before the directory exists.
 ReadWritePaths=-/srv/gameweaver-woven
+# SteamCMD runs as gameweaver-steam in gw-steam@ units (gw-steam.socket); Woven writes their
+# runscripts and the downloaded SteamCMD archive, both group gameweaver-steam (0640 files).
+ReadWritePaths=-/var/lib/gameweaver-steam/runscripts -/var/lib/gameweaver-steam/steamcmd
 UMask=0077
 LimitCORE=0
 

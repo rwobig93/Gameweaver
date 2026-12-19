@@ -22,15 +22,31 @@ use rustix::io::Errno;
 use uuid::Uuid;
 
 use super::isolation::{
-    DriftFinding, GAME_ACCOUNT, IsolationConfig, IsolationError, IsolationMode, RepairReport,
-    RunAs, STEAM_ACCOUNT, ServerLaunch, TaskChild, TaskExit, TaskReader, TaskSpec, TaskWriter,
-    UnitVerb, check_unit_before_start, parse_show, server_dir_default_acl, systemctl_args,
-    unit_name,
+    AclTag, DriftFinding, GAME_ACCOUNT, IsolationConfig, IsolationError, IsolationMode,
+    LINUX_STEAM_ROOT, MAX_STEAM_FRAME, RepairReport, RunAs, STEAM_ACCOUNT, STEAM_TASK_SOCKET,
+    ServerLaunch, SteamFrame, SteamFrameDecoder, SteamTaskRequest, TaskChild, TaskExit, TaskReader,
+    TaskSpec, TaskWriter, UnitVerb, check_unit_before_start, encode_posix_acl, parse_show,
+    server_dir_default_acl, systemctl_args, unit_name,
 };
 use crate::state::{RuntimeKind, RuntimeRecord, unix_now};
 
 /// Extended attribute holding a directory's default ACL.
 const DEFAULT_ACL_XATTR: &str = "system.posix_acl_default";
+/// Extended attribute holding an entry's access ACL.
+const ACCESS_ACL_XATTR: &str = "system.posix_acl_access";
+
+// The `SteamCMD` account's uid as extra ACL user of server directories, when the account
+// exists: `SteamCMD` writes install directories as `gameweaver-steam` (ADR 0003).
+fn steam_users() -> &'static [u32] {
+    static USERS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    USERS.get_or_init(|| {
+        LinuxAccounts::read()
+            .ok()
+            .and_then(|accounts| accounts.uid(STEAM_ACCOUNT))
+            .into_iter()
+            .collect()
+    })
+}
 /// Entries [`repair_permissions`] visits at most, so a hostile tree cannot keep it busy.
 const MAX_REPAIR_ENTRIES: usize = 500_000;
 
@@ -308,12 +324,19 @@ impl Launcher {
         Ok(super::isolation::PendingLaunch::new(record, pending))
     }
 
-    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(super) async fn run_task(
         &self,
         spec: TaskSpec,
         run_as: RunAs,
     ) -> Result<TaskChild, IsolationError> {
+        if run_as == RunAs::Steam {
+            return spawn_steam_task(
+                &spec,
+                Path::new(LINUX_STEAM_ROOT),
+                Path::new(STEAM_TASK_SOCKET),
+            )
+            .await;
+        }
         let as_woven = matches!(run_as, RunAs::Woven)
             || (self.config.mode == IsolationMode::None && run_as == RunAs::GameUser);
         if !as_woven {
@@ -323,6 +346,124 @@ impl Launcher {
             )));
         }
         spawn_woven_task(&spec)
+    }
+}
+
+/// Runs `spec` (a `SteamCMD` task over `root`, [`LINUX_STEAM_ROOT`] in production) through
+/// the `gw-steam.socket` unit listening on `socket`: one connection is one
+/// `gw-steam@.service` instance as `gameweaver-steam`. Its output arrives as frames and is
+/// unpacked into the task's stdout; [`TaskChild::kill`] and dropping the task close the
+/// connection, which ends the run.
+pub(super) async fn spawn_steam_task(
+    spec: &TaskSpec,
+    root: &Path,
+    socket: &Path,
+) -> Result<TaskChild, IsolationError> {
+    let request = SteamTaskRequest::from_spec(spec, root)?;
+    let mut stream = tokio::net::UnixStream::connect(socket)
+        .await
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                IsolationError::Unsupported(format!(
+                    "the SteamCMD task socket {} is not available ({e}); install and enable gw-steam.socket",
+                    socket.display()
+                ))
+            }
+            io::ErrorKind::PermissionDenied => IsolationError::AccessDenied(format!(
+                "{}: only gameweaver-woven may connect",
+                socket.display()
+            )),
+            _ => IsolationError::io(format!("connect {}", socket.display()), e),
+        })?;
+    tokio::io::AsyncWriteExt::write_all(&mut stream, &request.encode())
+        .await
+        .map_err(|e| IsolationError::io("send the SteamCMD task request", e))?;
+    let std_stream = stream
+        .into_std()
+        .map_err(|e| IsolationError::io("SteamCMD task socket", e))?;
+    let control = std_stream
+        .try_clone()
+        .map_err(|e| IsolationError::io("SteamCMD task socket", e))?;
+    let stream = tokio::net::UnixStream::from_std(std_stream)
+        .map_err(|e| IsolationError::io("SteamCMD task socket", e))?;
+    let (read, write) = stream.into_split();
+    let (output, sink) = tokio::io::duplex(MAX_STEAM_FRAME);
+    let (exit_tx, exit_rx) = tokio::sync::oneshot::channel();
+    let decoder = tokio::spawn(relay_frames(read, sink, exit_tx));
+    let (stdin, held) = if spec.stdin {
+        (Some(Box::pin(write) as TaskWriter), None)
+    } else {
+        (None, Some(write))
+    };
+    Ok(TaskChild::new(
+        0,
+        TaskProcess::Steam(SteamTask {
+            control,
+            exit: Some(exit_rx),
+            decoder,
+            _held: held,
+        }),
+        stdin,
+        Some(Box::pin(output) as TaskReader),
+        None,
+    ))
+}
+
+// Unpacks frames from the unit: output into `sink`, the exit status (or the unit's own
+// failure) into `exit`.
+async fn relay_frames(
+    mut read: tokio::net::unix::OwnedReadHalf,
+    mut sink: tokio::io::DuplexStream,
+    exit: tokio::sync::oneshot::Sender<io::Result<TaskExit>>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut decoder = SteamFrameDecoder::default();
+    let mut chunk = vec![0_u8; 16 * 1024];
+    let outcome = 'read: loop {
+        let n = match read.read(&mut chunk).await {
+            Ok(0) => {
+                break Err(io::Error::other(
+                    "the SteamCMD task unit closed without an exit status",
+                ));
+            }
+            Ok(n) => n,
+            Err(e) => break Err(e),
+        };
+        let frames = match decoder.push(&chunk[..n]) {
+            Ok(frames) => frames,
+            Err(e) => break Err(io::Error::other(e.to_string())),
+        };
+        for frame in frames {
+            match frame {
+                SteamFrame::Output(bytes) => {
+                    if sink.write_all(&bytes).await.is_err() {
+                        // Nobody reads the output any more; keep waiting for the exit.
+                    }
+                }
+                SteamFrame::Exit(status) => break 'read Ok(status),
+                SteamFrame::Failed(message) => {
+                    break 'read Err(io::Error::other(format!(
+                        "the SteamCMD task unit failed: {message}"
+                    )));
+                }
+            }
+        }
+    };
+    drop(sink);
+    let _ = exit.send(outcome);
+}
+
+/// A `SteamCMD` run in a `gw-steam@.service` instance.
+pub(super) struct SteamTask {
+    control: std::os::unix::net::UnixStream,
+    exit: Option<tokio::sync::oneshot::Receiver<io::Result<TaskExit>>>,
+    decoder: tokio::task::JoinHandle<()>,
+    _held: Option<tokio::net::unix::OwnedWriteHalf>,
+}
+
+impl SteamTask {
+    fn close(&self) {
+        let _ = self.control.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -466,27 +607,70 @@ fn spawn_woven_task(spec: &TaskSpec) -> Result<TaskChild, IsolationError> {
     let stderr = child.stderr.take().map(|s| Box::pin(s) as TaskReader);
     Ok(TaskChild::new(
         pid,
-        TaskProcess {
+        TaskProcess::Child(ChildTask {
             child,
             pgid: pid,
             done: false,
-        },
+        }),
         stdin,
         stdout,
         stderr,
     ))
 }
 
-/// A running Linux task: the child leads its own process group, so a kill reaches what it
-/// started too.
-pub(super) struct TaskProcess {
+/// A running Linux task: a child of Woven, or a `SteamCMD` run in its task unit.
+pub(super) enum TaskProcess {
+    /// A child process leading its own process group.
+    Child(ChildTask),
+    /// A connection to a `gw-steam@.service` instance.
+    Steam(SteamTask),
+}
+
+impl TaskProcess {
+    pub(super) async fn wait(&mut self) -> io::Result<TaskExit> {
+        match self {
+            Self::Child(task) => task.wait().await,
+            Self::Steam(task) => {
+                let exit = task
+                    .exit
+                    .take()
+                    .ok_or_else(|| io::Error::other("the SteamCMD task was already waited for"))?;
+                let outcome = exit
+                    .await
+                    .unwrap_or_else(|_| Err(io::Error::other("the SteamCMD task relay ended")));
+                task.close();
+                outcome
+            }
+        }
+    }
+
+    pub(super) fn kill(&mut self) -> io::Result<()> {
+        match self {
+            Self::Child(task) => task.kill(),
+            Self::Steam(task) => {
+                task.close();
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Drop for SteamTask {
+    fn drop(&mut self) {
+        self.close();
+        self.decoder.abort();
+    }
+}
+
+/// A child of Woven leading its own process group, so a kill reaches what it started too.
+pub(super) struct ChildTask {
     child: tokio::process::Child,
     pgid: u32,
     done: bool,
 }
 
-impl TaskProcess {
-    pub(super) async fn wait(&mut self) -> io::Result<TaskExit> {
+impl ChildTask {
+    async fn wait(&mut self) -> io::Result<TaskExit> {
         use std::os::unix::process::ExitStatusExt;
         let status = self.child.wait().await?;
         // The group may still hold processes the task started; they die with it.
@@ -498,7 +682,7 @@ impl TaskProcess {
         })
     }
 
-    pub(super) fn kill(&mut self) -> io::Result<()> {
+    fn kill(&mut self) -> io::Result<()> {
         self.kill_group();
         match self.child.start_kill() {
             Err(e) if e.kind() == io::ErrorKind::InvalidInput => Ok(()),
@@ -516,7 +700,7 @@ impl TaskProcess {
     }
 }
 
-impl Drop for TaskProcess {
+impl Drop for ChildTask {
     fn drop(&mut self) {
         if !self.done {
             self.kill_group();
@@ -596,8 +780,9 @@ fn fix_file(fd: impl AsFd, gid: u32, me: u32) -> io::Result<Fixed> {
     Ok(changed)
 }
 
-// Sets the server directory default ACL; a file system without ACLs keeps working on the
-// set-group-id bit and the game unit's umask alone.
+// Sets the server directory default ACL, and with `extra_users` (the `SteamCMD` account) an
+// access ACL that lets them write the directory itself; a file system without ACLs keeps
+// working on the set-group-id bit and the game unit's umask alone.
 fn set_default_acl(fd: impl AsFd, extra_users: &[u32]) -> io::Result<bool> {
     match rustix::fs::fsetxattr(
         &fd,
@@ -605,10 +790,32 @@ fn set_default_acl(fd: impl AsFd, extra_users: &[u32]) -> io::Result<bool> {
         &server_dir_default_acl(extra_users),
         XattrFlags::empty(),
     ) {
-        Ok(()) => Ok(true),
-        Err(Errno::OPNOTSUPP) => Ok(false),
-        Err(e) => Err(e.into()),
+        Ok(()) => {}
+        Err(Errno::OPNOTSUPP) => return Ok(false),
+        Err(e) => return Err(e.into()),
     }
+    if !extra_users.is_empty() {
+        rustix::fs::fsetxattr(
+            &fd,
+            ACCESS_ACL_XATTR,
+            &server_dir_access_acl(extra_users),
+            XattrFlags::empty(),
+        )?;
+    }
+    Ok(true)
+}
+
+// The access ACL of a directory Woven owns that `extra_users` may also write: owner and group
+// `rwx`, the extra users `rwx`, others nothing.
+fn server_dir_access_acl(extra_users: &[u32]) -> Vec<u8> {
+    let mut entries = vec![
+        (AclTag::UserObj, 0o7),
+        (AclTag::GroupObj, 0o7),
+        (AclTag::Mask, 0o7),
+        (AclTag::Other, 0),
+    ];
+    entries.extend(extra_users.iter().map(|uid| (AclTag::User(*uid), 0o7)));
+    encode_posix_acl(&entries)
 }
 
 fn has_default_acl(fd: impl AsFd) -> bool {
@@ -630,7 +837,7 @@ pub(super) fn hand_back(account: &GameAccount, root: &Path, rel: &str) -> io::Re
         if parts.peek().is_some() {
             let next = open_dir_nofollow(Some(&dir), name)?;
             if fix_dir(&next, account.gid, me)? == Fixed::Changed {
-                set_default_acl(&next, &[])?;
+                set_default_acl(&next, steam_users())?;
             }
             dir = next;
         } else {
@@ -642,7 +849,7 @@ pub(super) fn hand_back(account: &GameAccount, root: &Path, rel: &str) -> io::Re
                 }
                 FileType::Directory => {
                     if fix_dir(&entry, account.gid, me)? == Fixed::Changed {
-                        set_default_acl(&entry, &[])?;
+                        set_default_acl(&entry, steam_users())?;
                     }
                 }
                 _ => {
@@ -685,7 +892,7 @@ pub(super) fn prepare_server_dir(
             "server dir {name} is not owned by Woven"
         )));
     }
-    if !set_default_acl(&dir, &[]).map_err(io_err)? {
+    if !set_default_acl(&dir, steam_users()).map_err(io_err)? {
         tracing::warn!(server = %server_id, "the file system has no POSIX ACLs; files keep group access through the set-group-id bit and the game unit's umask only");
     }
     Ok(config.servers_root.join(name))
@@ -708,11 +915,11 @@ pub(super) fn repair_permissions(
     while let Some((dir, path)) = stack.pop() {
         match fix_dir(&dir, gid, me) {
             Ok(Fixed::Changed) => {
-                let _ = set_default_acl(&dir, &[]);
+                let _ = set_default_acl(&dir, steam_users());
                 report.fixed.push(path.clone());
             }
             Ok(Fixed::Unchanged) => {
-                if !has_default_acl(&dir) && set_default_acl(&dir, &[]).unwrap_or(false) {
+                if !has_default_acl(&dir) && set_default_acl(&dir, steam_users()).unwrap_or(false) {
                     report.fixed.push(path.clone());
                 }
             }
@@ -845,7 +1052,7 @@ pub(super) fn check_drift(config: &IsolationConfig) -> Vec<DriftFinding> {
 }
 
 /// Home of the `SteamCMD` account: one 0700 home per Steam account and the runscripts.
-pub const STEAM_ROOT: &str = "/var/lib/gameweaver-steam";
+pub const STEAM_ROOT: &str = LINUX_STEAM_ROOT;
 
 fn drift_for(config: &IsolationConfig, game: GameAccount, steam: bool) -> Vec<DriftFinding> {
     let mut findings = Vec::new();
@@ -918,6 +1125,11 @@ fn drift_for(config: &IsolationConfig, game: GameAccount, steam: bool) -> Vec<Dr
             &mut findings,
             &Path::new(STEAM_ROOT).join("runscripts"),
             private("the SteamCMD runscript directory"),
+        );
+        check_dir(
+            &mut findings,
+            &Path::new(STEAM_ROOT).join("steamcmd"),
+            private("the SteamCMD archive directory"),
         );
     }
     check_dir(&mut findings, &config.runtime_dir, |stat| {
@@ -1244,7 +1456,121 @@ mod tests {
         let refused = launcher
             .run_task(TaskSpec::new("/bin/true", tmp.path()), RunAs::Steam)
             .await;
-        assert!(matches!(refused, Err(IsolationError::Unsupported(_))));
+        assert!(matches!(refused, Err(IsolationError::Invalid(_))));
+    }
+
+    // A stand-in for `gw-steam.socket`: checks the request, echoes stdin back as output and
+    // ends with exit code 3; or closes on the first byte after the request.
+    fn steam_unit(socket: &Path, root: PathBuf) -> tokio::task::JoinHandle<Vec<u8>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut line = Vec::new();
+            let mut byte = [0_u8; 1];
+            while stream.read_exact(&mut byte).await.is_ok() && byte[0] != b'\n' {
+                line.push(byte[0]);
+            }
+            let request = SteamTaskRequest::decode(&line).unwrap();
+            assert!(
+                request
+                    .runscript_path(&root)
+                    .starts_with(root.join("runscripts"))
+            );
+            stream
+                .write_all(&SteamFrame::Output(b"Steam Guard code:".to_vec()).encode())
+                .await
+                .unwrap();
+            let mut input = vec![0_u8; 7];
+            stream.read_exact(&mut input).await.unwrap();
+            stream
+                .write_all(&SteamFrame::Output(input.clone()).encode())
+                .await
+                .unwrap();
+            stream
+                .write_all(
+                    &SteamFrame::Exit(TaskExit {
+                        code: Some(3),
+                        signal: None,
+                    })
+                    .encode(),
+                )
+                .await
+                .unwrap();
+            line
+        })
+    }
+
+    fn steam_spec(root: &Path) -> TaskSpec {
+        let home = root.join("anonymous");
+        let mut spec = TaskSpec::new(home.join("steamcmd.sh"), &home);
+        spec.args = vec![
+            "+runscript".to_owned(),
+            root.join("runscripts")
+                .join("67e55044-10b1-426f-9247-bb680e5fe0c8.txt")
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        spec.env
+            .insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        spec.stdin = true;
+        spec
+    }
+
+    #[tokio::test]
+    async fn steam_tasks_relay_stdin_output_and_the_exit_status_over_the_unit_socket() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("steam");
+        let socket = tmp.path().join("task.sock");
+        let unit = steam_unit(&socket, root.clone());
+        let mut child = spawn_steam_task(&steam_spec(&root), &root, &socket)
+            .await
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut prompt = vec![0_u8; 17];
+        stdout.read_exact(&mut prompt).await.unwrap();
+        assert_eq!(prompt, b"Steam Guard code:");
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"ABCDE1\n").await.unwrap();
+        stdin.flush().await.unwrap();
+        let mut echoed = String::new();
+        stdout.read_to_string(&mut echoed).await.unwrap();
+        assert_eq!(echoed, "ABCDE1\n");
+        let exit = child.wait().await.unwrap();
+        assert_eq!(exit.code, Some(3));
+        let request = unit.await.unwrap();
+        let request = SteamTaskRequest::decode(&request).unwrap();
+        assert_eq!(request.home, "anonymous");
+        assert_eq!(request.install_dir, None);
+    }
+
+    #[tokio::test]
+    async fn a_closed_unit_connection_is_a_failed_task_and_a_missing_socket_is_unsupported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("steam");
+        let missing =
+            spawn_steam_task(&steam_spec(&root), &root, &tmp.path().join("none.sock")).await;
+        assert!(matches!(missing, Err(IsolationError::Unsupported(_))));
+
+        let socket = tmp.path().join("task.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let closer = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let mut child = spawn_steam_task(&steam_spec(&root), &root, &socket)
+            .await
+            .unwrap();
+        closer.await.unwrap();
+        assert!(child.wait().await.is_err());
+
+        let mut other = steam_spec(&root);
+        other.program = PathBuf::from("/bin/sh");
+        assert!(matches!(
+            spawn_steam_task(&other, &root, &socket).await,
+            Err(IsolationError::Invalid(_))
+        ));
     }
 
     #[test]

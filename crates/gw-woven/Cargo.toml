@@ -16,7 +16,7 @@ aws-lc-rs.workspace = true
 clap = { workspace = true, features = ["derive", "help", "usage", "error-context", "suggestions"] }
 futures-util.workspace = true
 getrandom.workspace = true
-gw-common = { workspace = true, features = ["fs"] }
+gw-common = { workspace = true, features = ["fs", "net"] }
 gw-gamedef.workspace = true
 gw-protocol.workspace = true
 gw-query.workspace = true
@@ -76,3 +76,6 @@ tempfile.workspace = true
 time = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }
+flate2.workspace = true
+tar.workspace = true
+zip.workspace = true

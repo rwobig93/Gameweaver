@@ -62,6 +62,8 @@ pub struct WovenConfig {
     pub log: LogConfig,
     /// Game process isolation.
     pub runtime: RuntimeConfig,
+    /// `SteamCMD` installs.
+    pub steamcmd: SteamCmdConfig,
     /// The file the configuration was read from, if any.
     pub source: ConfigSource,
 }
@@ -93,6 +95,13 @@ pub struct RuntimeConfig {
     pub interpreters: crate::runtime::launch::Interpreters,
 }
 
+/// `[steamcmd]` section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamCmdConfig {
+    /// Free disk space, in GiB, a Steam install needs when its game has no size estimate.
+    pub min_free_gb: u64,
+}
+
 /// `[log]` section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogConfig {
@@ -110,6 +119,13 @@ struct FileConfig {
     limits: FileLimits,
     log: FileLog,
     runtime: FileRuntime,
+    steamcmd: FileSteamCmd,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct FileSteamCmd {
+    min_free_gb: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -238,6 +254,15 @@ impl WovenConfig {
             bash: file.runtime.interpreters.bash.or(defaults.bash),
         };
         interpreters.validate().map_err(ConfigError::Invalid)?;
+        let min_free_gb = file
+            .steamcmd
+            .min_free_gb
+            .unwrap_or(crate::steamcmd::DEFAULT_MIN_FREE_GB);
+        if min_free_gb > 100_000 {
+            return Err(ConfigError::Invalid(
+                "steamcmd.min_free_gb: must be at most 100000".to_owned(),
+            ));
+        }
         let level = file.log.level.unwrap_or_else(|| "info".to_owned());
         if tracing_subscriber::EnvFilter::try_new(&level).is_err() {
             return Err(ConfigError::Invalid(
@@ -260,6 +285,7 @@ impl WovenConfig {
                 isolation: file.runtime.isolation.unwrap_or_default(),
                 interpreters,
             },
+            steamcmd: SteamCmdConfig { min_free_gb },
             source,
         })
     }
@@ -464,5 +490,19 @@ mod tests {
                 .to_string()
                 .contains("contain each other")
         );
+    }
+
+    #[test]
+    fn steamcmd_free_space_defaults_and_is_bounded() {
+        assert_eq!(parse("").unwrap().steamcmd.min_free_gb, 20);
+        assert_eq!(
+            parse("[steamcmd]\nmin_free_gb = 5\n")
+                .unwrap()
+                .steamcmd
+                .min_free_gb,
+            5
+        );
+        assert!(parse("[steamcmd]\nmin_free_gb = 100001\n").is_err());
+        assert!(parse("[steamcmd]\nunknown = 1\n").is_err());
     }
 }

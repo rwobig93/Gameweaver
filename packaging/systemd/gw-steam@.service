@@ -1,0 +1,70 @@
+# Gameweaver SteamCMD run %i, started by gw-steam.socket for one Woven connection.
+#
+# `gw-woven steam-task` reads one request naming a Steam login home (anonymous or a Steam
+# account id) and a runscript in /var/lib/gameweaver-steam/runscripts, then runs
+# <home>/steamcmd.sh +runscript <file> with HOME=<home>. It relays Woven's bytes to SteamCMD's
+# stdin (Steam Guard codes) and SteamCMD's output back as frames. Woven chooses neither the
+# program, its arguments nor its environment. The connection closing kills the run.
+#
+# Layout (owned by the package, see docs/dev/adr/0002):
+#   /var/lib/gameweaver-steam             gameweaver-steam, 0711
+#   /var/lib/gameweaver-steam/<login>     gameweaver-steam, 0700 (created here, SteamCMD inside)
+#   /var/lib/gameweaver-steam/runscripts  gameweaver-woven:gameweaver-steam, 2750
+#   /var/lib/gameweaver-steam/steamcmd    gameweaver-woven:gameweaver-steam, 2750
+#
+# A custom servers_root needs a root-owned drop-in adding it to ReadWritePaths:
+#   /etc/systemd/system/gw-steam@.service.d/override.conf
+
+[Unit]
+Description=Gameweaver SteamCMD run %i
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=/opt/gameweaver/bin/gw-woven steam-task
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+SyslogIdentifier=gw-steam
+# A run that hangs (a lost connection to Steam) ends here at the latest.
+RuntimeMaxSec=6h
+KillMode=control-group
+
+User=gameweaver-steam
+Group=gameweaver-steam
+# SteamCMD writes the server directories, which belong to the group gameweaver-game; what it
+# creates there stays readable and writable by the game account and Woven.
+SupplementaryGroups=gameweaver-game
+UMask=0007
+
+MemoryMax=4G
+TasksMax=512
+LimitCORE=0
+
+# Isolation. SteamCMD reaches its own files and the server directories only; never Woven's
+# state, keys or config.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/gameweaver-steam -/srv/gameweaver-woven/servers
+InaccessiblePaths=-/var/lib/gameweaver-woven -/etc/gameweaver-woven
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+# Cloud instance metadata often carries host credentials.
+IPAddressDeny=169.254.169.254
+# Not used: SystemCallArchitectures=native (SteamCMD is a 32-bit program) and
+# MemoryDenyWriteExecute= (the Steam client runtime).

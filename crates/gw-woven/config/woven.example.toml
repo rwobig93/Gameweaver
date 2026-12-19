@@ -49,3 +49,7 @@ isolation = "dedicated"
 # Windows defaults: powershell is %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe;
 # java and bash have no default.
 # java = "/usr/lib/jvm/java-21-openjdk-amd64/bin/java"
+
+[steamcmd]
+# Free disk space, in GiB, a Steam install or update needs when the game has no size estimate.
+min_free_gb = 20

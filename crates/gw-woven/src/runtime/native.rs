@@ -26,6 +26,7 @@ use super::attach::{self, ATTACH_WAIT, Identity};
 use super::ipc_server::IpcHandle;
 use super::isolation::{ResourceLimits, STOP_MARGIN_SECS, ServerLaunch};
 use super::launch::{self, Interpreters, LaunchPlan, LaunchValueSource, RecordValues, build_plan};
+use super::port_check;
 use super::probe::QueryProbe;
 use super::readiness::{PortProbe, ReadinessWatch, SocketTable};
 use super::state::{Observed, Phase};
@@ -126,6 +127,8 @@ pub struct NativeConfig {
     pub health_interval: Duration,
     /// Failed health checks in a row before a ready server is reported unresponsive.
     pub unresponsive_after: u32,
+    /// Also try to bind each port before a start, besides reading the socket tables.
+    pub bind_check: bool,
 }
 
 impl NativeConfig {
@@ -142,6 +145,7 @@ impl NativeConfig {
             shim_kill_wait: Duration::from_secs(5),
             health_interval: Duration::from_secs(10),
             unresponsive_after: 3,
+            bind_check: true,
         }
     }
 }
@@ -549,6 +553,16 @@ impl Inner {
         .map_err(failed)?;
         for note in &plan.readiness.unevaluable {
             tracing::warn!(server = %server_id, %note, "a readiness check cannot be evaluated");
+        }
+        let needed = port_check::needs(&definition, &values);
+        let ports = Arc::clone(&self.parts.ports);
+        let bind = config.bind_check;
+        let conflict =
+            tokio::task::spawn_blocking(move || port_check::check(&*ports, &needed, bind))
+                .await
+                .map_err(|_| RuntimeError::Failed("the port check did not finish".to_owned()))?;
+        if let Err(conflict) = conflict {
+            return Err(RuntimeError::Failed(conflict.to_string()));
         }
         let launch_id = Uuid::new_v4();
         let secret = generate_secret()

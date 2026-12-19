@@ -15,6 +15,7 @@ use super::host::IsolatedHost;
 use super::ipc_auth::OsPeerLookup;
 use super::ipc_server::{IpcServerConfig, RuntimeIpc};
 use super::isolation::{IsolationConfig, IsolationLauncher, IsolationMode, check_drift};
+use super::launch_values::StoredLaunchValues;
 use super::native::{NativeConfig, NativeParts, NativeRuntime};
 use super::state::Observed;
 use super::supervisor::Supervisor;
@@ -29,8 +30,11 @@ pub struct RuntimeStack {
     pub runtime: Arc<NativeRuntime>,
     /// The shim event sink; console output is read from its feed.
     pub supervisor: Arc<Supervisor>,
-    /// The runtime endpoint; ends when the token given to [`start`] is cancelled.
+    /// The runtime endpoint; ends when the token given to [`start`] is cancelled, after the
+    /// console capture wrote what the endpoint delivered.
     pub ipc: JoinHandle<()>,
+    /// Console input, RCON and the capture's outbox.
+    pub console: crate::console::Console,
 }
 
 /// Checks isolation, reports host warnings and starts serving shims until `ipc_stop`.
@@ -83,18 +87,31 @@ pub async fn start(
     .map_err(|e| e.to_string())?;
     let handle = ipc.handle();
     let host = IsolatedHost::new(launcher, state.runtime.clone()).map_err(|e| e.to_string())?;
-    let runtime = NativeRuntime::new(NativeParts::new(
+    let console_link = (handle.clone(), observed.clone());
+    let mut parts = NativeParts::new(
         state.clone(),
         Arc::new(host),
         Arc::new(handle),
         observed,
         NativeConfig::new(endpoint, config.runtime.interpreters.clone()),
-    ));
+    );
+    parts.values = Arc::new(StoredLaunchValues::new(state));
+    let (console, capture) = crate::console::Console::start(
+        state,
+        console_link.0,
+        console_link.1,
+        Arc::clone(&parts.values),
+        supervisor.console_feed(),
+    );
+    parts.rcon = Some(console.rcon_stop());
+    let runtime = NativeRuntime::new(parts);
     let ipc = tokio::spawn(ipc.serve(ipc_stop));
+    let ipc = capture.after(ipc);
     Ok(RuntimeStack {
         runtime: Arc::new(runtime),
         supervisor,
         ipc,
+        console,
     })
 }
 

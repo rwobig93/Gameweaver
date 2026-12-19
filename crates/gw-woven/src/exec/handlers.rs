@@ -9,7 +9,11 @@
 //! handler fails with `unsupported_command`.
 
 pub mod config_apply;
+pub mod console;
+pub mod install_manual;
+pub mod install_steam;
 pub mod lifecycle;
+pub mod ports;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -111,6 +115,8 @@ impl HandlerRegistry {
                 )),
             ),
         );
+        registry.register("launch_values_set", Arc::new(ports::LaunchValuesSet));
+        registry.register("port_status", Arc::new(ports::PortStatus));
         registry
     }
 }

@@ -950,6 +950,11 @@ fn every_kind() -> Vec<CommandKind> {
             generation: 0,
         },
         CommandKind::Cancel { command_id: s },
+        CommandKind::LaunchValuesSet {
+            server_id: s,
+            values: Vec::new(),
+        },
+        CommandKind::PortStatus { server_id: s },
     ];
     for kind in &all {
         match kind {
@@ -975,7 +980,9 @@ fn every_kind() -> Vec<CommandKind> {
             | CommandKind::InventoryRefresh
             | CommandKind::SteamGuardCode { .. }
             | CommandKind::DesiredStateSync { .. }
-            | CommandKind::Cancel { .. } => {}
+            | CommandKind::Cancel { .. }
+            | CommandKind::LaunchValuesSet { .. }
+            | CommandKind::PortStatus { .. } => {}
         }
     }
     all

@@ -1076,3 +1076,126 @@ async fn a_row_without_a_receipt_is_sent_again_and_stale_receipts_are_ignored() 
     assert!(rig.acked(cmd.command_id).await);
     rig.stop().await;
 }
+
+mod port_commands {
+    use std::net::{Ipv4Addr, TcpListener};
+
+    use gw_protocol::event::ResultData;
+    use gw_protocol::launch::LaunchValue;
+
+    use super::*;
+    use crate::runtime::launch_values::LaunchValueStore;
+
+    fn free_port() -> u16 {
+        TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    async fn add_game_server(rig: &Rig, id: Uuid) {
+        let definition = serde_json::json!({
+            "schema_version": gw_gamedef::SCHEMA_VERSION,
+            "launch": [{"key": "server", "executable": "bin/game"}],
+            "ports": {"ports": [{"role": "game", "protocol": "tcp"}]},
+        });
+        rig.state
+            .servers
+            .upsert(&ServerRecord {
+                server_id: id.to_string(),
+                game_id: "test".into(),
+                install_dir: "/srv/test".into(),
+                desired_state: "stopped".into(),
+                actual_state: "stopped".into(),
+                build_version: None,
+                definition_json: definition.to_string(),
+                config_hash: String::new(),
+                updated_at: 0,
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn values_are_stored_sealed_and_ports_are_reported() {
+        let mut rig = Rig::new(HandlerRegistry::builtin()).await;
+        rig.connect(false).await;
+        let server = Uuid::new_v4();
+        add_game_server(&rig, server).await;
+        let port = free_port();
+
+        let set = command(CommandKind::LaunchValuesSet {
+            server_id: server,
+            values: vec![
+                LaunchValue::new("game_port", port.to_string()),
+                LaunchValue::new("rcon_password", "sentinel-secret"),
+            ],
+        });
+        rig.send(&set).await;
+        let result = rig.result(set.command_id).await;
+        assert_eq!(result.outcome, Outcome::Succeeded);
+        let stored = LaunchValueStore::new(&rig.state)
+            .get(&server.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.port(gw_gamedef::PortRole::Game), Some(port));
+        for entry in std::fs::read_dir(rig.dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(
+                    !bytes.windows(15).any(|w| w == b"sentinel-secret"),
+                    "{} holds a value in plaintext",
+                    path.display()
+                );
+            }
+        }
+
+        let status = |free: bool| {
+            let ports = vec![gw_protocol::launch::PortState {
+                role: "game".into(),
+                port,
+                transport: gw_protocol::launch::PortTransport::Tcp,
+                listening: !free,
+            }];
+            Some(ResultData::PortStatus { ports })
+        };
+        let ask = command(CommandKind::PortStatus { server_id: server });
+        rig.send(&ask).await;
+        assert_eq!(rig.result(ask.command_id).await.data, status(true));
+
+        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap();
+        let again = command(CommandKind::PortStatus { server_id: server });
+        rig.send(&again).await;
+        assert_eq!(rig.result(again.command_id).await.data, status(false));
+        drop(listener);
+
+        // Forgetting the server forgets its values.
+        rig.state.servers.delete(&server.to_string()).await.unwrap();
+        assert!(
+            LaunchValueStore::new(&rig.state)
+                .get(&server.to_string())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        rig.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_without_pushed_values_reports_no_ports() {
+        let mut rig = Rig::new(HandlerRegistry::builtin()).await;
+        rig.connect(false).await;
+        let server = Uuid::new_v4();
+        add_game_server(&rig, server).await;
+        let ask = command(CommandKind::PortStatus { server_id: server });
+        rig.send(&ask).await;
+        assert_eq!(
+            rig.result(ask.command_id).await.data,
+            Some(ResultData::PortStatus { ports: Vec::new() })
+        );
+        rig.stop().await;
+    }
+}
