@@ -388,20 +388,20 @@
 				"parameters": [
 					{
 						"name": "status",
-						"in": "path",
+						"in": "query",
 						"description": "Only entries with this status: `queued`, `sent` or `failed`.",
-						"required": true,
+						"required": false,
 						"schema": {
-							"type": ["string", "null"]
+							"type": "string"
 						}
 					},
 					{
 						"name": "limit",
-						"in": "path",
+						"in": "query",
 						"description": "Most entries to return, 1 to 200; 50 by default.",
-						"required": true,
+						"required": false,
 						"schema": {
-							"type": ["integer", "null"],
+							"type": "integer",
 							"format": "int32",
 							"minimum": 0
 						}
@@ -1434,6 +1434,331 @@
 				}
 			}
 		},
+		"/api/v1/backups": {
+			"get": {
+				"tags": ["backups"],
+				"summary": "List the newest backups the caller may access (up to 500), including backups of deleted\nservers the caller owned. Admins see every backup.",
+				"operationId": "backups_list",
+				"responses": {
+					"200": {
+						"description": "The backups",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/BackupList"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/backups/{id}": {
+			"get": {
+				"tags": ["backups"],
+				"summary": "Read a backup.",
+				"operationId": "backups_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Backup id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The backup",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/BackupView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["backups"],
+				"summary": "Delete a backup: the host removes the archive, then the backup is gone. Needs\n`server.backup`; audited.",
+				"operationId": "backups_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Backup id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The deletion was queued"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/backups/{id}/download": {
+			"get": {
+				"tags": ["backups"],
+				"summary": "Download a backup archive (tar compressed with zstd). It may hold secrets from the game's\nconfiguration. Needs `server.backup`; audited.",
+				"operationId": "backups_download",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Backup id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The archive",
+						"content": {
+							"application/octet-stream": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"type": "integer",
+										"format": "int32",
+										"minimum": 0
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/backups/{id}/restore": {
+			"post": {
+				"tags": ["backups"],
+				"summary": "Restore a backup into a server. The host checks the archive's SHA-256 and unpacks it\nbefore anything changes, then stops the server, replaces the backed-up paths and starts the\nserver again when it should run. Needs `server.backup` on the backup's server and on the\ntarget server.",
+				"operationId": "backups_restore",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Backup id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RestoreBackup"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The restore was queued",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RestoreAccepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/catalogue/builtins": {
 			"get": {
 				"tags": ["games"],
@@ -1814,7 +2139,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/CheckView"
+									"$ref": "#/components/schemas/SteamCheckView"
 								}
 							}
 						}
@@ -2079,6 +2404,43 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/dashboard/summary": {
+			"get": {
+				"tags": ["dashboard"],
+				"summary": "Counts and attention items over what the caller can see: servers by state, hosts online\nand offline, unfinished activities, and crashed servers, offline hosts, failed activities\nof the last 24 hours and hosts with an update available.",
+				"operationId": "dashboard_summary",
+				"responses": {
+					"200": {
+						"description": "The summary",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/DashboardSummary"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3674,7 +4036,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/EnrollmentView"
+									"$ref": "#/components/schemas/HostEnrollmentView"
 								}
 							}
 						}
@@ -4018,11 +4380,11 @@
 					},
 					{
 						"name": "range",
-						"in": "path",
+						"in": "query",
 						"description": "`5m`, `1h` (default), `24h` or `7d`.",
-						"required": true,
+						"required": false,
 						"schema": {
-							"type": ["string", "null"]
+							"type": "string"
 						}
 					}
 				],
@@ -5468,7 +5830,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/EnrollmentView"
+									"$ref": "#/components/schemas/MfaEnrollmentView"
 								}
 							}
 						}
@@ -7466,6 +7828,83 @@
 				]
 			}
 		},
+		"/api/v1/servers/create-options": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "The hosts the caller can see with whether a server of the game fits, the ports it would\nget on `host_id`, the acceptances the game requires and the settings its definition uses.\nNeeds `server.create` on a host and `game.view`.",
+				"operationId": "servers_create_options",
+				"parameters": [
+					{
+						"name": "game_id",
+						"in": "query",
+						"description": "The game of the new server.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "host_id",
+						"in": "query",
+						"description": "The host to preview ports on.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The options",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CreateOptions"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/servers/{id}": {
 			"get": {
 				"tags": ["servers"],
@@ -7708,6 +8147,324 @@
 				]
 			}
 		},
+		"/api/v1/servers/{id}/backup-settings": {
+			"get": {
+				"tags": ["backups"],
+				"summary": "Read a server's backup settings. Needs `server.backup`.",
+				"operationId": "backups_get_settings",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The settings",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SettingsView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["backups"],
+				"summary": "Replace a server's backup settings. Needs `server.backup`.",
+				"operationId": "backups_put_settings",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PutSettings"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The stored settings",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SettingsView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/backups": {
+			"get": {
+				"tags": ["backups"],
+				"summary": "List the backups of a server, newest first. Needs `server.backup`.",
+				"operationId": "backups_list_server",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The backups",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/BackupList"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["backups"],
+				"summary": "Take a backup of a server now. The host archives the save, config and backup paths of the\ngame definition (or the paths its backup spec names), pausing the game's saves with its\nquiesce commands while it runs. Manual backups are never deleted by retention. Needs\n`server.backup`.",
+				"operationId": "backups_create",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateBackup"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The backup, pending until the host wrote it",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/BackupView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/servers/{id}/console": {
 			"get": {
 				"tags": ["servers"],
@@ -7732,6 +8489,15 @@
 							"type": "integer",
 							"format": "int64",
 							"minimum": 0
+						}
+					},
+					{
+						"name": "step",
+						"in": "query",
+						"description": "Launch step key; without it, the primary step.",
+						"required": false,
+						"schema": {
+							"type": "string"
 						}
 					}
 				],
@@ -7788,7 +8554,7 @@
 			},
 			"post": {
 				"tags": ["servers"],
-				"summary": "Send a line to the game's console input. The line is audited with values that look like\npasswords or tokens redacted. Needs `server.console.write`; the server must be running on\na connected host.",
+				"summary": "Send a line to the game's console input, or to another launch step's with `step`. The line\nis audited with values that look like passwords or tokens redacted. Needs\n`server.console.write`; the server must be running on a connected host. Input for another\nstep is 409 `unsupported_on_host` when the host's Woven cannot route it.",
 				"operationId": "servers_console_input",
 				"parameters": [
 					{
@@ -8071,6 +8837,1304 @@
 				]
 			}
 		},
+		"/api/v1/servers/{id}/files": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "List a directory of the server. Links are shown as `link` and never followed. Needs\n`server.files.read`; the server must be installed on a connected host.",
+				"operationId": "servers_files_list",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"description": "Relative path with `/` separators; empty for the server's directory where allowed.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The entries",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListingView"
+								}
+							}
+						}
+					},
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "Not a directory, or a link",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["servers"],
+				"summary": "Delete a file, a link (never its target) or a directory. Needs `server.files.write`;\naudited with the path.",
+				"operationId": "servers_files_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"description": "Relative path; the server's directory itself cannot be deleted.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "recursive",
+						"in": "query",
+						"description": "Delete a directory with its contents; without it a non-empty directory is refused\nwith 409 `directory_not_empty`.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"204": {
+						"description": "Deleted"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/content": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Open a text file of at most 5 MiB in the editor. 415 `binary_file` when it has a NUL byte\nin its first 8 KiB and `not_utf8` when it is not UTF-8; download those instead. Needs\n`server.files.read`.",
+				"operationId": "servers_files_read",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"description": "Relative path with `/` separators; empty for the server's directory where allowed.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The text",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContentView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "Larger than 5 MiB",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"415": {
+						"description": "Binary or not UTF-8",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "A directory, a link or an untrusted file",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"504": {
+						"description": "The host did not answer in time",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["servers"],
+				"summary": "Save text from the editor: `{\"content\": ...}` with the file's new text, at most 5 MiB as\nUTF-8. The host writes it atomically as the game's account, never executable. Needs\n`server.files.write`; audited with the path.",
+				"operationId": "servers_files_write",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"description": "Relative path of the file.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "expected_modified_at",
+						"in": "query",
+						"description": "The `modified_at` the editor read; the save is refused with 409 `stale_file` when the\nfile changed since. Without it the file must not exist, unless `overwrite`.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int64"
+						}
+					},
+					{
+						"name": "overwrite",
+						"in": "query",
+						"description": "Replace an existing file without checking its time.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SaveBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Saved",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WrittenView"
+								}
+							}
+						}
+					},
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "Larger than 5 MiB",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "A directory, a link or an untrusted file",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/download": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Download a file as an attachment (`application/octet-stream`, `nosniff`). Links and\nfiles with more than one hard link are refused. Needs `server.files.read` and a download\ntoken for the path; audited.",
+				"operationId": "servers_files_download",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"description": "Relative path of the file.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "token",
+						"in": "query",
+						"description": "The token from `POST .../files/transfers`.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "overwrite",
+						"in": "query",
+						"description": "Uploads only: replace an existing file.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The file",
+						"content": {
+							"application/octet-stream": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"type": "integer",
+										"format": "int32",
+										"minimum": 0
+									}
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "A directory, a link or an untrusted file",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"504": {
+						"description": "The host did not answer in time",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/mkdir": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Create a directory (and missing parents) owned by the game's account. Needs\n`server.files.write`; audited with the path.",
+				"operationId": "servers_files_mkdir",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/MkdirBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"204": {
+						"description": "Created or already there"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/rename": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Rename or move a file or directory within the server's directory. Needs\n`server.files.write`; audited with both paths.",
+				"operationId": "servers_files_rename",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RenameBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"204": {
+						"description": "Renamed"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "A directory into itself",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/repair-permissions": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Give the server's files back to its game account with the expected permissions, after\nfiles were copied in by hand. Links are never followed. Needs `server.files.write`;\naudited.",
+				"operationId": "servers_files_repair_permissions",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Repaired",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RepairView"
+								}
+							}
+						}
+					},
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/transfers": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Issue a single-use transfer token for one download or upload of `path`. The token is\nbound to the caller, the server, the path and the direction, and revoked when the\ncaller's grants change or the server is deleted.",
+				"operationId": "servers_files_transfer",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/TransferBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The token",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TransferView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many tokens waiting",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/files/upload": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Upload a file as `multipart/form-data` with one `file` field to `path` (the field's file\nname is ignored). Without `overwrite` an existing file is refused with 409 `exists`. The\nhost writes it atomically as the game's account, never executable. Limited by\n`files.max_upload_bytes`. Needs `server.files.write` and an upload token for the path;\naudited.",
+				"operationId": "servers_files_upload",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"description": "Relative path of the file.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "token",
+						"in": "query",
+						"description": "The token from `POST .../files/transfers`.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "overwrite",
+						"in": "query",
+						"description": "Uploads only: replace an existing file.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"multipart/form-data": {
+							"schema": {
+								"$ref": "#/components/schemas/FileUploadBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "Written",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WrittenView"
+								}
+							}
+						}
+					},
+					"202": {
+						"description": "The host is still working",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PendingView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "Larger than files.max_upload_bytes",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"422": {
+						"description": "A directory, a link or an untrusted file",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host failed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/servers/{id}/install": {
 			"post": {
 				"tags": ["servers"],
@@ -8208,6 +10272,723 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/logs": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "The logs of the server: its captured console output, the log files its game definition\nnames and the files inside its log directories. Needs `server.files.read` or\n`server.console.read`.",
+				"operationId": "servers_logs_list",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The logs",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LogList"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host could not answer",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"504": {
+						"description": "No answer in time",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/logs/download": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Download one log of the server as an attachment, or with `tail=N` get its last N lines\n(at most 256) as JSON. The file is read through the host a chunk at a time, at most\n64 MiB. Needs `server.files.read` or `server.console.read`; the host must be connected.",
+				"operationId": "servers_logs_download",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "key",
+						"in": "query",
+						"description": "The `key` of a log from the list.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "tail",
+						"in": "query",
+						"description": "Return this many of the last lines (1 to 256) as JSON instead of the file.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The file (an attachment), or the tail as JSON",
+						"content": {
+							"application/octet-stream": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"type": "integer",
+										"format": "int32",
+										"minimum": 0
+									}
+								}
+							},
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TailView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The host could not read the log",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"504": {
+						"description": "No answer in time",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/metrics": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Metric history of a game server, one-minute averages grouped into steps (1 minute up to 1\nhour, 5 minutes for 24 hours, 30 minutes for 7 days). The minute in progress is included.",
+				"operationId": "servers_metrics",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "range",
+						"in": "query",
+						"description": "`5m`, `1h` (default), `24h` or `7d`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The history",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServerMetricsHistory"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/mods": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "List a server's mods with their state and whether an update is available. Needs\n`server.view`.",
+				"operationId": "servers_mods_list",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The server's mods",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModList"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["servers"],
+				"summary": "Install a mod: a Steam Workshop item (games whose definition names a workshop app) or a\nfile of the game's file store. The host stops the server, places the mod's files in its\nown folder below the game's mod directory and starts the server again when it should\nrun. Files the mod did not place are never overwritten. Needs `server.files.write`.",
+				"operationId": "servers_mods_install",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/InstallMod"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The install activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/InstallAccepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"502": {
+						"description": "The Steam Web API cannot be reached (`workshop_unreachable`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/mods/update": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Install the newest version of every mod that has one. Nothing updates by itself; this is\nthe only way updates are installed. Needs `server.files.write`.",
+				"operationId": "servers_mods_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The update activities",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UpdateAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/mods/{mod_id}": {
+			"delete": {
+				"tags": ["servers"],
+				"summary": "Remove a mod: the host stops the server and deletes exactly the files the mod's installs\nplaced, then the folders they created when empty. Files the game wrote there stay. Needs\n`server.files.write`.",
+				"operationId": "servers_mods_uninstall",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "mod_id",
+						"in": "path",
+						"description": "Mod id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The removal activity",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UninstallAccepted"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["servers"],
+				"summary": "Enable or disable a mod or change its load order. Needs `server.files.write`.",
+				"operationId": "servers_mods_patch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "mod_id",
+						"in": "path",
+						"description": "Mod id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PatchMod"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The mod after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ModView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -8759,6 +11540,662 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/schedule-preview": {
+			"post": {
+				"tags": ["schedules"],
+				"summary": "Show the next five runs of a cron or daily-time schedule without saving it. Needs\n`server.view`.",
+				"operationId": "schedules_preview",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PreviewBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The next runs",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Preview"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/schedules": {
+			"get": {
+				"tags": ["schedules"],
+				"summary": "List the scheduled tasks of a server. Needs `server.view`.",
+				"operationId": "schedules_list",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The schedules",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ScheduleList"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["schedules"],
+				"summary": "Create a scheduled task. Needs the verbs of its action on the server; the caller is the\naccount the schedule runs as.",
+				"operationId": "schedules_create",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ScheduleBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The schedule",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ScheduleView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/schedules/{schedule_id}": {
+			"get": {
+				"tags": ["schedules"],
+				"summary": "Read a scheduled task. Needs `server.view`.",
+				"operationId": "schedules_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "schedule_id",
+						"in": "path",
+						"description": "Schedule id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The schedule",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ScheduleView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["schedules"],
+				"summary": "Replace a scheduled task. Needs the verbs of its old and new action; the caller becomes\nthe account the schedule runs as, and a schedule the server disabled is enabled again by\n`enabled: true`.",
+				"operationId": "schedules_replace",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "schedule_id",
+						"in": "path",
+						"description": "Schedule id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ScheduleBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The schedule",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ScheduleView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["schedules"],
+				"summary": "Delete a scheduled task and its history. Needs the verbs of its action.",
+				"operationId": "schedules_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "schedule_id",
+						"in": "path",
+						"description": "Schedule id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Deleted"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/schedules/{schedule_id}/run": {
+			"post": {
+				"tags": ["schedules"],
+				"summary": "Run a scheduled task now. Needs the verbs of its action. Refused with 409 `schedule_busy`\nwhile an earlier scheduled run of the server is active. The next regular run stays.",
+				"operationId": "schedules_run",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "schedule_id",
+						"in": "path",
+						"description": "Schedule id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The run",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ScheduleRunView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/schedules/{schedule_id}/runs": {
+			"get": {
+				"tags": ["schedules"],
+				"summary": "The run history of a scheduled task, newest first. Needs `server.view`.",
+				"operationId": "schedules_runs",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "schedule_id",
+						"in": "path",
+						"description": "Schedule id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The runs",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RunList"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -10703,6 +14140,21 @@
 				},
 				"additionalProperties": false
 			},
+			"AcceptanceOption": {
+				"type": "object",
+				"description": "Something the creator must accept before the server is installed.",
+				"required": ["kind", "required"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"description": "`eula`."
+					},
+					"required": {
+						"type": "boolean",
+						"description": "Whether the create is refused without it."
+					}
+				}
+			},
 			"Accepted": {
 				"type": "object",
 				"description": "The answer to a request that may or may not send an email.",
@@ -10858,6 +14310,162 @@
 					"request_id": {
 						"type": "string",
 						"description": "Id of the request, to quote when reporting a problem."
+					}
+				}
+			},
+			"AttentionItem": {
+				"type": "object",
+				"description": "One thing that needs a look.",
+				"required": ["kind", "entity_kind", "entity_id", "name", "status", "reason", "at"],
+				"properties": {
+					"at": {
+						"type": ["string", "null"],
+						"description": "When it happened, when known."
+					},
+					"entity_id": {
+						"type": "string",
+						"description": "Id of the server or host."
+					},
+					"entity_kind": {
+						"type": "string",
+						"description": "`server` or `host`."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`server_crashed`, `host_offline`, `activity_failed` or `host_update`."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name of the server or host."
+					},
+					"reason": {
+						"type": "string",
+						"description": "Why it is listed, in a sentence."
+					},
+					"status": {
+						"type": "string",
+						"description": "The state to show as a badge, such as `crashed`, `offline` or `failed`."
+					}
+				}
+			},
+			"BackupList": {
+				"type": "object",
+				"description": "A list of backups, newest first.",
+				"required": ["items"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/BackupView"
+						},
+						"description": "The backups."
+					}
+				}
+			},
+			"BackupView": {
+				"type": "object",
+				"description": "A backup.",
+				"required": [
+					"id",
+					"server_id",
+					"source_server_id",
+					"server_name",
+					"owner_id",
+					"host_id",
+					"game_id",
+					"kind",
+					"status",
+					"size",
+					"sha256",
+					"include",
+					"files",
+					"skipped",
+					"skipped_total",
+					"note",
+					"error",
+					"created_at"
+				],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"error": {
+						"type": ["string", "null"],
+						"description": "Why it failed."
+					},
+					"files": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Regular files archived."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The server's game."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host holding the archive."
+					},
+					"id": {
+						"type": "string",
+						"description": "Id."
+					},
+					"include": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Paths the archive holds, relative to the server directory."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`scheduled`, `manual` or `pre_update`."
+					},
+					"note": {
+						"type": "string",
+						"description": "Note."
+					},
+					"owner_id": {
+						"type": ["string", "null"],
+						"description": "The server's owner when the backup was taken."
+					},
+					"server_id": {
+						"type": ["string", "null"],
+						"description": "The server, while it exists; null once it was deleted."
+					},
+					"server_name": {
+						"type": "string",
+						"description": "The server's name when the backup was taken."
+					},
+					"sha256": {
+						"type": "string",
+						"description": "SHA-256 of the archive, lowercase hex; empty until ready."
+					},
+					"size": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Archive size in bytes."
+					},
+					"skipped": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/SkippedView"
+						},
+						"description": "Entries left out (at most 1,024 are listed)."
+					},
+					"skipped_total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Every entry left out."
+					},
+					"source_server_id": {
+						"type": "string",
+						"description": "The server the backup was taken of."
+					},
+					"status": {
+						"type": "string",
+						"description": "`pending`, `ready`, `failed` or `deleting`."
 					}
 				}
 			},
@@ -11334,6 +14942,32 @@
 					}
 				}
 			},
+			"ContentView": {
+				"type": "object",
+				"description": "A text file opened in the editor.",
+				"required": ["path", "content", "size_bytes", "modified_at"],
+				"properties": {
+					"content": {
+						"type": "string",
+						"description": "The text, untrusted; render it as text."
+					},
+					"modified_at": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Modification time in milliseconds since the Unix epoch; send it back as\n`expected_modified_at` when saving."
+					},
+					"path": {
+						"type": "string",
+						"description": "The file."
+					},
+					"size_bytes": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes.",
+						"minimum": 0
+					}
+				}
+			},
 			"CreateAccepted": {
 				"type": "object",
 				"description": "A queued create.",
@@ -11348,6 +14982,17 @@
 						"description": "The new server."
 					}
 				}
+			},
+			"CreateBackup": {
+				"type": "object",
+				"description": "A backup to take now.",
+				"properties": {
+					"note": {
+						"type": "string",
+						"description": "Note shown with the backup, up to 512 characters."
+					}
+				},
+				"additionalProperties": false
 			},
 			"CreateGame": {
 				"type": "object",
@@ -11443,6 +15088,45 @@
 				},
 				"additionalProperties": false
 			},
+			"CreateOptions": {
+				"type": "object",
+				"description": "What the wizard needs for one game and host.",
+				"required": ["hosts", "ports", "acceptances", "settings"],
+				"properties": {
+					"acceptances": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/AcceptanceOption"
+						},
+						"description": "Acceptances the game requires."
+					},
+					"hosts": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/HostOption"
+						},
+						"description": "Every host the caller can see, with eligibility."
+					},
+					"ports": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/PortPreview",
+								"description": "Ports on the chosen host; absent without `host_id` or when the host is not visible."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"settings": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/SettingOption"
+						},
+						"description": "Settings the definition uses."
+					}
+				}
+			},
 			"CreateProfile": {
 				"type": "object",
 				"description": "A profile to add.",
@@ -11495,6 +15179,21 @@
 					"is_private": {
 						"type": "boolean",
 						"description": "Hide it from lists of users without a grant on it."
+					},
+					"max_players": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Player limit, 1 to 100000; required when the game's definition uses it."
+					},
+					"memory_max_mb": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Maximum memory in megabytes, 64 to 1048576, not above the host's memory; required\nwhen the definition uses it."
+					},
+					"memory_min_mb": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Minimum memory in megabytes, 64 to 1048576; required when the definition uses it."
 					},
 					"name": {
 						"type": "string",
@@ -11553,6 +15252,40 @@
 					}
 				}
 			},
+			"DashboardSummary": {
+				"type": "object",
+				"description": "The dashboard figures.",
+				"required": ["servers", "hosts", "running_activities", "failed_activities_24h", "attention"],
+				"properties": {
+					"attention": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/AttentionItem"
+						},
+						"description": "Things that need action, most urgent first, at most 50."
+					},
+					"failed_activities_24h": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Activities that failed in the last 24 hours.",
+						"minimum": 0
+					},
+					"hosts": {
+						"$ref": "#/components/schemas/HostCounts",
+						"description": "Hosts by connection."
+					},
+					"running_activities": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Activities that have not finished.",
+						"minimum": 0
+					},
+					"servers": {
+						"$ref": "#/components/schemas/ServerCounts",
+						"description": "Servers by state."
+					}
+				}
+			},
 			"DiffEntry": {
 				"type": "object",
 				"description": "One change between the stored default profile and the imported one.",
@@ -11571,6 +15304,11 @@
 						"description": "`resources`, `launch`, `items` or another top-level section of the definition."
 					}
 				}
+			},
+			"Direction": {
+				"type": "string",
+				"description": "Which way a token lets content move.",
+				"enum": ["download", "upload"]
 			},
 			"DiskView": {
 				"type": "object",
@@ -11637,27 +15375,6 @@
 				},
 				"additionalProperties": false
 			},
-			"EnrollmentView": {
-				"type": "object",
-				"description": "A new authenticator to add to an app. Shown once.",
-				"required": ["secret", "otpauth_uri", "qr_svg"],
-				"properties": {
-					"otpauth_uri": {
-						"type": "string",
-						"format": "password",
-						"description": "The `otpauth://` URI the QR code carries."
-					},
-					"qr_svg": {
-						"type": "string",
-						"description": "The QR code as an SVG document, generated by the server."
-					},
-					"secret": {
-						"type": "string",
-						"format": "password",
-						"description": "The secret in base32, for typing it in."
-					}
-				}
-			},
 			"Entry": {
 				"allOf": [
 					{
@@ -11679,6 +15396,32 @@
 					}
 				],
 				"description": "A setting as shown to one caller."
+			},
+			"EntryView": {
+				"type": "object",
+				"description": "One directory entry. Names are untrusted; render them as text.",
+				"required": ["name", "kind", "size_bytes"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"description": "`file`, `dir`, `link` (never followed) or `other`."
+					},
+					"modified_at": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Modification time in milliseconds since the Unix epoch, when known."
+					},
+					"name": {
+						"type": "string",
+						"description": "File name."
+					},
+					"size_bytes": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes; 0 for anything but files.",
+						"minimum": 0
+					}
+				}
 			},
 			"EventView": {
 				"type": "object",
@@ -11774,6 +15517,18 @@
 					"reason": {
 						"type": "string",
 						"description": "`not_game`, `no_server`, `no_match`, `ambiguous` or `error`."
+					}
+				}
+			},
+			"FileUploadBody": {
+				"type": "object",
+				"description": "An upload: one `file` field.",
+				"required": ["file"],
+				"properties": {
+					"file": {
+						"type": "string",
+						"format": "binary",
+						"description": "The content."
 					}
 				}
 			},
@@ -12109,6 +15864,37 @@
 				"description": "Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no\ndefence against a malicious mirror.",
 				"enum": ["sha1", "sha256"]
 			},
+			"HostCounts": {
+				"type": "object",
+				"description": "Visible hosts by connection.",
+				"required": ["total", "online", "offline", "update_available"],
+				"properties": {
+					"offline": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Enabled hosts that are not connected.",
+						"minimum": 0
+					},
+					"online": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Connected hosts.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "All visible hosts.",
+						"minimum": 0
+					},
+					"update_available": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Hosts with a newer Woven available.",
+						"minimum": 0
+					}
+				}
+			},
 			"HostDetail": {
 				"allOf": [
 					{
@@ -12182,6 +15968,72 @@
 					}
 				],
 				"description": "One host in full."
+			},
+			"HostEnrollmentView": {
+				"type": "object",
+				"description": "A new enrollment token. The token is in this response only and works once.",
+				"required": ["id", "token", "label", "expires_at", "server_url", "ca_sha256", "commands"],
+				"properties": {
+					"ca_sha256": {
+						"type": "string",
+						"description": "Lowercase hex SHA-256 of the CA's public key; Woven trusts the server only when its\ncertificate chains to this key."
+					},
+					"commands": {
+						"$ref": "#/components/schemas/InstallCommands",
+						"description": "Enrollment commands for the new host."
+					},
+					"expires_at": {
+						"type": "string",
+						"description": "The token is refused at or after this time."
+					},
+					"id": {
+						"type": "string",
+						"description": "Token id, as recorded in the audit log."
+					},
+					"label": {
+						"type": "string",
+						"description": "Label of the token."
+					},
+					"server_url": {
+						"type": "string",
+						"description": "Where Woven reaches this server."
+					},
+					"token": {
+						"type": "string",
+						"description": "The token, 64 hex characters."
+					}
+				}
+			},
+			"HostOption": {
+				"type": "object",
+				"description": "A host and whether the game can be created on it.",
+				"required": ["id", "name", "os", "status", "eligible", "reason"],
+				"properties": {
+					"eligible": {
+						"type": "boolean",
+						"description": "Whether a server can be created here now."
+					},
+					"id": {
+						"type": "string",
+						"description": "Host id."
+					},
+					"name": {
+						"type": "string",
+						"description": "Host name."
+					},
+					"os": {
+						"type": "string",
+						"description": "Operating system family reported by the host; empty before it first connected."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline` or\n`no_free_ports`."
+					},
+					"status": {
+						"type": "string",
+						"description": "`online`, `offline` or `disabled`."
+					}
+				}
 			},
 			"HostSummary": {
 				"type": "object",
@@ -12444,9 +16296,28 @@
 					"line": {
 						"type": "string",
 						"description": "One line of at most 1 KiB, without line breaks or control characters."
+					},
+					"step": {
+						"type": ["string", "null"],
+						"description": "Launch step key whose console input gets the line; without it, the primary step."
 					}
 				},
 				"additionalProperties": false
+			},
+			"InstallAccepted": {
+				"type": "object",
+				"description": "A queued mod install.",
+				"required": ["activity_id", "mod_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that installs it."
+					},
+					"mod_id": {
+						"type": "string",
+						"description": "The mod."
+					}
+				}
 			},
 			"InstallCommands": {
 				"type": "object",
@@ -12462,6 +16333,21 @@
 						"description": "For PowerShell on Windows."
 					}
 				}
+			},
+			"InstallMod": {
+				"type": "object",
+				"description": "A mod to install: exactly one of `workshop` and `file_id`.",
+				"properties": {
+					"file_id": {
+						"type": ["string", "null"],
+						"description": "A file of the server's game (`/api/v1/games/{id}/files`)."
+					},
+					"workshop": {
+						"type": ["string", "null"],
+						"description": "A workshop item id or its `steamcommunity.com` link."
+					}
+				},
+				"additionalProperties": false
 			},
 			"InvitationView": {
 				"type": "object",
@@ -13319,6 +17205,9 @@
 								"is_private",
 								"eula_accepted_at",
 								"eula_accepted_by",
+								"max_players",
+								"memory_min_mb",
+								"memory_max_mb",
 								"deleting",
 								"favorite",
 								"version",
@@ -13382,6 +17271,21 @@
 								"is_private": {
 									"type": "boolean",
 									"description": "Hidden from lists of users without a grant on it."
+								},
+								"max_players": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Player limit; null while not set."
+								},
+								"memory_max_mb": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Maximum memory in megabytes; null while not set."
+								},
+								"memory_min_mb": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Minimum memory in megabytes; null while not set."
 								},
 								"name": {
 									"type": "string",
@@ -13465,6 +17369,34 @@
 					}
 				}
 			},
+			"ListingView": {
+				"type": "object",
+				"description": "A directory's entries.",
+				"required": ["path", "entries", "truncated", "skipped"],
+				"properties": {
+					"entries": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/EntryView"
+						},
+						"description": "Directories first, then files, each by name."
+					},
+					"path": {
+						"type": "string",
+						"description": "The directory, relative to the server's directory; empty for the directory itself."
+					},
+					"skipped": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Entries left out because their names cannot be used safely.",
+						"minimum": 0
+					},
+					"truncated": {
+						"type": "boolean",
+						"description": "The directory has more entries than one answer carries."
+					}
+				}
+			},
 			"LiveMetricsView": {
 				"type": "object",
 				"description": "The latest live sample of an online host.",
@@ -13533,6 +17465,58 @@
 						"format": "int64",
 						"description": "Seconds since the host booted.",
 						"minimum": 0
+					}
+				}
+			},
+			"LogList": {
+				"type": "object",
+				"description": "The logs of a server.",
+				"required": ["host_online", "logs"],
+				"properties": {
+					"host_online": {
+						"type": "boolean",
+						"description": "The server's host is connected; sizes and the files of log directories are only known\nthen."
+					},
+					"logs": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/LogView"
+						},
+						"description": "The logs, console first."
+					}
+				}
+			},
+			"LogView": {
+				"type": "object",
+				"description": "One log of a server.",
+				"required": ["key", "name", "kind"],
+				"properties": {
+					"key": {
+						"type": "string",
+						"description": "Key to download or tail it by."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`console` for the captured console output, `file` for a log file of the game."
+					},
+					"modified_at": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Modification time in milliseconds since the Unix epoch, when the host reported it."
+					},
+					"name": {
+						"type": "string",
+						"description": "File name."
+					},
+					"size_bytes": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Size in bytes, when the host reported it.",
+						"minimum": 0
+					},
+					"step": {
+						"type": ["string", "null"],
+						"description": "Key of the launch step whose console this is, for a step other than the primary."
 					}
 				}
 			},
@@ -13607,6 +17591,125 @@
 						"format": "int32",
 						"description": "Seconds each point spans.",
 						"minimum": 0
+					}
+				}
+			},
+			"MfaEnrollmentView": {
+				"type": "object",
+				"description": "A new authenticator to add to an app. Shown once.",
+				"required": ["secret", "otpauth_uri", "qr_svg"],
+				"properties": {
+					"otpauth_uri": {
+						"type": "string",
+						"format": "password",
+						"description": "The `otpauth://` URI the QR code carries."
+					},
+					"qr_svg": {
+						"type": "string",
+						"description": "The QR code as an SVG document, generated by the server."
+					},
+					"secret": {
+						"type": "string",
+						"format": "password",
+						"description": "The secret in base32, for typing it in."
+					}
+				}
+			},
+			"MkdirBody": {
+				"type": "object",
+				"description": "A new directory.",
+				"required": ["path"],
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Relative path; missing parents are created."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ModList": {
+				"type": "object",
+				"description": "The mods of a server.",
+				"required": ["mods"],
+				"properties": {
+					"mods": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ModView"
+						},
+						"description": "By load order."
+					}
+				}
+			},
+			"ModView": {
+				"type": "object",
+				"description": "A mod of a server.",
+				"required": [
+					"id",
+					"source",
+					"external_id",
+					"name",
+					"state",
+					"installed_version",
+					"latest_version",
+					"update_available",
+					"enabled",
+					"load_order",
+					"last_error"
+				],
+				"properties": {
+					"activity_id": {
+						"type": ["string", "null"],
+						"description": "The last activity of this mod."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether the mod should be loaded."
+					},
+					"external_id": {
+						"type": "string",
+						"description": "Workshop item id, or the file name of a manual mod."
+					},
+					"id": {
+						"type": "string",
+						"description": "Mod id."
+					},
+					"installed_version": {
+						"type": "string",
+						"description": "The version installed: the workshop item's update time (Unix seconds) or the file's\nversion. Empty before the first install finishes."
+					},
+					"last_error": {
+						"type": "string",
+						"description": "Why the last activity failed; empty otherwise."
+					},
+					"latest_checked_at": {
+						"type": ["string", "null"],
+						"description": "When the newest version was last checked."
+					},
+					"latest_version": {
+						"type": "string",
+						"description": "The newest version known."
+					},
+					"load_order": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Position among the server's mods, lowest first."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name."
+					},
+					"source": {
+						"type": "string",
+						"description": "`workshop` or `manual`."
+					},
+					"state": {
+						"type": "string",
+						"description": "`installing`, `installed`, `failed` or `uninstalling`."
+					},
+					"update_available": {
+						"type": "boolean",
+						"description": "A newer version than the installed one is known."
 					}
 				}
 			},
@@ -14028,6 +18131,22 @@
 				},
 				"additionalProperties": false
 			},
+			"PatchMod": {
+				"type": "object",
+				"description": "Mod settings to change; a field left out keeps its value.",
+				"properties": {
+					"enabled": {
+						"type": ["boolean", "null"],
+						"description": "Whether the mod should be loaded."
+					},
+					"load_order": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Position among the server's mods, -10000 to 10000."
+					}
+				},
+				"additionalProperties": false
+			},
 			"PatchPorts": {
 				"type": "object",
 				"description": "A port change.",
@@ -14090,6 +18209,21 @@
 						"type": ["boolean", "null"],
 						"description": "New private flag."
 					},
+					"max_players": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "New player limit, 1 to 100000; null clears it."
+					},
+					"memory_max_mb": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "New maximum memory in megabytes, 64 to 1048576, not above the host's memory; null clears\nit."
+					},
+					"memory_min_mb": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "New minimum memory in megabytes, 64 to 1048576; null clears it."
+					},
 					"name": {
 						"type": ["string", "null"],
 						"description": "New name."
@@ -14104,6 +18238,59 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"PendingView": {
+				"type": "object",
+				"description": "A command that is still running; follow it as an activity.",
+				"required": ["activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity."
+					}
+				}
+			},
+			"PortOption": {
+				"type": "object",
+				"description": "One port a new server would get.",
+				"required": ["role", "port", "transports"],
+				"properties": {
+					"port": {
+						"type": "integer",
+						"format": "int32",
+						"description": "The port allocated now; another create may take it first.",
+						"minimum": 0
+					},
+					"role": {
+						"type": "string",
+						"description": "`game`, `peer`, `query` or `rcon`."
+					},
+					"transports": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "`tcp`, `udp` or both."
+					}
+				}
+			},
+			"PortPreview": {
+				"type": "object",
+				"description": "The port preview for the chosen host.",
+				"required": ["state", "ports"],
+				"properties": {
+					"ports": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/PortOption"
+						},
+						"description": "The ports for state `ports`; empty otherwise."
+					},
+					"state": {
+						"type": "string",
+						"description": "`ports`, `not_needed`, `no_ranges` or `exhausted`."
+					}
+				}
 			},
 			"PortReport": {
 				"type": "object",
@@ -14269,6 +18456,44 @@
 						"description": "RCON port."
 					}
 				}
+			},
+			"Preview": {
+				"type": "object",
+				"description": "The next runs of a cadence.",
+				"required": ["tz", "next_runs"],
+				"properties": {
+					"next_runs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The next five runs, as UTC timestamps."
+					},
+					"tz": {
+						"type": "string",
+						"description": "The zone the times were computed in."
+					}
+				}
+			},
+			"PreviewBody": {
+				"type": "object",
+				"description": "A cadence to preview.",
+				"required": ["kind", "schedule"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"description": "`cron` or `daily_at`."
+					},
+					"schedule": {
+						"type": "string",
+						"description": "Five cron fields or `HH:MM`."
+					},
+					"tz": {
+						"type": ["string", "null"],
+						"description": "IANA time zone; the server's job time zone when absent."
+					}
+				},
+				"additionalProperties": false
 			},
 			"PreviewRequest": {
 				"type": "object",
@@ -14831,6 +19056,26 @@
 					}
 				}
 			},
+			"PutSettings": {
+				"type": "object",
+				"description": "New backup settings.",
+				"properties": {
+					"cron": {
+						"type": ["string", "null"],
+						"description": "Five-field cron expression (`0 4 * * *`); null or empty turns scheduled backups off."
+					},
+					"keep_last": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Scheduled backups to keep, 1 to 1000; default 7."
+					},
+					"pre_update": {
+						"type": "boolean",
+						"description": "Take a backup before every update."
+					}
+				},
+				"additionalProperties": false
+			},
 			"RconBody": {
 				"type": "object",
 				"description": "An RCON command.",
@@ -15004,6 +19249,45 @@
 				},
 				"additionalProperties": false
 			},
+			"RenameBody": {
+				"type": "object",
+				"description": "A move or rename.",
+				"required": ["from", "to"],
+				"properties": {
+					"from": {
+						"type": "string",
+						"description": "Current relative path."
+					},
+					"to": {
+						"type": "string",
+						"description": "New relative path; must not exist and its parent must be a directory."
+					}
+				},
+				"additionalProperties": false
+			},
+			"RepairView": {
+				"type": "object",
+				"description": "The outcome of a permission repair.",
+				"required": ["activity_id", "fixed", "failed"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that carried it."
+					},
+					"failed": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Entries that could not be corrected; the host logs them.",
+						"minimum": 0
+					},
+					"fixed": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Entries whose owner or permissions were corrected.",
+						"minimum": 0
+					}
+				}
+			},
 			"ResetLinkView": {
 				"type": "object",
 				"description": "A password reset link, shown once.",
@@ -15022,6 +19306,29 @@
 						"description": "Full link when `http.public_url` is set."
 					}
 				}
+			},
+			"RestoreAccepted": {
+				"type": "object",
+				"description": "The queued restore.",
+				"required": ["activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that carries it out."
+					}
+				}
+			},
+			"RestoreBackup": {
+				"type": "object",
+				"description": "Where to restore a backup.",
+				"required": ["target_server_id"],
+				"properties": {
+					"target_server_id": {
+						"type": "string",
+						"description": "The server restored into: the backup's own server or another server of the same game\non the same host."
+					}
+				},
+				"additionalProperties": false
 			},
 			"RoleMapping": {
 				"type": "object",
@@ -15128,6 +19435,25 @@
 					}
 				}
 			},
+			"RunList": {
+				"type": "object",
+				"description": "Runs of a schedule.",
+				"required": ["items", "keep"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ScheduleRunView"
+						},
+						"description": "The newest runs first."
+					},
+					"keep": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Runs kept per schedule."
+					}
+				}
+			},
 			"RunView": {
 				"type": "object",
 				"description": "The last run of a job, as shown to operators.",
@@ -15156,6 +19482,245 @@
 					"trigger": {
 						"type": "string",
 						"description": "`schedule` or `manual`."
+					}
+				}
+			},
+			"SaveBody": {
+				"type": "object",
+				"description": "The editor's new text for a file.",
+				"required": ["content"],
+				"properties": {
+					"content": {
+						"type": "string",
+						"description": "The whole file, at most 5 MiB as UTF-8."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ScheduleBody": {
+				"type": "object",
+				"description": "A schedule to store.",
+				"required": ["name", "kind", "schedule", "action"],
+				"properties": {
+					"action": {
+						"type": "string",
+						"description": "`restart`, `command`, `rcon`, `backup`, `update` or `cleanup`."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether the schedule runs; default true."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`cron` or `daily_at`."
+					},
+					"missed_policy": {
+						"type": "string",
+						"description": "`skip` (default) or `run_once`: what to do with a run that came due while the server\nwas down."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name, 1 to 64 characters."
+					},
+					"params": {
+						"description": "`command`: `{\"line\": \"save-all\"}`. `rcon`: `{\"command\": \"list\"}`. `update`:\n`{\"validate\": false}`. `cleanup`: `{\"root\": \"<log directory key>\", \"globs\": [\"*.log\"],\n\"older_than_days\": 14}`. Nothing for `restart` and `backup`. Do not put passwords here."
+					},
+					"schedule": {
+						"type": "string",
+						"description": "Five cron fields (`0 4 * * *`) or `HH:MM`. Restarts, backups, updates and cleanups\nneed at least 15 minutes between runs, commands at least one."
+					},
+					"tz": {
+						"type": ["string", "null"],
+						"description": "IANA time zone such as `Europe/Berlin`; the server's job time zone when absent."
+					},
+					"warn_before_secs": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Seconds ahead of a run to send the warning, 0 to 3600; default 0."
+					},
+					"warn_command_template": {
+						"type": "string",
+						"description": "Warning text with `{seconds}`, `{minutes}` and `{action}`, one line; required when\n`warn_before_secs` is set."
+					},
+					"warn_via": {
+						"type": "string",
+						"description": "`console` (default) or `rcon`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ScheduleList": {
+				"type": "object",
+				"description": "Schedules of a server.",
+				"required": ["items", "limit", "default_tz"],
+				"properties": {
+					"default_tz": {
+						"type": "string",
+						"description": "The zone used when a schedule names none."
+					},
+					"items": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ScheduleView"
+						},
+						"description": "The schedules, oldest first."
+					},
+					"limit": {
+						"type": "integer",
+						"description": "Most schedules a server may have.",
+						"minimum": 0
+					}
+				}
+			},
+			"ScheduleRunView": {
+				"type": "object",
+				"description": "One run of a schedule.",
+				"required": ["id", "schedule_id", "scheduled_for", "started_at", "finished_at", "outcome", "message", "activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": ["string", "null"],
+						"description": "The activity the run queued, when it queued one."
+					},
+					"finished_at": {
+						"type": ["string", "null"],
+						"description": "When it ended; null while it runs."
+					},
+					"id": {
+						"type": "string",
+						"description": "Id."
+					},
+					"message": {
+						"type": "string",
+						"description": "Short summary or failure reason."
+					},
+					"outcome": {
+						"type": "string",
+						"description": "`running`, `succeeded`, `failed`, `skipped` or `missed`."
+					},
+					"schedule_id": {
+						"type": "string",
+						"description": "The schedule."
+					},
+					"scheduled_for": {
+						"type": "string",
+						"description": "The time the run was due."
+					},
+					"started_at": {
+						"type": "string",
+						"description": "When it started."
+					}
+				}
+			},
+			"ScheduleView": {
+				"type": "object",
+				"description": "A scheduled task.",
+				"required": [
+					"id",
+					"server_id",
+					"name",
+					"kind",
+					"schedule",
+					"tz",
+					"action",
+					"params",
+					"warn_before_secs",
+					"warn_command_template",
+					"warn_via",
+					"missed_policy",
+					"enabled",
+					"disabled_reason",
+					"created_by",
+					"run_as",
+					"next_run_at",
+					"last_run_at",
+					"last_outcome",
+					"created_at",
+					"updated_at"
+				],
+				"properties": {
+					"action": {
+						"type": "string",
+						"description": "`restart`, `command`, `rcon`, `backup`, `update` or `cleanup`."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"created_by": {
+						"type": ["string", "null"],
+						"description": "The account that created it."
+					},
+					"disabled_reason": {
+						"type": ["string", "null"],
+						"description": "Why the server disabled the schedule."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether the schedule runs."
+					},
+					"id": {
+						"type": "string",
+						"description": "Id."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`cron` or `daily_at`."
+					},
+					"last_outcome": {
+						"type": ["string", "null"],
+						"description": "Outcome of the last run: `running`, `succeeded`, `failed`, `skipped` or `missed`."
+					},
+					"last_run_at": {
+						"type": ["string", "null"],
+						"description": "The last run that started."
+					},
+					"missed_policy": {
+						"type": "string",
+						"description": "`skip` or `run_once`: what a run does that came due while the server was down."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name shown to users."
+					},
+					"next_run_at": {
+						"type": ["string", "null"],
+						"description": "The next run."
+					},
+					"params": {
+						"description": "The action's parameters; null for callers who may not run the action."
+					},
+					"run_as": {
+						"type": ["string", "null"],
+						"description": "The account whose permissions it needs to run."
+					},
+					"schedule": {
+						"type": "string",
+						"description": "Five cron fields, or `HH:MM` for `daily_at`."
+					},
+					"server_id": {
+						"type": "string",
+						"description": "The server it acts on."
+					},
+					"tz": {
+						"type": "string",
+						"description": "IANA time zone the schedule is evaluated in."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					},
+					"warn_before_secs": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Seconds ahead of a run to send the warning; 0 for none."
+					},
+					"warn_command_template": {
+						"type": ["string", "null"],
+						"description": "Warning text; `{seconds}`, `{minutes}` and `{action}` are replaced. Null for callers\nwho may not run the action."
+					},
+					"warn_via": {
+						"type": "string",
+						"description": "`console` or `rcon`."
 					}
 				}
 			},
@@ -15194,6 +19759,107 @@
 					}
 				}
 			},
+			"ServerCounts": {
+				"type": "object",
+				"description": "Visible servers by state.",
+				"required": ["total", "running", "stopped", "crashed", "updating"],
+				"properties": {
+					"crashed": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Crashed or failed servers.",
+						"minimum": 0
+					},
+					"running": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Running servers.",
+						"minimum": 0
+					},
+					"stopped": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Stopped servers.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "All visible servers.",
+						"minimum": 0
+					},
+					"updating": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Installing or updating servers.",
+						"minimum": 0
+					}
+				}
+			},
+			"ServerMetricPoint": {
+				"type": "object",
+				"description": "One point of metric history, averaged over its step.",
+				"required": ["at", "cpu_percent", "memory_bytes"],
+				"properties": {
+					"at": {
+						"type": "string",
+						"description": "Start of the step, RFC 3339 UTC."
+					},
+					"cpu_percent": {
+						"type": "number",
+						"format": "double",
+						"description": "Average CPU use as a percentage of one core; above 100 when the server uses several."
+					},
+					"memory_bytes": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Average resident memory in bytes."
+					},
+					"net_rx_bytes_per_sec": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Average receive rate in bytes per second; `null` when the host does not account it."
+					},
+					"net_tx_bytes_per_sec": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Average send rate in bytes per second; `null` when the host does not account it."
+					},
+					"players": {
+						"type": ["number", "null"],
+						"format": "double",
+						"description": "Average players online; `null` when the game does not report them."
+					}
+				}
+			},
+			"ServerMetricsHistory": {
+				"type": "object",
+				"description": "Metric history of a game server.",
+				"required": ["range", "step_secs", "network_available", "points"],
+				"properties": {
+					"network_available": {
+						"type": "boolean",
+						"description": "Whether any point has network figures. Per-server network use is only accounted on\nLinux hosts (systemd IP accounting); elsewhere this is `false`."
+					},
+					"points": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ServerMetricPoint"
+						},
+						"description": "Points, oldest first."
+					},
+					"range": {
+						"type": "string",
+						"description": "The requested range."
+					},
+					"step_secs": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Seconds each point spans.",
+						"minimum": 0
+					}
+				}
+			},
 			"ServerSteamAccount": {
 				"type": "object",
 				"description": "The Steam account a server installs with; `null` is an anonymous login.",
@@ -15229,6 +19895,9 @@
 					"is_private",
 					"eula_accepted_at",
 					"eula_accepted_by",
+					"max_players",
+					"memory_min_mb",
+					"memory_max_mb",
 					"deleting",
 					"favorite",
 					"version",
@@ -15292,6 +19961,21 @@
 					"is_private": {
 						"type": "boolean",
 						"description": "Hidden from lists of users without a grant on it."
+					},
+					"max_players": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Player limit; null while not set."
+					},
+					"memory_max_mb": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Maximum memory in megabytes; null while not set."
+					},
+					"memory_min_mb": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Minimum memory in megabytes; null while not set."
 					},
 					"name": {
 						"type": "string",
@@ -15443,6 +20127,48 @@
 					}
 				}
 			},
+			"SettingOption": {
+				"type": "object",
+				"description": "A value the game's definition needs from the creator.",
+				"required": ["name", "label", "unit", "min", "max", "default", "required", "advanced"],
+				"properties": {
+					"advanced": {
+						"type": "boolean",
+						"description": "Shown under \"Advanced\" in the wizard."
+					},
+					"default": {
+						"type": "integer",
+						"format": "int64",
+						"description": "A suggested value."
+					},
+					"label": {
+						"type": "string",
+						"description": "Label to show."
+					},
+					"max": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Highest accepted value."
+					},
+					"min": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Lowest accepted value."
+					},
+					"name": {
+						"type": "string",
+						"description": "`max_players`, `memory_min_mb` or `memory_max_mb`."
+					},
+					"required": {
+						"type": "boolean",
+						"description": "Whether the game cannot start without it."
+					},
+					"unit": {
+						"type": ["string", "null"],
+						"description": "Unit of the number, if any."
+					}
+				}
+			},
 			"SettingView": {
 				"type": "object",
 				"description": "A setting with its current value, as the API shows it. A sensitive value is masked.",
@@ -15495,6 +20221,34 @@
 					"value": {
 						"type": "object",
 						"description": "The current value, or [`MASK`] for a sensitive value that is set and `null` when it\nis not."
+					}
+				}
+			},
+			"SettingsView": {
+				"type": "object",
+				"description": "Backup settings of a server.",
+				"required": ["cron", "keep_last", "pre_update", "next_run_at", "last_run_at"],
+				"properties": {
+					"cron": {
+						"type": ["string", "null"],
+						"description": "Five-field cron expression in the server's job time zone; null for no scheduled\nbackups."
+					},
+					"keep_last": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Scheduled backups kept; older ones are deleted. Manual and pre-update backups are kept."
+					},
+					"last_run_at": {
+						"type": ["string", "null"],
+						"description": "Last scheduled backup."
+					},
+					"next_run_at": {
+						"type": ["string", "null"],
+						"description": "Next scheduled backup."
+					},
+					"pre_update": {
+						"type": "boolean",
+						"description": "Take a backup before every update."
 					}
 				}
 			},
@@ -15580,6 +20334,21 @@
 					},
 					"user": {
 						"$ref": "#/components/schemas/UserView"
+					}
+				}
+			},
+			"SkippedView": {
+				"type": "object",
+				"description": "An entry a backup left out.",
+				"required": ["path", "reason"],
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "Path relative to the server directory."
+					},
+					"reason": {
+						"type": "string",
+						"description": "`link`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`, `too_deep`,\n`missing` or `changed_while_read`."
 					}
 				}
 			},
@@ -15748,6 +20517,21 @@
 					}
 				}
 			},
+			"SteamCheckView": {
+				"type": "object",
+				"description": "What a version check found.",
+				"required": ["outcome", "latest_version"],
+				"properties": {
+					"latest_version": {
+						"type": "string",
+						"description": "The game's newest version after the check; empty when none is known."
+					},
+					"outcome": {
+						"type": "string",
+						"description": "`no_build`, `unchanged`, `first` or `updated`."
+					}
+				}
+			},
 			"SteamGuardBody": {
 				"type": "object",
 				"description": "Body of `POST /api/v1/activity/{id}/steam-guard`.",
@@ -15769,6 +20553,44 @@
 					"status": {
 						"type": "string",
 						"description": "Always `started`; the result is in the server log and the games list."
+					}
+				}
+			},
+			"TailLine": {
+				"type": "object",
+				"description": "One line of a log tail. The text is untrusted game output with control characters\nremoved except colour sequences; render it as text.",
+				"required": ["at", "stream", "text"],
+				"properties": {
+					"at": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Time of the line in milliseconds since the Unix epoch; the file's modification time\nfor logs without line times."
+					},
+					"stream": {
+						"type": "string",
+						"description": "`stdout`, `stderr` or `input`."
+					},
+					"text": {
+						"type": "string",
+						"description": "The text."
+					}
+				}
+			},
+			"TailView": {
+				"type": "object",
+				"description": "The last lines of a log.",
+				"required": ["key", "lines"],
+				"properties": {
+					"key": {
+						"type": "string",
+						"description": "The log."
+					},
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/TailLine"
+						},
+						"description": "Lines, oldest first; at most the requested number."
 					}
 				}
 			},
@@ -15908,6 +20730,64 @@
 					"message": {
 						"type": "string",
 						"description": "Text to show to the person creating the token."
+					}
+				}
+			},
+			"TransferBody": {
+				"type": "object",
+				"description": "What a transfer token is for.",
+				"required": ["path", "direction"],
+				"properties": {
+					"direction": {
+						"$ref": "#/components/schemas/Direction",
+						"description": "`download` (needs `server.files.read`) or `upload` (needs `server.files.write`)."
+					},
+					"path": {
+						"type": "string",
+						"description": "Relative path of the file."
+					}
+				},
+				"additionalProperties": false
+			},
+			"TransferView": {
+				"type": "object",
+				"description": "A transfer token.",
+				"required": ["token", "expires_in_secs"],
+				"properties": {
+					"expires_in_secs": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Seconds the token stays valid.",
+						"minimum": 0
+					},
+					"token": {
+						"type": "string",
+						"description": "Pass as `token` to the download or upload; valid for 60 seconds and one use."
+					}
+				}
+			},
+			"UninstallAccepted": {
+				"type": "object",
+				"description": "A queued mod removal.",
+				"required": ["activity_id"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that removes it."
+					}
+				}
+			},
+			"UpdateAccepted": {
+				"type": "object",
+				"description": "Queued mod updates.",
+				"required": ["activity_ids"],
+				"properties": {
+					"activity_ids": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "One activity per mod with a newer version; empty when every mod is current."
 					}
 				}
 			},
@@ -16167,6 +21047,32 @@
 					"version": {
 						"type": "string",
 						"description": "Version text."
+					}
+				}
+			},
+			"WrittenView": {
+				"type": "object",
+				"description": "A finished write.",
+				"required": ["activity_id", "path", "size_bytes", "modified_at"],
+				"properties": {
+					"activity_id": {
+						"type": "string",
+						"description": "The activity that carried it."
+					},
+					"modified_at": {
+						"type": "integer",
+						"format": "int64",
+						"description": "New modification time in milliseconds since the Unix epoch."
+					},
+					"path": {
+						"type": "string",
+						"description": "The file."
+					},
+					"size_bytes": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes.",
+						"minimum": 0
 					}
 				}
 			}

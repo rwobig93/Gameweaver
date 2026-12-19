@@ -19,4 +19,10 @@ version?: string,
 /**
  * Disk space the installation uses, in bytes.
  */
-size_bytes: number, };
+size_bytes: number, 
+/**
+ * SHA-256 of the launch values Woven holds for the server (see
+ * [`crate::launch::launch_values_hash`]), lowercase hex; absent when it holds none. The
+ * server compares it with its own set and never stores it.
+ */
+launch_values_hash?: string, };

@@ -27,4 +27,13 @@ players?: number,
 /**
  * Player capacity, when the game's query protocol reports it.
  */
-max_players?: number, };
+max_players?: number, 
+/**
+ * Network receive rate of the server in bytes per second; absent where the host cannot
+ * account network use per server.
+ */
+net_rx_bytes_per_sec?: number, 
+/**
+ * Network send rate of the server in bytes per second; absent with the receive rate.
+ */
+net_tx_bytes_per_sec?: number, };

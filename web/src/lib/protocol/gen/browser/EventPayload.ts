@@ -115,4 +115,28 @@ after_seq: number,
 /**
  * How many lines were lost, when the host knows.
  */
-lost?: number, };
+lost?: number, } | { "type": "server_metrics", 
+/**
+ * When the sample was received, RFC 3339 UTC.
+ */
+at: string, 
+/**
+ * CPU use of the server's processes in tenths of a percent of one core.
+ */
+cpu_tenths: number, 
+/**
+ * Resident memory in bytes.
+ */
+memory_bytes: number, 
+/**
+ * Players online, when the game's query protocol reports it.
+ */
+players?: number, 
+/**
+ * Network receive rate in bytes per second, where the host accounts it.
+ */
+net_rx_bytes_per_sec?: number, 
+/**
+ * Network send rate in bytes per second, where the host accounts it.
+ */
+net_tx_bytes_per_sec?: number, };
