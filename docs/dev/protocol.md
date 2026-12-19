@@ -122,7 +122,7 @@ Presence changes are also published on the `host:{id}` topic as `host_presence` 
 
 ## Command queue
 
-`crates/gw-server/src/woven/commands.rs` (`CommandService`, the kind policy, hooks, Woven answer handling, lease expiry) and `woven/dispatcher.rs` (claiming and sending) keep a durable queue in the `commands` table (`crates/gw-db/src/repo/commands.rs`). `WovenState::commands()` returns the service; the listener starts the dispatcher. Tests are in `crates/gw-server/tests/woven_commands.rs` (a fake Woven from `tests/support/woven_session.rs`) and `crates/gw-db/tests/commands_repo.rs`.
+`crates/gw-server/src/woven/commands.rs` (`CommandService`, the kind policy, hooks, Woven answer handling, lease expiry) and `woven/dispatcher.rs` (claiming and sending) keep a durable queue in the `commands` table (`crates/gw-db/src/repo/commands.rs`). `WovenState::commands()` returns the service; the listener starts the dispatcher. Tests are in `crates/gw-server/tests/woven_commands.rs` (the fake Woven in `crates/gw-testkit/src/fake_woven.rs`; `tests/support/woven_session.rs` keeps only the server side) and `crates/gw-db/tests/commands_repo.rs`.
 
 ### Lifecycle
 
