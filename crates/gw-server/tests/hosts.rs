@@ -456,12 +456,13 @@ async fn four_samples_per_minute_make_one_rollup_row_per_minute() {
         let (world, _) = rig(db.clone()).await;
         let host = world.entities.host_own.clone();
         let telemetry = Arc::clone(world.app.state.woven().unwrap().telemetry().unwrap());
+        // Minutes in the future, so the background flush of past minutes never drains them early.
         let start = now()
             .replace_second(0)
             .unwrap()
             .replace_nanosecond(0)
             .unwrap()
-            - time::Duration::minutes(10);
+            + time::Duration::minutes(10);
         let at = |minute: i64, second: i64| {
             start + time::Duration::minutes(minute) + time::Duration::seconds(second)
         };
