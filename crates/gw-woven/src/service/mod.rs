@@ -558,14 +558,23 @@ mod tests {
     fn console_host_starts_and_stops_woven_without_a_service_manager() {
         let dir = tempfile::tempdir().unwrap();
         let stop = CancellationToken::new();
-        let stopper = stop_after(&stop, Duration::from_millis(300));
         let recorder = Recorder::default();
         let started = Instant::now();
-        ServiceHost::new(stop, false)
-            .run(test_woven(dir.path()), &recorder)
-            .unwrap();
-        stopper.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::scope(|scope| {
+            // Stop only once Woven reports Running; give up waiting after a generous limit so
+            // a hang still ends the test.
+            scope.spawn(|| {
+                let limit = Instant::now() + Duration::from_secs(10);
+                while !recorder.phases().contains(&Phase::Running) && Instant::now() < limit {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                stop.cancel();
+            });
+            ServiceHost::new(stop.clone(), false)
+                .run(test_woven(dir.path()), &recorder)
+                .unwrap();
+        });
+        assert!(started.elapsed() < Duration::from_secs(15));
         assert_eq!(
             recorder.phases(),
             [

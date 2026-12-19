@@ -10,7 +10,7 @@ use std::process::Command;
 use sqlx::SqliteConnection;
 use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{ConnectOptions, SqlSafeStr};
+use sqlx::{ConnectOptions, Connection, SqlSafeStr};
 
 use super::runtime_db::{lint_additive, migrator};
 use super::*;
@@ -649,7 +649,7 @@ async fn a_runtime_db_migrated_by_a_newer_release_still_works() {
         .run(&mut conn)
         .await
         .unwrap();
-    drop(conn);
+    conn.close().await.unwrap();
 
     let store = open(dir.path()).await;
     store
@@ -703,7 +703,7 @@ async fn a_previous_runtime_schema_with_data_opens_with_the_current_code() {
     .execute(&mut conn)
     .await
     .unwrap();
-    drop(conn);
+    conn.close().await.unwrap();
 
     let store = open(dir.path()).await;
     assert!(matches!(
