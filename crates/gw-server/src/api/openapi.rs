@@ -49,6 +49,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::hosts_enroll::Doc::openapi());
     doc.merge(super::hosts::Doc::openapi());
     doc.merge(super::jobs_activity::Doc::openapi());
+    doc.merge(super::games::Doc::openapi());
     doc.merge(Doc::openapi());
     doc.components.get_or_insert_default().add_security_scheme(
         SESSION_COOKIE,

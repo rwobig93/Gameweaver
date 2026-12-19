@@ -10,6 +10,7 @@ pub mod commands;
 pub mod email_outbox;
 pub mod email_tokens;
 pub mod enroll_tokens;
+pub mod games;
 pub mod grants;
 pub mod host_metrics;
 pub mod hosts;

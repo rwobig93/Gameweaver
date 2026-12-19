@@ -13,6 +13,7 @@ Audience: people who install and run Gameweaver. Pages marked "coming soon" are 
 
 - Create your first game server - first-game-server (coming soon)
 - Run manual (non-Steam) games - manual-games (coming soon)
+- Add and find games in the catalogue - [games](games.md)
 - Update Gameweaver and game servers - updates (coming soon)
 - Back up and restore - backups (coming soon)
 - Follow and cancel activities on your hosts - [activity](activity.md)

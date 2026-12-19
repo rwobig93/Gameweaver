@@ -9,6 +9,7 @@ use crate::rbac::Routes;
 pub mod account_email;
 pub mod audit;
 pub mod auth;
+pub mod games;
 pub mod grants;
 pub mod health;
 pub mod hosts;
@@ -47,6 +48,7 @@ pub fn router() -> Routes {
         .merge(hosts_enroll::routes())
         .merge(hosts::routes())
         .merge(jobs_activity::routes())
+        .merge(games::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }
