@@ -1,1 +1,42 @@
-//! Game definitions, profiles and effective configuration resolution for supported game servers.
+//! Game definitions, profile layering and placeholder rendering for supported game servers.
+//!
+//! - [`model`]: the definition ([`Definition`]) and overlay ([`ProfileOverlay`]) types.
+//! - [`resolve`]: game default, then shared profile, then server override, with provenance.
+//! - [`placeholders`]: `{{gw.<name>}}` templates and per-format escaping.
+//! - [`launch`]: argv construction for launch steps; no shell is ever involved.
+//! - [`validate`]: path, launch, interpreter and template rules plus admin-only flags.
+//!
+//! The crate performs no IO.
+
+pub mod launch;
+pub mod model;
+pub mod placeholders;
+pub mod resolve;
+pub mod validate;
+
+pub use launch::{LaunchCommand, LaunchError, Program, build_launch};
+pub use model::{
+    ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch, LaunchOption, LaunchPatch,
+    LaunchStep, Os, ParseError, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec,
+    ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec,
+    Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StopMethod, StopSpec,
+};
+pub use placeholders::{
+    Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,
+    render_resource,
+};
+pub use resolve::{Layer, Resolved, ResolvedItem, ResolvedLaunchStep, ResolvedResource, resolve};
+pub use validate::{
+    AdminReason, Issue, IssueCode, PathError, Validated, ValidationErrors, validate_definition,
+    validate_overlay, validate_relative_path,
+};
+
+/// JSON Schema of [`Definition`] for import validation and docs.
+pub fn definition_schema() -> serde_json::Value {
+    schemars::schema_for!(Definition).to_value()
+}
+
+/// JSON Schema of [`ProfileOverlay`] for import validation and docs.
+pub fn overlay_schema() -> serde_json::Value {
+    schemars::schema_for!(ProfileOverlay).to_value()
+}

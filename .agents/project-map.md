@@ -16,7 +16,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-common - confined paths, atomic writes, hashing, safe archive extraction, owner-only file ACLs (Windows), SSRF-guarded outbound HTTP client (net feature)
 - crates/gw-common/src/net/ - SSRF-guarded outbound HTTP client (net feature): address classes and allowlist (ssrf.rs), connect-time vetting resolver (resolver.rs), redirect policy, body caps
 - crates/gw-gamedef - game definitions, profile layering, placeholders, config formats (INI/XML/JSON/raw)
-- crates/gw-query - A2S and Minecraft SLP query clients
+- crates/gw-gamedef/src/{model,resolve,placeholders,launch,validate}.rs - definition and overlay model, layered resolve with provenance, {{gw.*}} templates and per-format escaping, argv launch building, path/launch validation and admin flags; tests/{resolve,placeholders,validate}.rs; docs/dev/game-definitions.md
+- crates/gw-query - A2S and Minecraft SLP query clients (a2s.rs, minecraft.rs, reader.rs, QuerySpec in lib.rs); fixtures in tests/; docs/dev/query-probes.md; Woven adapter in crates/gw-woven/src/runtime/probe.rs
 - crates/gw-update - signed manifest, minisign verification, verified download, swap primitives, update records and trust state
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
@@ -104,3 +105,5 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - ci/tool-versions.env - pinned CI tool versions shared by the linux and windows preflights
 - docs/ - human-only docs: user/, dev/ (conventions.md, adr/, security/, api.md, realtime.md), images/screenshots/, screenshots.md
 - temp/ - agent scratch, plans, never committed
+- crates/gw-server/src/catalogue/ - game catalogue: games.rs (name, slug, image and store URL rules, GameUsages registry of games with servers), source.rs (GameSource and the VersionSource strategy trait, implementations registered by Steam and manual features), mod.rs (ui.allowed_image_hosts setting)
+- crates/gw-server/src/api/games.rs, crates/gw-db/src/repo/games.rs - /api/v1/games list, CRUD and versions; games, game_metadata and game_versions tables (migration *_games.sql)

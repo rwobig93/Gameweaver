@@ -1,0 +1,1033 @@
+//! Validation of definitions and overlays.
+//!
+//! The server validates on every write and Woven re-validates every resolved definition it
+//! receives before use, so a compromised or buggy panel cannot point a launch at a binary
+//! outside the install dir, write outside it, or smuggle arguments through placeholders.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{
+    ContentType, Definition, Interpreter, ItemPatch, LaunchStep, Os, PortRole, ProfileOverlay,
+    QueryProtocol, ReadinessCheck, Resource, ResourceFile, SCHEMA_VERSION, StopMethod,
+};
+use crate::placeholders::{Escape, Segment, Template};
+
+/// Maximum relative path length in bytes.
+pub const MAX_PATH_BYTES: usize = 1024;
+/// Maximum number of path components.
+pub const MAX_PATH_DEPTH: usize = 64;
+/// Maximum resources per definition or overlay.
+pub const MAX_RESOURCES: usize = 512;
+/// Maximum config items per resource.
+pub const MAX_ITEMS: usize = 4096;
+/// Maximum launch steps.
+pub const MAX_LAUNCH_STEPS: usize = 16;
+/// Maximum arguments per list (args, interpreter args, option args, extra args).
+pub const MAX_ARGS: usize = 256;
+/// Maximum options per launch step.
+pub const MAX_OPTIONS: usize = 64;
+/// Maximum environment variables per launch step.
+pub const MAX_ENV: usize = 64;
+/// Maximum length of keys and item locators in bytes.
+pub const MAX_KEY_BYTES: usize = 256;
+/// Maximum length of a stop command in bytes.
+pub const MAX_COMMAND_BYTES: usize = 1024;
+/// Maximum length of a readiness regex in bytes.
+pub const MAX_REGEX_BYTES: usize = 512;
+
+/// Environment variables a definition may not set: they inject code into the process or its
+/// interpreter, or change how programs are found.
+const DENIED_ENV: &[&str] = &[
+    "LD_PRELOAD",
+    "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES",
+    "BASH_ENV",
+    "ENV",
+    "SHELLOPTS",
+    "PATH",
+    "PATHEXT",
+    "COMSPEC",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "NODE_OPTIONS",
+    "PERL5OPT",
+    "PYTHONSTARTUP",
+    "PYTHONPATH",
+    "PSMODULEPATH",
+];
+
+/// JVM option prefixes allowed in `interpreter_args`. Anything else (for example
+/// `-XX:OnError`, `-javaagent`, `@argfiles`, `-jar`) is rejected.
+const JVM_ALLOWED_PREFIXES: &[&str] = &[
+    "-Xms",
+    "-Xmx",
+    "-Xmn",
+    "-Xss",
+    "-Xlog:",
+    "-Xshare:",
+    "-XX:+",
+    "-XX:-",
+    "-XX:",
+    "-D",
+    "-server",
+    "-ea",
+    "-da",
+    "--add-opens=",
+    "--add-exports=",
+    "--add-modules=",
+    "--enable-native-access=",
+    "--enable-preview",
+];
+
+/// `-XX:` options that run commands or load agents.
+const JVM_DENIED_XX: &[&str] = &["OnError", "OnOutOfMemoryError"];
+
+/// Extensions that need an explicit interpreter so the right argument rules apply.
+const INTERPRETED_EXTENSIONS: &[&str] =
+    &["bat", "cmd", "ps1", "jar", "vbs", "js", "wsf", "py", "lua"];
+
+/// A path rule violation.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PathError {
+    /// The path is empty.
+    #[error("path is empty")]
+    Empty,
+    /// Longer than [`MAX_PATH_BYTES`] or deeper than [`MAX_PATH_DEPTH`].
+    #[error("path is too long or too deep")]
+    TooLong,
+    /// Absolute, rooted, drive-relative, UNC or device path.
+    #[error("path must be relative")]
+    NotRelative,
+    /// A `..` component.
+    #[error("path must not contain `..`")]
+    ParentComponent,
+    /// An empty or `.` component.
+    #[error("path has an empty or `.` component")]
+    EmptyComponent,
+    /// A character not allowed in portable file names (including `:` for streams).
+    #[error("path contains the forbidden character {0:?}")]
+    ForbiddenChar(char),
+    /// A Windows reserved device name such as `CON` or `COM1`.
+    #[error("path uses the reserved device name `{0}`")]
+    ReservedName(String),
+    /// A component ending in a dot or space.
+    #[error("path component ends with a dot or space")]
+    TrailingDotOrSpace,
+}
+
+/// Validates a relative path inside a root and returns it normalised to `/` separators.
+///
+/// Rejects empty, absolute, drive, UNC and `\\?\` paths, `..`, `.` and empty components,
+/// `:` (alternate data streams), control and Windows-forbidden characters, reserved device
+/// names with any extension, trailing dots or spaces, and paths over the length or depth caps.
+pub fn validate_relative_path(path: &str) -> Result<String, PathError> {
+    if path.is_empty() {
+        return Err(PathError::Empty);
+    }
+    if path.len() > MAX_PATH_BYTES {
+        return Err(PathError::TooLong);
+    }
+    if path.starts_with(['/', '\\']) {
+        return Err(PathError::NotRelative);
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(PathError::NotRelative);
+    }
+    let mut parts = Vec::new();
+    for part in path.split(['/', '\\']) {
+        validate_component(part)?;
+        parts.push(part);
+    }
+    if parts.len() > MAX_PATH_DEPTH {
+        return Err(PathError::TooLong);
+    }
+    Ok(parts.join("/"))
+}
+
+fn validate_component(part: &str) -> Result<(), PathError> {
+    match part {
+        "" | "." => return Err(PathError::EmptyComponent),
+        ".." => return Err(PathError::ParentComponent),
+        _ => {}
+    }
+    if let Some(ch) = part
+        .chars()
+        .find(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+    {
+        return Err(PathError::ForbiddenChar(ch));
+    }
+    if part.ends_with(['.', ' ']) {
+        return Err(PathError::TrailingDotOrSpace);
+    }
+    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
+    if is_reserved_name(stem) {
+        return Err(PathError::ReservedName(part.to_owned()));
+    }
+    Ok(())
+}
+
+fn is_reserved_name(stem: &str) -> bool {
+    let upper = stem.to_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let Some(prefix) = upper.get(..3) else {
+        return false;
+    };
+    if prefix != "COM" && prefix != "LPT" {
+        return false;
+    }
+    let mut rest = upper[3..].chars();
+    matches!(
+        (rest.next(), rest.next()),
+        (Some('0'..='9' | '\u{B9}' | '\u{B2}' | '\u{B3}'), None)
+    )
+}
+
+/// Category of a validation issue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueCode {
+    /// Unsupported schema version.
+    SchemaVersion,
+    /// A path breaks the path rules.
+    InvalidPath,
+    /// A key is malformed or too long.
+    InvalidKey,
+    /// A key or identity appears twice.
+    Duplicate,
+    /// A template is unsafe for its context.
+    Template,
+    /// A count or length limit is exceeded.
+    TooLarge,
+    /// Launch or interpreter rules are broken.
+    Launch,
+    /// An environment variable is malformed or denied.
+    Env,
+    /// A value is out of range or inconsistent.
+    InvalidValue,
+    /// Two definitions of the same thing conflict.
+    Conflict,
+}
+
+/// One validation problem with its location in the document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Issue {
+    /// Location, for example `resources[2].items[0].value`.
+    pub location: String,
+    /// Category.
+    pub code: IssueCode,
+    /// Human-readable description.
+    pub message: String,
+}
+
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.location, self.message)
+    }
+}
+
+/// Every issue found in a document.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{} validation issue(s); first: {}", .issues.len(), .issues.first().map_or_else(String::new, ToString::to_string))]
+pub struct ValidationErrors {
+    /// All issues, in document order.
+    pub issues: Vec<Issue>,
+}
+
+/// Why a document needs an admin to write it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum AdminReason {
+    /// Free-form extra args on a launch step.
+    ExtraArgs {
+        /// Launch step key.
+        step: String,
+    },
+    /// An overlay defines a resource the game default does not have.
+    NewResource {
+        /// Resource key.
+        key: String,
+    },
+}
+
+/// Outcome of a successful validation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Validated {
+    /// Reasons the document requires an admin; empty if any editor may write it.
+    pub requires_admin: Vec<AdminReason>,
+}
+
+impl Validated {
+    /// Whether writing the document requires an admin.
+    pub fn requires_admin(&self) -> bool {
+        !self.requires_admin.is_empty()
+    }
+}
+
+#[derive(Default)]
+struct Collector {
+    issues: Vec<Issue>,
+    admin: Vec<AdminReason>,
+}
+
+impl Collector {
+    fn push(&mut self, location: impl Into<String>, code: IssueCode, message: impl Into<String>) {
+        self.issues.push(Issue {
+            location: location.into(),
+            code,
+            message: message.into(),
+        });
+    }
+
+    fn finish(self) -> Result<Validated, ValidationErrors> {
+        if self.issues.is_empty() {
+            Ok(Validated {
+                requires_admin: self.admin,
+            })
+        } else {
+            Err(ValidationErrors {
+                issues: self.issues,
+            })
+        }
+    }
+
+    fn schema_version(&mut self, found: u16) {
+        if found != SCHEMA_VERSION {
+            self.push(
+                "schema_version",
+                IssueCode::SchemaVersion,
+                format!("unsupported schema_version {found}; expected {SCHEMA_VERSION}"),
+            );
+        }
+    }
+
+    fn count(&mut self, location: &str, len: usize, max: usize) -> bool {
+        if len > max {
+            self.push(
+                location,
+                IssueCode::TooLarge,
+                format!("more than {max} entries"),
+            );
+            return false;
+        }
+        true
+    }
+
+    fn key(&mut self, location: &str, key: &str) {
+        let ok = !key.is_empty()
+            && key.len() <= 64
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+        if !ok {
+            self.push(
+                location,
+                IssueCode::InvalidKey,
+                "keys are 1-64 characters of A-Z, a-z, 0-9, `_`, `-` and `.`",
+            );
+        }
+    }
+
+    fn text(&mut self, location: &str, text: &str, max: usize) {
+        if text.len() > max {
+            self.push(
+                location,
+                IssueCode::TooLarge,
+                format!("longer than {max} bytes"),
+            );
+        } else if text.chars().any(char::is_control) {
+            self.push(
+                location,
+                IssueCode::InvalidValue,
+                "control characters are not allowed",
+            );
+        }
+    }
+
+    fn template(&mut self, location: &str, template: &Template, escape: Escape) {
+        if let Err(e) = template.check(escape) {
+            self.push(location, IssueCode::Template, e.to_string());
+        }
+    }
+
+    fn path(&mut self, location: &str, path: &str) -> Option<String> {
+        match validate_relative_path(path) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                self.push(location, IssueCode::InvalidPath, e.to_string());
+                None
+            }
+        }
+    }
+}
+
+/// Validates a complete definition (a game default or a resolved definition).
+pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErrors> {
+    let mut c = Collector::default();
+    c.schema_version(def.schema_version);
+
+    if c.count("resources", def.resources.len(), MAX_RESOURCES) {
+        let mut keys = BTreeSet::new();
+        for (i, res) in def.resources.iter().enumerate() {
+            let loc = format!("resources[{i}]");
+            if !keys.insert(res.key.as_str()) {
+                c.push(
+                    format!("{loc}.key"),
+                    IssueCode::Duplicate,
+                    format!("duplicate resource key `{}`", res.key),
+                );
+            }
+            check_resource(&mut c, &loc, res);
+        }
+    }
+
+    if c.count("launch", def.launch.len(), MAX_LAUNCH_STEPS) {
+        let mut keys = BTreeSet::new();
+        for (i, step) in def.launch.iter().enumerate() {
+            let loc = format!("launch[{i}]");
+            if !keys.insert(step.key.as_str()) {
+                c.push(
+                    format!("{loc}.key"),
+                    IssueCode::Duplicate,
+                    format!("duplicate launch step `{}`", step.key),
+                );
+            }
+            check_launch_step(&mut c, &loc, step);
+        }
+    }
+
+    check_no_overwrite_of_executables(&mut c, def);
+    check_runtime_specs(&mut c, def);
+    c.finish()
+}
+
+/// Validates an overlay on its own: structure, keys, paths of new resources and admin flags.
+///
+/// Template contexts of patched items depend on the inherited resource format, so writers
+/// also validate the resolved definition with [`validate_definition`].
+pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, ValidationErrors> {
+    let mut c = Collector::default();
+    c.schema_version(overlay.schema_version);
+
+    if c.count("resources", overlay.resources.len(), MAX_RESOURCES) {
+        let mut keys = BTreeSet::new();
+        for (i, patch) in overlay.resources.iter().enumerate() {
+            let loc = format!("resources[{i}]");
+            c.key(&format!("{loc}.key"), &patch.key);
+            if !keys.insert(patch.key.as_str()) {
+                c.push(
+                    format!("{loc}.key"),
+                    IssueCode::Duplicate,
+                    format!("resource `{}` is patched twice", patch.key),
+                );
+            }
+            if patch.remove && (patch.define.is_some() || !patch.items.is_empty()) {
+                c.push(
+                    &loc,
+                    IssueCode::Conflict,
+                    "a removed resource cannot also be defined or patched",
+                );
+            }
+            if let Some(file) = &patch.define {
+                c.admin.push(AdminReason::NewResource {
+                    key: patch.key.clone(),
+                });
+                check_resource_file(&mut c, &loc, file);
+            }
+            let escape = patch
+                .define
+                .as_ref()
+                .and_then(|f| Escape::for_content(f.content));
+            if patch
+                .define
+                .as_ref()
+                .is_some_and(|f| !f.content.accepts_items())
+                && !patch.items.is_empty()
+            {
+                c.push(
+                    format!("{loc}.items"),
+                    IssueCode::InvalidValue,
+                    "this content type takes no config items",
+                );
+            }
+            if c.count(&format!("{loc}.items"), patch.items.len(), MAX_ITEMS) {
+                check_item_patches(&mut c, &loc, &patch.items, escape);
+            }
+        }
+    }
+
+    if c.count("launch", overlay.launch.len(), MAX_LAUNCH_STEPS) {
+        let mut steps = BTreeSet::new();
+        for (i, patch) in overlay.launch.iter().enumerate() {
+            let loc = format!("launch[{i}]");
+            c.key(&format!("{loc}.step"), &patch.step);
+            if !steps.insert(patch.step.as_str()) {
+                c.push(
+                    format!("{loc}.step"),
+                    IssueCode::Duplicate,
+                    format!("step `{}` is patched twice", patch.step),
+                );
+            }
+            if c.count(&format!("{loc}.options"), patch.options.len(), MAX_OPTIONS) {
+                for key in patch.options.keys() {
+                    c.key(&format!("{loc}.options.{key}"), key);
+                }
+            }
+            if let Some(extra) = &patch.extra_args {
+                if c.count(&format!("{loc}.extra_args"), extra.len(), MAX_ARGS) {
+                    for (j, arg) in extra.iter().enumerate() {
+                        // The step's interpreter is unknown here; the batch rules are the
+                        // stricter superset and are re-checked on the resolved definition.
+                        c.template(&format!("{loc}.extra_args[{j}]"), arg, Escape::Arg);
+                    }
+                }
+                if !extra.is_empty() {
+                    c.admin.push(AdminReason::ExtraArgs {
+                        step: patch.step.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(stall) = overlay.readiness.and_then(|r| r.stall_timeout_secs) {
+        check_stall_timeout(&mut c, "readiness.stall_timeout_secs", stall);
+    }
+    c.finish()
+}
+
+fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
+    c.key(&format!("{loc}.key"), &res.key);
+    check_paths(
+        c,
+        loc,
+        res.path_windows.as_deref(),
+        res.path_linux.as_deref(),
+    );
+    let escape = Escape::for_content(res.content);
+    if escape.is_none() && !res.items.is_empty() {
+        c.push(
+            format!("{loc}.items"),
+            IssueCode::InvalidValue,
+            "this content type takes no config items",
+        );
+        return;
+    }
+    if !c.count(&format!("{loc}.items"), res.items.len(), MAX_ITEMS) {
+        return;
+    }
+    let mut groups: BTreeMap<_, (usize, bool)> = BTreeMap::new();
+    for (j, item) in res.items.iter().enumerate() {
+        let item_loc = format!("{loc}.items[{j}]");
+        check_item_id(
+            c,
+            &item_loc,
+            &item.path,
+            &item.category,
+            &item.key,
+            res.content,
+        );
+        if let Some(name) = &item.friendly_name {
+            c.text(&format!("{item_loc}.friendly_name"), name, MAX_KEY_BYTES);
+        }
+        if let Some(escape) = escape {
+            c.template(&format!("{item_loc}.value"), &item.value, escape);
+        }
+        let entry = groups.entry(item.id()).or_insert((0, true));
+        entry.0 += 1;
+        entry.1 &= item.duplicate_key;
+    }
+    for (id, (count, all_dup)) in groups {
+        if count > 1 && !all_dup {
+            c.push(
+                format!("{loc}.items"),
+                IssueCode::Duplicate,
+                format!("item `{id}` repeats without duplicate_key on every entry"),
+            );
+        }
+    }
+}
+
+fn check_resource_file(c: &mut Collector, loc: &str, file: &ResourceFile) {
+    check_paths(
+        c,
+        &format!("{loc}.define"),
+        file.path_windows.as_deref(),
+        file.path_linux.as_deref(),
+    );
+}
+
+fn check_paths(c: &mut Collector, loc: &str, windows: Option<&str>, linux: Option<&str>) {
+    if windows.is_none() && linux.is_none() {
+        c.push(
+            loc,
+            IssueCode::InvalidPath,
+            "a resource needs path_windows, path_linux or both",
+        );
+    }
+    if let Some(p) = windows {
+        c.path(&format!("{loc}.path_windows"), p);
+    }
+    if let Some(p) = linux {
+        c.path(&format!("{loc}.path_linux"), p);
+    }
+}
+
+fn check_item_id(
+    c: &mut Collector,
+    loc: &str,
+    path: &str,
+    category: &str,
+    key: &str,
+    content: ContentType,
+) {
+    c.text(&format!("{loc}.path"), path, MAX_KEY_BYTES);
+    c.text(&format!("{loc}.category"), category, MAX_KEY_BYTES);
+    c.text(&format!("{loc}.key"), key, MAX_KEY_BYTES);
+    if path.is_empty() && key.is_empty() {
+        c.push(
+            loc,
+            IssueCode::InvalidKey,
+            "an item needs a path, a key or both",
+        );
+    }
+    if content == ContentType::Ini {
+        if key.is_empty() || key.contains(['=', '[', ']']) || key.trim() != key {
+            c.push(
+                format!("{loc}.key"),
+                IssueCode::InvalidKey,
+                "INI keys are non-empty, untrimmed and without `=`, `[` or `]`",
+            );
+        }
+        if category.contains([']', '[']) {
+            c.push(
+                format!("{loc}.category"),
+                IssueCode::InvalidKey,
+                "INI sections cannot contain `[` or `]`",
+            );
+        }
+    }
+}
+
+fn check_item_patches(c: &mut Collector, loc: &str, items: &[ItemPatch], escape: Option<Escape>) {
+    let mut removed = BTreeSet::new();
+    let mut set = BTreeSet::new();
+    for (j, item) in items.iter().enumerate() {
+        let item_loc = format!("{loc}.items[{j}]");
+        c.text(&format!("{item_loc}.path"), &item.path, MAX_KEY_BYTES);
+        c.text(
+            &format!("{item_loc}.category"),
+            &item.category,
+            MAX_KEY_BYTES,
+        );
+        c.text(&format!("{item_loc}.key"), &item.key, MAX_KEY_BYTES);
+        if item.path.is_empty() && item.key.is_empty() {
+            c.push(
+                &item_loc,
+                IssueCode::InvalidKey,
+                "an item needs a path, a key or both",
+            );
+        }
+        if let Some(name) = &item.friendly_name {
+            c.text(&format!("{item_loc}.friendly_name"), name, MAX_KEY_BYTES);
+        }
+        match (&item.value, item.remove) {
+            (Some(_), true) => c.push(
+                &item_loc,
+                IssueCode::Conflict,
+                "an item patch cannot both remove and set a value",
+            ),
+            (None, false) => c.push(
+                &item_loc,
+                IssueCode::InvalidValue,
+                "an item patch needs a value or remove",
+            ),
+            (Some(value), false) => {
+                if let Some(escape) = escape {
+                    c.template(&format!("{item_loc}.value"), value, escape);
+                }
+                set.insert(item.id());
+            }
+            (None, true) => {
+                removed.insert(item.id());
+            }
+        }
+    }
+    for id in removed.intersection(&set) {
+        c.push(
+            format!("{loc}.items"),
+            IssueCode::Conflict,
+            format!("item `{id}` is both removed and set"),
+        );
+    }
+}
+
+fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
+    c.key(&format!("{loc}.key"), &step.key);
+    let Some(executable) = c.path(&format!("{loc}.executable"), &step.executable) else {
+        return;
+    };
+    let extension = executable
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    match step.interpreter {
+        Some(interp) => {
+            if !extension
+                .as_deref()
+                .is_some_and(|ext| interp.script_extensions().contains(&ext))
+            {
+                c.push(
+                    format!("{loc}.executable"),
+                    IssueCode::Launch,
+                    format!(
+                        "{interp:?} runs only {} files",
+                        interp.script_extensions().join(", ")
+                    ),
+                );
+            }
+            if let Some(only) = interp.only_os()
+                && step.os != Some(only)
+            {
+                c.push(
+                    format!("{loc}.os"),
+                    IssueCode::Launch,
+                    format!("{interp:?} steps must set os to {only:?}"),
+                );
+            }
+        }
+        None => {
+            if let Some(ext) = extension
+                .as_deref()
+                .filter(|e| INTERPRETED_EXTENSIONS.contains(e))
+            {
+                c.push(
+                    format!("{loc}.interpreter"),
+                    IssueCode::Launch,
+                    format!("`.{ext}` files need an allowlisted interpreter"),
+                );
+            }
+        }
+    }
+
+    let escape = arg_escape(step.interpreter);
+    if !step.interpreter_args.is_empty() && step.interpreter != Some(Interpreter::Java) {
+        c.push(
+            format!("{loc}.interpreter_args"),
+            IssueCode::Launch,
+            "interpreter_args are only allowed for java",
+        );
+    }
+    if c.count(
+        &format!("{loc}.interpreter_args"),
+        step.interpreter_args.len(),
+        MAX_ARGS,
+    ) {
+        for (j, arg) in step.interpreter_args.iter().enumerate() {
+            let aloc = format!("{loc}.interpreter_args[{j}]");
+            c.template(&aloc, arg, escape);
+            check_jvm_option(c, &aloc, arg);
+        }
+    }
+    check_args(c, &format!("{loc}.args"), &step.args, escape);
+    check_args(c, &format!("{loc}.extra_args"), &step.extra_args, escape);
+    if !step.extra_args.is_empty() {
+        c.admin.push(AdminReason::ExtraArgs {
+            step: step.key.clone(),
+        });
+    }
+    if c.count(&format!("{loc}.options"), step.options.len(), MAX_OPTIONS) {
+        let mut keys = BTreeSet::new();
+        for (j, option) in step.options.iter().enumerate() {
+            let oloc = format!("{loc}.options[{j}]");
+            c.key(&format!("{oloc}.key"), &option.key);
+            if !keys.insert(option.key.as_str()) {
+                c.push(
+                    format!("{oloc}.key"),
+                    IssueCode::Duplicate,
+                    format!("duplicate option `{}`", option.key),
+                );
+            }
+            if let Some(name) = &option.friendly_name {
+                c.text(&format!("{oloc}.friendly_name"), name, MAX_KEY_BYTES);
+            }
+            check_args(c, &format!("{oloc}.args"), &option.args, escape);
+        }
+    }
+    if c.count(&format!("{loc}.env"), step.env.len(), MAX_ENV) {
+        for (name, value) in &step.env {
+            let eloc = format!("{loc}.env.{name}");
+            check_env_name(c, &eloc, name);
+            c.template(&eloc, value, Escape::Env);
+        }
+    }
+}
+
+/// The argument context for a launch step's interpreter.
+pub(crate) fn arg_escape(interpreter: Option<Interpreter>) -> Escape {
+    if interpreter == Some(Interpreter::Cmd) {
+        Escape::BatchArg
+    } else {
+        Escape::Arg
+    }
+}
+
+fn check_args(c: &mut Collector, loc: &str, args: &[Template], escape: Escape) {
+    if c.count(loc, args.len(), MAX_ARGS) {
+        for (j, arg) in args.iter().enumerate() {
+            c.template(&format!("{loc}[{j}]"), arg, escape);
+        }
+    }
+}
+
+fn check_jvm_option(c: &mut Collector, loc: &str, arg: &Template) {
+    let leading = match arg.segments().next() {
+        Some(Segment::Literal(text)) => text,
+        Some(Segment::Placeholder(_)) | None => "",
+    };
+    let allowed = JVM_ALLOWED_PREFIXES.iter().any(|p| leading.starts_with(p));
+    let denied = leading
+        .strip_prefix("-XX:")
+        .map(|rest| rest.trim_start_matches(['+', '-']))
+        .is_some_and(|name| JVM_DENIED_XX.iter().any(|d| name.starts_with(d)));
+    if !allowed || denied {
+        c.push(
+            loc,
+            IssueCode::Launch,
+            "JVM option is not on the allowlist (memory, -XX:, -D, module and preview options)",
+        );
+    }
+}
+
+fn check_env_name(c: &mut Collector, loc: &str, name: &str) {
+    let well_formed = name.len() <= 128
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !well_formed {
+        c.push(
+            loc,
+            IssueCode::Env,
+            "environment names are letters, digits and `_`, not starting with a digit",
+        );
+        return;
+    }
+    let upper = name.to_ascii_uppercase();
+    if DENIED_ENV.contains(&upper.as_str())
+        || upper.starts_with("GW_")
+        || upper.starts_with("DYLD_")
+    {
+        c.push(
+            loc,
+            IssueCode::Env,
+            format!("environment variable `{name}` is not allowed"),
+        );
+    }
+}
+
+/// Rejects writing resources (config, raw, deleted) that target a launch executable, which
+/// would let config content replace the program that runs.
+fn check_no_overwrite_of_executables(c: &mut Collector, def: &Definition) {
+    for os in [Os::Windows, Os::Linux] {
+        let executables: BTreeSet<String> = def
+            .launch
+            .iter()
+            .filter(|s| s.os.is_none_or(|o| o == os))
+            .filter_map(|s| validate_relative_path(&s.executable).ok())
+            .map(|p| fold_case(&p, os))
+            .collect();
+        for (i, res) in def.resources.iter().enumerate() {
+            if !res.content.writes_file() {
+                continue;
+            }
+            let Some(path) = res
+                .path_for(os)
+                .and_then(|p| validate_relative_path(p).ok())
+            else {
+                continue;
+            };
+            if executables.contains(&fold_case(&path, os)) {
+                c.push(
+                    format!("resources[{i}]"),
+                    IssueCode::Conflict,
+                    format!(
+                        "resource `{}` would write over a launch executable",
+                        res.key
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn fold_case(path: &str, os: Os) -> String {
+    match os {
+        Os::Windows => path.to_lowercase(),
+        Os::Linux => path.to_owned(),
+    }
+}
+
+fn check_runtime_specs(c: &mut Collector, def: &Definition) {
+    let stop = &def.stop;
+    match (stop.method, &stop.command) {
+        (StopMethod::Signal, Some(_)) => {
+            c.push(
+                "stop.command",
+                IssueCode::InvalidValue,
+                "the signal method takes no command",
+            );
+        }
+        (StopMethod::Stdin | StopMethod::Rcon, None) => {
+            c.push(
+                "stop.command",
+                IssueCode::InvalidValue,
+                "stdin and rcon stops need a command",
+            );
+        }
+        (_, Some(command)) => {
+            c.text("stop.command", command, MAX_COMMAND_BYTES);
+            if command.trim().is_empty() {
+                c.push(
+                    "stop.command",
+                    IssueCode::InvalidValue,
+                    "the stop command is empty",
+                );
+            }
+        }
+        (StopMethod::Signal, None) => {}
+    }
+    if !(1..=3600).contains(&stop.graceful_timeout_secs) {
+        c.push(
+            "stop.graceful_timeout_secs",
+            IssueCode::InvalidValue,
+            "must be 1 to 3600 seconds",
+        );
+    }
+
+    let mut roles = BTreeMap::new();
+    if c.count("ports.ports", def.ports.ports.len(), 16) {
+        for (i, port) in def.ports.ports.iter().enumerate() {
+            if roles.insert(port.role, port.offset_from).is_some() {
+                c.push(
+                    format!("ports.ports[{i}].role"),
+                    IssueCode::Duplicate,
+                    format!("port role {:?} is declared twice", port.role),
+                );
+            }
+        }
+        for (i, port) in def.ports.ports.iter().enumerate() {
+            let Some(offset) = port.offset_from else {
+                continue;
+            };
+            let loc = format!("ports.ports[{i}].offset_from");
+            match roles.get(&offset.role) {
+                None => c.push(
+                    &loc,
+                    IssueCode::InvalidValue,
+                    format!("base role {:?} is not declared", offset.role),
+                ),
+                Some(Some(_)) => c.push(
+                    &loc,
+                    IssueCode::InvalidValue,
+                    "the base role must not itself be an offset",
+                ),
+                Some(None) if offset.role == port.role => {
+                    c.push(
+                        &loc,
+                        IssueCode::InvalidValue,
+                        "a port cannot be offset from itself",
+                    );
+                }
+                Some(None) => {}
+            }
+            if !(1..=1000).contains(&offset.offset) {
+                c.push(
+                    format!("{loc}.offset"),
+                    IssueCode::InvalidValue,
+                    "must be 1 to 1000",
+                );
+            }
+        }
+    }
+    let declared = |role: PortRole| roles.contains_key(&role);
+
+    if let Some(query) = def.query
+        && query.protocol != QueryProtocol::None
+        && !declared(query.port_role)
+    {
+        c.push(
+            "query.port_role",
+            IssueCode::InvalidValue,
+            format!("port role {:?} is not declared", query.port_role),
+        );
+    }
+
+    check_stall_timeout(
+        c,
+        "readiness.stall_timeout_secs",
+        def.readiness.stall_timeout_secs,
+    );
+    if c.count("readiness.checks", def.readiness.checks.len(), 8) {
+        for (i, check) in def.readiness.checks.iter().enumerate() {
+            let loc = format!("readiness.checks[{i}]");
+            match check {
+                ReadinessCheck::Port { role } if !declared(*role) => {
+                    c.push(
+                        &loc,
+                        IssueCode::InvalidValue,
+                        format!("port role {role:?} is not declared"),
+                    );
+                }
+                ReadinessCheck::Query
+                    if def.query.is_none_or(|q| q.protocol == QueryProtocol::None) =>
+                {
+                    c.push(
+                        &loc,
+                        IssueCode::InvalidValue,
+                        "a query check needs a query spec",
+                    );
+                }
+                ReadinessCheck::LogRegex { pattern } => check_regex(c, &loc, pattern),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn check_stall_timeout(c: &mut Collector, loc: &str, secs: u32) {
+    if !(10..=86_400).contains(&secs) {
+        c.push(loc, IssueCode::InvalidValue, "must be 10 to 86400 seconds");
+    }
+}
+
+fn check_regex(c: &mut Collector, loc: &str, pattern: &str) {
+    if pattern.is_empty() || pattern.len() > MAX_REGEX_BYTES {
+        c.push(
+            loc,
+            IssueCode::InvalidValue,
+            format!("the pattern must be 1 to {MAX_REGEX_BYTES} bytes"),
+        );
+        return;
+    }
+    let parsed = regex_syntax::ParserBuilder::new()
+        .nest_limit(32)
+        .build()
+        .parse(pattern);
+    if let Err(e) = parsed {
+        c.push(
+            loc,
+            IssueCode::InvalidValue,
+            format!("invalid regular expression: {e}"),
+        );
+    }
+}

@@ -1,0 +1,288 @@
+//! Layered resolution: overrides, delete markers, provenance and skipped patches.
+
+#![allow(clippy::expect_used)]
+
+use gw_gamedef::resolve::WarningCode;
+use gw_gamedef::{
+    Definition, ItemId, Layer, ProfileOverlay, Resolved, resolve, validate_definition,
+    validate_overlay,
+};
+
+fn game_default() -> Definition {
+    Definition::from_json(
+        r#"{
+            "schema_version": 1,
+            "resources": [
+                {
+                    "key": "game-ini",
+                    "kind": "config_file",
+                    "content": "ini",
+                    "path_windows": "Config/Game.ini",
+                    "path_linux": "Config/Game.ini",
+                    "items": [
+                        { "category": "Server", "key": "Name", "value": "{{gw.server_name}}", "friendly_name": "Server name" },
+                        { "category": "Server", "key": "MaxPlayers", "value": "{{gw.max_players}}" },
+                        { "category": "Server", "key": "Motd", "value": "Welcome" },
+                        { "category": "Admins", "key": "Admin", "value": "alice", "duplicate_key": true },
+                        { "category": "Admins", "key": "Admin", "value": "bob", "duplicate_key": true },
+                        { "category": "Server", "key": "Pvp", "value": "true" }
+                    ]
+                },
+                {
+                    "key": "banlist",
+                    "kind": "config_file",
+                    "content": "raw",
+                    "path_linux": "banlist.txt"
+                }
+            ],
+            "launch": [
+                {
+                    "key": "server",
+                    "executable": "bin/server",
+                    "args": ["-port", "{{gw.game_port}}"],
+                    "options": [
+                        { "key": "log", "args": ["-log"], "enabled": true },
+                        { "key": "pve", "args": ["-pve"] }
+                    ]
+                }
+            ],
+            "ports": { "ports": [{ "role": "game", "protocol": "udp" }] }
+        }"#,
+    )
+    .expect("fixture parses")
+}
+
+fn shared() -> ProfileOverlay {
+    ProfileOverlay::from_json(
+        r#"{
+            "schema_version": 1,
+            "resources": [
+                {
+                    "key": "game-ini",
+                    "items": [
+                        { "category": "Server", "key": "Motd", "value": "Shared rules apply" },
+                        { "category": "Server", "key": "Pvp", "value": "false" },
+                        { "category": "Server", "key": "Difficulty", "value": "hard" }
+                    ]
+                }
+            ],
+            "launch": [{ "step": "server", "options": { "pve": true } }],
+            "readiness": { "stall_timeout_secs": 1200 }
+        }"#,
+    )
+    .expect("shared parses")
+}
+
+fn server() -> ProfileOverlay {
+    ProfileOverlay::from_json(
+        r#"{
+            "schema_version": 1,
+            "resources": [
+                {
+                    "key": "game-ini",
+                    "items": [
+                        { "category": "Server", "key": "Motd", "value": "Server rules" },
+                        { "category": "Server", "key": "Pvp", "remove": true },
+                        { "category": "Admins", "key": "Admin", "value": "carol", "duplicate_key": true }
+                    ]
+                },
+                { "key": "banlist", "remove": true }
+            ],
+            "launch": [{ "step": "server", "options": { "log": false } }]
+        }"#,
+    )
+    .expect("server parses")
+}
+
+fn item<'a>(
+    resolved: &'a Resolved,
+    resource: &str,
+    category: &str,
+    key: &str,
+) -> Vec<(&'a str, Layer)> {
+    resolved
+        .resources
+        .iter()
+        .find(|r| r.key == resource)
+        .expect("resource exists")
+        .items
+        .iter()
+        .filter(|i| i.item.category == category && i.item.key == key)
+        .map(|i| (i.item.value.as_str(), i.provenance))
+        .collect()
+}
+
+#[test]
+fn three_layers_override_delete_and_keep_provenance() {
+    let resolved = resolve(&game_default(), Some(&shared()), &server());
+
+    // Untouched values keep the game default provenance.
+    assert_eq!(
+        item(&resolved, "game-ini", "Server", "Name"),
+        [("{{gw.server_name}}", Layer::GameDefault)]
+    );
+    // The server override beats the shared profile, which beat the default.
+    assert_eq!(
+        item(&resolved, "game-ini", "Server", "Motd"),
+        [("Server rules", Layer::ServerOverride)]
+    );
+    // A shared-only addition survives with shared provenance.
+    assert_eq!(
+        item(&resolved, "game-ini", "Server", "Difficulty"),
+        [("hard", Layer::SharedProfile)]
+    );
+    // The server delete marker removes the value the shared profile set.
+    assert_eq!(
+        item(&resolved, "game-ini", "Server", "Pvp"),
+        [] as [(&str, Layer); 0]
+    );
+    // A duplicate-key group is replaced as a whole.
+    assert_eq!(
+        item(&resolved, "game-ini", "Admins", "Admin"),
+        [("carol", Layer::ServerOverride)]
+    );
+    // The whole banlist resource is deleted.
+    assert!(resolved.resources.iter().all(|r| r.key != "banlist"));
+
+    let removed: Vec<_> = resolved
+        .removals
+        .iter()
+        .map(|r| (r.resource.as_str(), r.item.clone(), r.by))
+        .collect();
+    assert_eq!(
+        removed,
+        [
+            (
+                "game-ini",
+                Some(ItemId {
+                    path: String::new(),
+                    category: "Server".into(),
+                    key: "Pvp".into()
+                }),
+                Layer::ServerOverride
+            ),
+            ("banlist", None, Layer::ServerOverride),
+        ]
+    );
+    assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+}
+
+#[test]
+fn replaced_items_keep_their_position_and_friendly_name() {
+    let overlay = ProfileOverlay::from_json(
+        r#"{ "schema_version": 1, "resources": [{ "key": "game-ini", "items": [
+            { "category": "Server", "key": "Name", "value": "Fixed name" }
+        ]}]}"#,
+    )
+    .expect("parses");
+    let resolved = resolve(&game_default(), None, &overlay);
+    let items = &resolved.resources[0].items;
+    assert_eq!(items[0].item.key, "Name");
+    assert_eq!(items[0].item.value.as_str(), "Fixed name");
+    assert_eq!(items[0].item.friendly_name.as_deref(), Some("Server name"));
+    assert_eq!(items[0].provenance, Layer::ServerOverride);
+    assert_eq!(items[1].item.key, "MaxPlayers");
+}
+
+#[test]
+fn launch_options_and_readiness_track_the_setting_layer() {
+    let resolved = resolve(&game_default(), Some(&shared()), &server());
+    let step = &resolved.launch[0];
+    let enabled: Vec<_> = step
+        .step
+        .options
+        .iter()
+        .map(|o| (o.key.as_str(), o.enabled))
+        .collect();
+    assert_eq!(enabled, [("log", false), ("pve", true)]);
+    let layers: Vec<_> = step
+        .options
+        .iter()
+        .map(|o| (o.key.as_str(), o.provenance))
+        .collect();
+    assert_eq!(
+        layers,
+        [
+            ("log", Layer::ServerOverride),
+            ("pve", Layer::SharedProfile)
+        ]
+    );
+    assert_eq!(step.extra_args_provenance, Layer::GameDefault);
+    assert_eq!(resolved.readiness.stall_timeout_secs, 1200);
+    assert_eq!(resolved.stall_timeout_provenance, Layer::SharedProfile);
+}
+
+#[test]
+fn dangling_patches_are_skipped_with_warnings() {
+    let overlay = ProfileOverlay::from_json(
+        r#"{ "schema_version": 1,
+            "resources": [
+                { "key": "gone", "items": [{ "key": "x", "value": "1" }] },
+                { "key": "also-gone", "remove": true },
+                { "key": "game-ini", "items": [{ "category": "Nope", "key": "x", "remove": true }] }
+            ],
+            "launch": [
+                { "step": "missing", "options": { "log": true } },
+                { "step": "server", "options": { "nope": true } }
+            ]
+        }"#,
+    )
+    .expect("parses");
+    let resolved = resolve(&game_default(), None, &overlay);
+    let codes: Vec<_> = resolved
+        .warnings
+        .iter()
+        .map(|w| (w.code, w.layer))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (WarningCode::UnknownResource, Layer::ServerOverride),
+            (WarningCode::UnknownResource, Layer::ServerOverride),
+            (WarningCode::UnknownItem, Layer::ServerOverride),
+            (WarningCode::UnknownStep, Layer::ServerOverride),
+            (WarningCode::UnknownOption, Layer::ServerOverride),
+        ]
+    );
+    assert_eq!(resolved.to_definition(), game_default());
+}
+
+#[test]
+fn overlay_defined_resources_need_admin_and_join_the_definition() {
+    let overlay = ProfileOverlay::from_json(
+        r#"{ "schema_version": 1, "resources": [{
+            "key": "extra",
+            "define": { "kind": "config_file", "content": "json", "path_linux": "extra.json" },
+            "items": [{ "path": "/name", "value": "\"{{gw.server_name}}\"" }]
+        }]}"#,
+    )
+    .expect("parses");
+    let checked = validate_overlay(&overlay).expect("valid");
+    assert!(checked.requires_admin());
+
+    let resolved = resolve(&game_default(), None, &overlay);
+    let extra = resolved
+        .resources
+        .iter()
+        .find(|r| r.key == "extra")
+        .expect("defined");
+    assert_eq!(extra.provenance, Layer::ServerOverride);
+    assert_eq!(extra.items[0].provenance, Layer::ServerOverride);
+    validate_definition(&resolved.to_definition()).expect("resolved definition is valid");
+}
+
+#[test]
+fn item_only_overlays_do_not_need_admin() {
+    let checked = validate_overlay(&server()).expect("valid");
+    assert!(!checked.requires_admin());
+    let checked = validate_overlay(&shared()).expect("valid");
+    assert!(!checked.requires_admin());
+}
+
+#[test]
+fn resolution_round_trips_through_json() {
+    let resolved = resolve(&game_default(), Some(&shared()), &server());
+    let json = serde_json::to_string(&resolved).expect("serialises");
+    let back: Resolved = serde_json::from_str(&json).expect("deserialises");
+    assert_eq!(back, resolved);
+}
