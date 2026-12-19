@@ -11,6 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+gw-common.workspace = true
+quick-xml.workspace = true
+regex-automata.workspace = true
 regex-syntax.workspace = true
 schemars.workspace = true
 serde.workspace = true

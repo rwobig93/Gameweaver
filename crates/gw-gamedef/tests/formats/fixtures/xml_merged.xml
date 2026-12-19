@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- keep this comment -->
+<Config version="2">
+  <Server name="My &amp; Server" port='27015' keep="yes" mode="pve">
+    <Motd>Hello &lt;you&gt;</Motd>
+    <Flags>on</Flags>
+    <Limits>
+      <Max>32</Max>
+    </Limits>
+  </Server>
+  <!-- unmanaged block -->
+  <Mods>
+    <Mod id="1"/>
+    <Extra id="2"/>
+  </Mods>
+  <Raw><![CDATA[a < b]]></Raw>
+  <Version>7</Version>
+</Config>

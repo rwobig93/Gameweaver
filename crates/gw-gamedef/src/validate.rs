@@ -15,10 +15,7 @@ use crate::model::{
 };
 use crate::placeholders::{Escape, Segment, Template};
 
-/// Maximum relative path length in bytes.
-pub const MAX_PATH_BYTES: usize = 1024;
-/// Maximum number of path components.
-pub const MAX_PATH_DEPTH: usize = 64;
+pub use gw_common::paths::{MAX_PATH_BYTES, MAX_PATH_DEPTH};
 /// Maximum resources per definition or overlay.
 pub const MAX_RESOURCES: usize = 512;
 /// Maximum config items per resource.
@@ -37,6 +34,10 @@ pub const MAX_KEY_BYTES: usize = 256;
 pub const MAX_COMMAND_BYTES: usize = 1024;
 /// Maximum length of a readiness regex in bytes.
 pub const MAX_REGEX_BYTES: usize = 512;
+/// Largest compiled size of a readiness regex in bytes.
+pub const MAX_REGEX_NFA_BYTES: usize = 1 << 20;
+/// Largest Java major version a definition may require; guards against typos.
+pub const MAX_JAVA_MAJOR: u16 = 99;
 
 /// Environment variables a definition may not set: they inject code into the process or its
 /// interpreter, or change how programs are found.
@@ -58,10 +59,55 @@ const DENIED_ENV: &[&str] = &[
     "PYTHONSTARTUP",
     "PYTHONPATH",
     "PSMODULEPATH",
+    "LD_DEBUG_OUTPUT",
+    "LD_PROFILE_OUTPUT",
+    "GCONV_PATH",
+    "LOCPATH",
+    "NLSPATH",
+    "MALLOC_CONF",
+    "PYTHONHOME",
+    "RUBYOPT",
+    "PERL5LIB",
+    "CLASSPATH",
+    "JAVA_OPTIONS",
+    "IFS",
+    "PS4",
+    "SYSTEMROOT",
+    "WINDIR",
+    "PROMPT",
 ];
 
-/// JVM option prefixes allowed in `interpreter_args`. Anything else (for example
-/// `-XX:OnError`, `-javaagent`, `@argfiles`, `-jar`) is rejected.
+/// JVM options allowed in `interpreter_args` as a whole: GC selection and plain switches.
+const JVM_ALLOWED_FLAGS: &[&str] = &[
+    "-server",
+    "-ea",
+    "-da",
+    "--enable-preview",
+    "-XX:+UseG1GC",
+    "-XX:+UseZGC",
+    "-XX:+ZGenerational",
+    "-XX:-ZGenerational",
+    "-XX:+UseShenandoahGC",
+    "-XX:+UseParallelGC",
+    "-XX:+UseSerialGC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:+DisableExplicitGC",
+    "-XX:+AlwaysPreTouch",
+    "-XX:+UseStringDeduplication",
+    "-XX:+PerfDisableSharedMem",
+    "-XX:+UseNUMA",
+    "-XX:+UseTransparentHugePages",
+    "-XX:+UseLargePages",
+    "-XX:+UseCompressedOops",
+    "-XX:-UseCompressedOops",
+    "-XX:+ExitOnOutOfMemoryError",
+    "-XX:+CrashOnOutOfMemoryError",
+];
+
+/// JVM option prefixes allowed in `interpreter_args`; the rest of the option is the value.
+/// Everything else is rejected: `-XX:Flags=`, `-XX:VMOptionsFile=`, the `-XX:+Unlock...`
+/// switches, `-XX:OnError`, `-javaagent`, `@argfiles`, `-jar`, and `-D` properties that load
+/// classes, libraries or policies.
 const JVM_ALLOWED_PREFIXES: &[&str] = &[
     "-Xms",
     "-Xmx",
@@ -69,127 +115,60 @@ const JVM_ALLOWED_PREFIXES: &[&str] = &[
     "-Xss",
     "-Xlog:",
     "-Xshare:",
-    "-XX:+",
-    "-XX:-",
-    "-XX:",
-    "-D",
-    "-server",
-    "-ea",
-    "-da",
+    "-XX:MaxRAMPercentage=",
+    "-XX:InitialRAMPercentage=",
+    "-XX:MinRAMPercentage=",
+    "-XX:MaxGCPauseMillis=",
+    "-XX:G1HeapRegionSize=",
+    "-XX:G1NewSizePercent=",
+    "-XX:G1MaxNewSizePercent=",
+    "-XX:G1ReservePercent=",
+    "-XX:G1HeapWastePercent=",
+    "-XX:G1MixedGCCountTarget=",
+    "-XX:G1MixedGCLiveThresholdPercent=",
+    "-XX:G1RSetUpdatingPauseTimePercent=",
+    "-XX:InitiatingHeapOccupancyPercent=",
+    "-XX:SurvivorRatio=",
+    "-XX:MaxTenuringThreshold=",
+    "-XX:ParallelGCThreads=",
+    "-XX:ConcGCThreads=",
+    "-XX:MetaspaceSize=",
+    "-XX:MaxMetaspaceSize=",
+    "-XX:ReservedCodeCacheSize=",
+    "-XX:MaxDirectMemorySize=",
+    "-XX:SoftMaxHeapSize=",
+    "-Dfile.encoding=",
+    "-Dstdout.encoding=",
+    "-Dstderr.encoding=",
+    "-Dsun.stdout.encoding=",
+    "-Dsun.stderr.encoding=",
+    "-Dsun.jnu.encoding=",
+    "-Dlog4j2.formatMsgNoLookups=",
+    "-Djava.awt.headless=",
+    "-Djava.net.preferIPv4Stack=",
+    "-Duser.language=",
+    "-Duser.country=",
+    "-Duser.timezone=",
+    "-Dterminal.jline=",
+    "-Dterminal.ansi=",
     "--add-opens=",
     "--add-exports=",
     "--add-modules=",
     "--enable-native-access=",
-    "--enable-preview",
 ];
-
-/// `-XX:` options that run commands or load agents.
-const JVM_DENIED_XX: &[&str] = &["OnError", "OnOutOfMemoryError"];
 
 /// Extensions that need an explicit interpreter so the right argument rules apply.
 const INTERPRETED_EXTENSIONS: &[&str] =
     &["bat", "cmd", "ps1", "jar", "vbs", "js", "wsf", "py", "lua"];
 
-/// A path rule violation.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum PathError {
-    /// The path is empty.
-    #[error("path is empty")]
-    Empty,
-    /// Longer than [`MAX_PATH_BYTES`] or deeper than [`MAX_PATH_DEPTH`].
-    #[error("path is too long or too deep")]
-    TooLong,
-    /// Absolute, rooted, drive-relative, UNC or device path.
-    #[error("path must be relative")]
-    NotRelative,
-    /// A `..` component.
-    #[error("path must not contain `..`")]
-    ParentComponent,
-    /// An empty or `.` component.
-    #[error("path has an empty or `.` component")]
-    EmptyComponent,
-    /// A character not allowed in portable file names (including `:` for streams).
-    #[error("path contains the forbidden character {0:?}")]
-    ForbiddenChar(char),
-    /// A Windows reserved device name such as `CON` or `COM1`.
-    #[error("path uses the reserved device name `{0}`")]
-    ReservedName(String),
-    /// A component ending in a dot or space.
-    #[error("path component ends with a dot or space")]
-    TrailingDotOrSpace,
-}
+pub use gw_common::paths::PathError;
 
 /// Validates a relative path inside a root and returns it normalised to `/` separators.
 ///
-/// Rejects empty, absolute, drive, UNC and `\\?\` paths, `..`, `.` and empty components,
-/// `:` (alternate data streams), control and Windows-forbidden characters, reserved device
-/// names with any extension, trailing dots or spaces, and paths over the length or depth caps.
+/// The rules are those of [`gw_common::paths::validate_relative`], shared with Woven's
+/// confined file access and archive extraction.
 pub fn validate_relative_path(path: &str) -> Result<String, PathError> {
-    if path.is_empty() {
-        return Err(PathError::Empty);
-    }
-    if path.len() > MAX_PATH_BYTES {
-        return Err(PathError::TooLong);
-    }
-    if path.starts_with(['/', '\\']) {
-        return Err(PathError::NotRelative);
-    }
-    let bytes = path.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        return Err(PathError::NotRelative);
-    }
-    let mut parts = Vec::new();
-    for part in path.split(['/', '\\']) {
-        validate_component(part)?;
-        parts.push(part);
-    }
-    if parts.len() > MAX_PATH_DEPTH {
-        return Err(PathError::TooLong);
-    }
-    Ok(parts.join("/"))
-}
-
-fn validate_component(part: &str) -> Result<(), PathError> {
-    match part {
-        "" | "." => return Err(PathError::EmptyComponent),
-        ".." => return Err(PathError::ParentComponent),
-        _ => {}
-    }
-    if let Some(ch) = part
-        .chars()
-        .find(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*'))
-    {
-        return Err(PathError::ForbiddenChar(ch));
-    }
-    if part.ends_with(['.', ' ']) {
-        return Err(PathError::TrailingDotOrSpace);
-    }
-    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
-    if is_reserved_name(stem) {
-        return Err(PathError::ReservedName(part.to_owned()));
-    }
-    Ok(())
-}
-
-fn is_reserved_name(stem: &str) -> bool {
-    let upper = stem.to_uppercase();
-    if matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) {
-        return true;
-    }
-    let Some(prefix) = upper.get(..3) else {
-        return false;
-    };
-    if prefix != "COM" && prefix != "LPT" {
-        return false;
-    }
-    let mut rest = upper[3..].chars();
-    matches!(
-        (rest.next(), rest.next()),
-        (Some('0'..='9' | '\u{B9}' | '\u{B2}' | '\u{B3}'), None)
-    )
+    gw_common::paths::validate_relative(path)
 }
 
 /// Category of a validation issue.
@@ -407,6 +386,15 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
 
     check_no_overwrite_of_executables(&mut c, def);
     check_runtime_specs(&mut c, def);
+    if let Some(major) = def.requires.and_then(|r| r.java_min_major)
+        && !(1..=MAX_JAVA_MAJOR).contains(&major)
+    {
+        c.push(
+            "requires.java_min_major",
+            IssueCode::InvalidValue,
+            format!("must be 1 to {MAX_JAVA_MAJOR}"),
+        );
+    }
     c.finish()
 }
 
@@ -789,20 +777,27 @@ fn check_args(c: &mut Collector, loc: &str, args: &[Template], escape: Escape) {
 }
 
 fn check_jvm_option(c: &mut Collector, loc: &str, arg: &Template) {
-    let leading = match arg.segments().next() {
+    let mut segments = arg.segments();
+    let leading = match segments.next() {
         Some(Segment::Literal(text)) => text,
         Some(Segment::Placeholder(_)) | None => "",
     };
-    let allowed = JVM_ALLOWED_PREFIXES.iter().any(|p| leading.starts_with(p));
-    let denied = leading
-        .strip_prefix("-XX:")
-        .map(|rest| rest.trim_start_matches(['+', '-']))
-        .is_some_and(|name| JVM_DENIED_XX.iter().any(|d| name.starts_with(d)));
-    if !allowed || denied {
+    let whole = segments.next().is_none();
+    let allowed = (whole && JVM_ALLOWED_FLAGS.contains(&leading))
+        || JVM_ALLOWED_PREFIXES.iter().any(|p| leading.starts_with(p));
+    if !allowed {
+        let name: String = leading
+            .split('=')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(64)
+            .collect();
         c.push(
             loc,
             IssueCode::Launch,
-            "JVM option is not on the allowlist (memory, -XX:, -D, module and preview options)",
+            format!("JVM option `{name}` is not on the allowlist"),
         );
     }
 }
@@ -826,6 +821,8 @@ fn check_env_name(c: &mut Collector, loc: &str, name: &str) {
     if DENIED_ENV.contains(&upper.as_str())
         || upper.starts_with("GW_")
         || upper.starts_with("DYLD_")
+        || upper.starts_with("BASH_FUNC_")
+        || upper.starts_with("_JAVA_")
     {
         c.push(
             loc,
@@ -1028,6 +1025,21 @@ fn check_regex(c: &mut Collector, loc: &str, pattern: &str) {
             loc,
             IssueCode::InvalidValue,
             format!("invalid regular expression: {e}"),
+        );
+        return;
+    }
+    // The syntax check does not expand repetitions; compiling does, so a size limit catches
+    // `((a{100}){100}){100}` style bombs.
+    let compiled = regex_automata::nfa::thompson::Compiler::new()
+        .configure(
+            regex_automata::nfa::thompson::Config::new().nfa_size_limit(Some(MAX_REGEX_NFA_BYTES)),
+        )
+        .build(pattern);
+    if compiled.is_err() {
+        c.push(
+            loc,
+            IssueCode::InvalidValue,
+            "the regular expression is too complex",
         );
     }
 }

@@ -3,11 +3,13 @@
 //! - [`model`]: the definition ([`Definition`]) and overlay ([`ProfileOverlay`]) types.
 //! - [`resolve`]: game default, then shared profile, then server override, with provenance.
 //! - [`placeholders`]: `{{gw.<name>}}` templates and per-format escaping.
+//! - [`formats`]: the INI, XML, JSON and raw config merge engine.
 //! - [`launch`]: argv construction for launch steps; no shell is ever involved.
 //! - [`validate`]: path, launch, interpreter and template rules plus admin-only flags.
 //!
 //! The crate performs no IO.
 
+pub mod formats;
 pub mod launch;
 pub mod model;
 pub mod placeholders;
@@ -19,7 +21,8 @@ pub use model::{
     ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch, LaunchOption, LaunchPatch,
     LaunchStep, Os, ParseError, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec,
     ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec,
-    Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StopMethod, StopSpec,
+    Requirements, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StopMethod,
+    StopSpec,
 };
 pub use placeholders::{
     Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,

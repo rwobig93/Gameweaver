@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchStep, PortSpec, ProfileOverlay,
-    QuerySpec, ReadinessSpec, Resource, ResourceType, StopSpec,
+    QuerySpec, ReadinessSpec, Requirements, Resource, ResourceType, StopSpec,
 };
 
 /// The layer a value came from.
@@ -175,6 +175,9 @@ pub struct Resolved {
     pub query: Option<QuerySpec>,
     /// Port spec (game default only).
     pub ports: PortSpec,
+    /// Host prerequisites (game default only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Requirements>,
     /// What later layers removed.
     pub removals: Vec<Removal>,
     /// Patches that were skipped.
@@ -196,6 +199,7 @@ impl Resolved {
             readiness: self.readiness.clone(),
             query: self.query,
             ports: self.ports.clone(),
+            requires: self.requires,
         }
     }
 }
@@ -235,6 +239,7 @@ pub fn resolve(
         stall_timeout_provenance: base,
         query: game_default.query,
         ports: game_default.ports.clone(),
+        requires: game_default.requires,
         removals: Vec::new(),
         warnings: Vec::new(),
     };

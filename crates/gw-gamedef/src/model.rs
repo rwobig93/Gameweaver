@@ -63,6 +63,18 @@ pub struct Definition {
     /// Ports the server needs.
     #[serde(default)]
     pub ports: PortSpec,
+    /// What the host must provide before the server can be installed or started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<Requirements>,
+}
+
+/// Host prerequisites of a game. The definition only carries them; Woven checks them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Requirements {
+    /// Lowest Java major version the game runs on (1 to 99); the operator installs Java.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java_min_major: Option<u16>,
 }
 
 impl Definition {
@@ -76,6 +88,7 @@ impl Definition {
             readiness: ReadinessSpec::default(),
             query: None,
             ports: PortSpec::default(),
+            requires: None,
         }
     }
 

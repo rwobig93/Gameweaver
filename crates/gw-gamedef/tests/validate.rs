@@ -399,3 +399,49 @@ fn definitions_round_trip_through_json() {
     assert_eq!(again, def);
     assert!(!def.resources[0].load_existing);
 }
+
+#[test]
+fn the_java_requirement_is_parsed_range_checked_and_exported() {
+    let parse = |major: &str| {
+        Definition::from_json(&format!(
+            r#"{{"schema_version":1,"requires":{{"java_min_major":{major}}}}}"#
+        ))
+    };
+    let def = parse("21").expect("parses");
+    assert_eq!(def.requires.and_then(|r| r.java_min_major), Some(21));
+    assert!(validate_definition(&def).is_ok());
+    assert!(
+        serde_json::to_string(&def)
+            .expect("serialises")
+            .contains(r#""requires":{"java_min_major":21}"#)
+    );
+
+    for bad in ["0", "100"] {
+        let def = parse(bad).expect("parses");
+        let errors = validate_definition(&def).expect_err("out of range");
+        assert!(
+            errors
+                .issues
+                .iter()
+                .any(|i| i.location == "requires.java_min_major"),
+            "{bad}: {errors:?}"
+        );
+    }
+    assert!(parse("-1").is_err());
+    assert!(
+        Definition::from_json(r#"{"schema_version":1,"requires":{"java":1}}"#).is_err(),
+        "unknown requirement"
+    );
+
+    let none = Definition::from_json(r#"{"schema_version":1}"#).expect("parses");
+    assert!(none.requires.is_none());
+    assert!(
+        !serde_json::to_string(&none)
+            .expect("serialises")
+            .contains("requires")
+    );
+    assert!(
+        definition_schema().to_string().contains("java_min_major"),
+        "the schema lists the requirement"
+    );
+}

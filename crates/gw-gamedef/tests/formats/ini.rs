@@ -1,0 +1,134 @@
+use gw_gamedef::ContentType::Ini;
+use gw_gamedef::formats::{self, FormatError, Mode};
+
+use super::{dup, fixture, golden, item, merge};
+
+#[test]
+fn merge_keeps_comments_order_and_unmanaged_keys() {
+    let items = vec![
+        item("", "Server", "Name", "My Server"),
+        item("", "Server", "MaxPlayers", "20"),
+        item("", "Server", "Port", "27015"),
+        item(
+            "",
+            "/Script/Game.Settings",
+            "Rules",
+            "(Damage=2.0,Mode=\"hard\",Extra=1)",
+        ),
+        item("Pvp", "/Script/Game.Settings", "Rules", "false"),
+        dup("/Script/Game.Settings", "+Mods", "Alpha"),
+        dup("/Script/Game.Settings", "+Mods", "Delta"),
+        item("", "New", "Key", "1"),
+    ];
+    golden(Ini, &fixture("ini_existing.ini"), &items, "ini_merged.ini");
+}
+
+#[test]
+fn duplicate_groups_grow_and_shrink() {
+    let existing = "[S]\n+A=1\n+A=2\nB=x\n";
+    let grown = merge(
+        Ini,
+        existing,
+        &[
+            dup("S", "+A", "1"),
+            dup("S", "+A", "2"),
+            dup("S", "+A", "3"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(grown, "[S]\n+A=1\n+A=2\n+A=3\nB=x\n");
+    let shrunk = merge(Ini, existing, &[dup("S", "+A", "9")]).unwrap();
+    assert_eq!(shrunk, "[S]\n+A=9\nB=x\n");
+    let created = merge(
+        Ini,
+        "[S]\nB=x\n",
+        &[dup("S", "+A", "1"), dup("S", "+A", "2")],
+    )
+    .unwrap();
+    assert_eq!(created, "[S]\nB=x\n+A=1\n+A=2\n");
+}
+
+#[test]
+fn names_match_without_case_and_keep_the_files_casing() {
+    let merged = merge(
+        Ini,
+        "[server]\nname=old\n",
+        &[item("", "SERVER", "NAME", "new")],
+    )
+    .unwrap();
+    assert_eq!(merged, "[server]\nname=new\n");
+}
+
+#[test]
+fn a_tuple_value_merges_per_sub_key() {
+    let existing = "[S]\nRules=(A=1, B=2,C=(D=3,E=4))\n";
+    let merged = merge(
+        Ini,
+        existing,
+        &[
+            item("B", "S", "Rules", "9"),
+            item("Z", "S", "Rules", "\"x,y\""),
+        ],
+    )
+    .unwrap();
+    assert_eq!(merged, "[S]\nRules=(A=1, B=9,C=(D=3,E=4),Z=\"x,y\")\n");
+    let whole = merge(Ini, existing, &[item("", "S", "Rules", "(A=5)")]).unwrap();
+    assert_eq!(whole, "[S]\nRules=(A=5, B=2,C=(D=3,E=4))\n");
+}
+
+#[test]
+fn a_sub_key_on_a_plain_value_is_a_conflict() {
+    let err = merge(Ini, "[S]\nRules=plain\n", &[item("A", "S", "Rules", "1")]).unwrap_err();
+    assert!(matches!(err, FormatError::Conflict { .. }), "{err:?}");
+}
+
+#[test]
+fn line_endings_bom_and_a_missing_final_newline_are_kept() {
+    let merged = merge(
+        Ini,
+        "\u{feff}[S]\r\nA=1\r\nB=2",
+        &[item("", "S", "A", "10"), item("", "S", "C", "3")],
+    )
+    .unwrap();
+    assert_eq!(merged, "\u{feff}[S]\r\nA=10\r\nB=2\r\nC=3\r\n");
+    let untouched = merge(Ini, "[S]\nA=1\nB=2", &[item("", "S", "A", "1")]).unwrap();
+    assert_eq!(untouched, "[S]\nA=1\nB=2");
+}
+
+#[test]
+fn keys_before_the_first_section_belong_to_the_empty_category() {
+    let merged = merge(
+        Ini,
+        "A=1\n\n[S]\nB=2\n",
+        &[item("", "", "A", "5"), item("", "", "C", "6")],
+    )
+    .unwrap();
+    assert_eq!(merged, "A=5\nC=6\n\n[S]\nB=2\n");
+    let fresh = merge(Ini, "[S]\nB=2\n", &[item("", "", "C", "6")]).unwrap();
+    assert_eq!(fresh, "C=6\n\n[S]\nB=2\n");
+}
+
+#[test]
+fn overwrite_ignores_the_existing_file() {
+    let out = formats::apply(
+        Ini,
+        Some("[Old]\nX=1\n"),
+        &[item("", "S", "A", "1")],
+        Mode::Overwrite,
+    )
+    .unwrap();
+    assert_eq!(out, "[S]\nA=1\n");
+    assert_eq!(formats::apply(Ini, None, &[], Mode::Merge).unwrap(), "");
+}
+
+#[test]
+fn malformed_locators_and_values_are_refused() {
+    for bad in [
+        item("", "S", "", "1"),
+        item("", "S", "A=B", "1"),
+        item("", "S[x]", "A", "1"),
+        item("", "S", "A", "1\nB=2"),
+    ] {
+        assert!(merge(Ini, "", &[bad]).is_err());
+    }
+}

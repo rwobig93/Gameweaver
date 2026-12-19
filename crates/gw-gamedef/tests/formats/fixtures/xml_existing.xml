@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- keep this comment -->
+<Config version="2">
+  <Server name="Old" port='1000' keep="yes">
+    <Motd>Old &amp; tired</Motd>
+    <Flags/>
+  </Server>
+  <!-- unmanaged block -->
+  <Mods>
+    <Mod id="1"/>
+  </Mods>
+  <Raw><![CDATA[a < b]]></Raw>
+</Config>

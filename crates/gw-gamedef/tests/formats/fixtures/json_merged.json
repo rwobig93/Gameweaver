@@ -1,0 +1,28 @@
+{
+  "zeta": 1.0,
+  "server": {
+    "name": "My Server",
+    "limits": {
+      "players": 32,
+      "ratio": 1e3
+    },
+    "pvp": true
+  },
+  "mods": [
+    "A",
+    "b",
+    "c"
+  ],
+  "alpha": null,
+  "new": {
+    "deep": {
+      "key": {
+        "x": [
+          1,
+          2
+        ]
+      }
+    }
+  },
+  "a/b": "slash"
+}

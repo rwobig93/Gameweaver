@@ -1,0 +1,9 @@
+{
+  "zeta": 1.0,
+  "server": {
+    "name": "Old",
+    "limits": { "players": 10, "ratio": 1e3 }
+  },
+  "mods": ["a", "b"],
+  "alpha": null
+}

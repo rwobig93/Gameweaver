@@ -1,0 +1,122 @@
+use gw_gamedef::ContentType::Xml;
+use gw_gamedef::formats::{self, FormatError, Mode};
+
+use super::{fixture, golden, item, merge};
+
+#[test]
+fn merge_edits_attributes_and_text_and_keeps_everything_else() {
+    let items = vec![
+        item("Config/Server[@name]", "", "", "My &amp; Server"),
+        item("Config/Server/@port", "", "", "27015"),
+        item("Config/Server", "", "@mode", "pve"),
+        item("Config/Server/Motd", "", "", "Hello &lt;you&gt;"),
+        item("Config/Server/Flags", "", "", "on"),
+        item("Config/Server/Limits/Max", "", "", "32"),
+        item("Config/Mods/Mod[@id]", "", "", "1"),
+        item("Config/Mods/Extra[@id]", "", "", "2"),
+        item("Config/Version", "", "", "7"),
+    ];
+    golden(Xml, &fixture("xml_existing.xml"), &items, "xml_merged.xml");
+}
+
+#[test]
+fn rendered_values_are_not_escaped_twice() {
+    let out = merge(
+        Xml,
+        "<a><b/></a>",
+        &[
+            item("a/b", "", "", "x &amp; y &#10;"),
+            item("a/b[@t]", "", "", "&quot;q&quot;"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(out, "<a><b t=\"&quot;q&quot;\">x &amp; y &#10;</b></a>");
+}
+
+#[test]
+fn an_empty_document_gets_a_declaration_and_a_root() {
+    let out = formats::apply(
+        Xml,
+        None,
+        &[item("a/b/c", "", "", "1"), item("a/b[@x]", "", "", "2")],
+        Mode::Merge,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<a>\n  <b x=\"2\">\n    <c>1</c>\n  </b>\n</a>\n"
+    );
+}
+
+#[test]
+fn doctype_and_entity_declarations_are_refused() {
+    let bomb = "<?xml version=\"1.0\"?>\n<!DOCTYPE l [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;\">]>\n<l>&b;</l>";
+    for existing in [bomb, "<!DOCTYPE a SYSTEM \"file:///etc/passwd\"><a/>"] {
+        let err = merge(Xml, existing, &[item("l/x", "", "", "1")]).unwrap_err();
+        assert!(matches!(err, FormatError::Parse { .. }), "{err:?}");
+    }
+}
+
+#[test]
+fn structural_conflicts_are_reported_not_overwritten() {
+    let doc = "<a><b><c/></b></a>";
+    for bad in [item("a/b", "", "", "text"), item("other/b", "", "", "1")] {
+        let err = merge(Xml, doc, &[bad]).unwrap_err();
+        assert!(matches!(err, FormatError::Conflict { .. }), "{err:?}");
+    }
+}
+
+#[test]
+fn bad_documents_locators_and_values_are_refused() {
+    assert!(matches!(
+        merge(Xml, "<a><b></a>", &[item("a/b", "", "", "1")]).unwrap_err(),
+        FormatError::Parse { .. }
+    ));
+    assert!(matches!(
+        merge(Xml, "<a/><b/>", &[item("a/b", "", "", "1")]).unwrap_err(),
+        FormatError::Parse { .. }
+    ));
+    for locator in ["", "a//b", "a/b[@]", "a/1b", "a/b c", "a/b[@x"] {
+        assert!(
+            matches!(
+                merge(Xml, "<a/>", &[item(locator, "", "", "1")]).unwrap_err(),
+                FormatError::Locator { .. }
+            ),
+            "{locator}"
+        );
+    }
+    for value in ["<x/>", "a & b", "&bogus;", "&#xZZ;", "\u{1}"] {
+        assert!(
+            matches!(
+                merge(Xml, "<a/>", &[item("a/b", "", "", value)]).unwrap_err(),
+                FormatError::Value { .. }
+            ),
+            "{value:?}"
+        );
+    }
+    assert!(matches!(
+        merge(Xml, "<a/>", &[item("a[@x]", "", "", "\"")]).unwrap_err(),
+        FormatError::Value { .. }
+    ));
+}
+
+#[test]
+fn depth_and_size_are_limited() {
+    let deep = format!("{}{}", "<a>".repeat(500), "</a>".repeat(500));
+    assert!(matches!(
+        merge(Xml, &deep, &[item("a/x", "", "", "1")]).unwrap_err(),
+        FormatError::Parse { .. }
+    ));
+    let huge = "x".repeat(formats::MAX_DOCUMENT_BYTES + 1);
+    assert!(matches!(
+        merge(Xml, &huge, &[]).unwrap_err(),
+        FormatError::TooLarge { .. }
+    ));
+}
+
+#[test]
+fn bom_and_crlf_documents_keep_their_bytes() {
+    let doc = "\u{feff}<a>\r\n  <b>1</b>\r\n</a>\r\n";
+    let out = merge(Xml, doc, &[item("a/b", "", "", "2")]).unwrap();
+    assert_eq!(out, "\u{feff}<a>\r\n  <b>2</b>\r\n</a>\r\n");
+}

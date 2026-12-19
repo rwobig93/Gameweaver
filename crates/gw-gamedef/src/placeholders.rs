@@ -48,6 +48,12 @@ pub enum Placeholder {
     MaxPlayers,
     /// Absolute install directory on the host.
     InstallDir,
+    /// Minimum JVM heap, such as `1024M`.
+    MemoryMin,
+    /// Maximum JVM heap, such as `2048M`.
+    MemoryMax,
+    /// `true` once a user accepted the game's end user licence agreement, otherwise `false`.
+    EulaAccepted,
 }
 
 /// What kind of value a placeholder holds; decides where it may appear.
@@ -65,7 +71,7 @@ pub enum ValueKind {
 
 impl Placeholder {
     /// Every placeholder.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::ServerName,
         Self::Password,
         Self::AdminPassword,
@@ -76,6 +82,9 @@ impl Placeholder {
         Self::RconPort,
         Self::MaxPlayers,
         Self::InstallDir,
+        Self::MemoryMin,
+        Self::MemoryMax,
+        Self::EulaAccepted,
     ];
 
     /// The name used in `{{gw.<name>}}`.
@@ -91,6 +100,9 @@ impl Placeholder {
             Self::RconPort => "rcon_port",
             Self::MaxPlayers => "max_players",
             Self::InstallDir => "install_dir",
+            Self::MemoryMin => "memory_min",
+            Self::MemoryMax => "memory_max",
+            Self::EulaAccepted => "eula_accepted",
         }
     }
 
@@ -115,7 +127,9 @@ impl Placeholder {
     /// The kind of value.
     pub const fn kind(self) -> ValueKind {
         match self {
-            Self::ServerName => ValueKind::Text,
+            Self::ServerName | Self::MemoryMin | Self::MemoryMax | Self::EulaAccepted => {
+                ValueKind::Text
+            }
             Self::Password | Self::AdminPassword | Self::RconPassword => ValueKind::Secret,
             Self::GamePort
             | Self::PeerPort
@@ -420,6 +434,24 @@ impl PlaceholderValues {
         self.with(Placeholder::InstallDir, value.into())
     }
 
+    /// Sets the minimum JVM heap, for example `1024M`.
+    #[must_use]
+    pub fn with_memory_min(self, value: impl Into<String>) -> Self {
+        self.with(Placeholder::MemoryMin, value.into())
+    }
+
+    /// Sets the maximum JVM heap, for example `2048M`.
+    #[must_use]
+    pub fn with_memory_max(self, value: impl Into<String>) -> Self {
+        self.with(Placeholder::MemoryMax, value.into())
+    }
+
+    /// Sets whether the game's licence agreement was accepted (`true` or `false`).
+    #[must_use]
+    pub fn with_eula_accepted(self, accepted: bool) -> Self {
+        self.with(Placeholder::EulaAccepted, accepted.to_string())
+    }
+
     /// The value for `placeholder`, if set.
     pub fn get(&self, placeholder: Placeholder) -> Option<&str> {
         self.values.get(&placeholder).map(String::as_str)
@@ -706,9 +738,12 @@ impl Context {
     }
 }
 
-/// Control characters other than tab.
+/// Control characters other than tab, Unicode line breaks and invisible format characters
+/// (bidi controls, zero width characters).
 fn is_forbidden_control(ch: char) -> bool {
-    ch.is_control() && ch != '\t'
+    (ch.is_control() && ch != '\t')
+        || gw_common::text::is_unicode_line_break(ch)
+        || gw_common::text::is_format_char(ch)
 }
 
 /// Characters allowed in XML 1.0 documents.
