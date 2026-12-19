@@ -206,6 +206,35 @@ A Woven host belongs to one owner, and every game server on it runs as the same 
 
 Only run mods and plugins you would trust with every game server on that host. Put game servers that must be kept apart on separate hosts.
 
+## How game servers are isolated
+
+Woven never runs a game server as itself. Each server runs as the low-privilege account `gameweaver-game`, under a small supervisor that the operating system owns, so servers keep running while Woven restarts or updates.
+
+| | Linux | Windows |
+| --- | --- | --- |
+| Runs as | `gameweaver-game`, in the unit `gw-game@<server>.service` | `gameweaver-game`, in the job `Global\gameweaver-<server>` |
+| Can write | the servers folder only; the rest of the system is read-only | the servers folder |
+| Cannot open | Woven's state, keys and config, backups, SteamCMD homes and scripts, other accounts' processes | Woven's state and keys, backups, SteamCMD homes and scripts |
+| Limits | memory (80% of the host by default), 4096 tasks, no CPU cap by default; change them with a drop-in | memory, CPU and process limits per server |
+
+Woven's own account can only start, stop and kill game server units on Linux; it cannot change which account or program a unit runs.
+
+Woven checks the permissions of these folders every time it starts and warns when something has drifted, for example a backups folder the game account can read. On Linux it also warns when `fs.protected_hardlinks` or `fs.protected_symlinks` is off.
+
+### Turn isolation off
+
+Only for a test host: set `isolation = "none"` in the `[runtime]` section of `woven.toml`. Game servers then run as Woven's own account and a game or mod can read Woven's files, including the host key. Woven warns about it every time it starts. On Linux, also add a drop-in so the unit runs as Woven's account:
+
+```bash
+sudo systemctl edit gw-game@.service
+```
+
+```ini
+[Service]
+User=gameweaver-woven
+Group=gameweaver-woven
+```
+
 ## Fix start-up errors
 
 | Message | Cause | Fix |

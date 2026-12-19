@@ -1,0 +1,81 @@
+# Gameweaver game server instance %i (the server UUID).
+#
+# Woven starts, stops and kills instances through polkit (50-gameweaver-woven.rules); systemd
+# never starts them on its own, so there is no install section. Instances are outside
+# gameweaver-woven.service's cgroup and keep running when Woven stops, restarts or updates.
+#
+# Woven writes the launch spec to /run/gameweaver-woven/%i/launch.json and the per-launch IPC
+# secret to /var/lib/gameweaver-woven/launch/%i.secret before each start, and deletes the
+# secret once the shim runs. systemd (not the game account) reads the secret and hands it to
+# the shim as the "ipc-secret" credential.
+#
+# On stop, SIGTERM goes to the shim only (KillMode=mixed); the shim runs the server's stop
+# spec, waits up to its graceful timeout, then kills the game. TimeoutStopSec must exceed the
+# longest graceful timeout of any server on the host by at least 15 s; Woven refuses to start
+# a server that does not fit and names the drop-in to add.
+#
+# Change limits or paths with a root-owned drop-in, never by editing this file:
+#   /etc/systemd/system/gw-game@.service.d/override.conf        every server
+#   /etc/systemd/system/gw-game@<uuid>.service.d/override.conf  one server
+# then run `systemctl daemon-reload`.
+
+[Unit]
+Description=Gameweaver game server %i
+Wants=network-online.target
+After=network-online.target
+# Failed instances unload on their own; Woven may not call reset-failed.
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+ExecStart=/opt/gameweaver/libexec/gw-shim --server %i --spec /run/gameweaver-woven/%i/launch.json
+LoadCredential=ipc-secret:/var/lib/gameweaver-woven/launch/%i.secret
+KillMode=mixed
+TimeoutStopSec=90s
+SyslogIdentifier=gw-game
+
+User=gameweaver-game
+Group=gameweaver-game
+# Files the game creates stay readable and writable by Woven through the shared group.
+UMask=0007
+
+# Resource defaults; per-server values go in a drop-in. MemoryMax= is a hard cap, and the
+# kernel OOM killer ends the largest process in the unit when it is reached. OOMPolicy=continue
+# keeps the shim alive to report the killed game as a crash, so the restart limit applies.
+MemoryMax=80%
+OOMPolicy=continue
+TasksMax=4096
+# No CPU cap by default; set a percentage of one core (for example 400%) to cap a server.
+CPUQuota=
+LimitNOFILE=65536
+LimitCORE=0
+
+# Isolation. The game account sees only its own processes, cannot reach Woven's state, keys,
+# backups, config or the SteamCMD account's files, and can write only below servers_root
+# (add a custom servers_root to ReadWritePaths in a drop-in).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/gameweaver-woven/servers
+InaccessiblePaths=-/var/lib/gameweaver-woven -/var/lib/gameweaver-steam -/etc/gameweaver-woven
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Cloud instance metadata often carries host credentials.
+IPAddressDeny=169.254.169.254
+# Not used, for game compatibility: MemoryDenyWriteExecute= (JIT runtimes such as the JVM,
+# Mono and .NET need writable executable pages), SystemCallArchitectures=native (32-bit
+# servers), SystemCallFilter= and LockPersonality= (Wine-based servers), and RemoveIPC=
+# (all servers share the account, so stopping one would remove another's SysV IPC).

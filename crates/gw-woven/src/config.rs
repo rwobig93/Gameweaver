@@ -60,6 +60,8 @@ pub struct WovenConfig {
     pub limits: LimitsConfig,
     /// Logging.
     pub log: LogConfig,
+    /// Game process isolation.
+    pub runtime: RuntimeConfig,
     /// The file the configuration was read from, if any.
     pub source: ConfigSource,
 }
@@ -80,6 +82,14 @@ pub struct LimitsConfig {
     pub max_parallel_commands: u32,
 }
 
+/// `[runtime]` section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeConfig {
+    /// How game processes are isolated; `none` runs them as Woven's account and is shown as a
+    /// warning on the host page.
+    pub isolation: crate::runtime::isolation::IsolationMode,
+}
+
 /// `[log]` section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogConfig {
@@ -96,6 +106,13 @@ struct FileConfig {
     paths: FilePaths,
     limits: FileLimits,
     log: FileLog,
+    runtime: FileRuntime,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct FileRuntime {
+    isolation: Option<crate::runtime::isolation::IsolationMode>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -220,6 +237,9 @@ impl WovenConfig {
                 max_parallel_commands,
             },
             log: LogConfig { level },
+            runtime: RuntimeConfig {
+                isolation: file.runtime.isolation.unwrap_or_default(),
+            },
             source,
         })
     }
@@ -366,6 +386,26 @@ mod tests {
             let err = parse(text).unwrap_err().to_string();
             assert!(err.contains(key), "{text}: {err}");
         }
+    }
+
+    #[test]
+    fn isolation_is_dedicated_unless_explicitly_off() {
+        use crate::runtime::isolation::IsolationMode;
+        assert_eq!(
+            parse("").unwrap().runtime.isolation,
+            IsolationMode::Dedicated
+        );
+        assert_eq!(
+            parse("[runtime]\nisolation = \"none\"")
+                .unwrap()
+                .runtime
+                .isolation,
+            IsolationMode::None
+        );
+        let err = parse("[runtime]\nisolation = \"off\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("runtime.isolation"), "{err}");
     }
 
     #[test]

@@ -158,6 +158,58 @@ gw-woven service uninstall
 
 Uninstall stops and removes the service but keeps `%ProgramData%\Gameweaver\Woven`, including the host identity, so a reinstall reconnects as the same host.
 
+## Accounts for game servers
+
+Game servers never run as Woven's account; see [how game servers are isolated](security.md#how-game-servers-are-isolated). The installer sets this up; on a development host do it by hand.
+
+| Created | Linux | Windows |
+| --- | --- | --- |
+| Game account | system user and group `gameweaver-game`, no login | local user `gameweaver-game` with a generated password and the "Log on as a batch job" right |
+| Woven's grants | member of `gameweaver-game`; a polkit rule allowing start, stop and kill of `gw-game@<server>.service` only | "Replace a process level token" and "Adjust memory quotas for a process"; the game password, encrypted for this computer, in the state folder |
+| Unit and supervisor | `gw-game@.service` in `/etc/systemd/system`, `gw-shim` in `/opt/gameweaver/libexec` | `gw-shim.exe` next to `gw-woven.exe`; Woven copies it into `runtime\shim` |
+| Folders | servers folder owned by Woven, group `gameweaver-game`, mode 2750 | servers, backups and `runtime` folders with their own permissions |
+
+### Set up a Linux host by hand
+
+Run from a checkout with the built `gw-shim`:
+
+```bash
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin gameweaver-game
+sudo usermod -aG gameweaver-game gameweaver-woven
+sudo install -D -m 0755 target/release/gw-shim /opt/gameweaver/libexec/gw-shim
+sudo install -m 0644 packaging/systemd/gw-game@.service /etc/systemd/system/gw-game@.service
+sudo install -m 0644 packaging/linux/polkit/50-gameweaver-woven.rules /etc/polkit-1/rules.d/50-gameweaver-woven.rules
+sudo install -d -m 0755 /srv/gameweaver-woven
+sudo install -d -o gameweaver-woven -g gameweaver-game -m 2750 /srv/gameweaver-woven/servers
+sudo systemctl daemon-reload
+sudo systemctl restart gameweaver-woven
+```
+
+`systemctl restart` picks up the new group. Check that the template loads:
+
+```bash
+systemd-analyze verify /etc/systemd/system/gw-game@.service
+```
+
+Change limits for every server, or for one server, with a drop-in, then reload:
+
+```bash
+sudo systemctl edit gw-game@.service
+```
+
+```ini
+[Service]
+MemoryMax=8G
+CPUQuota=400%
+TimeoutStopSec=150s
+```
+
+`TimeoutStopSec` must be at least the longest stop timeout of any server plus 15 s; Woven refuses to start a server that does not fit and names this setting. A servers folder outside `/srv/gameweaver-woven` also needs `ReadWritePaths=` in drop-ins for both `gw-game@.service` and `gameweaver-woven.service`.
+
+### Set up a Windows host by hand
+
+The installer creates the account, grants the rights, stores the password and sets the folder permissions. Woven cannot start game servers until that is done; there is no manual equivalent for storing the password yet.
+
 ## Run Woven in the foreground
 
 For troubleshooting, run Woven in a terminal instead of as a service. It logs to the terminal; press Ctrl+C to stop it. Stop the service first.

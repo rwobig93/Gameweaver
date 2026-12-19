@@ -1,0 +1,25 @@
+// Gameweaver Woven: lets the service account start, stop and kill game server units.
+//
+// Install to /etc/polkit-1/rules.d/50-gameweaver-woven.rules (root:root, 0644).
+//
+// Only the account gameweaver-woven, only the verbs start, stop and kill, and only units named
+// gw-game@<lowercase uuid>.service are allowed. Transient units (systemd-run) are denied:
+// StartTransientUnit sends the same unit and verb details as StartUnit, so the message is the
+// only way to tell them apart. Everything else falls through to the other rules, which deny
+// it for a system account without an interactive session.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "gameweaver-woven") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var message = action.lookup("polkit.message") || "";
+    if (message.indexOf("transient") >= 0) {
+        return polkit.Result.NO;
+    }
+    var unit = action.lookup("unit");
+    var verb = action.lookup("verb");
+    var re = /^gw-game@[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.service$/;
+    if (unit && re.test(unit) && ["start", "stop", "kill"].indexOf(verb) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

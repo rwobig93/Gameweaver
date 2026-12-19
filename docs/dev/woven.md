@@ -38,11 +38,16 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/runtime/ipc_server.rs` | `RuntimeIpc`: the local endpoint shims dial, sessions, replay and the console position, `IpcHandle` and the `ShimEventSink` seam; see [Game server shim and runtime IPC](#game-server-shim-and-runtime-ipc) |
 | `src/runtime/ipc_auth.rs` | the peer check against the `runtime.db` record (Linux unit by cgroup, Windows pid and creation time) and Woven's side of the HMAC handshake |
 | `src/runtime/ipc_windows_ffi.rs` | FFI: pipe instances with a security descriptor, the client pid and process creation times |
+| `src/runtime/isolation.rs` | `IsolationLauncher` (server launch, short-lived tasks), `IsolationMode`, `RunAs`, the `GameOwnerHandBack` for `config_apply`, drift check and permission repair; see [Game process isolation](#game-process-isolation) |
+| `src/runtime/isolation_linux.rs` | Linux side: `systemctl` calls, the launch spec and secret files, group ownership, default ACLs, the repair walk and drift checks |
+| `src/runtime/isolation_windows.rs` | Windows side: the suspended shim in its named job, task jobs, the stored game password, `prepare_layout` DACLs, ownership checks and repair |
+| `src/runtime/isolation_windows_ffi.rs` | FFI: Job Objects, `LogonUserW`, privileges, `CreateProcess(AsUser)W` with a handle list, account SIDs, DPAPI, resetting a DACL to inherited |
 | `src/reconcile.rs` | the reconciler: boot re-attach and classification, the 10 s pass, crash-loop policy, host reboot detection, the per-server gate and the `desired_state_sync` handler |
 | `config/woven.example.toml` | annotated config reference |
 | `packaging/systemd/gameweaver-woven.service` | the systemd unit |
+| `packaging/systemd/gw-game@.service`, `packaging/linux/polkit/50-gameweaver-woven.rules` | the game server template unit and the polkit rule that lets Woven start, stop and kill it |
 
-`#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
+`#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`, `runtime/isolation_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
 
 ## Service life cycle
 
@@ -98,7 +103,7 @@ Deliberately left out:
 - `ConfigurationDirectory=`: on systemd 255 it chowns `/etc/gameweaver-woven` to the service user and mounts it writable inside `ProtectSystem=strict`, so Woven could rewrite its own server URL and CA pin. The package creates the directory instead (root, 0755; `woven.toml` root:gameweaver-woven, 0640)
 - `SystemCallFilter=~@resources`: backups lower their own CPU and IO priority
 
-Directives for launching game processes (system D-Bus access, the runtime IPC directory) are added with the game process isolation work; see ADR 0003.
+For game processes the unit adds `SupplementaryGroups=gameweaver-game` (shared server files and the IPC socket group) and `RuntimeDirectory=gameweaver-woven` with mode 0750 and `RuntimeDirectoryPreserve=yes`, so running shims keep their socket while Woven restarts. Woven starts game units through polkit, not through any directive here; see [Game process isolation](#game-process-isolation).
 
 ### Validation on Ubuntu 24.04
 
@@ -233,7 +238,7 @@ Delivery is therefore at least once. Repeats are safe because the server ignores
 
 The result is `ResultData::ConfigApplied`: per file the path, resource, SHA-256 (none for a deleted file) and whether it changed; `config_hash`, a SHA-256 over the `path NUL digest LF` lines sorted by path; and `restart_required` when a changed file's edit asked for one. A `Full` scope also stores `config_hash` in `servers.config_hash`; a single-resource scope does not, because it covers only part of the configuration. Applying while the server runs is allowed; Woven never restarts it.
 
-An atomic write keeps the mode bits of the file it replaces, but the new file belongs to the account Woven runs as. `ConfigApply::with_hand_back` takes an `OwnershipHandBack` that the runtime sets once game processes run as a dedicated user; it must `chown` the written file (and directories created for it) to that user. The default `KeepOwner` does nothing.
+An atomic write keeps the mode bits of the file it replaces, but the new file belongs to the account Woven runs as. `ConfigApply::with_hand_back` takes an `OwnershipHandBack`; `HandlerRegistry::builtin` registers `GameOwnerHandBack::detect()`, which makes the written file (and directories created for it) usable by the game account without changing its owner: on Linux group `gameweaver-game` with group read-write, on Windows a check for the inherited game entry. Without a game account (`isolation = "none"`) it does nothing, like `KeepOwner`.
 
 Tests in `src/exec/handlers/config_apply/tests.rs` write into a temp root and cover merge and rewrite idempotence, escaping paths (also a symlink out of the root on Unix), delete, the size cap, unmergeable files, overwrite, the restart flag, the hand-back hook and the aggregate hash.
 
@@ -352,6 +357,21 @@ GW_SHIM_RESTART_DIR="$dir" "$exe" --ignored --exact restart_step_2_attach_and_st
 ```
 
 The same binary's `pipe_acl_hold` (Windows) holds a runtime pipe whose DACL names `GW_SHIM_GAME_SID` as the game account, so an Administrator can run `gw-shim-test-game --probe-pipe <name>` as that account (opens) and as another account (refused with error 5).
+
+## Game process isolation
+
+`src/runtime/isolation.rs` runs game servers as `gameweaver-game`, detached from Woven, per [ADR 0002](adr/0002-game-process-isolation.md) (properties and trade-offs) and [ADR 0003](adr/0003-persistent-game-processes.md) (mechanism). The supervisor (6-3) uses it like this:
+
+1. At start: `IsolationLauncher::new(IsolationConfig::from_woven(&paths, &config))` (fails when the game account is missing), `check_drift` for host warnings, and on Linux `prepare_runtime_dir(LINUX_RUNTIME_DIR, game_gid)` before the IPC socket is bound. `IsolationMode::host_warning()` is the warning for `isolation = "none"`
+2. Before the first install: `prepare_server_dir(&config, server_id)` creates the server directory with the ownership policy
+3. Launch: `launch_server(ServerLaunch { spec, secret, limits }, &runtime_repo)` writes the spec and secret, stores the record with `register_launch`, starts the shim and stores the Linux unit identity. Callers that need the steps apart use `prepare_server` and `PendingLaunch::start`; dropping a `PendingLaunch` undoes it (Linux removes the files, Windows kills the suspended shim)
+4. Stop and kill: Linux `SystemdUnits::stop` and `kill` (`systemctl stop` blocks until the unit stops); Windows `ServerJob::open(server_id)` then `terminate`, after the shim's graceful stop over IPC
+5. Tasks: `run_task(TaskSpec, RunAs::Woven)` for backups and restores; `RunAs::Steam` on Windows; on Linux only `Woven` (and `GameUser` with isolation off) are supported
+6. Permissions: the `repair_permissions` handler kind is not wired yet; the function takes a server directory below `servers_root`
+
+The pre-start check on Linux reads `LoadState`, `User`, `TimeoutStopUSec` and `ReadWritePaths` from `systemctl show` and refuses a unit that is missing, runs as the wrong account, stops too early for the server's graceful timeout or cannot write the server directory. Each refusal names the drop-in that fixes it.
+
+Tests in the four modules cover the template and polkit rule text (the rule is also evaluated under Node when it is installed), timespans, `systemctl` arguments, ACL encoding, Windows quoting and environment blocks, Job Object limits read back, a server job that outlives its handle and a task job that does not, a memory hog stopped by a job limit, DPAPI, stored passwords, DACL layout and drift, hand-back and repair on both OSes, link refusal and Woven tasks. Launching as the real game account needs root or Administrator rights and is checked by the owner scripts.
 
 ## File safety
 

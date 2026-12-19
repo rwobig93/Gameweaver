@@ -30,6 +30,16 @@ ReadWritePaths=-/srv/gameweaver-woven
 UMask=0077
 LimitCORE=0
 
+# Game process isolation (docs/dev/adr/0002). Woven shares the group gameweaver-game with the
+# game account for server files and the IPC socket; it holds no capabilities and cannot change
+# file owners. The runtime directory holds the IPC socket and the launch specs; Woven sets its
+# group to gameweaver-game at start, and it outlives Woven restarts so running shims keep
+# their endpoint.
+SupplementaryGroups=gameweaver-game
+RuntimeDirectory=gameweaver-woven
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+
 # Hardening. Not used: ProtectProc=invisible and ProcSubset=pid, which hide the game processes
 # and the host /proc files Woven reports on, and PrivateUsers=, which breaks the system D-Bus
 # credentials Woven uses to manage gw-game@ units.

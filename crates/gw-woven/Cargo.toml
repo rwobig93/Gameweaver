@@ -30,7 +30,7 @@ serde_path_to_error.workspace = true
 sqlx.workspace = true
 sysinfo = { workspace = true, features = ["system", "disk", "network"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "sync", "net", "process", "fs", "io-util"] }
 tokio-rustls.workspace = true
 tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tokio-util.workspace = true
@@ -53,7 +53,9 @@ windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
+  "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_SystemServices",
   "Win32_System_Threading",

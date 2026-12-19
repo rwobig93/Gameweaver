@@ -102,7 +102,14 @@ impl HandlerRegistry {
             "inventory_refresh",
             Arc::new(crate::inventory::RefreshHandler::default()),
         );
-        registry.register("config_apply", Arc::new(config_apply::ConfigApply::default()));
+        registry.register(
+            "config_apply",
+            Arc::new(
+                config_apply::ConfigApply::default().with_hand_back(Arc::new(
+                    crate::runtime::isolation::GameOwnerHandBack::detect(),
+                )),
+            ),
+        );
         registry
     }
 }

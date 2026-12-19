@@ -16,7 +16,7 @@
 
 TLS uses rustls with aws-lc-rs as the only crypto provider: [ADR 0001](adr/0001-tls-crypto-provider.md).
 
-Game servers run under a per-server shim owned by the OS service manager so they survive Woven restarts and updates: [ADR 0003](adr/0003-persistent-game-processes.md).
+Game servers run under a per-server shim owned by the OS service manager so they survive Woven restarts and updates: [ADR 0003](adr/0003-persistent-game-processes.md). They run as the low-privilege account `gameweaver-game`, which cannot reach Woven state, backups or SteamCMD files: [ADR 0002](adr/0002-game-process-isolation.md).
 
 Unsafe code is denied workspace-wide. Only `gw-woven`, `gw-shim` and `gw-common` may opt in, using `#[allow(unsafe_code)]` on dedicated FFI modules and a `// SAFETY:` comment on every `unsafe` block.
 

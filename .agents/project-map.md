@@ -74,6 +74,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - packaging/systemd/gameweaver-woven.service - hardened Type=notify Woven unit
 - crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven (tests/shim.rs end-to-end, tests/systemd.rs root-only)
 - crates/gw-woven/src/runtime/ipc_server.rs, ipc_auth.rs, ipc_windows_ffi.rs - Woven runtime IPC endpoint, shim peer check and HMAC handshake
+- crates/gw-woven/src/runtime/isolation.rs, isolation_linux.rs, isolation_windows.rs, isolation_windows_ffi.rs - game process isolation: IsolationLauncher (server launch via gw-game@ unit or named job, short-lived tasks), GameOwnerHandBack for config_apply, drift check and permission repair; ADR in docs/dev/adr/0002-game-process-isolation.md
+- packaging/systemd/gw-game@.service, packaging/linux/polkit/50-gameweaver-woven.rules - game server template unit and the polkit rule letting Woven start, stop and kill it
 - packaging/testing/ - test-only units (gw-game-test@.service for the gw-shim systemd tests), never packaged
 - crates/gw-testkit - dev-only test helpers (only dev-dependencies use it): fake_woven.rs (configurable Woven protocol client: any certificates, raw frames, spoofed hello), pki.rs (throwaway CAs, forged certificates), tls_smoke binary
 - crates/gw-server/tests/woven_security.rs, crates/gw-woven/tests/server_trust.rs - Woven channel negative tests (enrollment abuse, forged certificates, revocation, cross-host frames, frame limits, floods, version spoofing; Woven refusing a rogue listener); index in docs/dev/security.md

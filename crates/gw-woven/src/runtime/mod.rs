@@ -25,6 +25,13 @@ pub mod ipc_auth;
 pub mod ipc_server;
 #[cfg(windows)]
 mod ipc_windows_ffi;
+pub mod isolation;
+#[cfg(unix)]
+mod isolation_linux;
+#[cfg(windows)]
+mod isolation_windows;
+#[cfg(windows)]
+mod isolation_windows_ffi;
 pub mod probe;
 
 use std::fmt;

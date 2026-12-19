@@ -34,3 +34,10 @@ max_parallel_commands = 4
 [log]
 # tracing filter directive, for example "info" or "info,gw_woven=debug".
 level = "info"
+
+[runtime]
+# How game servers are isolated: "dedicated" runs them as the low-privilege account
+# gameweaver-game; "none" runs them as Woven's own account, so a game or mod can read Woven's
+# files. "none" is reported as a host warning; on Linux it also needs a drop-in setting
+# User=gameweaver-woven on gw-game@.service.
+isolation = "dedicated"
