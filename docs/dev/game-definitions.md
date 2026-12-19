@@ -109,12 +109,28 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 | `bash` | `--noprofile --norc -- ./<executable>`, args | `.sh` | Linux |
 | `cmd` | the batch file itself as the program, args with the batch rules | `.bat`, `.cmd` | Windows |
 
-- Woven maps `Program::Interpreter` to a configured absolute path and joins `Program::InstallDir` to the install dir through the confined path helpers, never passing a bare name that would search `PATH`. The working directory is the install dir.
+- Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir.
+- Woven runs exactly one launch step per server and OS: each server has one supervised process (its shim runs one program). A definition whose steps for the host's OS number more than one is refused at start; use `os` to give each OS its own step.
+- The game's environment is minimal: on Linux `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` (the install dir) and `LANG=C.UTF-8`; on Windows the system variables networking and runtimes need (`SystemRoot`, `SystemDrive`, `windir`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`, `PATH`). The step's `env` is added on top.
 - For `cmd`, the spawner's own batch-file argument escaping applies; `cmd /c` is never built by hand.
 - `interpreter_args` are for `java` only and must be an allowed JVM option: `-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, the module options (`--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`), `-server`, `-ea`, `-da`, a list of GC selection switches (`-XX:+UseG1GC`, `-XX:+UseZGC` and similar), `-XX:` tuning options by name (`-XX:MaxRAMPercentage=`, `-XX:MaxGCPauseMillis=` and similar) and `-D` properties for encoding, locale and logging (`-Dfile.encoding=`, `-Dlog4j2.formatMsgNoLookups=` and similar). Every other option is rejected, among them `-XX:Flags=`, `-XX:VMOptionsFile=`, `-XX:+Unlock...`, `-XX:OnError=` and `-D` properties that load classes, libraries or policies.
 - Arguments come from the definition: `args`, then each enabled option's args (the per-game allowlist profiles may toggle), then `extra_args`.
 - Free-form `extra_args` require an admin. Validation reports them in `Validated::requires_admin` (`extra_args`), as it does for overlay resources created with `define` (`new_resource`). The server checks the writer's rights against these reasons.
 - Environment names are letters, digits and `_`. `LD_PRELOAD`, `LD_AUDIT`, `DYLD_*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `PATH`, `PATHEXT`, `COMSPEC`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NODE_OPTIONS`, `PERL5OPT`, `PYTHONSTARTUP`, `PYTHONPATH`, `PSMODULEPATH` and `GW_*` are rejected.
+
+## Stop and readiness
+
+`stop` says how a running server is stopped: `method` is `signal` (default; `SIGTERM` to the game's process group on Linux, `CTRL_BREAK_EVENT` on Windows), `stdin` (writes `command` and a newline) or `rcon` (sends `command` over RCON, then the signal stop). `graceful_timeout_secs` (1 to 3600, default 60) is how long the game gets before its process tree is killed; on Linux the template unit's `TimeoutStopSec` must exceed it by 15 s, which Woven checks before each start.
+
+`readiness.checks` lists the signals that mark a started server ready; any one passing is enough:
+
+| Check | Passes when |
+| --- | --- |
+| `{"type": "port", "role": "game"}` | the port of the role listens (TCP) or is bound (UDP) on the host |
+| `{"type": "query"}` | the `query` probe answers on its port |
+| `{"type": "log_regex", "pattern": "..."}` | a console line matches the pattern |
+
+With no checks, or none Woven can evaluate (a port that has no number yet), the server is ready as soon as it runs. A server not ready after `stall_timeout_secs` (10 to 86400, default 900) is reported `stalled` and keeps running; once ready, a query that fails 3 health checks in a row (every 10 s) reports `unresponsive`. Woven never kills a stalled or unresponsive server.
 
 ## Validation
 

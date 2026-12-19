@@ -41,3 +41,11 @@ level = "info"
 # files. "none" is reported as a host warning; on Linux it also needs a drop-in setting
 # User=gameweaver-woven on gw-game@.service.
 isolation = "dedicated"
+
+[runtime.interpreters]
+# Absolute paths of the interpreters a game definition may name. A game that needs one that
+# is not set fails to start with a clear error; PATH is never searched.
+# Linux defaults: /usr/bin/java, /usr/bin/pwsh, /usr/bin/bash
+# Windows defaults: powershell is %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe;
+# java and bash have no default.
+# java = "/usr/lib/jvm/java-21-openjdk-amd64/bin/java"

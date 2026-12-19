@@ -17,10 +17,18 @@
 //!   stop request, until the next `start`, `stop` or `kill`. A stop requested through the
 //!   runtime, the unit or a service shutdown is [`ActualState::Stopped`].
 //! - `attach_all` runs once at Woven start, before anything else touches a server.
-//! - `orphans` never kills anything.
+//! - `orphans` never kills anything it cannot prove inert (a Windows shim that never ran a
+//!   game, left suspended by an interrupted launch); everything else is only reported.
+//! - `condition`, `last_lines` and `changes` only describe; they never act.
+//!
+//! [`native::NativeRuntime`] is the implementation Woven runs; `fake::FakeRuntime` is the
+//! in-memory one the reconciler tests use.
 
+pub mod attach;
+pub mod boot;
 #[cfg(test)]
 pub mod fake;
+pub mod host;
 pub mod ipc_auth;
 pub mod ipc_server;
 #[cfg(windows)]
@@ -32,13 +40,21 @@ mod isolation_linux;
 mod isolation_windows;
 #[cfg(windows)]
 mod isolation_windows_ffi;
+pub mod launch;
+pub mod native;
+#[cfg(windows)]
+mod net_windows_ffi;
 pub mod probe;
+pub mod readiness;
+pub mod state;
+pub mod supervisor;
 
 use std::fmt;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use gw_protocol::event::ServerRunState;
+use gw_protocol::event::{ConsoleLine, ServerRunState};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::state::{ServerRecord, StateError};
@@ -119,6 +135,26 @@ impl AttachOutcome {
     }
 }
 
+/// Something about a live server that its state alone does not say. Reported, never acted
+/// on: Woven does not kill a stalled or unresponsive server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Condition {
+    /// Still starting after the definition's stall timeout.
+    Stalled,
+    /// Ready earlier, but its query probe has failed for several health checks in a row.
+    Unresponsive,
+}
+
+impl Condition {
+    /// The wire name, used as the state report's `detail`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stalled => "stalled",
+            Self::Unresponsive => "unresponsive",
+        }
+    }
+}
+
 /// A game server process or unit with no runtime record. Reported, never killed
 /// automatically.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,4 +206,54 @@ pub trait Runtime: fmt::Debug + Send + Sync + 'static {
 
     /// Game server processes or units that have no runtime record.
     fn orphans(&self) -> BoxFuture<'_, Result<Vec<Orphan>, RuntimeError>>;
+
+    /// A condition of the live server `server_id` worth reporting, such as a stall.
+    fn condition(&self, _server_id: Uuid) -> Option<Condition> {
+        None
+    }
+
+    /// The last console lines of the server's most recent launch, oldest first, for a crash
+    /// report. At most [`gw_protocol::limits::MAX_CRASH_TAIL_LINES`].
+    fn last_lines(&self, _server_id: Uuid) -> Vec<ConsoleLine> {
+        Vec::new()
+    }
+
+    /// A counter that moves whenever a server's observed state or condition changes, so the
+    /// reconciler can report it without waiting for its next pass.
+    fn changes(&self) -> Option<watch::Receiver<u64>> {
+        None
+    }
+}
+
+/// Stops every server in `servers` that is running, in parallel, each with the graceful
+/// timeout of its definition, and gives up waiting after `limit`. Used when the host shuts
+/// down (Windows service pre-shutdown); returns how many stops finished in time.
+pub async fn stop_all(runtime: &dyn Runtime, servers: &[ServerRecord], limit: Duration) -> usize {
+    let stops = servers.iter().map(|server| async move {
+        match runtime.status(server).await {
+            Ok(actual) if actual.is_alive() => {}
+            Ok(_) => return true,
+            Err(error) => {
+                tracing::warn!(%error, server = %server.server_id, "cannot read a server's state at shutdown");
+                return false;
+            }
+        }
+        let graceful = launch::graceful_timeout(server);
+        match runtime.stop(server, graceful).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, server = %server.server_id, "cannot stop a server at shutdown");
+                false
+            }
+        }
+    });
+    if let Ok(done) = tokio::time::timeout(limit, futures_util::future::join_all(stops)).await {
+        done.into_iter().filter(|ok| *ok).count()
+    } else {
+        tracing::warn!(
+            limit_secs = limit.as_secs(),
+            "game servers did not all stop before the shutdown limit"
+        );
+        0
+    }
 }

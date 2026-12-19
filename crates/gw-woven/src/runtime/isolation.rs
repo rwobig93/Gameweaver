@@ -808,6 +808,26 @@ pub fn systemctl_args(verb: UnitVerb, server_id: Uuid) -> Vec<String> {
     args
 }
 
+/// `systemctl` arguments listing the game units that run, for the orphan sweep. Listing
+/// needs no polkit grant.
+pub const LIST_UNITS_ARGS: [&str; 6] = [
+    "list-units",
+    "--plain",
+    "--no-legend",
+    "--no-pager",
+    "--state=active,activating,deactivating,reloading",
+    "gw-game@*.service",
+];
+
+/// The servers of the units in `systemctl list-units --plain --no-legend` output; lines that
+/// are not game units are skipped.
+pub fn parse_unit_list(text: &str) -> Vec<Uuid> {
+    text.lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter_map(server_of_unit)
+        .collect()
+}
+
 /// The unit properties Woven reads.
 pub const SHOW_PROPERTIES: [&str; 9] = [
     "LoadState",

@@ -130,7 +130,9 @@ Left out for game compatibility: `MemoryDenyWriteExecute=` (JIT runtimes), `Syst
 
 ## Windows host shutdown
 
-Windows gives console processes that are not services about 5 s at shutdown, which cuts a longer graceful stop short. Woven should therefore accept `SERVICE_ACCEPT_PRESHUTDOWN`, set `SERVICE_CONFIG_PRESHUTDOWN_INFO` to the longest graceful timeout plus a margin, and stop every running server through its runtime before reporting `SERVICE_STOPPED`. The stop-all belongs to the supervisor (6-3); the hook lives in `service/windows.rs` and `service/windows_ffi.rs`.
+Windows gives console processes that are not services about 5 s at shutdown, which cuts a longer graceful stop short. Woven therefore accepts `SERVICE_ACCEPT_PRESHUTDOWN`, and on pre-shutdown stops every running server through its runtime before reporting `SERVICE_STOPPED`. The hook lives in `service/windows.rs` and `service/windows_ffi.rs`; the stop-all is `runtime::stop_all`.
+
+The service account cannot change its own service configuration, so `SERVICE_CONFIG_PRESHUTDOWN_INFO` is set once by `gw-woven service install` to a fixed 180 s rather than to the longest graceful timeout of the moment; game servers get up to 160 s in total. A graceful timeout longer than that is cut short at a host shutdown and the shim's own shutdown handling takes over.
 
 ## Limitations
 

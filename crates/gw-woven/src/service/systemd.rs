@@ -30,7 +30,7 @@ impl StatusSink for NotifySink {
 
 /// Run under systemd: SIGTERM stops Woven.
 pub fn run(context: RunContext) -> anyhow::Result<()> {
-    let woven = Woven::new(context.paths, context.config, context.principal)?;
+    let woven = Woven::new(context.paths, context.config, context.principal)?.with_native_runtime();
     ServiceHost::new(CancellationToken::new(), true).run(woven, &NotifySink)
 }
 

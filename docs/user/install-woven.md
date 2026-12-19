@@ -128,7 +128,7 @@ Register the service:
 gw-woven service install
 ```
 
-This creates the `GameweaverWoven` service. It runs as the virtual account `NT SERVICE\GameweaverWoven`, not as LocalSystem, starts automatically after boot (delayed start), and restarts after a failure: after 10 s, then 30 s, then 60 s. It also creates `%ProgramData%\Gameweaver\Woven` with access for SYSTEM, Administrators and the Woven service only; Woven can read the config file but not change it.
+This creates the `GameweaverWoven` service. It runs as the virtual account `NT SERVICE\GameweaverWoven`, not as LocalSystem, starts automatically after boot (delayed start), and restarts after a failure: after 10 s, then 30 s, then 60 s. When Windows shuts down, the service gets up to 3 minutes to stop the game servers gracefully first. A service registered by an older version gets this only after `gw-woven service uninstall` and `install` again. It also creates `%ProgramData%\Gameweaver\Woven` with access for SYSTEM, Administrators and the Woven service only; Woven can read the config file but not change it.
 
 If `%ProgramData%\Gameweaver` or `%ProgramData%\Gameweaver\Woven` already exists and is owned by an account other than SYSTEM or Administrators, the install stops. Remove the folder, or take ownership of it as an administrator, then run the install again.
 
@@ -158,6 +158,8 @@ gw-woven service uninstall
 
 Uninstall stops and removes the service but keeps `%ProgramData%\Gameweaver\Woven`, including the host identity, so a reinstall reconnects as the same host.
 
+Stopping the service does not stop game servers; they keep running and Woven re-attaches to them when it starts again.
+
 ## Accounts for game servers
 
 Game servers never run as Woven's account; see [how game servers are isolated](security.md#how-game-servers-are-isolated). The installer sets this up; on a development host do it by hand.
@@ -168,6 +170,13 @@ Game servers never run as Woven's account; see [how game servers are isolated](s
 | Woven's grants | member of `gameweaver-game`; a polkit rule allowing start, stop and kill of `gw-game@<server>.service` only | "Replace a process level token" and "Adjust memory quotas for a process"; the game password, encrypted for this computer, in the state folder |
 | Unit and supervisor | `gw-game@.service` in `/etc/systemd/system`, `gw-shim` in `/opt/gameweaver/libexec` | `gw-shim.exe` next to `gw-woven.exe`; Woven copies it into `runtime\shim` |
 | Folders | servers folder owned by Woven, group `gameweaver-game`, mode 2750 | servers, backups and `runtime` folders with their own permissions |
+
+Woven runs a game's Java, PowerShell or bash launcher only from an absolute path, never by searching `PATH`. The defaults are `/usr/bin/java`, `/usr/bin/pwsh` and `/usr/bin/bash` on Linux and Windows PowerShell on Windows; set others in `woven.toml`:
+
+```toml
+[runtime.interpreters]
+java = "C:/Program Files/Eclipse Adoptium/jdk-21/bin/java.exe"
+```
 
 ### Set up a Linux host by hand
 

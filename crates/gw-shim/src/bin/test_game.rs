@@ -2,7 +2,9 @@
 //! notices stdin end-of-file. Built only with the `test-game` feature.
 //!
 //! Commands on stdin: `echo <text>`, `err <text>`, `stop`, `exit <code>`, `spawn-child`.
-//! Flags: `--tick-ms <n>`, `--exit-after-ms <n>`, `--exit-code <c>`, `--sleep`, and on Windows
+//! Flags: `--tick-ms <n>`, `--exit-after-ms <n>`, `--exit-code <c>`, `--sleep`,
+//! `--ignore-stop` (ignores stop signals and the `stop` command, and passes the flag to
+//! children, so only a kill ends the tree), and on Windows
 //! `--probe-pipe <name>`, which opens the pipe as the shim does and prints `opened` or
 //! `error <code>` (the elevated pipe ACL check runs it as other accounts).
 //! Files written in the working directory: `stop-count` (one line per graceful stop) and
@@ -35,7 +37,15 @@ fn flag(args: &[String], name: &str) -> Option<u64> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    let ignore_stop = args.iter().any(|a| a == "--ignore-stop");
     if args.iter().any(|a| a == "--sleep") {
+        if ignore_stop {
+            tokio::spawn(async {
+                loop {
+                    signals().await;
+                }
+            });
+        }
         loop {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
@@ -66,9 +76,14 @@ async fn main() -> ExitCode {
             }
         });
     }
-    tokio::spawn(async {
-        signals().await;
-        std::process::exit(0);
+    tokio::spawn(async move {
+        loop {
+            signals().await;
+            if !ignore_stop {
+                std::process::exit(0);
+            }
+            println!("stop ignored");
+        }
     });
 
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -83,12 +98,17 @@ async fn main() -> ExitCode {
         match command {
             "echo" => println!("echo {rest}"),
             "err" => eprintln!("err {rest}"),
+            "stop" if ignore_stop => println!("stop ignored"),
             "stop" => {
                 record_stop("stdin");
                 return ExitCode::SUCCESS;
             }
             "exit" => return ExitCode::from(rest.parse::<u8>().unwrap_or(1)),
-            "spawn-child" => match std::process::Command::new(&args[0]).arg("--sleep").spawn() {
+            "spawn-child" => match std::process::Command::new(&args[0])
+                .arg("--sleep")
+                .args(ignore_stop.then_some("--ignore-stop"))
+                .spawn()
+            {
                 Ok(child) => {
                     println!("child pid={}", child.id());
                     children.push(child);

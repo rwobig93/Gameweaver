@@ -122,6 +122,7 @@ pub async fn on_state(service: &ServerService, inbound: &Inbound) -> Result<(), 
         state,
         detail,
         exit_code,
+        ..
     }) = &inbound.envelope.body
     else {
         return Ok(());

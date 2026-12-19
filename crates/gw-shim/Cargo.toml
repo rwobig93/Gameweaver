@@ -72,6 +72,8 @@ windows-sys = { workspace = true, features = [
 # Enables the test game binary for the crate's own tests.
 gw-shim = { path = ".", features = ["test-game"] }
 gw-woven = { path = "../gw-woven" }
+gw-gamedef.workspace = true
+serde_json.workspace = true
 futures-util.workspace = true
 sysinfo = { workspace = true, features = ["system"] }
 tempfile.workspace = true

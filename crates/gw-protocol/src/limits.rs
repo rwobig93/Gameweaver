@@ -11,6 +11,8 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const MAX_CONSOLE_BATCH: usize = 256;
 /// Longest console line, in bytes.
 pub const MAX_CONSOLE_LINE_BYTES: usize = 4 * 1024;
+/// Most console lines a crash report carries.
+pub const MAX_CRASH_TAIL_LINES: usize = 50;
 /// Longest identifier-like string (names, codes, versions, hostnames, phases).
 pub const MAX_NAME_BYTES: usize = 128;
 /// Longest free-text message (progress and failure messages, log messages).

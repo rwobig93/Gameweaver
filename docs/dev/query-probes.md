@@ -12,7 +12,7 @@ protocol = "a2s"      # a2s | minecraft | none (default)
 port_role = "query"   # the named port the query is sent to
 ```
 
-`gw_query::QuerySpec` holds both fields. `none` means only process liveness is known. Probes only connect to loopback (`127.0.0.1`); a client refuses any other address.
+`gw_gamedef::QuerySpec` (`protocol`, `port_role`) is the only description of a query; `gw-query` implements the clients only. `none` means only process liveness is known. Probes only connect to loopback (`127.0.0.1`); a client refuses any other address.
 
 ## Protocols
 
@@ -31,4 +31,4 @@ Everything received is untrusted. The reader returns errors on truncation, strin
 
 ## Using the probe
 
-`gw-woven` `runtime/probe.rs` wraps the clients: `QueryProbe::new(&spec, port).run().await` returns a `ProbeOutcome` (`NotConfigured`, `Responding { players, max_players, latency }` or `Silent { reason }`). The supervisor resolves `port_role` to a port and maps `is_ready()` to connectable, `Silent` to unreachable and `player_count()` to metrics.
+`gw-woven` `runtime/probe.rs` wraps the clients: `QueryProbe::new(&spec, port).run().await` returns a `ProbeOutcome` (`NotConfigured`, `Responding { players, max_players, latency }` or `Silent { reason }`). The native runtime resolves `port_role` to a port and uses `is_ready()` as a readiness check and, every 10 s while ready, as the health check (3 failures in a row report `unresponsive`); `player_count()` is for metrics.

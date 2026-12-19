@@ -35,14 +35,20 @@ pub fn run_dispatcher(name: &str, entry: fn(Vec<OsString>)) -> windows_service::
 }
 
 /// Register the control handler for service `name`. `on_stop` runs on the dispatcher thread for
-/// stop and system shutdown requests and must return quickly.
+/// stop requests, `on_host_shutdown` for the pre-shutdown notice (and a late shutdown
+/// notice); both must return quickly.
 pub fn register_stop_handler(
     name: &str,
     on_stop: impl Fn() + Send + 'static,
+    on_host_shutdown: impl Fn() + Send + 'static,
 ) -> windows_service::Result<ServiceStatusHandle> {
     service_control_handler::register(name, move |control| match control {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
+        ServiceControl::Stop => {
             on_stop();
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::Preshutdown | ServiceControl::Shutdown => {
+            on_host_shutdown();
             ServiceControlHandlerResult::NoError
         }
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,

@@ -22,6 +22,7 @@ gw-protocol.workspace = true
 gw-query.workspace = true
 gw-shim.workspace = true
 rcgen.workspace = true
+regex-automata = { workspace = true, features = ["meta"] }
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -51,6 +52,8 @@ tracing-appender.workspace = true
 windows-service.workspace = true
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
@@ -71,4 +74,5 @@ secrecy.workspace = true
 sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
 tempfile.workspace = true
 time = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true, features = ["util"] }

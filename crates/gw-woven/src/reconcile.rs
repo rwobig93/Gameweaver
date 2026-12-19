@@ -15,7 +15,9 @@
 //!   reconciler take the same per-server [`ServerGate`].
 //! - A host reboot (a changed boot id) is not a crash: no crash count and no crash event.
 //!   A server that should run is started again, under the same [`RestartPolicy`].
-//! - `server_state` events are sent on transitions only, with the [`Reason`] in `detail`.
+//! - `server_state` events are sent on transitions only, with the [`Reason`] in `detail`. A
+//!   runtime [`Condition`] (stalled, unresponsive) is sent as the `detail` of the unchanged
+//!   state when it appears or clears; a crash carries the last console lines.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -27,14 +29,14 @@ use gw_protocol::command::{CommandKind, DesiredServer};
 use gw_protocol::envelope::Body;
 use gw_protocol::event::{Event, LogLevel, ServerRunState};
 use gw_protocol::limits::Validate;
-use tokio::sync::{Notify, OwnedMutexGuard};
+use tokio::sync::{Notify, OwnedMutexGuard, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::exec::{
     CommandContext, CommandError, Handler, HandlerRegistry, HandlerResult, OutboxWriter, codes,
 };
-use crate::runtime::{ActualState, AttachOutcome, Runtime, RuntimeError};
+use crate::runtime::{ActualState, AttachOutcome, Condition, Runtime, RuntimeError};
 use crate::state::{Outbox, OutboxClass, ServerRecord, StateError, StateStore, unix_now};
 
 /// Stored desired state of a server that should run.
@@ -283,6 +285,7 @@ struct Inner {
     wake: Notify,
     drift: Mutex<HashMap<Uuid, Drift>>,
     user: Mutex<HashSet<Uuid>>,
+    conditions: Mutex<HashMap<Uuid, Condition>>,
     newest_sync: tokio::sync::Mutex<u64>,
 }
 
@@ -329,6 +332,7 @@ impl Reconciler {
                 wake: Notify::new(),
                 drift: Mutex::new(HashMap::new()),
                 user: Mutex::new(HashSet::new()),
+                conditions: Mutex::new(HashMap::new()),
                 newest_sync: tokio::sync::Mutex::new(0),
             }),
         }
@@ -374,14 +378,16 @@ impl Reconciler {
         }
     }
 
-    /// Pass after pass until `stop` is cancelled, every interval and whenever woken. Runs
-    /// with or without a server connection.
+    /// Pass after pass until `stop` is cancelled, every interval, whenever woken and whenever
+    /// the runtime reports a change. Runs with or without a server connection.
     pub async fn run(self, stop: CancellationToken) {
+        let mut changes = self.inner.runtime.changes();
         loop {
             tokio::select! {
                 biased;
                 () = stop.cancelled() => return,
                 () = self.inner.wake.notified() => {}
+                () = next_change(&mut changes) => {}
                 () = tokio::time::sleep(self.inner.config.interval) => {}
             }
             if let Err(error) = self.pass().await {
@@ -561,8 +567,25 @@ impl Reconciler {
         let by_user = locked(&self.inner.user).remove(&id);
         let observed = if by_user { Reason::User } else { start_reason };
         if actual.is_alive() {
-            self.report(server, actual.run_state(), observed, None, false)
-                .await?;
+            let condition = self.inner.runtime.condition(id);
+            let changed = {
+                let mut conditions = locked(&self.inner.conditions);
+                let previous = match condition {
+                    Some(condition) => conditions.insert(id, condition),
+                    None => conditions.remove(&id),
+                };
+                previous != condition
+            };
+            match condition {
+                Some(condition) if changed => {
+                    self.report_detail(server, actual.run_state(), condition.as_str(), None, true)
+                        .await?;
+                }
+                _ => {
+                    self.report(server, actual.run_state(), observed, None, changed)
+                        .await?;
+                }
+            }
             if desired_running || by_user {
                 locked(&self.inner.drift).remove(&id);
             } else {
@@ -571,6 +594,7 @@ impl Reconciler {
             return Ok(());
         }
         locked(&self.inner.drift).remove(&id);
+        locked(&self.inner.conditions).remove(&id);
         let mut reason = start_reason;
         // A crash that waits for its restart keeps its state until the restart.
         let pending =
@@ -823,6 +847,19 @@ impl Reconciler {
         exit_code: Option<i32>,
         force: bool,
     ) -> Result<(), StateError> {
+        self.report_detail(server, run_state, reason.as_str(), exit_code, force)
+            .await
+    }
+
+    /// [`Self::report`] with any `detail`, such as a runtime condition.
+    async fn report_detail(
+        &self,
+        server: &ServerRecord,
+        run_state: ServerRunState,
+        detail: &str,
+        exit_code: Option<i32>,
+        force: bool,
+    ) -> Result<(), StateError> {
         let state = &self.inner.state;
         let name = state_name(run_state);
         let Some(current) = state.servers.get(&server.server_id).await? else {
@@ -838,12 +875,21 @@ impl Reconciler {
         let Ok(server_id) = Uuid::parse_str(&server.server_id) else {
             return Ok(());
         };
-        tracing::info!(server = %server_id, state = %name, reason = reason.as_str(), "server state");
+        tracing::info!(server = %server_id, state = %name, reason = detail, "server state");
+        let console_tail = if run_state == ServerRunState::Crashed {
+            self.inner.runtime.last_lines(server_id)
+        } else {
+            Vec::new()
+        };
+        let config_hash = Some(current.config_hash)
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
         self.emit(Event::ServerState {
             server_id,
             state: run_state,
-            detail: Some(reason.as_str().to_owned()),
+            detail: Some(detail.to_owned()),
             exit_code,
+            config_hash,
+            console_tail,
         })
         .await;
         Ok(())
@@ -883,6 +929,17 @@ impl Reconciler {
         if let Err(error) = queued {
             tracing::warn!(%error, "cannot queue an event for the server");
         }
+    }
+}
+
+/// Resolves when the runtime reports a change; never when it reports none.
+async fn next_change(changes: &mut Option<watch::Receiver<u64>>) {
+    let Some(receiver) = changes else {
+        return std::future::pending().await;
+    };
+    if receiver.changed().await.is_err() {
+        *changes = None;
+        std::future::pending::<()>().await;
     }
 }
 

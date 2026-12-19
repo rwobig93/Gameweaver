@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::inventory::Inventory;
 use crate::limits::{
-    self, MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_FILE_CHUNK_BYTES, MAX_LIST_ITEMS,
-    MAX_RECEIPT_IDS, Validate, ValidationError, ValidationResult,
+    self, MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_CRASH_TAIL_LINES, MAX_FILE_CHUNK_BYTES,
+    MAX_LIST_ITEMS, MAX_RECEIPT_IDS, Validate, ValidationError, ValidationResult,
 };
 use crate::metrics::{HostMetrics, ServerMetrics};
 
@@ -151,6 +151,13 @@ pub enum Event {
         /// Exit code of the process, when it exited.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
+        /// SHA-256 of the configuration last applied on the host, lowercase hex, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config_hash: Option<String>,
+        /// The last console lines before a crash, oldest first; at most
+        /// [`MAX_CRASH_TAIL_LINES`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        console_tail: Vec<ConsoleLine>,
     },
     /// New console output of a game server.
     ConsoleLines {
@@ -354,9 +361,21 @@ fn validate_lines(lines: &[ConsoleLine]) -> ValidationResult {
 impl Validate for Event {
     fn validate(&self) -> ValidationResult {
         match self {
-            Self::ServerState { detail, .. } => detail
-                .as_deref()
-                .map_or(Ok(()), |d| limits::message("detail", d)),
+            Self::ServerState {
+                detail,
+                config_hash,
+                console_tail,
+                ..
+            } => {
+                detail
+                    .as_deref()
+                    .map_or(Ok(()), |d| limits::message("detail", d))?;
+                config_hash
+                    .as_deref()
+                    .map_or(Ok(()), |h| hex_digest("config_hash", h))?;
+                limits::count("console_tail", console_tail.len(), MAX_CRASH_TAIL_LINES)?;
+                validate_lines(console_tail)
+            }
             Self::ConsoleLines { lines, .. } => validate_lines(lines),
             Self::HostMetrics(m) => m.validate(),
             Self::ServerMetrics(m) => m.validate(),

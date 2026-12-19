@@ -1,16 +1,18 @@
 //! Game server query probe: adapts [`gw_query`] results to the readiness and health signals
 //! and the player count reported in metrics.
 //!
-//! The probe only reads: it never changes server state. The supervisor resolves the
-//! definition's query port role to a port, runs [`QueryProbe::run`] on its own cadence and
-//! maps the [`ProbeOutcome`] to the connectable and unreachable states.
+//! The probe only reads: it never changes server state. The definition's
+//! [`QuerySpec`](gw_gamedef::QuerySpec) is the only description of the query; the supervisor
+//! resolves its port role to a port, runs [`QueryProbe::run`] on its own cadence and maps the
+//! [`ProbeOutcome`] to readiness and the unresponsive condition.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
+use gw_gamedef::{QueryProtocol, QuerySpec};
+use gw_query::QueryError;
 use gw_query::a2s::A2sClient;
 use gw_query::minecraft::MinecraftClient;
-use gw_query::{QueryError, QueryProtocol, QuerySpec};
 
 /// What one probe run found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,7 +143,7 @@ mod tests {
     fn spec(protocol: QueryProtocol) -> QuerySpec {
         QuerySpec {
             protocol,
-            port_role: "query".into(),
+            port_role: gw_gamedef::PortRole::Query,
         }
     }
 

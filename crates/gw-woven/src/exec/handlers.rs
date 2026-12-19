@@ -9,6 +9,7 @@
 //! handler fails with `unsupported_command`.
 
 pub mod config_apply;
+pub mod lifecycle;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -95,8 +96,8 @@ impl HandlerRegistry {
     /// Every handler Woven ships. Each feature adds one registration line below; do not
     /// reorder or rewrite the others.
     pub fn builtin() -> Self {
-        // Registrations: one line per handler, for example
-        // `registry.register("server_start", Arc::new(lifecycle::Start::new(...)));`
+        // Registrations: one line per handler. Handlers that need the game server runtime
+        // (`lifecycle`) are registered by Woven once the runtime exists.
         let mut registry = Self::new();
         registry.register(
             "inventory_refresh",

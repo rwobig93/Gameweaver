@@ -8,6 +8,9 @@
 //! Everything read from the network is untrusted: reads are bounded, lengths are checked and
 //! malformed packets return an error instead of panicking. Clients only talk to loopback
 //! addresses.
+//!
+//! Which protocol a game speaks and which port it is queried on come from the game definition
+//! (`gw_gamedef::QuerySpec`); this crate only implements the clients.
 
 pub mod a2s;
 pub mod minecraft;
@@ -16,38 +19,12 @@ pub mod reader;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
 pub use reader::ReadError;
 
 /// Default time to wait for one response.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
 /// Default number of resends after a timeout.
 pub const DEFAULT_RETRIES: u32 = 2;
-
-/// Query protocol a game server speaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QueryProtocol {
-    /// Valve A2S over UDP.
-    A2s,
-    /// Minecraft Server List Ping over TCP.
-    Minecraft,
-    /// No query; only process liveness is known.
-    #[default]
-    None,
-}
-
-/// How a game definition asks Woven to query a server.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct QuerySpec {
-    /// Protocol to speak.
-    #[serde(default)]
-    pub protocol: QueryProtocol,
-    /// Role of the port the query is sent to, as named in the game definition's ports.
-    #[serde(default)]
-    pub port_role: String,
-}
 
 /// Errors from a query.
 #[derive(Debug, thiserror::Error)]

@@ -81,5 +81,9 @@ fn run(args: &Args) -> anyhow::Result<ShimOutcome> {
         .enable_all()
         .build()
         .context("cannot start the async runtime")?;
-    runtime.block_on(supervisor::run(spec, secret, Options::default()))
+    let outcome = runtime.block_on(supervisor::run(spec, secret, Options::default()));
+    // A process the game left behind can hold its output pipes open, which keeps a pipe
+    // reader blocked; waiting for it would keep the shim, and with it the game's job, alive.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    outcome
 }

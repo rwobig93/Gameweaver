@@ -41,6 +41,10 @@ const RESTART_DELAYS: [Duration; 3] = [
 const FAILURE_RESET: Duration = Duration::from_hours(24);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long Windows waits for Woven at a host shutdown: game servers get their graceful stop
+/// within [`super::HOST_SHUTDOWN_DEADLINE`], which must stay below this.
+const PRESHUTDOWN_TIMEOUT: Duration = Duration::from_secs(180);
+const _: () = assert!(super::HOST_SHUTDOWN_DEADLINE.as_secs() < PRESHUTDOWN_TIMEOUT.as_secs());
 
 /// `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`: Woven reads its config but cannot change it.
 const READ_EXECUTE: &str = "0x1200a9";
@@ -74,8 +78,17 @@ fn service_main(_arguments: Vec<OsString>) {
         return;
     };
     let stop = CancellationToken::new();
+    let host_shutdown = CancellationToken::new();
     let on_stop = stop.clone();
-    let handle = match windows_ffi::register_stop_handler(SERVICE_NAME, move || on_stop.cancel()) {
+    let (shutdown_stop, on_host_shutdown) = (stop.clone(), host_shutdown.clone());
+    let handle = match windows_ffi::register_stop_handler(
+        SERVICE_NAME,
+        move || on_stop.cancel(),
+        move || {
+            on_host_shutdown.cancel();
+            shutdown_stop.cancel();
+        },
+    ) {
         Ok(handle) => handle,
         Err(error) => {
             tracing::error!(%error, "cannot register the service control handler");
@@ -84,14 +97,17 @@ fn service_main(_arguments: Vec<OsString>) {
     };
     let sink = ScmSink::new(handle);
     let woven = match Woven::new(context.paths, context.config, context.principal) {
-        Ok(woven) => woven,
+        Ok(woven) => woven
+            .with_native_runtime()
+            .with_host_shutdown(host_shutdown.clone()),
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "cannot prepare Woven");
             sink.report(Phase::Stopped { failed: true });
             return;
         }
     };
-    if let Err(error) = ServiceHost::new(stop, false).run(woven, &sink) {
+    let host = ServiceHost::new(stop, false).with_host_shutdown(host_shutdown);
+    if let Err(error) = host.run(woven, &sink) {
         tracing::error!(error = %format!("{error:#}"), "Woven stopped with an error");
     }
 }
@@ -123,7 +139,9 @@ impl StatusSink for ScmSink {
             ),
             Phase::Running => (
                 ServiceState::Running,
-                ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+                // Pre-shutdown excludes the plain shutdown notice: game servers are stopped
+                // while the host still runs.
+                ServiceControlAccept::STOP | ServiceControlAccept::PRESHUTDOWN,
                 Duration::ZERO,
                 ServiceExitCode::Win32(0),
             ),
@@ -251,6 +269,9 @@ fn configure(service: &Service) -> anyhow::Result<()> {
     service
         .set_config_service_sid_info(ServiceSidType::Unrestricted)
         .context("cannot set the service SID type")?;
+    service
+        .set_preshutdown_timeout(PRESHUTDOWN_TIMEOUT)
+        .context("cannot set the pre-shutdown timeout")?;
     service
         .update_failure_actions(ServiceFailureActions {
             reset_period: ServiceFailureResetPeriod::After(FAILURE_RESET),

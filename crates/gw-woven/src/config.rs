@@ -88,6 +88,9 @@ pub struct RuntimeConfig {
     /// How game processes are isolated; `none` runs them as Woven's account and is shown as a
     /// warning on the host page.
     pub isolation: crate::runtime::isolation::IsolationMode,
+    /// Absolute paths of the interpreters game definitions may name
+    /// (`[runtime.interpreters]`); a missing one fails the start of a game that needs it.
+    pub interpreters: crate::runtime::launch::Interpreters,
 }
 
 /// `[log]` section.
@@ -113,6 +116,15 @@ struct FileConfig {
 #[serde(deny_unknown_fields, default)]
 struct FileRuntime {
     isolation: Option<crate::runtime::isolation::IsolationMode>,
+    interpreters: FileInterpreters,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct FileInterpreters {
+    java: Option<PathBuf>,
+    powershell: Option<PathBuf>,
+    bash: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -219,6 +231,13 @@ impl WovenConfig {
                 MAX_PARALLEL_COMMANDS_RANGE.end()
             )));
         }
+        let defaults = crate::runtime::launch::Interpreters::platform_default();
+        let interpreters = crate::runtime::launch::Interpreters {
+            java: file.runtime.interpreters.java.or(defaults.java),
+            powershell: file.runtime.interpreters.powershell.or(defaults.powershell),
+            bash: file.runtime.interpreters.bash.or(defaults.bash),
+        };
+        interpreters.validate().map_err(ConfigError::Invalid)?;
         let level = file.log.level.unwrap_or_else(|| "info".to_owned());
         if tracing_subscriber::EnvFilter::try_new(&level).is_err() {
             return Err(ConfigError::Invalid(
@@ -239,6 +258,7 @@ impl WovenConfig {
             log: LogConfig { level },
             runtime: RuntimeConfig {
                 isolation: file.runtime.isolation.unwrap_or_default(),
+                interpreters,
             },
             source,
         })
@@ -406,6 +426,28 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("runtime.isolation"), "{err}");
+    }
+
+    #[test]
+    fn interpreters_must_be_absolute() {
+        let absolute = if cfg!(windows) {
+            r"C:\Java\bin\java.exe"
+        } else {
+            "/opt/java/bin/java"
+        };
+        let config = parse(&format!("[runtime.interpreters]\njava = '{absolute}'")).unwrap();
+        assert_eq!(
+            config.runtime.interpreters.java.as_deref(),
+            Some(std::path::Path::new(absolute))
+        );
+        let err = parse("[runtime.interpreters]\njava = \"java\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("runtime.interpreters.java"), "{err}");
+        let err = parse("[runtime.interpreters]\npython = \"/usr/bin/python3\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("python"), "{err}");
     }
 
     #[test]

@@ -220,6 +220,8 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
                 state: ServerRunState::Stopped,
                 detail: None,
                 exit_code: None,
+                config_hash: None,
+                console_tail: Vec::new(),
             }))
             .await;
         let join = Uuid::new_v4().simple().to_string();

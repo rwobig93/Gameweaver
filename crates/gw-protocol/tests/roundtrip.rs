@@ -379,16 +379,26 @@ fn event() -> impl Strategy<Value = Event> {
         Just(LogLevel::Error)
     ];
     prop_oneof![
-        (uuid(), state, opt(text()), opt(any::<i32>())).prop_map(
-            |(server_id, state, detail, exit_code)| {
-                Event::ServerState {
-                    server_id,
-                    state,
-                    detail,
-                    exit_code,
+        (
+            uuid(),
+            state,
+            opt(text()),
+            opt(any::<i32>()),
+            opt("[0-9a-f]{64}"),
+            proptest::collection::vec(console_line(), 0..4)
+        )
+            .prop_map(
+                |(server_id, state, detail, exit_code, config_hash, console_tail)| {
+                    Event::ServerState {
+                        server_id,
+                        state,
+                        detail,
+                        exit_code,
+                        config_hash,
+                        console_tail,
+                    }
                 }
-            }
-        ),
+            ),
         (
             uuid(),
             any::<u64>(),

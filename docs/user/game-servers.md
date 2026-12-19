@@ -62,6 +62,17 @@ Backups are kept unless you add `?delete_backups=true`. If removing the files fa
 
 The state Woven reports - `not_installed`, `installing`, `stopped`, `starting`, `running`, `stopping`, `updating`, `crashed` or `failed` - shows as `actual_state`, with the reason (such as `user`, `crash`, `boot`, `host_reboot` or `reattached`) as `state_reason`. When a server crashes or fails, its owner and everyone granted to view it on the server or its host get a notification, at most once every 10 minutes per server
 
+| State | Meaning |
+| --- | --- |
+| `starting` | The game process runs and is not ready yet. With reason `stalled` it has not become ready within its game's stall timeout; it keeps running |
+| `running` | The game is ready: its port listens, its query answers or its console printed the ready line. With reason `unresponsive` its query stopped answering; it keeps running |
+| `stopping` | A stop is in progress: the game gets its graceful stop time, then it is killed |
+| `stopped` | Not running, or stopped on request |
+| `crashed` | The game ended without a stop request; the exit code and the last console lines are kept with the report |
+| `failed` | The game could not be started, or crashed too often and Woven stopped restarting it |
+
+Starting a running server or stopping a stopped one does nothing and succeeds. A stop sends the game's stop command or signal, waits its graceful stop time plus 15 seconds, then kills the game and everything it started. A kill does that at once
+
 ## Keeping servers running
 
 Woven checks every game server when it starts and every 10 seconds after that
@@ -74,6 +85,9 @@ Woven checks every game server when it starts and every 10 seconds after that
 | The host rebooted | Starts the server again if it should run. A reboot is not a crash: it does not count toward the crash limit and sends no crash notification. The restart limit still applies |
 | The server runs although it should be stopped | Leaves it running and reports it on the host. Woven never stops a server on its own |
 | A command is working on the server, such as an install, update or stop | Waits until the command finishes |
+| Woven is stopped or uninstalled | Game servers keep running. Stop them first if they should not |
+| A Windows host shuts down | Woven stops every running server with its graceful stop time before Windows continues, up to about 3 minutes in total |
+| A Linux host shuts down | The service manager stops every server with its stop command or signal |
 
 ### Crash restarts
 

@@ -1085,6 +1085,8 @@ async fn reported_states_are_stored_published_and_notified() {
                     state,
                     detail: Some(detail.to_owned()),
                     exit_code: (state == ServerRunState::Crashed).then_some(3),
+                    config_hash: None,
+                    console_tail: Vec::new(),
                 })
             };
             let stored = |world: &World| {

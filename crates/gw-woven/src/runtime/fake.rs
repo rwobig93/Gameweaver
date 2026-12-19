@@ -8,9 +8,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use gw_protocol::event::ConsoleLine;
 use uuid::Uuid;
 
-use super::{ActualState, AttachOutcome, Orphan, Runtime, RuntimeError};
+use super::{ActualState, AttachOutcome, Condition, Orphan, Runtime, RuntimeError};
 use crate::state::ServerRecord;
 
 /// A call the fake received.
@@ -35,6 +36,8 @@ struct Inner {
     failing: HashSet<Uuid>,
     orphans: Vec<Orphan>,
     calls: Vec<Call>,
+    conditions: HashMap<Uuid, Condition>,
+    tails: HashMap<Uuid, Vec<ConsoleLine>>,
 }
 
 /// The fake runtime.
@@ -91,6 +94,20 @@ impl FakeRuntime {
             .unwrap()
             .states
             .insert(server, ActualState::Crashed { exit_code });
+    }
+
+    /// `server` has `condition` (or none).
+    pub fn set_condition(&self, server: Uuid, condition: Option<Condition>) {
+        let mut inner = self.inner.lock().unwrap();
+        match condition {
+            Some(condition) => inner.conditions.insert(server, condition),
+            None => inner.conditions.remove(&server),
+        };
+    }
+
+    /// The last console lines of `server`.
+    pub fn set_tail(&self, server: Uuid, lines: Vec<ConsoleLine>) {
+        self.inner.lock().unwrap().tails.insert(server, lines);
     }
 
     /// Starts of `server` fail while `failing` is set.
@@ -195,5 +212,24 @@ impl Runtime for FakeRuntime {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(Call::Orphans);
         Box::pin(std::future::ready(Ok(inner.orphans.clone())))
+    }
+
+    fn condition(&self, server_id: Uuid) -> Option<Condition> {
+        self.inner
+            .lock()
+            .unwrap()
+            .conditions
+            .get(&server_id)
+            .copied()
+    }
+
+    fn last_lines(&self, server_id: Uuid) -> Vec<ConsoleLine> {
+        self.inner
+            .lock()
+            .unwrap()
+            .tails
+            .get(&server_id)
+            .cloned()
+            .unwrap_or_default()
     }
 }

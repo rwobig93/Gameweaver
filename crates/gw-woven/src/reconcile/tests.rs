@@ -15,8 +15,8 @@ use crate::conn::client::{Delivery, SendError, SessionEvent};
 use crate::exec::executor::Schedule;
 use crate::exec::{Exec, ExecConfig, Link};
 use crate::keystore::Principal;
-use crate::runtime::Orphan;
 use crate::runtime::fake::{Call, FakeRuntime};
+use crate::runtime::{Condition, Orphan};
 use crate::state::{ReconcileRecord, RuntimeKind, RuntimeRecord};
 
 const START: i64 = 1_000_000;
@@ -157,6 +157,7 @@ impl Rig {
                     state,
                     detail,
                     exit_code,
+                    ..
                 }) if server_id == id => Some((state, detail.unwrap_or_default(), exit_code)),
                 _ => None,
             })
@@ -341,6 +342,75 @@ async fn a_crash_is_restarted_within_the_policy_and_the_loop_is_stopped_at_its_l
     assert!(rig.reconciler.record_intent(id, true).await.unwrap());
     rig.reconciler.pass().await.unwrap();
     assert_eq!(rig.runtime.starts(id), 7);
+}
+
+#[tokio::test]
+async fn a_crash_report_carries_the_console_tail_and_the_config_hash() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_RUNNING, "stopped").await;
+    let hash = "ab".repeat(32);
+    rig.state
+        .servers
+        .set_config_hash(&id.to_string(), &hash, START)
+        .await
+        .unwrap();
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    let line = gw_protocol::event::ConsoleLine {
+        at: 1,
+        stream: gw_protocol::event::ConsoleStream::Stderr,
+        text: "panic: out of memory".to_owned(),
+    };
+    rig.runtime.set_tail(id, vec![line.clone()]);
+    rig.runtime.crash(id, Some(137));
+    rig.reconciler.pass().await.unwrap();
+    let crash = rig
+        .bodies()
+        .await
+        .into_iter()
+        .find_map(|body| match body {
+            Body::Event(Event::ServerState {
+                state: ServerRunState::Crashed,
+                exit_code,
+                config_hash,
+                console_tail,
+                ..
+            }) => Some((exit_code, config_hash, console_tail)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(crash, (Some(137), Some(hash), vec![line]));
+}
+
+#[tokio::test]
+async fn a_condition_is_reported_once_when_it_appears_and_when_it_clears() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_RUNNING, "stopped").await;
+    rig.runtime.already_running(id);
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    let reported = rig.states(id).await.len();
+
+    rig.runtime.set_condition(id, Some(Condition::Unresponsive));
+    rig.reconciler.pass().await.unwrap();
+    rig.reconciler.pass().await.unwrap();
+    let states = rig.states(id).await;
+    assert_eq!(states.len(), reported + 1, "{states:?}");
+    assert_eq!(
+        states.last(),
+        Some(&(ServerRunState::Running, "unresponsive".to_owned(), None))
+    );
+
+    rig.runtime.set_condition(id, None);
+    rig.reconciler.pass().await.unwrap();
+    rig.reconciler.pass().await.unwrap();
+    let states = rig.states(id).await;
+    assert_eq!(states.len(), reported + 2, "{states:?}");
+    assert_eq!(
+        states.last(),
+        Some(&(ServerRunState::Running, "reconcile".to_owned(), None))
+    );
+    assert_eq!(rig.runtime.starts(id), 0);
 }
 
 #[tokio::test]

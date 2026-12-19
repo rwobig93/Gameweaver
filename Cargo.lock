@@ -1071,7 +1071,6 @@ dependencies = [
 name = "gw-query"
 version = "0.0.0"
 dependencies = [
- "serde",
  "serde_json",
  "thiserror",
  "tokio",
@@ -1141,6 +1140,7 @@ dependencies = [
  "clap",
  "futures-util",
  "gw-common",
+ "gw-gamedef",
  "gw-shim",
  "gw-woven",
  "rustix",
@@ -1197,6 +1197,7 @@ dependencies = [
  "gw-shim",
  "gw-testkit",
  "rcgen",
+ "regex-automata",
  "reqwest",
  "rustix",
  "rustls",

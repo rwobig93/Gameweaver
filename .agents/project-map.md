@@ -18,7 +18,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-common/src/net/ - SSRF-guarded outbound HTTP client (net feature): address classes and allowlist (ssrf.rs), connect-time vetting resolver (resolver.rs), redirect policy, body caps
 - crates/gw-gamedef - game definitions, profile layering, placeholders, config formats (INI/XML/JSON/raw)
 - crates/gw-gamedef/src/{model,resolve,placeholders,launch,validate}.rs - definition and overlay model, layered resolve with provenance, {{gw.*}} templates and per-format escaping, argv launch building, path/launch validation and admin flags; tests/{resolve,placeholders,validate}.rs; docs/dev/game-definitions.md
-- crates/gw-query - A2S and Minecraft SLP query clients (a2s.rs, minecraft.rs, reader.rs, QuerySpec in lib.rs); fixtures in tests/; docs/dev/query-probes.md; Woven adapter in crates/gw-woven/src/runtime/probe.rs
+- crates/gw-query - A2S and Minecraft SLP query clients (a2s.rs, minecraft.rs, reader.rs; the query spec is gw_gamedef::QuerySpec); fixtures in tests/; docs/dev/query-probes.md; Woven adapter in crates/gw-woven/src/runtime/probe.rs
 - crates/gw-update - signed manifest, minisign verification, verified download, swap primitives, update records and trust state
 - crates/gw-update-helper - privileged update helper (root oneshot unit or SYSTEM helper service) that verifies and applies updates and rollbacks
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
@@ -72,8 +72,10 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-woven/src/service/ - service life cycle (ServiceHost), systemd notify, Windows SCM and service install; FFI only in service/windows_ffi.rs and src/keystore_windows_ffi.rs
 - crates/gw-woven/config/ - woven.example.toml, the annotated Woven config reference
 - packaging/systemd/gameweaver-woven.service - hardened Type=notify Woven unit
-- crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven (tests/shim.rs end-to-end, tests/systemd.rs root-only)
+- crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven (tests/shim.rs end-to-end, tests/lifecycle.rs native runtime end-to-end, tests/systemd.rs root-only)
 - crates/gw-woven/src/runtime/ipc_server.rs, ipc_auth.rs, ipc_windows_ffi.rs - Woven runtime IPC endpoint, shim peer check and HMAC handshake
+- crates/gw-woven/src/runtime/native.rs, host.rs, boot.rs, launch.rs, readiness.rs, state.rs, supervisor.rs, attach.rs, net_windows_ffi.rs - native runtime: NativeRuntime and its ServerHost/ShimLink/RconStop seams, IsolatedHost, start-up wiring, launch plans and interpreter allowlist, readiness and health, observed state, the Supervisor shim event sink (console feed), re-attach helpers, Windows socket tables; tests in runtime/native/tests.rs, e2e in crates/gw-shim/tests/lifecycle.rs; API in docs/dev/woven.md#native-runtime
+- crates/gw-woven/src/exec/handlers/lifecycle.rs - server_start, server_stop, server_restart, server_kill handlers over the Runtime
 - crates/gw-woven/src/runtime/isolation.rs, isolation_linux.rs, isolation_windows.rs, isolation_windows_ffi.rs - game process isolation: IsolationLauncher (server launch via gw-game@ unit or named job, short-lived tasks), GameOwnerHandBack for config_apply, drift check and permission repair; ADR in docs/dev/adr/0002-game-process-isolation.md
 - packaging/systemd/gw-game@.service, packaging/linux/polkit/50-gameweaver-woven.rules - game server template unit and the polkit rule letting Woven start, stop and kill it
 - packaging/testing/ - test-only units (gw-game-test@.service for the gw-shim systemd tests), never packaged

@@ -400,6 +400,8 @@ async fn a_host_cannot_answer_for_or_report_on_another_hosts_work() {
                 state: ServerRunState::Stopped,
                 detail: None,
                 exit_code: None,
+                config_hash: None,
+                console_tail: Vec::new(),
             })
         };
         let forged = vec![

@@ -177,6 +177,34 @@ impl SystemdUnits {
     pub async fn kill(&self, server_id: Uuid) -> Result<(), IsolationError> {
         self.run(UnitVerb::Kill, server_id).await.map(drop)
     }
+
+    /// The servers whose game unit is active, activating or deactivating.
+    pub async fn list_active(&self) -> Result<Vec<Uuid>, IsolationError> {
+        let output = tokio::process::Command::new(&self.program)
+            .args(super::isolation::LIST_UNITS_ARGS)
+            .env_clear()
+            .env("SYSTEMD_PAGER", "")
+            .env("SYSTEMD_COLORS", "0")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| IsolationError::io(format!("run {}", self.program.display()), e))?;
+        if !output.status.success() {
+            return Err(IsolationError::Systemd {
+                verb: "list-units".to_owned(),
+                unit: "gw-game@*.service".to_owned(),
+                detail: String::from_utf8_lossy(&output.stderr)
+                    .trim()
+                    .chars()
+                    .take(512)
+                    .collect(),
+            });
+        }
+        Ok(super::isolation::parse_unit_list(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
+    }
 }
 
 pub(super) struct Launcher {

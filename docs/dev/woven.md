@@ -31,9 +31,19 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/exec/outbox_pump.rs` | `OutboxWriter` and the pump: ordered delivery, confirmation, `busy` hold and backoff, replay after a server restore |
 | `src/exec/handlers.rs` | `Handler`, `CommandContext` and the append-only `HandlerRegistry::builtin` list |
 | `src/exec/handlers/config_apply.rs` | the `config_apply` handler: confined, capped, atomic config writes, hashes and the ownership hand-back hook; see [Config apply](#config-apply) |
+| `src/exec/handlers/lifecycle.rs` | the `server_start`, `server_stop`, `server_restart` and `server_kill` handlers over the `Runtime`, registered by `Woven::connect` |
 | `src/inventory.rs` | the host inventory (OS, CPU, memory, disks, interfaces, Woven build and install kind), `inventory_refresh` handler |
 | `src/metrics.rs` | host metric sampling, network rates, 15 s averaging and the reporter that sends inventory on connect and metrics while a session is up |
-| `src/runtime/mod.rs` | the `Runtime` trait (attach, start, stop, kill, status, orphans) and its contract; `runtime/fake.rs` is the test runtime |
+| `src/runtime/mod.rs` | the `Runtime` trait (attach, start, stop, kill, status, orphans, condition, last lines, changes), its contract and `stop_all`; `runtime/fake.rs` is the test runtime |
+| `src/runtime/native.rs` | `NativeRuntime`, the runtime Woven runs, and its seams `ServerHost`, `ShimLink` and `RconStop`; see [Native runtime](#native-runtime) |
+| `src/runtime/host.rs` | `IsolatedHost`: the `ServerHost` of a real host over the isolation launcher (unit identity, job identity, stop, kill, orphan sweep) |
+| `src/runtime/boot.rs` | brings the native runtime up at Woven start: isolation warnings, drift check, runtime directory, endpoint, sink |
+| `src/runtime/launch.rs` | the launch plan from a stored definition: argv, interpreter allowlist (`Interpreters`), environment, stop spec, readiness plan, `LaunchValueSource` |
+| `src/runtime/readiness.rs` | readiness checks (port, query, console pattern), the stall deadline and the socket-table `PortProbe` |
+| `src/runtime/state.rs` | `Observed`: each server's launch phase, condition, console tail and readiness signal, in memory |
+| `src/runtime/supervisor.rs` | `Supervisor`, the `ShimEventSink` Woven binds the endpoint with: console tail and feed, exits, host warnings |
+| `src/runtime/attach.rs` | re-attach helpers: `Identity`, reading `last-exit.json` of a launch |
+| `src/runtime/net_windows_ffi.rs` | FFI: the TCP listener and UDP socket tables for readiness port checks |
 | `src/runtime/probe.rs` | `QueryProbe`: runs the definition's query (A2S or Minecraft) against loopback and returns a `ProbeOutcome` for readiness, health and the player count; see [query-probes](query-probes.md) |
 | `src/runtime/ipc_server.rs` | `RuntimeIpc`: the local endpoint shims dial, sessions, replay and the console position, `IpcHandle` and the `ShimEventSink` seam; see [Game server shim and runtime IPC](#game-server-shim-and-runtime-ipc) |
 | `src/runtime/ipc_auth.rs` | the peer check against the `runtime.db` record (Linux unit by cgroup, Windows pid and creation time) and Woven's side of the HMAC handshake |
@@ -47,7 +57,7 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `packaging/systemd/gameweaver-woven.service` | the systemd unit |
 | `packaging/systemd/gw-game@.service`, `packaging/linux/polkit/50-gameweaver-woven.rules` | the game server template unit and the polkit rule that lets Woven start, stop and kill it |
 
-`#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`, `runtime/isolation_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
+`#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`, `runtime/isolation_windows_ffi.rs`, `runtime/net_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
 
 ## Service life cycle
 
@@ -57,9 +67,11 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | --- | --- | --- | --- |
 | `run --console` | log only | Ctrl+C, SIGTERM | stderr |
 | systemd (`run`) | `sd_notify` `READY=1` and `STOPPING=1` | SIGTERM | stdout to journald |
-| Windows service (`run`) | SCM status with checkpoints and wait hints | SCM stop or shutdown control | daily file, 14 kept |
+| Windows service (`run`) | SCM status with checkpoints and wait hints | SCM stop or pre-shutdown control | daily file, 14 kept |
 
-A stop has 8 s (`STOP_DEADLINE`) before the host gives up waiting; the reported stop wait hint is 10 s. A failed start or run reports `Stopped` with a service-specific exit code, and the Windows service enables failure actions for non-crash failures, so the 10/30/60 s restarts apply to both.
+A stop has 8 s (`STOP_DEADLINE`) before the host gives up waiting; the reported stop wait hint is 10 s. A plain stop never stops game servers.
+
+Windows host shutdown ([ADR 0002](adr/0002-game-process-isolation.md#windows-host-shutdown)): the service accepts `STOP` and `PRESHUTDOWN` (which excludes the plain shutdown notice), and `service install` sets the pre-shutdown timeout to 180 s. On pre-shutdown Woven stops the reconciler, then stops every running game server through the runtime in parallel, each with its definition's graceful timeout, within 160 s, and only then reports `Stopped`. Meanwhile the host repeats `StopPending` every 5 s and allows 170 s (`HOST_SHUTDOWN_DEADLINE`). Services installed before this change keep the 10 s default until reinstalled. On Linux systemd stops the `gw-game@` units itself at shutdown. A failed start or run reports `Stopped` with a service-specific exit code, and the Windows service enables failure actions for non-crash failures, so the 10/30/60 s restarts apply to both.
 
 `run` without `--console` on Windows connects to the SCM; started from a terminal it fails with error 1063 and a hint to use `--console`.
 
@@ -254,7 +266,7 @@ On the server, `woven/telemetry.rs` subscribes to `inventory` and `host_metrics`
 
 ## Reconciliation
 
-`src/reconcile.rs` keeps each game server's actual state at its desired state. `src/runtime/mod.rs` is the seam it drives: the `Runtime` trait (`attach_all`, `start`, `stop`, `kill`, `status`, `orphans`) and the contract every implementation keeps, written on the module. The native runtime implements it; `runtime/fake.rs` is the in-memory runtime the tests use. Woven reconciles only when a runtime is set with `Woven::with_runtime`.
+`src/reconcile.rs` keeps each game server's actual state at its desired state. `src/runtime/mod.rs` is the seam it drives: the `Runtime` trait (`attach_all`, `start`, `stop`, `kill`, `status`, `orphans`, plus `condition`, `last_lines` and `changes`) and the contract every implementation keeps, written on the module. `NativeRuntime` implements it; `runtime/fake.rs` is the in-memory runtime the tests use. `run` builds the native runtime at start (`Woven::with_native_runtime`); when it cannot (no game account, endpoint squatted) Woven logs a host warning and runs without one, leaving game servers alone. Tests set a runtime with `Woven::with_runtime`.
 
 Boot order in `Woven::serve`, before any server connection:
 
@@ -275,7 +287,8 @@ Each pass, per server in `woven.db` (servers in `not_installed`, `installing` or
 - Crash-loop policy (`RestartPolicy`): 5 restarts per 10-minute window, waiting 5 s, 15 s, 45 s, 2 min and 5 min; the next crash stops restarts, a host reboot does not lift that, and only a user start, restart, stop or kill command or a changed desired state does (it clears the stop, the backoff, the crash counter and the window, so the server gets the full 5 restarts again). Reboots, Woven restarts and unchanged syncs never reset it. A failed start counts like a crash. Counters, the next start time and the stop live in `runtime.db` `server_reconcile`, kept across launches and Woven restarts
 - `ServerGate` is one lock per server. `Reconciler::install` wraps the handlers of every kind the executor serialises per server so they hold the lock while they run, and the reconciler skips a locked server. The wrappers of `server_start`, `server_restart`, `server_stop` and the unlocked `server_kill` also record the user's intent (desired state and resetting the crash-loop limit) before the handler runs
 - `desired_state_sync` stores `desired_state` for servers in local state and ignores the rest; a sync older than one already applied (by `generation`, within 10 minutes) is ignored, because two syncs can run at once
-- `server_state` events go out on transitions only (the stored `actual_state` is the baseline) with the reason in `detail`: `user`, `reconcile`, `crash`, `boot`, `host_reboot` or `reattached`. Before the executor starts they are written to the outbox directly; afterwards through `Exec::outbox()`
+- `server_state` events go out on transitions only (the stored `actual_state` is the baseline) with the reason in `detail`: `user`, `reconcile`, `crash`, `boot`, `host_reboot` or `reattached`. A runtime condition is sent as the `detail` of the unchanged state, once when it appears (`stalled` while starting, `unresponsive` while running) and once when it clears. Every report carries `config_hash` when one is stored; a crash also carries `console_tail`, the last 50 console lines. Before the executor starts they are written to the outbox directly; afterwards through `Exec::outbox()`
+- The loop also runs whenever the runtime's `changes()` counter moves (a server became ready, stalled, crashed or stopped), so reports do not wait for the next 10 s pass
 
 A restart interrupted by a Woven restart is answered `woven_restarted` by the executor and `server_restart` is not retried, so the reconciler alone brings the game back, once.
 
@@ -360,9 +373,9 @@ The same binary's `pipe_acl_hold` (Windows) holds a runtime pipe whose DACL name
 
 ## Game process isolation
 
-`src/runtime/isolation.rs` runs game servers as `gameweaver-game`, detached from Woven, per [ADR 0002](adr/0002-game-process-isolation.md) (properties and trade-offs) and [ADR 0003](adr/0003-persistent-game-processes.md) (mechanism). The supervisor (6-3) uses it like this:
+`src/runtime/isolation.rs` runs game servers as `gameweaver-game`, detached from Woven, per [ADR 0002](adr/0002-game-process-isolation.md) (properties and trade-offs) and [ADR 0003](adr/0003-persistent-game-processes.md) (mechanism). The native runtime (`runtime/boot.rs`, `runtime/host.rs`) uses it like this:
 
-1. At start: `IsolationLauncher::new(IsolationConfig::from_woven(&paths, &config))` (fails when the game account is missing), `check_drift` for host warnings, and on Linux `prepare_runtime_dir(LINUX_RUNTIME_DIR, game_gid)` before the IPC socket is bound. `IsolationMode::host_warning()` is the warning for `isolation = "none"`
+1. At start (`boot::start`): `IsolationLauncher::new(IsolationConfig::from_woven(&paths, &config))` (fails when the game account is missing), `check_drift` findings and `IsolationMode::host_warning()` (for `isolation = "none"`) as host warnings, and on Linux `prepare_runtime_dir(LINUX_RUNTIME_DIR, game_gid)` before the IPC socket is bound
 2. Before the first install: `prepare_server_dir(&config, server_id)` creates the server directory with the ownership policy
 3. Launch: `launch_server(ServerLaunch { spec, secret, limits }, &runtime_repo)` writes the spec and secret, stores the record with `register_launch`, starts the shim and stores the Linux unit identity. Callers that need the steps apart use `prepare_server` and `PendingLaunch::start`; dropping a `PendingLaunch` undoes it (Linux removes the files, Windows kills the suspended shim)
 4. Stop and kill: Linux `SystemdUnits::stop` and `kill` (`systemctl stop` blocks until the unit stops); Windows `ServerJob::open(server_id)` then `terminate`, after the shim's graceful stop over IPC
@@ -372,6 +385,47 @@ The same binary's `pipe_acl_hold` (Windows) holds a runtime pipe whose DACL name
 The pre-start check on Linux reads `LoadState`, `User`, `TimeoutStopUSec` and `ReadWritePaths` from `systemctl show` and refuses a unit that is missing, runs as the wrong account, stops too early for the server's graceful timeout or cannot write the server directory. Each refusal names the drop-in that fixes it.
 
 Tests in the four modules cover the template and polkit rule text (the rule is also evaluated under Node when it is installed), timespans, `systemctl` arguments, ACL encoding, Windows quoting and environment blocks, Job Object limits read back, a server job that outlives its handle and a task job that does not, a memory hog stopped by a job limit, DPAPI, stored passwords, DACL layout and drift, hand-back and repair on both OSes, link refusal and Woven tasks. Launching as the real game account needs root or Administrator rights and is checked by the owner scripts.
+
+## Native runtime
+
+`NativeRuntime` (`src/runtime/native.rs`) is the `Runtime` Woven runs. It is built from `NativeParts`: the state store, a `ServerHost` (OS side; `IsolatedHost` on a real host), a `ShimLink` (`IpcHandle`), the `Observed` state it shares with the `Supervisor` sink, a `LaunchValueSource`, a `PortProbe` and an optional `RconStop`, plus `NativeConfig` (timings, interpreters, endpoint).
+
+### Start
+
+1. A server whose launch is alive is left alone (state-based no-op). A runtime record whose process still runs refuses the start; one whose process is gone is cleared
+2. The stored definition is parsed and validated again; `LaunchValueSource::values` supplies placeholder values and ports (`RecordValues`, the default, supplies only `install_dir`); a template that needs a missing value fails the start naming it
+3. `launch::build_plan` builds the one launch step for this OS (sorted by priority; more than one applicable step is refused, see the decisions below), the absolute program (install-dir file or an interpreter from `[runtime.interpreters]`, never `PATH`), the environment (Linux: `PATH`, `HOME` = install dir, `LANG`, then the step's `env`; Windows: the shim's minimal set plus `PATH`), the shim stop spec (RCON stops become signal stops) and the readiness plan
+4. A new launch id and secret; the server directory and working directory are the install dir, which the launcher confines to `servers_root`
+5. `ServerHost::launch` stores the record before the shim can dial and removes it when the start fails. The launch is observed as `Starting`
+6. A monitor task waits for readiness: any check passing (port listening in the host socket table, query answering, a console line matching the pattern) makes it `Running`. Checks that cannot be evaluated (a port without a number) are logged and skipped; no evaluable check means ready at once. After the stall timeout the server is reported `stalled` and keeps running. While ready, the query probe runs every 10 s; 3 failures in a row report `unresponsive`, never a kill
+
+### Stop and kill
+
+- Stop: nothing to do when no launch runs (a crashed server settles as stopped). Otherwise the RCON stop command when there is a client, then the shim's graceful stop over IPC, or `systemctl stop` when the shim is not connected (Linux; Windows has no equivalent and goes to the kill). Woven waits the graceful timeout plus 15 s, then kills: the shim's kill, then after 5 s `systemctl kill` or the job's `TerminateJobObject`. The record is cleared when the launch is gone
+- Kill: the same kill path at once
+- Exits reach `Supervisor` as `Exited`: the launch ends (a crash unless a stop was requested or in progress), the record is cleared and the exit code and the last 50 console lines stay until the next start
+- A launch whose shim is not connected 30 s after it started is checked against its identity on every `status`; a gone process is settled from its `last-exit.json`
+
+### Attach and orphans
+
+`attach_all` checks every record concurrently with `ServerHost::identity`: Linux compares the unit's `ActiveState`, `InvocationID` and `MainPID` (a record without an invocation id adopts the active unit and stores its identity); Windows opens the shim pid and compares its creation time and job membership. Alive servers are adopted (ready at once when last reported running, otherwise readiness is watched again) and get 30 s to dial back. Gone servers are settled from `last-exit.json` of the same launch (read with the untrusted-file rules); without one the end counts as a crash. A different identity is never signalled: the record is cleared and reported as a mismatch.
+
+`orphans` lists active `gw-game@*.service` units without a record (Linux) and, for every managed server without a record, its named job (Windows). A job whose only process ever was the shim (accounting `TotalProcesses` = `ActiveProcesses` = 1) is a launch interrupted between prepare and resume; it is terminated and reported. Anything else is only reported.
+
+### API for other features
+
+| Need | Use |
+| --- | --- |
+| Start, stop, restart, kill a server | `Runtime::start`, `stop(server, graceful)`, `kill`; or queue the lifecycle commands. `runtime::stop_all(&dyn Runtime, &[ServerRecord], limit)` stops many in parallel |
+| Is it running, ready, stalled | `Runtime::status(server) -> ActualState`, `Runtime::condition(server_id) -> Option<Condition>`; `Runtime::changes()` for a change signal |
+| Placeholder values and ports at start (ports, names, passwords, memory) | implement `launch::LaunchValueSource` and set `NativeParts::values`; `LaunchValues::for_install_dir(dir).with_port(role, port)` |
+| Port readiness and checks | `readiness::PortProbe` (`SocketTable` reads the host socket tables) |
+| RCON stop | implement `native::RconStop` and set `NativeParts::rcon` |
+| Console output and stdin | `Supervisor::console_feed()` (a `broadcast` of `ConsoleFeed::Lines` and `Gap` for every server); stdin and replay through `IpcHandle::send_stdin` and `replay_since`; `Runtime::last_lines` for the last 50 |
+| Short-lived work as another account (SteamCMD, installs) | `IsolationLauncher::run_task(TaskSpec, RunAs)`; stop the server first through the runtime |
+| A server directory | `isolation::prepare_server_dir(&config, server_id)` before the first install; the install dir stored in `woven.db` is the launch's working and server directory |
+
+`src/runtime/native/tests.rs` covers start and ready by console, a failed launch, refused definitions, a stall with a paused clock, graceful, timed-out and service-manager stops, a crash with its tail, a silently dead shim, adoption, a gone server read from `last-exit.json` and a mismatch left alone. `crates/gw-shim/tests/lifecycle.rs` runs the native runtime with the real shim and test game: a server surviving a Woven restart and stopped through its stdin, a game that ignores its stop killed with its child, and a crash with its exit code and console lines.
 
 ## File safety
 

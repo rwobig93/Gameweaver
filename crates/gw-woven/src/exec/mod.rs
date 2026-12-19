@@ -57,6 +57,8 @@ pub mod codes {
     pub const STATE_ERROR: &str = "woven_state_error";
     /// Marks a handler that stopped because it was cancelled; reported as `cancelled`.
     pub const CANCELLED: &str = "cancelled";
+    /// The game server runtime could not start, stop or kill the server.
+    pub const RUNTIME_FAILED: &str = "runtime_failed";
 }
 
 /// Why a handler did not finish its work. Every error becomes a `failed` result with a stable

@@ -44,11 +44,12 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
     JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD,
     JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS, JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
-    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_BASIC_UI_RESTRICTIONS,
-    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOBOBJECTINFOCLASS, JobObjectBasicProcessIdList, JobObjectBasicUIRestrictions,
-    JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation, OpenJobObjectW,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+    JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOBOBJECTINFOCLASS, JobObjectBasicAccountingInformation,
+    JobObjectBasicProcessIdList, JobObjectBasicUIRestrictions, JobObjectCpuRateControlInformation,
+    JobObjectExtendedLimitInformation, OpenJobObjectW, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
@@ -221,6 +222,13 @@ pub fn query_job(job: &OwnedHandle) -> io::Result<JobReadback> {
     })
 }
 
+/// Processes ever assigned to `job` and processes in it now, nested jobs included.
+pub fn job_process_counts(job: &OwnedHandle) -> io::Result<(u32, u32)> {
+    let info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
+        query_info(job, JobObjectBasicAccountingInformation)?;
+    Ok((info.TotalProcesses, info.ActiveProcesses))
+}
+
 /// Opens the named job `name` with `access`.
 pub fn open_job(name: &str, access: u32) -> io::Result<OwnedHandle> {
     let name = wide(OsStr::new(name))?;
@@ -284,7 +292,6 @@ pub fn assign(job: &OwnedHandle, process: &OwnedHandle) -> io::Result<()> {
 }
 
 /// Whether `process` is in `job`.
-#[cfg(test)]
 pub fn process_in_job(process: &OwnedHandle, job: &OwnedHandle) -> io::Result<bool> {
     let mut result = 0;
     // SAFETY: both handles are live; `result` is a live out-parameter.

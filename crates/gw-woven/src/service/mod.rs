@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::{RunArgs, ServiceAction};
@@ -26,6 +27,7 @@ use crate::logging::{self, LogTarget};
 use crate::paths::WovenPaths;
 use crate::reconcile::{self, ReconcileConfig, Reconciler};
 use crate::runtime::Runtime;
+use crate::runtime::supervisor::Supervisor;
 use crate::state::StateStore;
 
 /// Windows service name; also the virtual account `NT SERVICE\GameweaverWoven`.
@@ -43,6 +45,13 @@ pub const START_WAIT_HINT: Duration = Duration::from_secs(10);
 pub const STOP_WAIT_HINT: Duration = Duration::from_secs(10);
 /// How long a stop request may take before Woven gives up waiting for its tasks.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(8);
+/// How long Woven may take to stop when the host shuts down: game servers are stopped
+/// first. Below the Windows pre-shutdown timeout set at `service install`.
+pub const HOST_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(170);
+/// How long game servers get to stop when the host shuts down.
+const HOST_SHUTDOWN_STOP_LIMIT: Duration = Duration::from_secs(160);
+/// How often a long stop repeats its pending status, so the service manager sees progress.
+const PENDING_REPEAT: Duration = Duration::from_secs(5);
 /// How long the runtime waits for blocking threads after the service stopped.
 const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(1);
 
@@ -82,6 +91,7 @@ pub struct ServiceHost {
     stop: CancellationToken,
     stop_deadline: Duration,
     watch_signals: bool,
+    host_shutdown: Option<CancellationToken>,
 }
 
 impl ServiceHost {
@@ -92,7 +102,16 @@ impl ServiceHost {
             stop,
             stop_deadline: STOP_DEADLINE,
             watch_signals,
+            host_shutdown: None,
         }
+    }
+
+    /// A stop that comes with `host_shutdown` cancelled may take up to
+    /// [`HOST_SHUTDOWN_DEADLINE`], with the pending status repeated meanwhile.
+    #[must_use]
+    pub fn with_host_shutdown(mut self, host_shutdown: CancellationToken) -> Self {
+        self.host_shutdown = Some(host_shutdown);
+        self
     }
 
     /// Run `service` to completion. Always reports [`Phase::Stopped`] last.
@@ -146,14 +165,31 @@ impl ServiceHost {
             result = &mut serve => return result,
         }
         sink.report(Phase::StopPending);
-        tokio::time::timeout(self.stop_deadline, serve)
-            .await
-            .unwrap_or_else(|_| {
-                Err(anyhow::anyhow!(
-                    "Woven did not stop within {} s",
-                    self.stop_deadline.as_secs()
-                ))
-            })
+        let shutting_down = self
+            .host_shutdown
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled);
+        let deadline = if shutting_down {
+            HOST_SHUTDOWN_DEADLINE
+        } else {
+            self.stop_deadline
+        };
+        let timed = tokio::time::timeout(deadline, serve);
+        tokio::pin!(timed);
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut timed => break outcome,
+                () = tokio::time::sleep(PENDING_REPEAT), if shutting_down => {
+                    sink.report(Phase::StopPending);
+                }
+            }
+        };
+        outcome.unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "Woven did not stop within {} s",
+                deadline.as_secs()
+            ))
+        })
     }
 }
 
@@ -203,6 +239,9 @@ pub struct Woven {
     state: Option<StateStore>,
     runtime: Option<Arc<dyn Runtime>>,
     reconciler: Option<Reconciler>,
+    native_runtime: bool,
+    host_shutdown: Option<CancellationToken>,
+    supervisor: Option<Arc<Supervisor>>,
 }
 
 impl Woven {
@@ -221,7 +260,77 @@ impl Woven {
             state: None,
             runtime: None,
             reconciler: None,
+            native_runtime: false,
+            host_shutdown: None,
+            supervisor: None,
         })
+    }
+
+    /// Run game servers through the native runtime, built at start from the configuration.
+    #[must_use]
+    pub fn with_native_runtime(mut self) -> Self {
+        self.native_runtime = true;
+        self
+    }
+
+    /// Stop every game server when `host_shutdown` is cancelled together with the stop (a
+    /// Windows host shutdown). A plain stop leaves game servers running.
+    #[must_use]
+    pub fn with_host_shutdown(mut self, host_shutdown: CancellationToken) -> Self {
+        self.host_shutdown = Some(host_shutdown);
+        self
+    }
+
+    /// The shim event sink of the native runtime, once it runs; its console feed carries
+    /// every server's output.
+    pub fn supervisor(&self) -> Option<&Arc<Supervisor>> {
+        self.supervisor.as_ref()
+    }
+
+    /// Start the native runtime when configured. Without it Woven still runs and leaves game
+    /// servers alone.
+    async fn start_runtime(&mut self, ipc_stop: &CancellationToken) -> Option<JoinHandle<()>> {
+        if !self.native_runtime || self.runtime.is_some() {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        match crate::runtime::boot::start(&self.paths, &self.config, state, ipc_stop.clone()).await
+        {
+            Ok(stack) => {
+                self.runtime = Some(stack.runtime as Arc<dyn Runtime>);
+                self.supervisor = Some(stack.supervisor);
+                Some(stack.ipc)
+            }
+            Err(message) => {
+                crate::runtime::boot::host_warning(&state.outbox, None, message).await;
+                None
+            }
+        }
+    }
+
+    /// At a host shutdown, stop every game server through the runtime before Woven ends.
+    async fn stop_servers_for_shutdown(&self) {
+        let shutting_down = self
+            .host_shutdown
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled);
+        let (true, Some(runtime), Some(state)) = (shutting_down, &self.runtime, &self.state) else {
+            return;
+        };
+        let servers = match state.servers.list().await {
+            Ok(servers) => servers,
+            Err(error) => {
+                tracing::error!(%error, "cannot list game servers to stop them at shutdown");
+                return;
+            }
+        };
+        tracing::info!(
+            servers = servers.len(),
+            "host shutting down; stopping game servers"
+        );
+        let stopped =
+            crate::runtime::stop_all(runtime.as_ref(), &servers, HOST_SHUTDOWN_STOP_LIMIT).await;
+        tracing::info!(stopped, "game servers stopped for the host shutdown");
     }
 
     /// Run game servers through `runtime`, which turns on reconciliation.
@@ -235,7 +344,7 @@ impl Woven {
     /// so servers come back even while the server is unreachable.
     async fn boot_reconciler(&mut self) {
         let (Some(state), Some(runtime)) = (&self.state, &self.runtime) else {
-            tracing::info!("no game server runtime in this build; game servers are not reconciled");
+            tracing::info!("no game server runtime; game servers are not reconciled");
             return;
         };
         let reconciler = Reconciler::new(
@@ -298,6 +407,9 @@ impl HostedService for Woven {
 
     async fn serve(&mut self, stop: CancellationToken) -> anyhow::Result<()> {
         tracing::info!(state = %self.paths.state_dir.display(), "Woven running");
+        // The endpoint outlives the stop request, so a host shutdown can still stop servers.
+        let ipc_stop = CancellationToken::new();
+        let ipc = self.start_runtime(&ipc_stop).await;
         self.boot_reconciler().await;
         let reconcile_stop = stop.child_token();
         let reconciling = self
@@ -315,6 +427,11 @@ impl HostedService for Woven {
         };
         reconcile_stop.cancel();
         if let Some(task) = reconciling {
+            let _ = task.await;
+        }
+        self.stop_servers_for_shutdown().await;
+        ipc_stop.cancel();
+        if let Some(task) = ipc {
             let _ = task.await;
         }
         if let Some(state) = self.state.take() {
@@ -336,6 +453,9 @@ impl Woven {
         );
         let reporter_state = state.clone();
         let mut registry = HandlerRegistry::builtin();
+        if let Some(runtime) = &self.runtime {
+            crate::exec::handlers::lifecycle::register(&mut registry, &state, runtime);
+        }
         if let Some(reconciler) = &self.reconciler {
             reconciler.install(&mut registry);
         }
@@ -461,7 +581,8 @@ pub fn run(args: &RunArgs) -> anyhow::Result<()> {
         principal,
     };
     if args.console {
-        let woven = Woven::new(context.paths, context.config, context.principal)?;
+        let woven =
+            Woven::new(context.paths, context.config, context.principal)?.with_native_runtime();
         return ServiceHost::new(CancellationToken::new(), true).run(woven, &ConsoleSink);
     }
     platform_run(context)

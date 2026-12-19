@@ -528,6 +528,8 @@ async fn answers_from_another_host_are_dropped_and_audited() {
                 state: ServerRunState::Stopped,
                 detail: None,
                 exit_code: None,
+                config_hash: None,
+                console_tail: Vec::new(),
             }))
             .await;
         let audit = Arc::clone(&rig.world.app.audit);

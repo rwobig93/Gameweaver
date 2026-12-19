@@ -384,11 +384,6 @@ async fn register_launch_replaces_the_previous_secret_and_remove_clears_it() {
     store.runtime.mark_attached(SERVER, 200).await.unwrap();
     store
         .runtime
-        .set_restart_counters(SERVER, 2, Some(150))
-        .await
-        .unwrap();
-    store
-        .runtime
         .set_shim_info(SERVER, "1.2.3", 1)
         .await
         .unwrap();
@@ -397,10 +392,6 @@ async fn register_launch_replaces_the_previous_secret_and_remove_clears_it() {
     assert_eq!(record.main_pid, Some(42));
     assert_eq!(record.console_seq, 10);
     assert_eq!(record.last_attached_at, Some(200));
-    assert_eq!(
-        (record.restart_count, record.restart_window_started_at),
-        (2, Some(150))
-    );
     assert_eq!(record.shim_protocol, Some(1));
 
     assert!(store.runtime.remove(SERVER).await.unwrap());

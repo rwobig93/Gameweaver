@@ -187,6 +187,18 @@ impl ServerJob {
         ffi::query_job(&self.handle).map_err(|e| IsolationError::io("query the server job", e))
     }
 
+    /// Processes ever assigned to the job and processes in it now.
+    pub fn process_counts(&self) -> Result<(u32, u32), IsolationError> {
+        ffi::job_process_counts(&self.handle)
+            .map_err(|e| IsolationError::io("read the server job's accounting", e))
+    }
+
+    /// Whether `process` runs in this job.
+    pub fn contains(&self, process: &OwnedHandle) -> Result<bool, IsolationError> {
+        ffi::process_in_job(process, &self.handle)
+            .map_err(|e| IsolationError::io("check the server job", e))
+    }
+
     /// Kills every process of the server.
     pub fn terminate(&self, code: u32) -> Result<(), IsolationError> {
         ffi::terminate_job(&self.handle, code)

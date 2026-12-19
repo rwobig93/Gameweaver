@@ -73,10 +73,6 @@ pub struct RuntimeRecord {
     pub console_log_path: Option<String>,
     /// Last console sequence number stored.
     pub console_seq: i64,
-    /// Crash-loop restarts inside the current window.
-    pub restart_count: i64,
-    /// Unix seconds when the current restart window began.
-    pub restart_window_started_at: Option<i64>,
     /// Unix seconds when the server was launched.
     pub launched_at: i64,
     /// Unix seconds when Woven last attached to the shim.
@@ -107,8 +103,6 @@ impl RuntimeRecord {
             ports_json: "[]".to_owned(),
             console_log_path: None,
             console_seq: 0,
-            restart_count: 0,
-            restart_window_started_at: None,
             launched_at,
             last_attached_at: None,
         }
@@ -131,19 +125,18 @@ impl RuntimeRecord {
             ports_json: row.try_get("ports_json")?,
             console_log_path: row.try_get("console_log_path")?,
             console_seq: row.try_get("console_seq")?,
-            restart_count: row.try_get("restart_count")?,
-            restart_window_started_at: row.try_get("restart_window_started_at")?,
             launched_at: row.try_get("launched_at")?,
             last_attached_at: row.try_get("last_attached_at")?,
         })
     }
 }
 
-// Named columns, so a newer runtime schema with extra columns still reads.
+// Named columns, so a newer runtime schema with extra columns still reads. The table's
+// `restart_count` and `restart_window_started_at` columns are left at their defaults: the
+// crash-loop counters live in `server_reconcile`, kept across launches.
 const COLUMNS: &str = "server_id, launch_id, runtime_kind, unit_name, invocation_id, main_pid, \
     shim_pid, shim_created_at, job_name, shim_version, shim_protocol, ipc_secret_name, ports_json, \
-    console_log_path, console_seq, restart_count, restart_window_started_at, launched_at, \
-    last_attached_at";
+    console_log_path, console_seq, launched_at, last_attached_at";
 
 fn secret_name(launch_id: &str) -> String {
     format!("ipc/{launch_id}")
@@ -188,9 +181,8 @@ impl RuntimeRepo {
             "INSERT INTO server_runtime (server_id, launch_id, runtime_kind, unit_name, \
              invocation_id, main_pid, shim_pid, shim_created_at, job_name, shim_version, \
              shim_protocol, ipc_secret_name, ports_json, console_log_path, console_seq, \
-             restart_count, restart_window_started_at, launched_at, last_attached_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-             ?18, ?19) \
+             launched_at, last_attached_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
              ON CONFLICT(server_id) DO UPDATE SET \
              launch_id = excluded.launch_id, runtime_kind = excluded.runtime_kind, \
              unit_name = excluded.unit_name, invocation_id = excluded.invocation_id, \
@@ -199,8 +191,6 @@ impl RuntimeRepo {
              shim_version = excluded.shim_version, shim_protocol = excluded.shim_protocol, \
              ipc_secret_name = excluded.ipc_secret_name, ports_json = excluded.ports_json, \
              console_log_path = excluded.console_log_path, console_seq = excluded.console_seq, \
-             restart_count = excluded.restart_count, \
-             restart_window_started_at = excluded.restart_window_started_at, \
              launched_at = excluded.launched_at, last_attached_at = excluded.last_attached_at",
         )
         .bind(&record.server_id)
@@ -218,8 +208,6 @@ impl RuntimeRepo {
         .bind(&record.ports_json)
         .bind(&record.console_log_path)
         .bind(record.console_seq)
-        .bind(record.restart_count)
-        .bind(record.restart_window_started_at)
         .bind(record.launched_at)
         .bind(record.last_attached_at)
         .execute(&mut *tx)
@@ -325,25 +313,6 @@ impl RuntimeRepo {
         self.exec(
             "UPDATE server_runtime SET last_attached_at = ?2 WHERE server_id = ?1",
             |q| q.bind(server_id).bind(now),
-        )
-        .await
-    }
-
-    /// Store the crash-loop counters.
-    pub async fn set_restart_counters(
-        &self,
-        server_id: &str,
-        restart_count: i64,
-        window_started_at: Option<i64>,
-    ) -> Result<(), StateError> {
-        self.exec(
-            "UPDATE server_runtime SET restart_count = ?2, restart_window_started_at = ?3 \
-             WHERE server_id = ?1",
-            |q| {
-                q.bind(server_id)
-                    .bind(restart_count)
-                    .bind(window_started_at)
-            },
         )
         .await
     }
