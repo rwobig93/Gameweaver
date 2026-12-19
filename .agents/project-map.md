@@ -36,7 +36,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-server/src/api/hosts.rs - /api/v1/hosts list (visible hosts only), detail, metric history and PATCH (name, port ranges, owner)
 - crates/gw-server/src/woven/{telemetry,update_target}.rs - host inventory and metrics ingest, per-minute rollups (host_metrics_1m) and retention job, live sample on host:{id}; the UpdateTargets provider (default compares with the server version)
 - crates/gw-woven/src/{inventory,metrics}.rs - host inventory (incl. install kind and target triple), inventory_refresh handler, host metric sampling and the reporter started by the service
-- crates/gw-server/src/woven/{commands,dispatcher}.rs - durable Woven command queue: kind policy, enqueue with sealed secrets, per-server serialisation, leases and the commands.lease_expiry job, ack/progress/result/heartbeat handling, cancel and Steam Guard relay, pre-dispatch hooks; dispatcher claims and sends; tests/woven_commands.rs with the fake Woven in tests/support/woven_session.rs
+- crates/gw-server/src/woven/{commands,dispatcher}.rs - durable Woven command queue: kind policy, enqueue with sealed secrets, per-server serialisation, leases and the commands.lease_expiry job, ack/progress/result/heartbeat handling, cancel and Steam Guard relay, pre-dispatch hooks; dispatcher claims and sends; tests/woven_commands.rs with the fake Woven from gw-testkit and its listener and enrollment side in tests/support/woven_session.rs
 - crates/gw-server/src/servers/ - game servers on the server: desired_state.rs (DesiredStates sends desired_state_sync on connect and on change from a registered DesiredStateSource; tests/servers_desired_state.rs)
 - crates/gw-server/src/api/jobs_activity.rs - /api/v1/activity list, detail, cancel and steam-guard routes
 - crates/gw-server/src/rbac/ - central authorization: verb catalogue (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
@@ -53,7 +53,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/src/lib/api/gen/, web/src/lib/protocol/gen/ - generated and committed: openapi.json, schema.d.ts and ts-rs protocol types; regenerate with just gen
 - crates/gw-server/src/audit/ - AuditSink, DbAuditSink (queue plus batch writer), diff and redaction, retention job
 - crates/gw-server/src/cli_admin.rs - gw-server admin recovery commands (reset-password, reset-mfa)
-- crates/gw-server/tests/support/ - shared integration test helpers: authz.rs (allow/deny/404 table runner), ws.rs (live WebSocket client), fake_idp.rs (in-process OIDC and OAuth provider), smtp.rs (fake SMTP server), woven.rs (Woven state rig, enroll and renew calls, CSRs)
+- crates/gw-server/tests/support/ - shared integration test helpers: authz.rs (allow/deny/404 table runner), ws.rs (live WebSocket client), fake_idp.rs (in-process OIDC and OAuth provider), smtp.rs (fake SMTP server), woven.rs (Woven state rig, enroll and renew calls, CSRs), woven_session.rs (listener start and stop, enrolled identities for the gw-testkit fake Woven)
 - crates/gw-server/src/http/ - SPA serving (embedded web/dist), security headers and CSP, direct TLS
 - crates/gw-server/src/crypto/ - envelope encryption of secrets at rest, KEK location and creation, rotation, SecretStore
 - crates/gw-server/src/database.rs - database open and migrate at startup, database readiness probe
@@ -70,7 +70,8 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-woven/config/ - woven.example.toml, the annotated Woven config reference
 - packaging/systemd/gameweaver-woven.service - hardened Type=notify Woven unit
 - crates/gw-shim - per-server supervisor binary owning game stdio and console log; runtime IPC types shared with Woven
-- crates/gw-testkit - fake Woven, helper binaries, test fixtures (dev only)
+- crates/gw-testkit - dev-only test helpers (only dev-dependencies use it): fake_woven.rs (configurable Woven protocol client: any certificates, raw frames, spoofed hello), pki.rs (throwaway CAs, forged certificates), tls_smoke binary
+- crates/gw-server/tests/woven_security.rs, crates/gw-woven/tests/server_trust.rs - Woven channel negative tests (enrollment abuse, forged certificates, revocation, cross-host frames, frame limits, floods, version spoofing; Woven refusing a rogue listener); index in docs/dev/security.md
 - fuzz/ - cargo-fuzz targets (separate workspace)
 - web/ - React SPA (pnpm, Vite, TanStack Router/Query): src/{app,routes,features,components,lib,styles,test}, e2e/
 - web/src/styles/ - global CSS in layer order (layers, fonts, tokens, themes, base, background, animations, effects, reduced-motion); index.css is the entry

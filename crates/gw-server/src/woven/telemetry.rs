@@ -355,7 +355,7 @@ impl Telemetry {
         match result {
             Ok(()) | Err(DbError::NotFound) => {}
             Err(error) => {
-                tracing::warn!(%error, host = %frame.host_id, "cannot store host telemetry")
+                tracing::warn!(%error, host = %frame.host_id, "cannot store host telemetry");
             }
         }
     }
@@ -364,7 +364,7 @@ impl Telemetry {
         match self.record_hello(host_id).await {
             Ok(()) | Err(DbError::NotFound) => {}
             Err(error) => {
-                tracing::warn!(%error, host = %host_id, "cannot store what a host reported")
+                tracing::warn!(%error, host = %host_id, "cannot store what a host reported");
             }
         }
     }

@@ -54,6 +54,7 @@ zeroize.workspace = true
 gw-common.workspace = true
 
 [dev-dependencies]
+gw-testkit.workspace = true
 tokio-tungstenite = { workspace = true, features = ["connect"] }
 tower = { workspace = true, features = ["util"] }
 sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }

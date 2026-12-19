@@ -58,6 +58,7 @@ windows-sys = { workspace = true, features = [
 axum.workspace = true
 gw-db.workspace = true
 gw-server = { path = "../gw-server" }
+gw-testkit.workspace = true
 secrecy.workspace = true
 sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
 tempfile.workspace = true

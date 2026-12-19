@@ -365,3 +365,20 @@ The listener on `woven.bind` (`crates/gw-server/src/woven/listener.rs`) carries 
 | Diagnostics | An expired or not yet valid certificate is attributed to its host only after its chain verifies at a time inside its validity; other handshake failures are kept by peer address (last 64) | A forged certificate cannot write diagnostics for a host it names |
 | Logging | Frame contents, certificates and keys are never logged; malformed frames are counted, not echoed | Frames can carry console output, file data and config secrets |
 | Forwarded addresses | Ignored; the TCP peer is the client address | A forwarded header on this port could only be spoofed. With proxy passthrough every host shares the proxy's enrollment rate bucket |
+
+### Woven channel tests
+
+The trust model above is pinned by negative tests; a failing one blocks the merge. `crates/gw-server/tests/woven_security.rs` drives the real listener with the fake Woven from `crates/gw-testkit/src/fake_woven.rs` (forged certificates come from `crates/gw-testkit/src/pki.rs`) and lists in its module doc the cases proven elsewhere.
+
+| Protection | Test |
+| --- | --- |
+| Used, expired, wrong and malformed tokens get one 401 body | `hosts_enroll.rs` `used_expired_wrong_and_malformed_tokens_get_the_same_401` |
+| Refusals take the same time whatever the token state | `woven_security.rs` `refused_tokens_cost_the_same_time` |
+| 20 enroll attempts a minute per address; forwarded headers do not reset it | `hosts_enroll.rs` `enrollment_is_throttled_per_address_and_bodies_are_capped`, `woven_security.rs` `forwarded_headers_do_not_reset_the_enrollment_limit` |
+| A client certificate of another CA, or a self-signed copy of a host's certificate, fails the TLS handshake | `woven_listener.rs` `a_certificate_from_another_ca_is_refused`, `woven_security.rs` `a_self_signed_copy_of_a_host_certificate_is_refused_at_tls` |
+| Disabled, revoked and deleted hosts are refused on reconnect; a disable ends the live session within a second | `woven_listener.rs` `disabled_and_revoked_hosts_get_reject_revoked`, `woven_security.rs` `disabling_a_host_ends_its_session_within_a_second_and_bars_reconnects` |
+| Answers and server states for another host's work are dropped and audited | `woven_security.rs` `a_host_cannot_answer_for_or_report_on_another_hosts_work`, `woven_commands.rs` `answers_from_another_host_are_dropped_and_audited` |
+| Oversized and binary frames, and more than 16 unknown or server-only frames, end only the sending session | `woven_security.rs` `bad_frames_end_only_the_sending_session` |
+| A flood above the inbound rate disconnects only the flooding host | `woven_security.rs` `a_flood_disconnects_only_the_flooding_host` |
+| An old protocol or release gets `update_required`, whatever release it claims | `woven_listener.rs` `a_protocol_mismatch_gets_update_required`, `woven_security.rs` `a_spoofed_release_does_not_pass_an_old_protocol` |
+| Woven refuses a listener certificate that does not chain to the pinned CA or the stored bundle | `crates/gw-woven/tests/server_trust.rs` |

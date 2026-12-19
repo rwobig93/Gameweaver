@@ -13,11 +13,15 @@ path = "src/bin/tls_smoke.rs"
 
 [dependencies]
 anyhow.workspace = true
+futures-util.workspace = true
+gw-protocol.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
 sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
-tokio = { workspace = true, features = ["rt", "macros", "io-util", "time"] }
+tokio = { workspace = true, features = ["rt", "macros", "io-util", "time", "net"] }
 tokio-rustls.workspace = true
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [lints]
 workspace = true

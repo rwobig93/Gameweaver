@@ -958,6 +958,7 @@ dependencies = [
  "gw-common",
  "gw-db",
  "gw-protocol",
+ "gw-testkit",
  "jiff",
  "jsonwebtoken",
  "lettre",
@@ -996,11 +997,15 @@ name = "gw-testkit"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "futures-util",
+ "gw-protocol",
  "rcgen",
  "rustls",
  "sqlx",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]
@@ -1020,6 +1025,7 @@ dependencies = [
  "gw-db",
  "gw-protocol",
  "gw-server",
+ "gw-testkit",
  "rcgen",
  "reqwest",
  "rustix",
