@@ -6,7 +6,8 @@
 //! refetches over REST when it receives `resync_required`. TypeScript bindings are generated
 //! into `web/src/lib/protocol/gen/browser/` by `cargo test -p gw-protocol`.
 //!
-//! Topic keys: `server:{id}`, `host:{id}`, `jobs`, `notifications:{user_id}` and `system`;
+//! Topic keys: `server:{id}`, `console:{id}` (a server's console), `host:{id}`, `jobs`,
+//! `notifications:{user_id}` and `system`;
 //! the server owns the list and the access rule of each.
 
 use serde::{Deserialize, Serialize};
@@ -240,6 +241,28 @@ pub enum EventPayload {
         removed: bool,
         /// When the state changed, RFC 3339 UTC.
         at: String,
+    },
+    /// New console output of the topic's game server (`console:{id}`). The text is untrusted
+    /// game output with control characters removed except colour sequences: render it as
+    /// text, never as HTML.
+    ConsoleLines {
+        /// Number of the first line; later lines follow consecutively. Numbers keep growing
+        /// across launches of the game and restart when the epoch changes.
+        #[ts(type = "number")]
+        first_seq: u64,
+        /// The lines, oldest first.
+        lines: Vec<crate::event::ConsoleLine>,
+    },
+    /// Console output of the topic's game server was lost after line `after_seq` (0 before the
+    /// first line); the next line follows the gap.
+    ConsoleGap {
+        /// Number of the last line before the gap.
+        #[ts(type = "number")]
+        after_seq: u64,
+        /// How many lines were lost, when the host knows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        lost: Option<u64>,
     },
 }
 

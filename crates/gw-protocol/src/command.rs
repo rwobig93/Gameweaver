@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::launch::{LaunchValue, validate_launch_values};
 use crate::limits::{
     self, MAX_CONFIG_FILE_BYTES, MAX_CONFIG_FILES, MAX_CONFIG_ITEMS, MAX_CONSOLE_LINE_BYTES,
     MAX_FILE_CHUNK_BYTES, MAX_GRACEFUL_TIMEOUT_SECS, MAX_LEASE_SECS, MAX_LIST_ITEMS,
@@ -244,6 +245,20 @@ pub enum CommandKind {
         /// The command to stop.
         command_id: Uuid,
     },
+    /// Replace the values Woven launches a game server with: ports, name, passwords, limits.
+    /// Woven keeps them sealed, so a restart by the reconciler works while the server is
+    /// offline.
+    LaunchValuesSet {
+        /// The server.
+        server_id: Uuid,
+        /// The complete set of values; a value left out is removed.
+        values: Vec<LaunchValue>,
+    },
+    /// Report which of the ports Woven holds for a server are in use on the host.
+    PortStatus {
+        /// The server.
+        server_id: Uuid,
+    },
 }
 
 impl CommandKind {
@@ -273,6 +288,8 @@ impl CommandKind {
             Self::SteamGuardCode { .. } => "steam_guard_code",
             Self::DesiredStateSync { .. } => "desired_state_sync",
             Self::Cancel { .. } => "cancel",
+            Self::LaunchValuesSet { .. } => "launch_values_set",
+            Self::PortStatus { .. } => "port_status",
         }
     }
 
@@ -297,7 +314,9 @@ impl CommandKind {
             | Self::FileRead { server_id, .. }
             | Self::FileWrite { server_id, .. }
             | Self::FileDelete { server_id, .. }
-            | Self::LogFetch { server_id, .. } => Some(*server_id),
+            | Self::LogFetch { server_id, .. }
+            | Self::LaunchValuesSet { server_id, .. }
+            | Self::PortStatus { server_id } => Some(*server_id),
             Self::WovenUpdate { .. }
             | Self::InventoryRefresh
             | Self::SteamGuardCode { .. }
@@ -332,6 +351,9 @@ impl CommandKind {
                     }
                 }
                 fields
+            }
+            Self::LaunchValuesSet { values, .. } => {
+                values.iter_mut().map(|v| &mut v.value).collect()
             }
             _ => Vec::new(),
         }
@@ -528,6 +550,7 @@ impl Validate for CommandKind {
             | Self::BackupRestore { .. }
             | Self::BackupDelete { .. }
             | Self::InventoryRefresh
+            | Self::PortStatus { .. }
             | Self::Cancel { .. } => Ok(()),
             Self::ConfigApply { scope, files, .. } => {
                 if let ConfigScope::Resource { resource } = scope {
@@ -591,6 +614,7 @@ impl Validate for CommandKind {
             Self::DesiredStateSync { servers, .. } => {
                 limits::count("servers", servers.len(), MAX_LIST_ITEMS)
             }
+            Self::LaunchValuesSet { values, .. } => validate_launch_values(values),
         }
     }
 }

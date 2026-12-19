@@ -6,9 +6,11 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::inventory::Inventory;
+use crate::launch::PortState;
 use crate::limits::{
     self, MAX_CONSOLE_BATCH, MAX_CONSOLE_LINE_BYTES, MAX_CRASH_TAIL_LINES, MAX_FILE_CHUNK_BYTES,
-    MAX_LIST_ITEMS, MAX_RECEIPT_IDS, Validate, ValidationError, ValidationResult,
+    MAX_LIST_ITEMS, MAX_RCON_REPLY_BYTES, MAX_RECEIPT_IDS, Validate, ValidationError,
+    ValidationResult,
 };
 use crate::metrics::{HostMetrics, ServerMetrics};
 
@@ -104,6 +106,42 @@ pub enum ResultData {
         /// One entry per file of the command.
         files: Vec<ConfigFileResult>,
     },
+    /// A manually installed game server was installed or updated.
+    ManualInstalled {
+        /// The version now installed.
+        build_version: String,
+        /// SHA-256 of the installed artifact, lowercase hex.
+        artifact_sha256: String,
+        /// The previous files were kept for a rollback.
+        previous_kept: bool,
+        /// Files the game wrote during the first-run discovery, relative to the server
+        /// directory; empty when discovery did not run.
+        #[serde(default)]
+        discovered_files: Vec<String>,
+    },
+    /// The ports Woven holds for a server and whether each is in use on the host.
+    PortStatus {
+        /// One entry per role and transport of the game definition that has a port.
+        ports: Vec<PortState>,
+    },
+    /// The reply of a game server to an RCON command, cleaned of control characters.
+    RconReply {
+        /// The reply text; lines are separated by line feeds.
+        text: String,
+        /// The reply was longer than [`MAX_RCON_REPLY_BYTES`] and was cut.
+        #[serde(default)]
+        truncated: bool,
+    },
+    /// A Steam game server was installed, updated or validated through `SteamCMD`.
+    SteamInstalled {
+        /// The Steam build id now installed, from the app manifest.
+        build_version: String,
+        /// The Steam app id that was installed.
+        app_id: u32,
+        /// Links planted in the install directory that Woven removed before the run.
+        #[serde(default)]
+        removed_links: u32,
+    },
 }
 
 /// What a config apply did to one file.
@@ -184,6 +222,28 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_id: Option<Uuid>,
     },
+    /// A mark in a server's console stream: the launch whose sequence numbers the following
+    /// `console_lines` of the server use (they start at 1 for every launch), sent before the
+    /// first lines after a launch change or a Woven start, and lines of that launch that were
+    /// lost on the host.
+    ConsoleMark {
+        /// The server.
+        server_id: Uuid,
+        /// The launch the following lines belong to.
+        launch_id: Uuid,
+        /// Lines of the launch that were lost, when any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lost: Option<SeqRange>,
+    },
+}
+
+/// An inclusive range of console sequence numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeqRange {
+    /// First sequence number.
+    pub from_seq: u64,
+    /// Last sequence number, not below `from_seq`.
+    pub to_seq: u64,
 }
 
 /// Lifecycle state of a game server on its host.
@@ -339,6 +399,27 @@ impl Validate for ResultData {
                         .map_or(Ok(()), |d| hex_digest("files.sha256", d))
                 })
             }
+            Self::ManualInstalled {
+                build_version,
+                artifact_sha256,
+                discovered_files,
+                ..
+            } => {
+                limits::name("build_version", build_version)?;
+                hex_digest("artifact_sha256", artifact_sha256)?;
+                limits::count("discovered_files", discovered_files.len(), MAX_LIST_ITEMS)?;
+                discovered_files
+                    .iter()
+                    .try_for_each(|f| limits::path("discovered_files", f))
+            }
+            Self::PortStatus { ports } => {
+                limits::count("ports", ports.len(), MAX_LIST_ITEMS)?;
+                ports.iter().try_for_each(Validate::validate)
+            }
+            Self::RconReply { text, .. } => limits::max_len("text", text, MAX_RCON_REPLY_BYTES),
+            Self::SteamInstalled { build_version, .. } => {
+                limits::name("build_version", build_version)
+            }
         }
     }
 }
@@ -381,6 +462,12 @@ impl Validate for Event {
             Self::ServerMetrics(m) => m.validate(),
             Self::Inventory(m) => m.validate(),
             Self::Log { message, .. } => limits::message("message", message),
+            Self::ConsoleMark { lost, .. } => match lost {
+                Some(range) if range.from_seq == 0 || range.to_seq < range.from_seq => {
+                    Err(ValidationError::new("lost", "not a sequence range"))
+                }
+                _ => Ok(()),
+            },
         }
     }
 }

@@ -2,10 +2,13 @@
 
 pub mod browser;
 pub mod command;
+pub mod console;
 pub mod envelope;
 pub mod event;
 pub mod inventory;
+pub mod launch;
 pub mod limits;
 pub mod listener;
 pub mod metrics;
+pub mod steam;
 pub mod version;

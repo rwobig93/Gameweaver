@@ -43,6 +43,8 @@ pub const MAX_GRACEFUL_TIMEOUT_SECS: u32 = 3600;
 pub const MAX_LOG_TAIL_LINES: u32 = 10_000;
 /// Most frame ids one `receipt` names.
 pub const MAX_RECEIPT_IDS: usize = 256;
+/// Longest RCON reply Woven returns, in bytes; longer replies are cut.
+pub const MAX_RCON_REPLY_BYTES: usize = 64 * 1024;
 
 /// A message field that broke a limit or a shape rule.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
