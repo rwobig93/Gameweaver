@@ -558,6 +558,9 @@ async fn patch_file(
     .await
     .map_err(|e| match e {
         DbError::NotFound => ApiError::not_found("no such file"),
+        DbError::Conflict => {
+            ApiError::Conflict("another file was made current at the same time".into())
+        }
         other => ApiError::internal(other),
     })?;
     state.auth.audit(

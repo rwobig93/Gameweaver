@@ -333,7 +333,7 @@ fn symlink_inside_root_pointing_inside_is_followed_by_open_read() {
     c.create_dir_all("real").unwrap();
     c.create("real/f.txt").unwrap().write_all(b"x").unwrap();
     if !symlink_dir(
-        &fx.root.join("real"),
+        Path::new("real"),
         &fx.root.join("alias"),
         "symlink_inside_root_pointing_inside_is_followed_by_open_read",
     ) {

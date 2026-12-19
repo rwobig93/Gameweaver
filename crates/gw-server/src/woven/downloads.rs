@@ -225,6 +225,11 @@ async fn download(
             "a Woven client certificate is required".into(),
         ));
     };
+    // File ids are generated UUIDs; anything else cannot exist and must not reach the database
+    // (PostgreSQL rejects a NUL in a text parameter).
+    if uuid::Uuid::parse_str(&file_id).is_err() {
+        return Err(ApiError::not_found("no such file"));
+    }
     let db = state.db()?.clone();
     let row = match SqlGameFileRepo::new(db.clone()).get_any(&file_id).await {
         Ok(row) => row,

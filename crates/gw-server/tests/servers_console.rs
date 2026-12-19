@@ -368,6 +368,19 @@ async fn output_is_cleaned_capped_resumable_and_free_of_replays() {
     .await;
 }
 
+/// The next command that is not a desired state sync, which is answered on the way.
+async fn next(woven: &mut FakeWoven) -> gw_protocol::command::Command {
+    loop {
+        let command = woven.command().await;
+        if matches!(command.kind, CommandKind::DesiredStateSync { .. }) {
+            woven.ack(command.command_id).await;
+            woven.result(command.command_id, Outcome::Succeeded).await;
+            continue;
+        }
+        return command;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
     with_each_backend(|db, _| {
@@ -418,7 +431,7 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
             )
             .await;
             assert_eq!(status, StatusCode::ACCEPTED, "{body}");
-            let command = woven.command().await;
+            let command = next(&mut woven).await;
             match &command.kind {
                 CommandKind::ConsoleInput {
                     server_id,
@@ -453,7 +466,7 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
                 Some(json!({"command": "list"})),
             );
             let answer = async {
-                let command = woven.command().await;
+                let command = next(&mut woven).await;
                 assert!(matches!(
                     &command.kind,
                     CommandKind::RconCommand { command, .. } if command.expose() == "list"
@@ -484,7 +497,7 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
                 Some(json!({"command": "list"})),
             );
             let answer = async {
-                let command = woven.command().await;
+                let command = next(&mut woven).await;
                 woven.ack(command.command_id).await;
                 woven
                     .result(
