@@ -33,6 +33,7 @@ pnpm-debug.log*
 *.sqlite
 *.sqlite3
 data/
+!web/src/components/data/
 logs/
 *.log
 
