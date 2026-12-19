@@ -35,6 +35,16 @@ The default size limit is 2 GiB. Change it with the `files.max_upload_bytes` set
 
 Exactly one file of a game is current. Making a file current also records its version as the game's latest version.
 
+### In the web interface
+
+On the game page choose **Manage version files**. The dialog lists each file with its version, size and SHA-256 and lets you:
+
+- Upload a file with its version and notes. A progress bar shows the transfer; when it finishes, the SHA-256 that the server computed is shown so you can compare it with the publisher's value.
+- **Set current** on another file; the **Current** badge moves to it.
+- Edit the version or notes of a file, or delete it after confirming.
+
+Below the versions table, **Version check** holds the URL, selectors, allowed hosts and automatic download options. **Test the check** runs the setup as it stands in the form, without saving it, and shows the version, download URL and hash each selector extracted or what went wrong.
+
 ## How hosts get the files
 
 A host downloads a file from the server only while it runs an install or update for a server of that game. Any other request is refused with `403`. The download supports `Range` requests so an interrupted transfer resumes, and the `ETag` is the file's SHA-256. Files are never served inline to browsers.

@@ -74,6 +74,8 @@ pub struct CreateRequest {
     pub is_private: bool,
     /// The creator accepted the game's EULA.
     pub eula_accepted: bool,
+    /// Player and memory limits; the game's definition decides which are required.
+    pub limits: super::limits::ServerLimits,
 }
 
 /// What every hook sees.
@@ -279,6 +281,8 @@ pub fn register(hooks: &mut CreateHooks, state: &AppState) -> anyhow::Result<()>
     let db = state.db.clone().context("no database is attached")?;
     hooks.effect(Arc::new(OwnerGrant::new(db.clone())));
     hooks.effect(Arc::new(super::ports::PortAllocator::new(db.clone())));
+    hooks.guard(Arc::new(super::idempotency::IdempotencyReplay::new()));
+    hooks.effect(Arc::new(super::idempotency::IdempotencyRecord::new()));
     Ok(())
 }
 

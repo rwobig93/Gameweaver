@@ -69,7 +69,8 @@ fn definition() -> Value {
                     { "category": "Server", "key": "Name", "value": "{{gw.server_name}}" },
                     { "category": "Server", "key": "Password", "value": "{{gw.password}}" },
                     { "category": "Server", "key": "Rcon", "value": "{{gw.rcon_password}}" },
-                    { "category": "Server", "key": "Slots", "value": "{{gw.max_players}}" }
+                    { "category": "Server", "key": "Slots", "value": "{{gw.max_players}}" },
+                    { "category": "Server", "key": "Peer", "value": "{{gw.peer_port}}" }
                 ]
             },
             { "key": "jar", "kind": "executable", "content": "binary",
@@ -203,7 +204,7 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
             &world,
             Method::POST,
             SERVERS,
-            Some(json!({ "name": "Pushed", "host_id": identity.host_id, "game_id": GAME })),
+            Some(json!({ "name": "Pushed", "host_id": identity.host_id, "game_id": GAME, "max_players": 20 })),
         )
         .await;
         assert_eq!(status, StatusCode::ACCEPTED, "{created}");
@@ -223,6 +224,7 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
                 exit_code: None,
                 config_hash: None,
                 console_tail: Vec::new(),
+                degraded_steps: Vec::new(),
             }))
             .await;
         let join = Uuid::new_v4().simple().to_string();
@@ -279,12 +281,13 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
                 )
         };
         assert_eq!(value_of("Name"), "Pushed");
+        assert_eq!(value_of("Slots"), "20");
         assert_eq!(value_of("Password"), join);
         let rcon = value_of("Rcon");
         assert_eq!(rcon.len(), 24, "the generated RCON password is rendered");
         assert!(
-            !values.iter().any(|(k, _)| k == "Slots"),
-            "the player limit has no value and is left out"
+            !values.iter().any(|(k, _)| k == "Peer"),
+            "the peer port has no value and is left out"
         );
         assert!(!format!("{config:?}").contains(&join));
         finish(&mut woven, config.command_id).await;
@@ -385,7 +388,7 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
             assert!(!logs.contains(secret.as_str()), "the log holds a password");
         }
         assert!(
-            logs.contains("max_players"),
+            logs.contains("peer_port"),
             "the left-out item is logged by placeholder name"
         );
         }

@@ -112,7 +112,8 @@ pub async fn start(
     let deps = JobDeps::new(db, Arc::clone(&state.config), Arc::clone(&state.auth))?
         .with_woven(state.woven.clone())
         .with_settings(state.settings.clone())
-        .with_events(Some(Arc::clone(&state.events)));
+        .with_events(Some(Arc::clone(&state.events)))
+        .with_servers(state.servers().ok().cloned());
     let scheduler = Arc::new(JobScheduler::production(&deps, state.shutdown.clone())?);
     scheduler.start().await;
     Ok((state.with_jobs(Arc::clone(&scheduler)), scheduler))

@@ -128,6 +128,10 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             return Err(fatal("cannot start the game servers", &format!("{e:#}")));
         }
     };
+    if let Err(e) = gw_server::mods::start(&state) {
+        db.close().await;
+        return Err(fatal("cannot start server mods", &format!("{e:#}")));
+    }
     let (state, scheduler) = match gw_server::jobs::start(state).await {
         Ok(started) => started,
         Err(e) => {

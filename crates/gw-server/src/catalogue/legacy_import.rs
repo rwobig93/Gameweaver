@@ -614,6 +614,7 @@ impl LegacyConverter {
                 env: std::collections::BTreeMap::new(),
                 options: Vec::new(),
                 extra_args: Vec::new(),
+                primary: None,
             });
         }
         steps

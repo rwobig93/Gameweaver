@@ -171,6 +171,7 @@ async fn mutating_commands_run_one_at_a_time_per_server() {
                 CommandKind::ConsoleInput {
                     server_id: server,
                     line: "say hello".into(),
+                    step: None,
                 },
             )
             .await;
@@ -333,6 +334,9 @@ async fn a_woven_restart_fails_unsafe_commands_and_requeues_retryable_ones() {
             CommandKind::BackupRestore {
                 server_id: Uuid::new_v4(),
                 backup_id: Uuid::new_v4(),
+                source_server_id: None,
+                sha256: "0".repeat(64),
+                include: vec!["world".to_owned()],
             },
         ];
         let mut failing = Vec::new();
@@ -531,6 +535,7 @@ async fn answers_from_another_host_are_dropped_and_audited() {
                 exit_code: None,
                 config_hash: None,
                 console_tail: Vec::new(),
+                degraded_steps: Vec::new(),
             }))
             .await;
         let audit = Arc::clone(&rig.world.app.audit);

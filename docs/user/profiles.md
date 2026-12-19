@@ -105,6 +105,19 @@ Share a profile with the grants API like a host or server: `profile.view` shows 
 - Free-form extra launch arguments and new resources in a shared profile need `settings.manage`. Changing a game's default profile needs `game.manage` instead.
 - A profile document, and the text of a raw file resource in it, may not exceed `profiles.max_file_bytes` (10 MiB by default, set by an admin). A larger one gets 413 `payload_too_large` naming the limit. The create, update and preview requests accept a body up to that setting (never less than `http.body_limit_bytes`), so raising `profiles.max_file_bytes` is enough to store larger documents.
 
+## Profiles in the web interface
+
+**Profiles** lists the profiles you can see. Search by name, filter by kind, then open one. **Create profile** makes a shared profile for a game; **Import** reads an exported profile (see [import and export](#import-and-export)).
+
+A profile page has four tabs, and the tab is kept in the address:
+
+- **Config** shows the settings grouped by file and section, with friendly names and a search box. A badge says where each value comes from: Default (the game), Shared (this profile) or Override (a server). On a shared profile, editing a value records a patch; **Reset** removes it so the inherited value applies again.
+- **Expert** adds, edits and removes the files a default profile manages, and holds a JSON editor for the whole document. The editor has syntax highlighting and does not trap the Tab key. Binary files are never opened for text editing.
+- **Startup** lists the launch steps in start order. Drag the handle, press Arrow Up or Arrow Down on the focused handle, or use **Move up** and **Move down**; the new order is saved as the steps' priorities. A game can have up to 4 steps for the same operating system; each starts as its own process, about 2 seconds after the one before it is up, and they stop in reverse order. One step is the game (`"primary": true` in the JSON, otherwise the last step); the others are helpers whose console you pick separately. On a shared profile this tab only switches the options each step offers.
+- **Import and export** downloads the profile, imports a document, clones the profile or deletes it.
+
+Changes stay a draft until you choose **Save**; leaving the page with unsaved changes asks first. When the server refuses a document, the message appears at the top and, where it names a setting, next to that setting. If someone else saved the profile in the meantime, you are offered to discard your draft and reload.
+
 ## Automatic cleanup
 
 Set `allow_auto_delete` on a shared profile to let the `profiles.cleanup` job remove it once no server uses it and 30 days passed since its last change. The job runs daily and can be switched off with the `profiles.auto_cleanup` setting. Default and server profiles are never removed this way.

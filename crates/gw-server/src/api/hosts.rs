@@ -87,16 +87,16 @@ fn status_of(enabled: bool, online: bool) -> &'static str {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HostSummary {
     /// Host id.
-    id: String,
+    pub(super) id: String,
     /// Name shown in the UI.
-    name: String,
+    pub(super) name: String,
     /// The account that enrolled it; null once that account is gone.
     #[schema(required = true)]
     owner_id: Option<String>,
     /// Disabled hosts cannot connect.
     enabled: bool,
     /// `online`, `offline` or `disabled`.
-    status: &'static str,
+    pub(super) status: &'static str,
     /// Operating system family.
     os: String,
     /// CPU architecture.
@@ -111,13 +111,13 @@ pub struct HostSummary {
     target: String,
     /// Last time the host was connected.
     #[schema(required = true)]
-    last_seen_at: Option<String>,
+    pub(super) last_seen_at: Option<String>,
     /// Enrollment time.
     created_at: String,
     /// Where the host stands against its Woven update target.
     update: UpdateStatus,
     /// Whether a Woven update is available; the same as `update.state` being `available`.
-    update_available: bool,
+    pub(super) update_available: bool,
 }
 
 /// Capacity of one disk.
@@ -242,7 +242,7 @@ fn failed_versions(text: &str) -> Vec<String> {
     serde_json::from_str(text).unwrap_or_default()
 }
 
-fn summarize(
+pub(super) fn summarize(
     state: &AppState,
     row: HostRow,
     extra: &HostTelemetryRow,
@@ -442,6 +442,7 @@ async fn get_one(
 
 /// A span of metric history.
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct MetricsQuery {
     /// `5m`, `1h` (default), `24h` or `7d`.
     range: Option<String>,

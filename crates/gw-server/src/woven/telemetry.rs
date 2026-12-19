@@ -296,7 +296,13 @@ impl Telemetry {
         inventory: &Inventory,
         at: OffsetDateTime,
     ) -> Result<(), DbError> {
-        let Ok(json) = serde_json::to_string(inventory) else {
+        // The launch value hashes are derived from passwords; they are compared on arrival and
+        // never stored.
+        let mut stored = inventory.clone();
+        for server in &mut stored.servers {
+            server.launch_values_hash = None;
+        }
+        let Ok(json) = serde_json::to_string(&stored) else {
             return Ok(());
         };
         let (kind, target) = inventory.woven_build.as_ref().map_or(("", ""), |build| {

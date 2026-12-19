@@ -14,7 +14,8 @@ Send `POST /api/v1/servers` with a `name` (1 to 64 characters), the `host_id`, t
 - An RCON password is generated when you do not set one
 - For a manual game, the game needs a current file, and a game with a licence (such as the Minecraft EULA) needs `eula_accepted: true`; otherwise the answer is `409` with `no_game_file` or `acceptance_required` and nothing is created
 - The answer is `202` with the server and the `activity_id` of its install. Follow the install under [activity](activity.md)
-- Send an `Idempotency-Key` header to make a retried request safe
+- Send an `Idempotency-Key` header (1 to 128 visible ASCII characters) to make a retried request safe. For 10 minutes, a repeat from the same account with the same key and the same request returns the first `202` and creates nothing. The same key with a different server name, host, game, profile, privacy or licence flag is refused with `422` `idempotency_key_reused`. The passwords are not part of that comparison
+- `GET /api/v1/servers/create-options?game_id=<id>&host_id=<id>` lists the hosts you can see with whether the game can be created there and why not, the ports the server would get, the acceptances the game requires and the settings its definition uses. The create wizard reads it. See [first-game-server](first-game-server.md)
 
 ## Actions
 
@@ -32,16 +33,22 @@ Each action answers `202` with the `activity_id` of the activity that carries it
 
 A kill cannot be cancelled once it is queued, not even by someone who may stop the server: cancelling it answers `409`. Other actions can be cancelled from the activity list
 
-Before a start or restart of an installed server, and after you change its override or shared profile, Gameweaver sends the host the configuration files with your settings filled in (name, ports, passwords, licence acceptance). Settings that have no value yet, such as the player limit, are not written
+Before a start or restart of an installed server, and after you change its override or shared profile, Gameweaver sends the host the configuration files with your settings filled in (name, ports, passwords, licence acceptance). Settings that have no value yet are not written
 
 A server left running is started again after its host reboots, because running is its desired state. Stopping or killing it is what keeps it down
 
 ## Settings and passwords
 
 - `GET /api/v1/servers/<id>` returns the server with its version in the `ETag` header. Passwords are never returned, only whether each is set (`password_set`, `admin_password_set`, `rcon_password_set`)
-- `PATCH /api/v1/servers/<id>` changes the `name`, the `shared_profile_id` (`null` removes it), the server's own `override`, `is_private` and `eula_accepted`. Send the version you read as an `If-Match` header or as `expected_version`. If someone changed the server since, the answer is `412` with code `version_conflict` and the current server; without a version it is `428`. Needs `server.edit`
+- `PATCH /api/v1/servers/<id>` changes the `name`, the `shared_profile_id` (`null` removes it), the server's own `override`, `is_private`, `eula_accepted` and the limits `max_players`, `memory_min_mb` and `memory_max_mb` (`null` clears one). Send the version you read as an `If-Match` header or as `expected_version`. If someone changed the server since, the answer is `412` with code `version_conflict` and the current server; without a version it is `428`. Needs `server.edit`
 - `PUT /api/v1/servers/<id>/secrets/<kind>` with `{"value": "..."}` sets the `password`, `admin_password` or `rcon_password`; `{"value": null}` clears it. A password has 1 to 128 characters, no control characters, and does not start with `-` or `@`. It is encrypted at rest and never shown again. Needs `server.edit`
 - `GET /api/v1/servers/<id>/effective-config` shows the configuration the server runs with: the game default, its shared profile and its override, with the layer each value came from (see [profiles](profiles.md)). Passwords appear only as placeholders such as `{{gw.password}}`
+
+## Player and memory limits
+
+- `max_players` (1 to 100000), `memory_min_mb` and `memory_max_mb` (64 to 1048576 megabytes, minimum not above maximum) are set when you create a server and changed with `PATCH`. Memory is passed to the game as a heap size such as `2048M`. A maximum above the memory the host reported is refused
+- A game needs a limit only when its definition uses it (`{{gw.max_players}}`, `{{gw.memory_min}}` or `{{gw.memory_max}}`). Creating a server without a limit its game uses fails with `400` naming the missing fields, and a limit the game needs cannot be cleared
+- Changing a limit sends the host the new launch values at once. If a host start reports that the launch values have not arrived, the host has not heard from Gameweaver since the server was set up: start again once the host is connected
 
 ## Ports and firewall
 
@@ -61,6 +68,7 @@ Woven captures what the game writes to its console and sends it to the Gameweave
 | Read recent output | `GET /api/v1/servers/<id>/console?since_seq=<n>` | `server.console.read` |
 | Live output | WebSocket topic `console:<id>` | `server.console.read` |
 | Send a line to the console input | `POST /api/v1/servers/<id>/console` with `{"line": "..."}` | `server.console.write` |
+| A launch step's console | add `?step=<key>` to the read, `"step": "<key>"` to the input; topic `console:<id>:<key>` | the same |
 | Run an RCON command | `POST /api/v1/servers/<id>/rcon` with `{"command": "..."}` | `server.console.write` |
 
 Every server level except View includes reading the console; only Edit and Admin (owners hold Admin) include writing to it
@@ -70,7 +78,105 @@ Every server level except View includes reading the console; only Edit and Admin
 - Lines lost on the way, for example when the host could not keep up with a burst, show up as gaps with the number of lost lines when it is known. Lines written while Woven was stopped are delivered when it starts again, as long as the game kept running
 - Console input and RCON commands are one line of at most 1 KiB without line breaks or control characters (`400` otherwise). The server must be running on a connected host (`409` with `server_not_running` or `host_offline`). Console input answers `202` with the `activity_id` that carries it to the host
 - RCON waits for the game's reply and answers `200` with the `output` (at most 64 KiB, `truncated` when cut). Woven connects to the server's RCON port on the host's own loopback interface with its RCON password, so the game needs RCON enabled on that port. Failures answer `502` with a code such as `rcon_auth_failed`, `rcon_unreachable` or `rcon_not_configured`; no reply within 20 seconds answers `504` with `rcon_timeout`
+- A game with several launch steps has one console per step. Without `step`, or with the primary step's key, you get the game's console; a key the server does not run answers `404`
 - Every console line and RCON command is recorded in the [audit log](audit.md) with the actor. Values that look like passwords or tokens, such as the word after `password` or the value of `token=...`, are replaced with `[redacted]`. Other text is recorded as typed, so do not type secrets into the console that do not follow those patterns
+
+### Console tips in the web interface
+
+- The output follows the newest line; scroll up to pause it and use "Jump to latest" to follow again
+- Search highlights matches, "Matches only" hides other lines, and "Download visible" saves what is shown as a text file
+- The console keeps the last 10,000 lines in your browser; the full log is under Logs
+- In the command field Enter sends, Up and Down step through the commands you sent in this session, and Escape moves focus to the output
+- The RCON switch appears when the game has RCON set up; with it on, commands go through RCON and the reply is shown in the console
+- The field is disabled with a reason when the server is stopped or you lack the console write permission
+
+## Scheduled tasks
+
+A server can run tasks on a schedule: restart it, send a console line or an RCON command, take a backup, update it or delete old log files. Each task can warn players in the game first
+
+| What | Route | Permission |
+| --- | --- | --- |
+| List, read, run history | `GET /api/v1/servers/<id>/schedules`, `.../schedules/<schedule>`, `.../schedules/<schedule>/runs` | `server.view` |
+| Next runs of a cadence | `POST /api/v1/servers/<id>/schedule-preview` with `kind`, `schedule`, `tz` | `server.view` |
+| Create, replace, delete | `POST /api/v1/servers/<id>/schedules`, `PUT` and `DELETE` on `.../schedules/<schedule>` | the permissions of the action |
+| Run now | `POST .../schedules/<schedule>/run` (answers `202`; `409` `schedule_busy` while another run of the server is active) | the permissions of the action |
+
+| Action | `params` | Needs |
+| --- | --- | --- |
+| `restart` | none; restarts the whole server, all launch steps | `server.start` and `server.stop` |
+| `command` | `{"line": "save-all"}` sent to the console input | `server.console.write` |
+| `rcon` | `{"command": "list"}` sent over RCON | `server.console.write` |
+| `backup` | none; a scheduled backup, kept by the server's backup retention | `server.backup` |
+| `update` | `{"validate": false}`; a pre-update backup is taken when the server's backup settings ask for one | `server.edit` |
+| `cleanup` | `{"root": "logs", "globs": ["*.log"], "older_than_days": 14}` | `server.files.write` |
+
+- A schedule is `kind` `cron` (five fields such as `0 4 * * 1`) or `daily_at` (`HH:MM`), evaluated in the IANA zone `tz` (for example `Europe/Berlin`; the server's `jobs.timezone` when omitted, and stored with the schedule). A daily time follows the clock across daylight saving changes: it runs once a day, a time skipped by the change runs right after the gap, and a time that occurs twice runs at its first occurrence
+- Restarts, backups, updates and cleanups run at most every 15 minutes, commands at most every minute. A server has at most 20 schedules
+- The dispatcher job `server_schedules.dispatch` checks every minute, so a task starts up to a minute after its time. It only ever has one scheduled run per server at a time: a run that comes due while an earlier one is still waiting for its activity is recorded as `skipped`
+- `missed_policy` decides what happens to a run that came due more than five minutes late, for example while the Gameweaver server was down: `skip` (default) records it as `missed` and waits for the next time, `run_once` runs it once now however many runs were missed
+- `warn_before_secs` (0 to 3600) with `warn_command_template` sends a one-line text through `warn_via` (`console`, the default, or `rcon`) that long before the run, if the server is running on a connected host. `{minutes}` (rounded up), `{seconds}` and `{action}` in the template are replaced, for example `say Restarting in {minutes} minutes`. The text is checked like console input: one line of at most 1 KiB without control characters
+- The `cleanup` action lists the log directory of the game definition named by `root` (a `log_path_root` resource key, never a path you type) and deletes regular files directly inside it that match one of the globs (`*` and `?` only) and were last modified more than `older_than_days` ago, at most 500 per run. Directories, links and files of unknown age stay. The host's file manager rules apply to each deletion
+- A schedule runs with the permissions of the account that last saved it (`run_as`; `created_by` stays the creator). The dispatcher checks every minute that the account still holds the permissions of the action and is enabled; if not, the schedule is disabled with a `disabled_reason`. Saving it again as an account that holds them enables it. Only callers who hold the action's permissions see its `params` and warning text
+- The actions run as the system actor `schedule` and appear in the activity list. Creating, changing, deleting, disabling and every run are in the [audit log](audit.md) (`server.schedule.*`); a run's entry names the schedule, the creator, the account it runs as and the activity. Do not put passwords in parameters: they are stored and shown as typed
+- The last 50 runs of each schedule are kept: when it was due, when it started, the outcome (`running`, `succeeded`, `failed`, `skipped`, `missed`) and a short message
+
+Scheduled backups with a retention count stay under [backup settings](backups.md#schedules-and-retention); use a `backup` task when a server needs several backup times or a different time zone
+
+## Metrics and logs
+
+### Resource use
+
+Woven reports the CPU use, memory, player count and, where it can, network use of every running server about every 15 seconds. The figures cover the server's whole process tree, so helper processes the game starts count too. The server keeps the latest sample for the live view and one-minute averages for 14 days (setting `metrics.server_retention_days`)
+
+| What | Route | Permission |
+| --- | --- | --- |
+| History | `GET /api/v1/servers/<id>/metrics?range=5m\|1h\|24h\|7d` | `server.view` |
+| Latest sample, live | WebSocket topic `server:<id>` (event `server_metrics`) | `server.view` |
+
+- Points are averages of one minute for `5m` and `1h`, five minutes for `24h` and 30 minutes for `7d`. CPU is a percentage of one core, so a game using three cores shows about 300
+- `players` is only present when the game's query protocol reports it. A server without a query protocol shows no players
+- Network use per server is only measured on Linux hosts, from the systemd unit's IP accounting. On Windows hosts there is no simple per-process counter, so the network figures are left out and `network_available` is `false`. The count includes traffic on the loopback interface
+- Processes that detach from their parent are not part of the tree and are not counted
+
+### Logs
+
+| What | Route | Permission |
+| --- | --- | --- |
+| List the logs | `GET /api/v1/servers/<id>/logs` | `server.files.read` or `server.console.read` |
+| Download one log | `GET /api/v1/servers/<id>/logs/download?key=<key>` | `server.files.read` or `server.console.read` |
+| Last lines of one log | `GET /api/v1/servers/<id>/logs/download?key=<key>&tail=<n>` | `server.files.read` or `server.console.read` |
+
+- The list holds the captured console output (`console`, and `console.1` and so on for rolled files) and the logs the game definition names: its log files and the files directly inside its log directories. Keys come from the list. A key that is not in the list answers `404`, as does a caller who holds neither permission
+- Sizes and the files of log directories are known while the host is connected; with the host offline the list still answers (`host_online: false`) without them, and a download needs the host (`409` `host_offline`)
+- A download is an attachment (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`) read through the host in chunks, up to 64 MiB. The host refuses files that are links, have more than one hard link or are not owned by the game account (`409` `log_untrusted`); a file that does not exist answers `404`. Each download is recorded in the [audit log](audit.md)
+- `tail` returns the last `n` lines (1 to 256) as JSON instead of the file. Lines are untrusted game output with control characters removed
+
+## File manager
+
+Browse, edit, download and upload the files of a server. Everything stays inside the server's directory on its host: paths with `..`, absolute paths, drive letters, `:` streams and reserved names such as `CON` are refused (`400` `invalid_path`), and links are shown but never followed
+
+| What | Route | Permission |
+| --- | --- | --- |
+| List a directory | `GET /api/v1/servers/<id>/files?path=<dir>` | `server.files.read` |
+| Open a text file | `GET /api/v1/servers/<id>/files/content?path=<file>` | `server.files.read` |
+| Save a text file | `PUT /api/v1/servers/<id>/files/content?path=<file>&expected_modified_at=<ms>` with `{"content": <text>}` | `server.files.write` |
+| Get a transfer token | `POST /api/v1/servers/<id>/files/transfers` | `server.files.read` (download), `server.files.write` (upload) |
+| Download a file | `GET /api/v1/servers/<id>/files/download?path=<file>&token=<token>` | `server.files.read` |
+| Upload a file | `POST /api/v1/servers/<id>/files/upload?path=<file>&token=<token>&overwrite=<bool>` | `server.files.write` |
+| Delete | `DELETE /api/v1/servers/<id>/files?path=<path>&recursive=<bool>` | `server.files.write` |
+| Rename or move | `POST /api/v1/servers/<id>/files/rename` | `server.files.write` |
+| New directory | `POST /api/v1/servers/<id>/files/mkdir` | `server.files.write` |
+| Repair permissions | `POST /api/v1/servers/<id>/files/repair-permissions` | `server.files.write` |
+
+- The editor opens UTF-8 text files up to 5 MiB. Files with a NUL byte in their first 8 KiB (`binary_file`) or that are not UTF-8 (`not_utf8`) answer `415`; download them instead
+- A save sends back the `modified_at` the editor read. If the file changed since, the save is refused with `409` `stale_file` and nothing is written
+- Downloads and uploads need a token from `POST .../files/transfers` with `{"path": ..., "direction": "download" | "upload"}`. A token works once, for 60 seconds, for you, that server, that path and that direction. Tokens are cancelled when your permissions change or the server is deleted
+- Downloads are attachments (`application/octet-stream`, `X-Content-Type-Options: nosniff`). Uploads are `multipart/form-data` with one `file` field, limited by the `files.max_upload_bytes` setting; an existing file is only replaced with `overwrite=true`
+- The host writes files atomically, as the game's account, and never marks an upload as executable
+- The host refuses to read links, files with more than one hard link and files owned by an unexpected account (`422` `untrusted_file`)
+- Changes are refused with `409` `server_busy` while an install, update, rollback, uninstall or restore is queued or running. The server must be installed and its host connected (`409` `host_offline`)
+- Repair permissions gives every file back to the game's account with the expected permissions, for example after files were copied onto the host by hand
+- Every save, upload, delete, rename, new directory, download and permission repair is recorded in the [audit log](audit.md) with its paths, never with file content
 
 ## Steam games and Steam accounts
 
@@ -143,13 +249,15 @@ The state Woven reports - `not_installed`, `installing`, `stopped`, `starting`, 
 | State | Meaning |
 | --- | --- |
 | `starting` | The game process runs and is not ready yet. With reason `stalled` it has not become ready within its game's stall timeout; it keeps running |
-| `running` | The game is ready: its port listens, its query answers or its console printed the ready line. With reason `unresponsive` its query stopped answering; it keeps running |
+| `running` | The game is ready: its port listens, its query answers or its console printed the ready line. With reason `unresponsive` its query stopped answering; it keeps running. With reason `degraded: <steps>` a helper process of a game with several launch steps is down; the game keeps running |
 | `stopping` | A stop is in progress: the game gets its graceful stop time, then it is killed |
 | `stopped` | Not running, or stopped on request |
 | `crashed` | The game ended without a stop request; the exit code and the last console lines are kept with the report |
 | `failed` | The game could not be started, or crashed too often and Woven stopped restarting it |
 
 Starting a running server or stopping a stopped one does nothing and succeeds. A stop sends the game's stop command or signal, waits its graceful stop time plus 15 seconds, then kills the game and everything it started. A kill does that at once
+
+A game with several launch steps (up to 4 per operating system) runs each step as its own process. They start in their startup order, each about 2 seconds after the one before it is up, and stop in the reverse order. The primary step is the game: the server's state, readiness and stop command come from it. Starting a `degraded` server starts only its helper steps that are down. When the game itself ends, its helpers are stopped too. If a step ends while the server starts, the start fails with `step_failed` and the steps already started are stopped
 
 ## Keeping servers running
 
@@ -170,6 +278,31 @@ Woven checks every game server when it starts and every 10 seconds after that
 ### Crash restarts
 
 A crashed server is restarted after 5 seconds, then 15 seconds, 45 seconds, 2 minutes and 5 minutes for further crashes. After 5 restarts within 10 minutes Woven stops restarting it and the server shows as crashed. Start or restart the server, or change whether it should run, to clear this. A host reboot does not clear it. The count survives Woven restarts, so restarting Woven does not reset the limit
+
+## The server page in the web interface
+
+Servers lists every server you can see at `/servers`. Search, the state, game and host filters and the sort order are part of the address, so you can share a view. Tick servers to start or stop several at once; servers in another state are skipped. On a narrow screen the table becomes cards
+
+A server opens at `/servers/<id>`. The header shows the name, game, host, the live state with its reason, the players online, and the address to connect to (with a copy button, and a Steam link for Steam games). Start, Stop and Restart wait while the server is changing state; Kill is in the menu behind the three dots and asks for confirmation, because a kill cannot be cancelled once sent. A server with several launch steps shows `Degraded` with the names of the steps that are down while the main process still runs. When the game has a newer version, **Update available** opens a check that shows the players online, offers a backup first and, for Steam games, file verification
+
+The bar below the header stays in view while you scroll. **Edit** switches the Config tab to edit mode; **Save** stores all changes together and **Cancel** drops them. Leaving the page with unsaved changes asks first. Favourite, Ownership and Delete sit in the same bar (in a menu on a narrow screen). Delete needs you to type the server name and says how many backups the server has; they are kept unless you tick the box
+
+The tabs are part of the address (`?tab=`), so a reload or Back returns to the same tab
+
+| Tab | What it shows |
+| --- | --- |
+| Overview | Details, the allocated ports and a port test that compares them with what the host holds and lists firewall commands, update, and roll back for manual games |
+| Console | Live output with search and download, and the command input; a selector appears when the server has several launch steps |
+| Config | Name, player limit, memory and privacy, the write-only passwords, and every setting of the effective configuration with the layer it comes from (Default, Shared, Override). Edits are stored as the server's own override |
+| Files | Browse the server folder, edit text files (a changed file is refused so you do not overwrite newer content), upload, download, rename, create folders, delete and repair permissions |
+| Backups | Back up now, restore, download and delete backups, and the schedule |
+| Mods | Install a Steam Workshop item, enable, update and remove mods. Mods run inside the game with the same rights as the game, so install only mods you trust |
+| Metrics and Logs | Resource charts and log files |
+| Activity | Commands for this server with their phase and progress. Cancel is offered only for commands that can be cancelled, never for a kill. Finished commands are removed after the retention period an administrator sets (30 days by default) |
+| Schedules | Scheduled tasks for the server |
+| Permissions | Who has access to the server, by role and by user, with their level |
+
+Buttons you may not use are switched off with the reason once the server has refused them. Passwords are never shown; a field only sets a new value or clears the old one
 
 ## What happens when the Gameweaver server is unreachable
 

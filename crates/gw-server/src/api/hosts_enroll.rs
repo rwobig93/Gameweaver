@@ -70,7 +70,7 @@ struct InstallCommands {
 
 /// A new enrollment token. The token is in this response only and works once.
 #[derive(Debug, Serialize, ToSchema)]
-struct EnrollmentView {
+struct HostEnrollmentView {
     /// Token id, as recorded in the audit log.
     id: String,
     /// The token, 64 hex characters.
@@ -88,7 +88,7 @@ struct EnrollmentView {
     commands: InstallCommands,
 }
 
-impl From<CreatedEnrollment> for EnrollmentView {
+impl From<CreatedEnrollment> for HostEnrollmentView {
     fn from(created: CreatedEnrollment) -> Self {
         let args = format!(
             "enroll --server {} --token {} --ca-sha256 {}",
@@ -162,7 +162,7 @@ impl From<HostRow> for HostView {
     security(("session_cookie" = [])),
     request_body = NewEnrollment,
     responses(
-        (status = 201, description = "The token, shown once", body = EnrollmentView),
+        (status = 201, description = "The token, shown once", body = HostEnrollmentView),
         BadRequest,
         Unauthorized,
         Forbidden,
@@ -184,7 +184,7 @@ async fn create_enrollment(
     Ok((
         StatusCode::CREATED,
         [(CACHE_CONTROL, "no-store")],
-        Json(EnrollmentView::from(created)),
+        Json(HostEnrollmentView::from(created)),
     )
         .into_response())
 }

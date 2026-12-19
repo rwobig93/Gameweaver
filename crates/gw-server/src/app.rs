@@ -325,14 +325,15 @@ impl RequestLimits {
     }
 }
 
-/// Whether the request uploads a game file. Its handler enforces `files.max_upload_bytes` and
-/// a stall timeout instead of the limits of ordinary requests, which would stop any real file.
+/// Whether the request uploads a game file or moves file manager content. Its handler enforces
+/// its own size limit (`files.max_upload_bytes` or the editor limit) and stall timeouts instead
+/// of the limits of ordinary requests, which would stop any real file.
 fn is_file_upload(request: &Request) -> bool {
-    request.method() == axum::http::Method::POST
-        && matches!(
-            request.uri().path().split('/').collect::<Vec<_>>().as_slice(),
-            ["", "api", "v1", "games", id, "files"] if !id.is_empty()
-        )
+    let path = request.uri().path().split('/').collect::<Vec<_>>();
+    let method = request.method();
+    (method == axum::http::Method::POST
+        && matches!(path.as_slice(), ["", "api", "v1", "games", id, "files"] if !id.is_empty()))
+        || crate::api::files::is_transfer(method, &path)
 }
 
 /// Refuse bodies over the limit with 413 and requests that take too long with 408.

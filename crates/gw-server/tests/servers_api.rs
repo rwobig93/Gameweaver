@@ -143,6 +143,9 @@ fn server_row(id: &str, host: &str, owner: &str, override_profile: &str) -> Game
         is_private: false,
         eula_accepted_by: None,
         eula_accepted_at: None,
+        max_players: None,
+        memory_min_mb: None,
+        memory_max_mb: None,
         delete_requested_at: None,
         delete_backups: false,
         delete_command_id: None,
@@ -1088,6 +1091,7 @@ async fn reported_states_are_stored_published_and_notified() {
                     exit_code: (state == ServerRunState::Crashed).then_some(3),
                     config_hash: None,
                     console_tail: Vec::new(),
+                    degraded_steps: Vec::new(),
                 })
             };
             let stored = |world: &World| {
@@ -1158,6 +1162,10 @@ fn create_case(ctx: &authz::Ctx) -> Value {
 
 fn stale_patch(_: &authz::Ctx) -> Value {
     json!({ "name": "Stale", "expected_version": 0 })
+}
+
+fn stale_limits(_: &authz::Ctx) -> Value {
+    json!({ "max_players": 20, "memory_max_mb": 2048, "expected_version": 0 })
 }
 
 fn clear_secret(_: &authz::Ctx) -> Value {
@@ -1235,6 +1243,7 @@ async fn server_routes_allow_deny_and_hide() {
         let mut patch_rows = Vec::new();
         for (who, rel, expect) in edits {
             patch_rows.push(case(Method::PATCH, one, *who, *rel, *expect).with_body(stale_patch));
+            patch_rows.push(case(Method::PATCH, one, *who, *rel, *expect).with_body(stale_limits));
         }
         cases.extend(patch_rows);
         let edit_ok = |rows: &[(Who, Relation, StatusCode)],
@@ -1423,4 +1432,99 @@ async fn next_state(
             return (state.clone(), reason.clone());
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_create_with_the_same_key_answers_once() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let user = world.operator.0.id.clone();
+        let key = [(
+            header::HeaderName::from_static("idempotency-key"),
+            "wizard-1",
+        )];
+        let create = |name: &'static str| {
+            let (world, key) = (&world, &key);
+            async move {
+                send_with(
+                    world,
+                    Who::Operator,
+                    Method::POST,
+                    SERVERS,
+                    Some(create_body(name, &world.entities.host_own)),
+                    key,
+                )
+                .await
+            }
+        };
+        let before = footprint(&world, &user).await;
+        let (status, first, _) = create("Once").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+        let after_one = footprint(&world, &user).await;
+        assert_eq!(after_one.servers, before.servers + 1);
+
+        let (status, again, _) = create("Once").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{again}");
+        assert_eq!(again["server"]["id"], first["server"]["id"]);
+        assert_eq!(again["activity_id"], first["activity_id"]);
+        assert_eq!(footprint(&world, &user).await, after_one);
+
+        let (status, reused, _) = create("Another").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reused}");
+        assert_eq!(reused["code"], "idempotency_key_reused");
+        assert_eq!(footprint(&world, &user).await, after_one);
+
+        // Another account may use the same key for its own create.
+        let (status, other, _) = send_with(
+            &world,
+            Who::Admin,
+            Method::POST,
+            SERVERS,
+            Some(create_body("Once", &world.entities.host_own)),
+            &key,
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{other}");
+        assert_ne!(other["server"]["id"], first["server"]["id"]);
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_options_list_hosts_with_reasons_and_preview_ports() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let path = format!(
+            "{SERVERS}/create-options?game_id={GAME}&host_id={}",
+            world.entities.host_own
+        );
+        let (status, options) = send(&world, Who::Operator, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{options}");
+        let hosts = options["hosts"].as_array().unwrap();
+        let own = hosts
+            .iter()
+            .find(|h| h["id"] == world.entities.host_own.as_str())
+            .expect("the operator sees the host");
+        assert_eq!(own["eligible"], false);
+        assert_eq!(own["reason"], "offline");
+        assert_eq!(options["acceptances"], json!([]));
+        assert_eq!(options["settings"].as_array().unwrap().len(), 0);
+
+        let (status, _) = send(&world, Who::Anonymous, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let unknown = format!("{SERVERS}/create-options?game_id=missing");
+        let (status, _) = send(&world, Who::Operator, Method::GET, &unknown, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, other) = send(&world, Who::Unrelated, Method::GET, &path, None).await;
+        if status == StatusCode::OK {
+            assert!(
+                other["hosts"].as_array().unwrap().is_empty(),
+                "an account without a host sees none: {other}"
+            );
+        }
+        world.app.state.shutdown.cancel();
+    })
+    .await;
 }

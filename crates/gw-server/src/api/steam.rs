@@ -116,7 +116,7 @@ async fn start_sync(
 
 /// What a version check found.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct CheckView {
+pub struct SteamCheckView {
     /// `no_build`, `unchanged`, `first` or `updated`.
     outcome: &'static str,
     /// The game's newest version after the check; empty when none is known.
@@ -132,7 +132,7 @@ pub struct CheckView {
     security(("session_cookie" = [])),
     params(("game_id" = String, Path, description = "Game id")),
     responses(
-        (status = 200, description = "The result of the check", body = CheckView),
+        (status = 200, description = "The result of the check", body = SteamCheckView),
         BadRequest,
         Unauthorized,
         Forbidden,
@@ -143,7 +143,7 @@ async fn check(
     State(state): State<AppState>,
     Authorized(_, _): Authorized<verb::GameManage>,
     Path(game_id): Path<String>,
-) -> Result<Json<CheckView>, ApiError> {
+) -> Result<Json<SteamCheckView>, ApiError> {
     let repo = SqlGameRepo::new(state.db()?.clone());
     let game: GameRow = match repo.get(&game_id).await {
         Ok(game) => game,
@@ -173,7 +173,7 @@ async fn check(
         CheckOutcome::First(to) => ("first", to),
         CheckOutcome::Updated { to, .. } => ("updated", to),
     };
-    Ok(Json(CheckView {
+    Ok(Json(SteamCheckView {
         outcome: name,
         latest_version: latest,
     }))

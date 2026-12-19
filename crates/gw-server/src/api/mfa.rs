@@ -111,7 +111,7 @@ async fn status(
 
 /// A new authenticator to add to an app. Shown once.
 #[derive(Serialize, ToSchema)]
-struct EnrollmentView {
+struct MfaEnrollmentView {
     /// The secret in base32, for typing it in.
     #[schema(value_type = String, format = Password)]
     secret: String,
@@ -144,7 +144,7 @@ struct BeginRequest {
     security(("session_cookie" = [])),
     request_body = BeginRequest,
     responses(
-        (status = 200, description = "The secret, its URI and QR code", body = EnrollmentView),
+        (status = 200, description = "The secret, its URI and QR code", body = MfaEnrollmentView),
         BadRequest,
         Unauthorized,
         Forbidden,
@@ -167,7 +167,7 @@ async fn begin(
             ip.addr,
         )
         .await?;
-    Ok(no_store(EnrollmentView {
+    Ok(no_store(MfaEnrollmentView {
         secret: enrollment.secret.as_str().to_owned(),
         otpauth_uri: enrollment.otpauth_uri.as_str().to_owned(),
         qr_svg: enrollment.qr_svg.as_str().to_owned(),

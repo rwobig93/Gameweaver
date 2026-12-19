@@ -46,6 +46,8 @@ use crate::rbac::{Authz, Verb};
 use crate::settings::{SettingDef, SettingsRegistry};
 use crate::woven::commands::{CommandActor, NewCommand};
 
+pub mod preview;
+
 /// The lowest port a server may use: below it ports are privileged and game servers run
 /// without privileges.
 pub const MIN_PORT: u16 = 1024;

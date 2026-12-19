@@ -38,6 +38,7 @@ use super::create::{
 use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
 use super::install_plan;
+use super::limits::{ServerLimits, host_memory_bytes};
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
@@ -284,6 +285,26 @@ pub struct ServerPatch {
     pub is_private: Option<bool>,
     /// Accept the game's EULA.
     pub eula_accepted: Option<bool>,
+    /// New player limit; `Some(None)` clears it.
+    #[allow(clippy::option_option)]
+    pub max_players: Option<Option<i64>>,
+    /// New minimum memory in megabytes; `Some(None)` clears it.
+    #[allow(clippy::option_option)]
+    pub memory_min_mb: Option<Option<i64>>,
+    /// New maximum memory in megabytes; `Some(None)` clears it.
+    #[allow(clippy::option_option)]
+    pub memory_max_mb: Option<Option<i64>>,
+}
+
+impl ServerPatch {
+    /// `limits` with the changes of this patch.
+    pub fn limits_of(&self, limits: ServerLimits) -> ServerLimits {
+        ServerLimits {
+            max_players: self.max_players.unwrap_or(limits.max_players),
+            memory_min_mb: self.memory_min_mb.unwrap_or(limits.memory_min_mb),
+            memory_max_mb: self.memory_max_mb.unwrap_or(limits.memory_max_mb),
+        }
+    }
 }
 
 /// The result of a PATCH.
@@ -311,6 +332,14 @@ pub struct ServerService {
     pub(super) notices: events::NoticeThrottle,
     /// Recent console output of every server.
     pub console: super::console::ConsoleStore,
+    /// Backups, once `servers::backups::register` attached them.
+    pub backups: std::sync::OnceLock<Arc<super::backups::BackupService>>,
+    /// Scheduled tasks, once `servers::schedules::register` attached them.
+    pub schedules: std::sync::OnceLock<Arc<super::schedules::ScheduleService>>,
+    /// File manager transfers and their single-use tokens.
+    pub files: Arc<super::files::FileTransfers>,
+    /// Live and rolled-up resource use of every server.
+    pub metrics: super::metrics::ServerTelemetry,
 }
 
 impl fmt::Debug for ServerService {
@@ -405,6 +434,7 @@ impl ServerService {
         );
         let settings = state.settings.clone();
         Ok(Self {
+            metrics: super::metrics::ServerTelemetry::new(db.clone(), Arc::clone(&state.events)),
             repo: SqlGameServerRepo::new(db.clone()),
             db,
             secrets,
@@ -418,6 +448,9 @@ impl ServerService {
             settings,
             notices: events::NoticeThrottle::default(),
             console: super::console::ConsoleStore::default(),
+            backups: std::sync::OnceLock::new(),
+            schedules: std::sync::OnceLock::new(),
+            files: Arc::default(),
         })
     }
 
@@ -530,7 +563,7 @@ impl ServerService {
 
     /// Check the caller may create on the request's host: `server.create` granted on the
     /// host, or held globally together with `host.view` on it.
-    fn authorize_create(authz: &Authz, host_id: &str) -> Result<(), ApiError> {
+    pub(crate) fn authorize_create(authz: &Authz, host_id: &str) -> Result<(), ApiError> {
         let host = Scope::host(host_id.to_owned());
         let on_host = authz
             .grants
@@ -639,6 +672,9 @@ impl ServerService {
                 "the host is disabled",
             ));
         }
+        request
+            .limits
+            .validate(host_memory_bytes(&self.db, &host.id).await)?;
         let profiles = SqlProfileRepo::new(self.db.clone());
         if profiles
             .default_for_game(&game.id)
@@ -720,6 +756,9 @@ impl ServerService {
             is_private: request.is_private,
             eula_accepted_by: request.eula_accepted.then(|| owner.clone()),
             eula_accepted_at: request.eula_accepted.then(|| at.clone()),
+            max_players: request.limits.max_players,
+            memory_min_mb: request.limits.memory_min_mb,
+            memory_max_mb: request.limits.memory_max_mb,
             delete_requested_at: None,
             delete_backups: false,
             delete_command_id: None,
@@ -731,6 +770,9 @@ impl ServerService {
             let overlay = ProfileOverlay::from_json(&override_profile.definition_json)
                 .map_err(|e| ApiError::internal(anyhow::anyhow!("new server profile: {e}")))?;
             let effective = self.layers(&row).await?.effective(&overlay);
+            request
+                .limits
+                .require(&effective.resolved.to_definition())?;
             let os = host_os(&host.os).ok_or_else(|| {
                 ApiError::internal(anyhow::anyhow!("host os {} is not known", host.os))
             })?;
@@ -859,7 +901,7 @@ impl ServerService {
     /// value.
     async fn config_command(
         &self,
-        authz: &Authz,
+        actor: CommandActor,
         row: &GameServerRow,
         effective: &EffectiveConfig,
         revision: i64,
@@ -905,7 +947,7 @@ impl ServerService {
         Ok(Some(self.commands().prepare(NewCommand::new(
             row.host_id.clone(),
             kind,
-            CommandActor::of(authz),
+            actor,
         ))?))
     }
 
@@ -962,6 +1004,19 @@ impl ServerService {
         for verb in action.verbs() {
             authz.authorize(*verb, Some(&scope))?;
         }
+        self.run_action(Some(authz), row, action, Some(ip)).await
+    }
+
+    /// Queue `action` for `row` without checking verbs: the caller did. `authz` is the person
+    /// the action is attributed to; without one the system (a schedule) is the actor.
+    pub(super) async fn run_action(
+        &self,
+        authz: Option<&Authz>,
+        row: &GameServerRow,
+        action: ServerAction,
+        ip: Option<IpAddr>,
+    ) -> Result<CommandRow, ApiError> {
+        let actor = authz.map_or(CommandActor::System("schedule"), CommandActor::of);
         if row.delete_requested_at.is_some() {
             return Err(coded(
                 StatusCode::CONFLICT,
@@ -976,7 +1031,7 @@ impl ServerService {
             && Self::has_files(row)
         {
             let effective = self.effective_config(row).await?;
-            self.config_command(authz, row, &effective, row.config_revision)
+            self.config_command(actor.clone(), row, &effective, row.config_revision)
                 .await?
         } else {
             None
@@ -986,7 +1041,7 @@ impl ServerService {
         let launch = if matches!(action, ServerAction::Start | ServerAction::Restart)
             && Self::has_files(row)
         {
-            Some(self.launch_command(authz, row).await?)
+            Some(self.launch_command(actor.clone(), row).await?)
         } else {
             None
         };
@@ -1018,11 +1073,16 @@ impl ServerService {
             },
             ServerAction::Kill => CommandKind::ServerKill { server_id },
         };
-        let prepared = self.commands().prepare(NewCommand::new(
-            row.host_id.clone(),
-            kind,
-            CommandActor::of(authz),
-        ))?;
+        // A backup asked for before updates is queued once the update passed its checks and
+        // before the update itself, so the host runs it first.
+        if matches!(action, ServerAction::Update { .. })
+            && let Some(backups) = self.backups.get()
+        {
+            backups.before_update(self, authz, row, ip).await?;
+        }
+        let prepared =
+            self.commands()
+                .prepare(NewCommand::new(row.host_id.clone(), kind, actor))?;
         let (repo, commands, insert, first, id, desired, at) = (
             self.repo.clone(),
             Arc::clone(self.commands()),
@@ -1063,12 +1123,16 @@ impl ServerService {
                 events::publish(&self.events, &after);
             }
         }
-        self.auth.audit(
-            AuditEvent::new(action.audit_action(), audit_actor(authz))
-                .target("server", &row.id)
-                .ip(ip)
-                .summary(format!("{} server {}", action.name(), row.name)),
-        );
+        let mut event = AuditEvent::new(
+            action.audit_action(),
+            authz.map_or(AuditActor::System { name: "schedule" }, audit_actor),
+        )
+        .target("server", &row.id)
+        .summary(format!("{} server {}", action.name(), row.name));
+        if let Some(ip) = ip {
+            event = event.ip(ip);
+        }
+        self.auth.audit(event);
         Ok(prepared.row().clone())
     }
 
@@ -1256,6 +1320,43 @@ impl ServerService {
             next.eula_accepted_by = authz.account_id().map(str::to_owned);
             next.eula_accepted_at = Some(at.clone());
         }
+        let before_limits = ServerLimits::of(row);
+        let limits = patch.limits_of(before_limits);
+        let limits_changed = limits != before_limits;
+        if limits_changed {
+            let host = self.host(&row.host_id).await?;
+            limits.validate(host_memory_bytes(&self.db, &host.id).await)?;
+            let cleared = ServerLimits {
+                max_players: before_limits
+                    .max_players
+                    .filter(|_| limits.max_players.is_none()),
+                memory_min_mb: before_limits
+                    .memory_min_mb
+                    .filter(|_| limits.memory_min_mb.is_none()),
+                memory_max_mb: before_limits
+                    .memory_max_mb
+                    .filter(|_| limits.memory_max_mb.is_none()),
+            };
+            if cleared != ServerLimits::default() {
+                let definition = self.effective_config(row).await?.resolved.to_definition();
+                let needed: Vec<&str> = limits
+                    .missing(&definition)
+                    .into_iter()
+                    .filter(|name| match *name {
+                        "max_players" => cleared.max_players.is_some(),
+                        "memory_min_mb" => cleared.memory_min_mb.is_some(),
+                        _ => cleared.memory_max_mb.is_some(),
+                    })
+                    .collect();
+                if !needed.is_empty() {
+                    return Err(ApiError::Validation(format!(
+                        "the game needs {} to start; it cannot be cleared",
+                        needed.join(", ")
+                    )));
+                }
+            }
+            limits.apply(&mut next);
+        }
         next.updated_at.clone_from(&at);
         let profiles = SqlProfileRepo::new(self.db.clone());
         let mut new_overlay = None;
@@ -1347,7 +1448,11 @@ impl ServerService {
                 .summary(format!("changed server {}", next.name)),
         );
         let after = self.find(&row.id).await?;
-        if patch.name.is_some() || patch.eula_accepted == Some(true) {
+        if patch.name.is_some()
+            || patch.eula_accepted == Some(true)
+            || limits_changed
+            || config_changed
+        {
             self.push_launch_values(authz, &after).await;
         }
         events::publish(&self.events, &after);
@@ -1377,8 +1482,13 @@ impl ServerService {
                     ApiError::internal(anyhow::anyhow!("stored server profile: {e}"))
                 })?
             };
-            self.config_command(authz, next, &layers.effective(&overlay), revision)
-                .await
+            self.config_command(
+                CommandActor::of(authz),
+                next,
+                &layers.effective(&overlay),
+                revision,
+            )
+            .await
         }
         .await;
         match built {
@@ -1659,11 +1769,26 @@ pub fn start(state: AppState) -> anyhow::Result<AppState> {
     ServerOwnerSources::register(Arc::clone(&sources) as Arc<dyn ServerOwners>);
     DownloadGates::register(sources as Arc<dyn DownloadGate>);
     drop(events::start(Arc::clone(&service), state.shutdown.clone()));
+    drop(super::launch_drift::start(
+        Arc::clone(&service),
+        state.shutdown.clone(),
+    ));
     drop(super::console::start(
         Arc::clone(&service),
         state.shutdown.clone(),
     ));
+    drop(super::metrics::start(
+        Arc::clone(&service),
+        state.shutdown.clone(),
+    ));
     super::steam_accounts::register(&service);
+    super::backups::register(
+        &service,
+        &state.config.jobs.timezone,
+        state.shutdown.clone(),
+    );
+    super::files::register(&service, &state);
+    super::schedules::register(&service, &state.config.jobs.timezone);
     Ok(state.with_servers(service))
 }
 

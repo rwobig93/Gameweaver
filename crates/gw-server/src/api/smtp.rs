@@ -397,6 +397,7 @@ async fn test_send(
 
 /// Query of `GET /api/v1/admin/smtp/outbox`.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct OutboxQuery {
     /// Only entries with this status: `queued`, `sent` or `failed`.
     status: Option<String>,

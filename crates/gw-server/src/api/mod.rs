@@ -9,9 +9,12 @@ use crate::rbac::Routes;
 pub mod account_email;
 pub mod audit;
 pub mod auth;
+pub mod backups;
 pub mod builtins;
 pub mod catalogue_export;
 pub mod console;
+pub mod dashboard;
+pub mod files;
 pub mod game_files;
 pub mod games;
 pub mod grants;
@@ -22,6 +25,7 @@ pub mod jobs;
 pub mod jobs_activity;
 pub mod list;
 pub mod mfa;
+pub mod mods;
 pub mod notifications;
 pub mod oidc;
 pub mod openapi;
@@ -29,6 +33,10 @@ pub mod portable;
 pub mod ports;
 pub mod profiles;
 pub mod roles;
+pub mod schedules;
+pub mod server_create_options;
+pub mod server_logs;
+pub mod server_metrics;
 pub mod servers;
 pub mod service_accounts;
 pub mod settings;
@@ -66,9 +74,17 @@ pub fn router() -> Routes {
         .merge(builtins::routes())
         .merge(portable::routes())
         .merge(servers::routes())
+        .merge(server_create_options::routes())
         .merge(console::routes())
         .merge(ports::routes())
         .merge(steam_accounts::routes())
+        .merge(dashboard::routes())
+        .merge(server_logs::routes())
+        .merge(server_metrics::routes())
+        .merge(backups::routes())
+        .merge(mods::routes())
+        .merge(files::routes())
+        .merge(schedules::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

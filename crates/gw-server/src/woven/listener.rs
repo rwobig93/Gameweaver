@@ -28,6 +28,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::serve::{IncomingStream, Listener};
 use axum::{Extension, Router};
+use gw_protocol::files::MAX_TRANSFER_CHUNK_BYTES;
 use rustls::client::danger::HandshakeSignatureValid;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, UnixTime};
@@ -169,8 +170,12 @@ pub fn router(state: AppState) -> Router {
         .merge(enroll::routes())
         .merge(super::downloads::routes())
         .merge(crate::servers::steam_accounts::woven_routes())
-        .layer(middleware::from_fn_with_state(state.clone(), identify))
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
+        .merge(
+            crate::servers::files::woven_routes()
+                .layer(RequestBodyLimitLayer::new(MAX_TRANSFER_CHUNK_BYTES)),
+        )
+        .layer(middleware::from_fn_with_state(state.clone(), identify))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,

@@ -12,7 +12,7 @@ Enrollment connects a host to the server. An account with the `host.enroll` perm
 
 Before you create a token, set `woven.public_host` in the [server configuration](configuration.md) to the name hosts use to reach the server. Without it, and without a public URL to fall back on, creating a token fails with `woven_public_host_unset`. Hosts connect to the Woven listener (`woven.bind`, port 7443 by default), so that port must be reachable from the host.
 
-Create a token with `POST /api/v1/hosts/enrollments`. It asks for a fresh second factor (`auth.stepup.hosts`). The body is optional:
+In the web app, open **Hosts** and choose **Add host**; the dialog creates the token, shows the commands to copy and waits for the host to connect (see [hosts](hosts.md)). The same token can be created through the API with `POST /api/v1/hosts/enrollments`. It asks for a fresh second factor (`auth.stepup.hosts`). The body is optional:
 
 | Field | Meaning |
 | --- | --- |

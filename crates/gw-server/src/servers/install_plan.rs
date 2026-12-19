@@ -54,7 +54,7 @@ pub fn is_manual(game: &GameRow) -> bool {
 }
 
 /// Every template of `definition`: config item values and launch arguments and environment.
-fn templates(definition: &Definition) -> impl Iterator<Item = &Template> {
+pub(crate) fn templates(definition: &Definition) -> impl Iterator<Item = &Template> {
     let items = definition
         .resources
         .iter()

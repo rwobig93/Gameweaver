@@ -38,6 +38,8 @@ pub struct JobDeps {
     pub settings: Option<Arc<crate::settings::Settings>>,
     /// The event bus, when the server runs it; jobs that publish events or notifications fall back to a private bus without it.
     pub events: Option<Arc<crate::events::EventBus>>,
+    /// The game server service, when the server runs it; jobs that act on servers do nothing without it.
+    pub servers: Option<Arc<crate::servers::ServerService>>,
 }
 
 impl JobDeps {
@@ -54,7 +56,15 @@ impl JobDeps {
             woven: None,
             settings: None,
             events: None,
+            servers: None,
         })
+    }
+
+    /// The same dependencies with the game server service attached.
+    #[must_use]
+    pub fn with_servers(mut self, servers: Option<Arc<crate::servers::ServerService>>) -> Self {
+        self.servers = servers;
+        self
     }
 
     /// The same dependencies with the runtime settings attached.
@@ -141,6 +151,10 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(crate::catalogue::steam::sync_job::SteamSync::new(deps));
     registry.add(crate::catalogue::steam::version_job::SteamVersionCheck::new(deps));
     registry.add(crate::catalogue::upstream_job::UpstreamImport::new(deps));
+    registry.add(crate::servers::backups::ScheduledBackups::new(deps));
+    registry.add(crate::servers::metrics::ServerMetricsRetention::new(deps));
+    registry.add(crate::mods::update_check::ModUpdateCheck::new(deps));
+    registry.add(crate::servers::schedules::ScheduleDispatch::new(deps));
 }
 
 /// The registry of the server's jobs.

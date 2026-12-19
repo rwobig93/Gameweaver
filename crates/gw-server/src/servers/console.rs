@@ -219,10 +219,27 @@ fn flush(out: &mut Vec<EventPayload>, batch: &mut Vec<ConsoleLine>, first_seq: u
     }
 }
 
-/// Recent console output of every server, in memory.
+/// Recent console output of every server, in memory: one buffer per server and launch step,
+/// keyed by the console topic's id (`{server_id}` for the primary step,
+/// `{server_id}:{step}` for the others).
 #[derive(Debug, Default)]
 pub struct ConsoleStore {
     servers: Mutex<HashMap<String, ServerConsole>>,
+}
+
+/// The console topic of `server_id`'s launch step `step` (`None` for the primary).
+fn console_topic(server_id: &str, step: Option<&str>) -> Topic {
+    step.map_or_else(
+        || Topic::console(server_id),
+        |step| Topic::console_step(server_id, step),
+    )
+}
+
+fn buffer_key(server_id: &str, step: Option<&str>) -> String {
+    step.map_or_else(
+        || server_id.to_owned(),
+        |step| format!("{server_id}:{step}"),
+    )
 }
 
 impl ConsoleStore {
@@ -230,10 +247,18 @@ impl ConsoleStore {
         self.servers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes one console event of `server_id` and publishes what it adds on `bus`.
+    /// Takes one console event of `server_id` and publishes what it adds on `bus`, on the
+    /// topic of the event's launch step.
     pub fn apply(&self, bus: &EventBus, server_id: &str, event: &Event) {
+        let step = match event {
+            Event::ConsoleMark { step, .. } | Event::ConsoleLines { step, .. } => step.as_deref(),
+            _ => None,
+        };
+        if step.is_some_and(|s| !gw_protocol::launch::is_step_key(s)) {
+            return;
+        }
         let mut servers = self.servers();
-        let console = servers.entry(server_id.to_owned()).or_default();
+        let console = servers.entry(buffer_key(server_id, step)).or_default();
         let payloads = match event {
             Event::ConsoleMark {
                 launch_id, lost, ..
@@ -244,7 +269,7 @@ impl ConsoleStore {
             _ => Vec::new(),
         };
         // Published while the buffer is locked, so a snapshot and the topic agree.
-        let topic = Topic::console(server_id);
+        let topic = console_topic(server_id, step);
         for payload in payloads {
             if let Err(error) = bus.publish(&topic, payload) {
                 tracing::warn!(%error, server = %server_id, "cannot publish console output");
@@ -254,11 +279,23 @@ impl ConsoleStore {
 
     /// The buffer of `server_id` after line `since` (everything without it).
     pub fn snapshot(&self, bus: &EventBus, server_id: &str, since: Option<u64>) -> Snapshot {
+        self.step_snapshot(bus, server_id, None, since)
+    }
+
+    /// The buffer of `server_id`'s launch step `step` (`None` for the primary) after line
+    /// `since`.
+    pub fn step_snapshot(
+        &self,
+        bus: &EventBus,
+        server_id: &str,
+        step: Option<&str>,
+        since: Option<u64>,
+    ) -> Snapshot {
         let servers = self.servers();
         let topic_seq = bus
-            .subscribe(&Topic::console(server_id), None)
+            .subscribe(&console_topic(server_id, step), None)
             .map_or(0, |s| s.seq);
-        let Some(console) = servers.get(server_id) else {
+        let Some(console) = servers.get(&buffer_key(server_id, step)) else {
             return Snapshot {
                 topic_seq,
                 truncated: since.is_some_and(|s| s > 0),
@@ -286,9 +323,11 @@ impl ConsoleStore {
         snapshot
     }
 
-    /// Forgets `server_id`, for a removed server.
+    /// Forgets `server_id` and its launch steps, for a removed server.
     pub fn forget(&self, server_id: &str) {
-        self.servers().remove(server_id);
+        let prefix = format!("{server_id}:");
+        self.servers()
+            .retain(|key, _| key != server_id && !key.starts_with(&prefix));
     }
 }
 
@@ -435,6 +474,16 @@ fn check_reachable(service: &ServerService, row: &GameServerRow) -> Result<Uuid,
     Uuid::parse_str(&row.id).map_err(ApiError::internal)
 }
 
+/// Whether the live session of `host_id` announced input to launch steps.
+fn host_has_console_steps(service: &ServerService, host_id: &str) -> bool {
+    service.woven.hub().presence(host_id).is_some_and(|p| {
+        p.hello
+            .capabilities
+            .iter()
+            .any(|c| c == gw_protocol::envelope::capability::CONSOLE_STEPS)
+    })
+}
+
 fn audit(
     state: &AppState,
     authz: &Authz,
@@ -462,22 +511,96 @@ pub async fn send_input(
     line: &str,
     ip: IpAddr,
 ) -> Result<CommandRow, ApiError> {
+    send_step_input(state, service, authz, row, None, line, ip).await
+}
+
+/// [`send_input`] to launch step `step` ([`console_step`]; `None` for the primary step).
+/// Input for another step needs a Woven that announces
+/// [`gw_protocol::envelope::capability::CONSOLE_STEPS`]: an older one would ignore `step` and
+/// write the line to the primary.
+pub async fn send_step_input(
+    state: &AppState,
+    service: &ServerService,
+    authz: &Authz,
+    row: &GameServerRow,
+    step: Option<&str>,
+    line: &str,
+    ip: IpAddr,
+) -> Result<CommandRow, ApiError> {
     check_input("line", line)?;
     let server_id = check_reachable(service, row)?;
-    let command = service
-        .commands()
-        .enqueue(NewCommand::new(
-            row.host_id.clone(),
-            CommandKind::ConsoleInput {
-                server_id,
-                line: Sensitive::new(line.to_owned()),
-            },
-            CommandActor::of(authz),
-        ))
-        .await?;
-    let changes = json!({ "line": redact(line) });
+    if step.is_some() && !host_has_console_steps(service, &row.host_id) {
+        return Err(coded(
+            StatusCode::CONFLICT,
+            "unsupported_on_host",
+            "the server's host runs a Woven that cannot send input to a launch step; update it",
+        ));
+    }
+    let new = NewCommand::new(
+        row.host_id.clone(),
+        CommandKind::ConsoleInput {
+            server_id,
+            line: Sensitive::new(line.to_owned()),
+            step: step.map(str::to_owned),
+        },
+        CommandActor::of(authz),
+    );
+    let command = service.commands().enqueue(new).await?;
+    let changes = match step {
+        Some(step) => json!({ "line": redact(line), "step": step }),
+        None => json!({ "line": redact(line) }),
+    };
     audit(state, authz, row, "server.console_input", changes, ip);
     Ok(command)
+}
+
+/// The launch step `step` names among `row`'s launch steps for its host's OS: `None` for
+/// the primary step (or no `step`), the key of another step. A step the server does not run
+/// is 404, like a server the caller cannot see.
+pub async fn console_step(
+    service: &ServerService,
+    row: &GameServerRow,
+    step: Option<&str>,
+) -> Result<Option<String>, ApiError> {
+    let Some(step) = step else {
+        return Ok(None);
+    };
+    let unknown = || {
+        coded(
+            StatusCode::NOT_FOUND,
+            "step_not_found",
+            "the server has no such launch step",
+        )
+    };
+    if !gw_protocol::launch::is_step_key(step) {
+        return Err(unknown());
+    }
+    let host = service.host(&row.host_id).await?;
+    let os = super::config::host_os(&host.os).ok_or_else(|| {
+        coded(
+            StatusCode::CONFLICT,
+            "host_os_unknown",
+            "the host has not reported its operating system yet; wait until it connects",
+        )
+    })?;
+    let definition = service
+        .effective_config(row)
+        .await?
+        .resolved
+        .to_definition();
+    let order = gw_gamedef::launch_order(&definition, os);
+    let primary =
+        gw_gamedef::launch::primary_position(order.iter().map(|s| s.primary == Some(true)));
+    match order.iter().position(|s| s.key == step) {
+        Some(position) if Some(position) == primary => Ok(None),
+        Some(_) => Ok(Some(step.to_owned())),
+        None => Err(unknown()),
+    }
+}
+
+/// The console topic of `server_id`'s launch step `step` (`None` for the primary).
+pub fn step_topic(server_id: &str, step: Option<&str>) -> Topic {
+    console_topic(server_id, step)
 }
 
 /// The game's reply to an RCON command.
@@ -696,6 +819,7 @@ mod tests {
                 server_id: Uuid::nil(),
                 launch_id: launch,
                 lost: None,
+                step: None,
             },
         );
         let burst: Vec<ConsoleLine> = (0..10_000)
@@ -709,6 +833,7 @@ mod tests {
                     server_id: Uuid::nil(),
                     from_seq: 1 + (n * 256) as u64,
                     lines: chunk.to_vec(),
+                    step: None,
                 },
             );
         }
@@ -743,5 +868,54 @@ mod tests {
             recent.topic_seq,
             bus.subscribe(&Topic::console(id), None).unwrap().seq
         );
+    }
+
+    #[test]
+    fn launch_step_output_has_its_own_buffer_and_topic() {
+        let bus = EventBus::new();
+        let store = ConsoleStore::default();
+        let id = "server-2";
+        let mut game = bus.subscribe(&Topic::console(id), None).unwrap().events;
+        let mut db = bus
+            .subscribe(&Topic::console_step(id, "db"), None)
+            .unwrap()
+            .events;
+        let event = |step: Option<&str>, text: &str| Event::ConsoleLines {
+            server_id: Uuid::nil(),
+            from_seq: 1,
+            lines: lines(&[text]),
+            step: step.map(str::to_owned),
+        };
+        store.apply(&bus, id, &event(None, "game says"));
+        store.apply(&bus, id, &event(Some("db"), "db says"));
+        // A key that is not a launch step key is dropped.
+        store.apply(&bus, id, &event(Some("../x"), "nope"));
+        let text = |s: &Snapshot| {
+            s.lines
+                .iter()
+                .map(|l| l.line.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(text(&store.snapshot(&bus, id, None)), ["game says"]);
+        assert_eq!(
+            text(&store.step_snapshot(&bus, id, Some("db"), None)),
+            ["db says"]
+        );
+        assert_eq!(
+            store.step_snapshot(&bus, id, Some("other"), None).last_seq,
+            0
+        );
+        assert!(matches!(
+            game.try_recv().unwrap().payload,
+            EventPayload::ConsoleLines { .. }
+        ));
+        assert!(game.try_recv().is_err());
+        assert!(matches!(
+            db.try_recv().unwrap().payload,
+            EventPayload::ConsoleLines { .. }
+        ));
+        assert!(db.try_recv().is_err());
+        store.forget(id);
+        assert!(store.servers().is_empty());
     }
 }

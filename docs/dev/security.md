@@ -383,6 +383,44 @@ The trust model above is pinned by negative tests; a failing one blocks the merg
 | An old protocol or release gets `update_required`, whatever release it claims | `woven_listener.rs` `a_protocol_mismatch_gets_update_required`, `woven_security.rs` `a_spoofed_release_does_not_pass_an_old_protocol` |
 | Woven refuses a listener certificate that does not chain to the pinned CA or the stored bundle | `crates/gw-woven/tests/server_trust.rs` |
 
+## Lifecycle security tests
+
+The game life cycle (console and RCON, files, backups, SteamCMD, mods, schedules, the detached runtime) is pinned by tests that fail when a guard is removed. Per-route allow, deny and 404 rows live with each feature; the files below add the cross-feature and OS-level cases.
+
+### Static guards
+
+`crates/gw-woven/tests/static_guards.rs` scans the production code of `gw-woven` and `gw-shim` (comment lines, test files and everything after an inline `#[cfg(test)] mod` are skipped, so code placed after one is not scanned). Each guard lists the files that may use the construct with a reason; a new file fails the guard, and an entry without a match fails too. Add an entry only with a justification.
+
+| Guard | Rule |
+| --- | --- |
+| Ambient filesystem | `std::fs` and `tokio::fs` only in the listed files; server directories go through `gw_common::paths::Confined` |
+| Process creation | `Command::new` only in the listed launchers (isolation, `steamcmd/relay.rs`, `service/systemd.rs`, `metrics_server.rs`, `install/requirements.rs`); `gw-shim` only in `supervisor.rs` |
+| No shell | no `"sh"`, `"/bin/sh"`, `"/bin/bash"`, `"bash -c"`, `"cmd /c"`, `.arg("-c")` or `.arg("/c")` |
+| Secrets in formats | `Sensitive::expose()` never inside a log, `format!` or `write!` statement (the SteamCMD runscript line is the one listed exception); both `Sensitive` types print a fixed text |
+
+### Tests
+
+| Protection | Test |
+| --- | --- |
+| Hostile peers on the runtime IPC (malformed, truncated, misordered and Woven-only frames, a claimed launch of another server) close only their connection; a squatter never gets a proof | `crates/gw-woven/tests/lifecycle_security_ipc.rs` |
+| Wrong pid, unit, creation time, MAC, unknown launch and an oversized frame | `crates/gw-woven/src/runtime/ipc_server.rs` tests |
+| A runtime record whose process changed identity is never signalled | `runtime/native/tests.rs`, `runtime/native/step_tests.rs` |
+| Hard-linked and foreign-owned files are refused by the file manager, log reads and backup creation (Linux and Windows) | `crates/gw-woven/tests/lifecycle_security_files.rs` |
+| The game user cannot reach Woven state or SteamCMD files; SteamCMD never runs as the game user; polkit allows only `gw-game@<uuid>.service` and `-s1` to `-s3` | `crates/gw-woven/tests/lifecycle_security_packaging.rs` |
+| Secrets in commands never reach `Debug` output | `crates/gw-woven/tests/lifecycle_security_secrets.rs` |
+| A stranger reaches no console, RCON, file or backup route and queues nothing on the host; a revoked grant closes the console subscription and voids that account's transfer tokens; a deleted server voids its tokens; the password API never returns a value | `crates/gw-server/tests/lifecycle_security_access.rs` |
+| Backup restore needs `server.backup` on source and target; orphans belong to their recorded owner and Admins | `crates/gw-server/tests/backups_api.rs` |
+| A Steam account of another user is refused (422) and a dispatch after an ownership transfer fails with `steam_account_forbidden` without opening the password | `crates/gw-server/tests/steam_accounts_api.rs` |
+| Passwords stay out of argv, environment and logs of SteamCMD; configuration passwords stay out of responses, stored commands and the log | `steamcmd/runner/tests.rs`, `crates/gw-server/tests/servers_config.rs` |
+| Hostile paths and executables in definitions | `crates/gw-gamedef/tests/hostile_definitions.rs`, `launch.rs` tests |
+| DNS rebinding and redirects to private addresses or unlisted hosts | `crates/gw-common/src/net/tests.rs`, `crates/gw-woven/src/install/tests.rs`, `catalogue_security.rs` |
+
+The Windows named-pipe, hard-link and ownership cases run in `test:rust-windows` with the rest of these binaries.
+
+### Isolation user (manual record)
+
+Running a game or SteamCMD as the isolation user needs root and systemd, so no automated test does it in the default run (`crates/gw-shim/tests/systemd.rs` is root-only and covers the unit mechanics). After a change to the units or the isolation code, run them on a Linux host as root and record the result in the merge request: the game process runs as `gameweaver-game`, cannot read `backups_root`, `/var/lib/gameweaver-woven`, the SteamCMD runscript directory or sentry files, and SteamCMD runs as `gameweaver-steam` with its per-account home.
+
 ## Catalogue untrusted input
 
 The catalogue reads input from Steam and its SteamCMD mirror, version-check hosts, an optional upstream catalogue, uploads, imported bundles and original exports. Definitions, overlays and placeholders are covered in [game-definitions.md](game-definitions.md); this section lists what is validated and which tests pin it.

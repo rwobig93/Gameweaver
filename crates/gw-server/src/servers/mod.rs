@@ -2,14 +2,22 @@
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
+pub mod backups;
 pub mod config;
 pub mod console;
 pub mod create;
 pub mod desired_state;
 pub mod events;
+pub mod files;
+pub mod idempotency;
 pub mod install_plan;
+pub mod launch_drift;
 pub mod launch_values;
+pub mod limits;
+pub mod logs;
+pub mod metrics;
 pub mod ports;
+pub mod schedules;
 pub mod service;
 pub mod steam_accounts;
 

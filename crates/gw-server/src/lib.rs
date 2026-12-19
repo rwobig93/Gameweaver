@@ -16,6 +16,7 @@ pub mod error;
 pub mod events;
 pub mod http;
 pub mod jobs;
+pub mod mods;
 pub mod notifications;
 pub mod rbac;
 pub mod servers;

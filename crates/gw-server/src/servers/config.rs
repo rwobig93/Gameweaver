@@ -3,12 +3,13 @@
 //!
 //! The server renders every item with `gw_gamedef::render_resource`, so values are escaped for
 //! the file format before they leave the server, and Woven only merges them. Values come from
-//! what the server holds: its name, ports, the licence acceptance and the sealed passwords.
+//! what the server holds: its name, ports, the licence acceptance, the player and memory limits
+//! and the sealed passwords.
 //! Passwords are opened for the render and live in the command only as [`Sensitive`] values,
 //! which the command queue seals again; nothing here logs or returns a value.
 //!
-//! A placeholder the server holds no value for (a port not allocated yet, the player limit,
-//! heap sizes, the install directory) leaves its item out of the command and is reported in
+//! A placeholder the server holds no value for (a port not allocated yet, a limit that is not
+//! set, the install directory) leaves its item out of the command and is reported in
 //! [`ConfigPlan::skipped`], so one unknown value never blocks the other items of a file.
 
 use std::sync::Arc;
@@ -129,6 +130,15 @@ impl ConfigBuilder {
             if let Some(port) = port.and_then(|p| u16::try_from(p).ok()) {
                 values = values.with_port(role, port);
             }
+        }
+        if let Some(players) = row.max_players.and_then(|n| u32::try_from(n).ok()) {
+            values = values.with_max_players(players);
+        }
+        if let Some(mb) = row.memory_min_mb {
+            values = values.with_memory_min(format!("{mb}M"));
+        }
+        if let Some(mb) = row.memory_max_mb {
+            values = values.with_memory_max(format!("{mb}M"));
         }
         let password = self
             .open(

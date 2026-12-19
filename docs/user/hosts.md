@@ -4,6 +4,21 @@ Audience: people who install and run Gameweaver
 
 A host is a machine that runs Woven and your game servers. This page covers what a host reports to the server, how to read it and what you can change
 
+## The hosts pages
+
+**Hosts** in the navigation lists every host you can see, as a table or as cards. The table shows status, name, system, Woven version with an **Update available** badge, last seen, the number of servers and the current CPU and memory use. The cards show CPU and memory rings and the network rate; an offline host shows when it was last seen instead. Filter by status, search by name and sort from the table headers.
+
+**Add host** (needs `host.enroll`) asks for an optional name and a token lifetime of 1 to 1440 minutes, then creates a one-time token. The dialog shows the enroll command for Linux and Windows with a copy button, the token itself and the time left. Run the command on the host; the dialog changes from **Waiting for Woven to connect** to **Connected** with the host name when it arrives. The token is shown only in this dialog: close it and it is gone, so create a new one if you need it again
+
+Open a host to see:
+
+- **Header**: status, Woven version and update badge, protocol version, uptime, and the **Disable** and **Delete** actions. Both ask for confirmation, and deleting asks you to type the host name
+- **Overview**: live CPU, memory and disk use, the current network rate in and out, history charts for 5 minutes to 7 days, and the servers on the host
+- **Inventory**: general facts, operating system, hardware (CPU, memory, disks) and network interfaces
+- **Ports**: the ranges the server may allocate from (for example `27015-27050,7777`; ports from 1024 to 65535) and the ports servers hold now, marked when one lies outside the ranges
+- **Permissions**: who holds grants on the host
+- **Diagnostics**: connection state, last seen, protocol, rolled-back Woven versions and the last connection error
+
 ## What a host reports
 
 When Woven connects it sends an inventory, and it sends it again whenever the server asks for a refresh

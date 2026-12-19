@@ -5,6 +5,11 @@
 //! server, its host or globally. Callers who cannot see the server get 404. Live output is
 //! on the WebSocket topic `console:{id}`; this module returns what the server keeps in memory
 //! (the last 2,000 lines) so a client can fill a view and resume after a gap.
+//!
+//! A server whose game definition has several launch steps keeps one console per step: the
+//! optional `step` (a launch step key) selects it for reading and input; without it, or with
+//! the primary step's key, the primary step's console is used. Another step's live output is
+//! on `console:{id}:{step}`. A step the server does not run is 404.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -18,7 +23,6 @@ use super::openapi::{ApiErrorBody, BadRequest, Conflict, Forbidden, NotFound, Un
 use crate::app::AppState;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
-use crate::events::Topic;
 use crate::rbac::{Authz, Policy, Routes, Verb};
 use crate::servers::console::{self, Snapshot};
 
@@ -44,6 +48,8 @@ pub fn routes() -> Routes {
 struct ReadQuery {
     /// Return the lines after this line number; without it, the whole buffer.
     since_seq: Option<u64>,
+    /// Launch step key; without it, the primary step.
+    step: Option<String>,
 }
 
 /// One console line. The text is untrusted game output with control characters removed
@@ -147,12 +153,16 @@ async fn read(
 ) -> Result<Json<ConsoleView>, ApiError> {
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, READ).await?;
-    let snapshot = servers
-        .console
-        .snapshot(&state.events, &row.id, query.since_seq);
+    let step = console::console_step(servers, &row, query.step.as_deref()).await?;
+    let snapshot =
+        servers
+            .console
+            .step_snapshot(&state.events, &row.id, step.as_deref(), query.since_seq);
     Ok(Json(ConsoleView::new(
         state.events.epoch(),
-        Topic::console(&row.id).key().to_owned(),
+        console::step_topic(&row.id, step.as_deref())
+            .key()
+            .to_owned(),
         snapshot,
     )))
 }
@@ -163,6 +173,9 @@ async fn read(
 struct InputBody {
     /// One line of at most 1 KiB, without line breaks or control characters.
     line: String,
+    /// Launch step key whose console input gets the line; without it, the primary step.
+    #[serde(default)]
+    step: Option<String>,
 }
 
 /// A queued console input.
@@ -172,9 +185,10 @@ struct InputAccepted {
     activity_id: String,
 }
 
-/// Send a line to the game's console input. The line is audited with values that look like
-/// passwords or tokens redacted. Needs `server.console.write`; the server must be running on
-/// a connected host.
+/// Send a line to the game's console input, or to another launch step's with `step`. The line
+/// is audited with values that look like passwords or tokens redacted. Needs
+/// `server.console.write`; the server must be running on a connected host. Input for another
+/// step is 409 `unsupported_on_host` when the host's Woven cannot route it.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/console",
@@ -201,7 +215,17 @@ async fn input(
 ) -> Result<Response, ApiError> {
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, WRITE).await?;
-    let activity = console::send_input(&state, servers, &authz, &row, &body.line, ip.addr).await?;
+    let step = console::console_step(servers, &row, body.step.as_deref()).await?;
+    let activity = console::send_step_input(
+        &state,
+        servers,
+        &authz,
+        &row,
+        step.as_deref(),
+        &body.line,
+        ip.addr,
+    )
+    .await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(InputAccepted {

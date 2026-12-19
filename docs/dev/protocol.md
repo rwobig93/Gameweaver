@@ -16,6 +16,7 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/install.rs` | `ManualInstallPlan` and its artifact, layout, acceptance and discovery parts, carried by `server_install` and `server_update` of manual games |
 | `crates/gw-protocol/src/limits.rs` | Size limits and the `Validate` trait |
 | `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enroll and renew request and response bodies, session close codes |
+| `crates/gw-protocol/src/files.rs` | File manager transfer channel path and chunk query, `DirEntry` and `FileKind` for `dir_listing`, path and digest checks |
 | `crates/gw-protocol/tests/roundtrip.rs` | Property round-trip tests and limit tests |
 
 ## Envelope
@@ -31,7 +32,7 @@ Every frame is `{ "v", "id", "correlation_id"?, "seq", "sent_at", "body": { "typ
 1. Woven sends `hello` (version, supported protocol range, host facts, capabilities, mirrored update helper outcome, failed versions).
 2. The server calls `version::negotiate` and answers `welcome` (chosen protocol, heartbeat interval, host id, database-restored flag) or `reject` (`update_required`, `revoked`, `unsupported`).
 
-The server supports the current protocol and the one before it (N-1) so a fleet updates server first. Nothing is deployed before 1.0.0, so until then protocol 1 changes in place without a bump or capability gate. From 1.0.0, breaking changes bump `PROTOCOL_VERSION`; additive changes (new optional fields with `#[serde(default)]`, new variants Woven never receives from older servers) do not. Raise `MIN_PROTOCOL_VERSION` and `MIN_WOVEN_VERSION` only when dropping an old version.
+The server supports the current protocol and the one before it (N-1) so a fleet updates server first. Nothing is deployed before 1.0.0, so until then protocol 1 changes in place without a bump; a capability in `hello` still gates a field an older Woven would parse and then act on wrongly (`console_steps`, see [Lifecycle](#lifecycle)). From 1.0.0, breaking changes bump `PROTOCOL_VERSION`; additive changes (new optional fields with `#[serde(default)]`, new variants Woven never receives from older servers) do not. Raise `MIN_PROTOCOL_VERSION` and `MIN_WOVEN_VERSION` only when dropping an old version.
 
 ## Message catalogue
 
@@ -47,7 +48,7 @@ The server supports the current protocol and the one before it (N-1) so a fleet 
 | `busy` | server to Woven | Hold ingest messages (`maintenance`, `db_restored`) and resend after `retry_after_secs` |
 | `receipt` | server to Woven | Envelope ids (1 to 256) of `progress`, `result` and `event` frames the server has handled; Woven deletes them from its outbox |
 
-Command kinds: server install, update, uninstall, start, stop, restart, kill; config apply; console input; RCON; backup create, restore, delete; file list, read, write, delete; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync; cancel (stop another command).
+Command kinds: server install, update, uninstall, start, stop, restart, kill; config apply; console input; RCON; backup create, restore, delete, read; file list, read, write, delete; mod install, uninstall; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync; cancel (stop another command).
 
 ## Limits
 
@@ -159,9 +160,12 @@ stateDiagram-v2
 - While ingest is closed, `result` and `progress` frames are withheld unhandled and the host is answered `busy` `maintenance` with `retry_after_secs` 5, at most once a second per host. A handler error withholds the frame as well, so Woven sends it again.
 - `woven_update` is resumable: its lease is a fixed 15-minute deadline from dispatch that heartbeats cannot extend, `woven_restarted` does not end it, and the next `hello` decides it (`woven_version` equals `expect_version` or the helper outcome is `confirmed` -> `succeeded`; `rolled_back` -> `failed` `update_rolled_back`; `failed`, or the version in `failed_versions` -> `failed` `update_failed`). Otherwise it expires at the deadline.
 - `steam_guard_code` must be delivered within 5 minutes of being queued; `console_input` and `rcon_command` within 30 seconds (`CONSOLE_TTL`), so input typed while a host is offline never runs later.
+- Launch steps other than a server's primary are named by their key next to the server id (`launch::is_step_key`: 1 to 64 of `A-Z a-z 0-9 _ - .`); a missing `step` means the primary. `console_input` takes an optional `step` and Woven writes the line to that step's stdin only when it recorded a launch of that step for that server (`step_not_running` otherwise); `rcon_command` has none, RCON belongs to the primary. `console_mark` and `console_lines` carry an optional `step`. `server_state` carries `degraded_steps`, the keys of the steps that are down while the primary runs (omitted when empty; `detail` says `degraded: <keys>` for people). `command.server_id` is always a server id: a step's channel id (`launch::step_channel`) is the shim's identity on the host only and fails `unknown_server`. All four are optional fields, so older peers parse them.
+- Capabilities in `hello` (`envelope::capability`) gate a field an older Woven would parse but ignore wrongly. `console_steps`: Woven routes `console_input.step`. The server refuses step input to a host whose live session did not announce it (409 `unsupported_on_host`), because an older Woven would write the line to the primary.
 - A kill always runs once queued: `POST /api/v1/activity/{id}/cancel` on a `server_kill` answers `409 not_cancellable` like any other non-cancellable kind. Woven cancels whatever target it is asked to, so it needs no kill-specific rule.
 - The `commands.retention` job runs daily and deletes commands in `succeeded`, `failed`, `cancelled` or `expired` that finished more than `commands.retention_days` ago (admin-only runtime setting, default 30, 1 to 365), with their sealed fields. Open commands are never deleted, and a command whose cancellation is still open is kept until it ends.
 - `GET /woven/v1/files/{file_id}` (`woven/downloads.rs`) streams a manual game file to a host with a client certificate. It answers 403 unless the host holds an active `server_install` command for the file's game (or a registered `DownloadGate` admits it, which is how server updates plug in), supports one `Range` per request, and sets `ETag` to the file's SHA-256 and `Content-Disposition: attachment`.
+- `PUT` and `GET /woven/v1/transfers/{transfer_id}` (`servers/files.rs`) carry file manager content. `file_read` names a transfer the host `PUT`s the file into, in order, in chunks of at most 1 MiB (`offset`, `size`, `modified_at`, `eof` in the query; 204 accepted, 404 unknown or another host's, 409 out of order, 413 too large, 410 the reader is gone). `file_write` names a transfer the host `GET`s once; the content must match the command's `size_bytes` and `sha256`. Results are `file_sent`, `file_written`, `dir_listing` and `permissions_repaired`; no file content is ever in a frame.
 
 ### Config apply payload
 
@@ -183,6 +187,13 @@ Vendor URLs must be `https` without user info, at most 2048 bytes, and their hos
 
 `server_rollback {server_id}` puts back the files the last manual install or update replaced; the server must be stopped, and Woven answers `failed` `no_previous` when nothing is kept.
 
+### Backups
+
+- `backup_create {server_id, backup_id, plan}` - `plan` (`BackupPlan`) holds `include` (1 to 64 relative paths, no `.`/`..` segments, no leading separator), `exclude` (at most 64 globs of 256 bytes) and an optional `quiesce` (`before`, `after`: at most 16 console lines each; `wait_secs` at most 300). Woven answers `ResultData::Backup {backup_id, size_bytes, sha256, files, skipped, skipped_total}`; `skipped` lists at most `MAX_BACKUP_SKIPPED` entries (`path`, `reason`)
+- `backup_restore {server_id, backup_id, source_server_id?, sha256, include}` - restores the archive of `source_server_id` (default `server_id`) into `server_id`; `sha256` is the digest the server recorded and is checked before any file changes (`backup_corrupt`)
+- `backup_delete {server_id, backup_id}` - `server_id` is the source server; succeeds when the archive is already gone
+- `backup_read {server_id, backup_id, offset, max_bytes}` - one chunk (1 to `MAX_BACKUP_CHUNK_BYTES`) as `ResultData::FileContent`, for downloads; `backup_not_found` when the archive is missing
+
 ### Kind policy
 
 | Kinds | Serialised per server | Retried | Attempts | Cancel needs |
@@ -193,11 +204,13 @@ Vendor URLs must be `https` without user info, at most 2048 bytes, and their hos
 | `backup_create`, `backup_delete` | yes | yes | 3 | `server.backup` |
 | `server_install`, `server_update`, `server_rollback`, `config_apply` | yes | no | 1 | `server.edit` |
 | `backup_restore` | yes | no | 1 | `server.backup` |
-| `file_write`, `file_delete` | yes | no | 1 | `server.files.write` |
+| `file_write`, `file_delete`, `file_rename` | yes | no | 1 | `server.files.write` |
+| `file_mkdir`, `repair_permissions` | yes | yes | 3 | `server.files.write` |
 | `woven_update` | no (host-wide) | no, resumable | 1 | `host.manage` on the host |
 | `server_kill`, `cancel` | bypass | yes | 3 | not cancellable |
 | `console_input`, `rcon_command`, `steam_guard_code` | bypass | no | 1 | not cancellable |
 | `file_list`, `file_read`, `log_fetch`, `inventory_refresh`, `desired_state_sync` | read-only | yes | 3 | not cancellable |
+| `backup_read` | read-only | yes | 3 | not cancellable (30 s lifetime) |
 
 `Failed{code: "woven_restarted"}` from an active command requeues retried kinds while attempts remain and fails the others; it never ends a `woven_update`.
 

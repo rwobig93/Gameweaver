@@ -114,6 +114,9 @@ fn server_row(id: &str, host: &str, owner: &str, actual: &str) -> GameServerRow 
         is_private: false,
         eula_accepted_by: None,
         eula_accepted_at: None,
+        max_players: None,
+        memory_min_mb: None,
+        memory_max_mb: None,
         delete_requested_at: None,
         delete_backups: false,
         delete_command_id: None,
@@ -200,6 +203,7 @@ fn lines_event(server_id: Uuid, from_seq: u64, texts: Vec<String>) -> Body {
         server_id,
         from_seq,
         lines: texts.into_iter().map(stdout).collect(),
+        step: None,
     })
 }
 
@@ -208,6 +212,7 @@ fn mark(server_id: Uuid, launch_id: Uuid, lost: Option<SeqRange>) -> Body {
         server_id,
         launch_id,
         lost,
+        step: None,
     })
 }
 
@@ -436,9 +441,11 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
                 CommandKind::ConsoleInput {
                     server_id,
                     line: sent,
+                    step,
                 } => {
                     assert_eq!(server_id.to_string(), id);
                     assert_eq!(sent.expose(), &line);
+                    assert_eq!(step, &None);
                 }
                 other => panic!("unexpected {other:?}"),
             }

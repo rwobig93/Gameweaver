@@ -109,6 +109,7 @@ impl Topic {
             .ok_or_else(|| EventError::UnknownTopic(key.chars().take(64).collect()))?;
         match (def.has_id, id) {
             (true, Some(id)) if valid_id(id) => {}
+            (true, Some(id)) if SUB_ID_TOPICS.contains(&def.name) && valid_sub_id(id) => {}
             (false, None) => {}
             _ => return Err(EventError::UnknownTopic(key.chars().take(64).collect())),
         }
@@ -179,9 +180,20 @@ impl Topic {
         TOPICS.get(self.spec).unwrap_or(&TOPICS[0])
     }
 
-    /// The id part of the key.
+    /// The id part of the key, without a sub-id ([`SUB_ID_TOPICS`]).
     pub fn id(&self) -> Option<&str> {
-        self.key.split_once(':').map(|(_, id)| id)
+        let (_, id) = self.key.split_once(':')?;
+        Some(id.split_once(':').map_or(id, |(id, _)| id))
+    }
+
+    /// The sub-id after the id, for the topics in [`SUB_ID_TOPICS`] that carry one.
+    pub fn sub_id(&self) -> Option<&str> {
+        self.key.splitn(3, ':').nth(2)
+    }
+
+    /// Console output of one launch step other than the primary of a game server.
+    pub fn console_step(server_id: &str, step: &str) -> Self {
+        Self::build("console", Some(&format!("{server_id}:{step}")))
     }
 
     /// The entity whose view permission governs the topic, when it is an entity topic.
@@ -227,6 +239,15 @@ impl fmt::Display for Topic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.key)
     }
+}
+
+/// Topics whose id may carry one `:{sub}` segment: `console:{server_id}:{step}` for a launch
+/// step's console. Access follows the id before it.
+const SUB_ID_TOPICS: &[&str] = &["console"];
+
+fn valid_sub_id(id: &str) -> bool {
+    id.split_once(':')
+        .is_some_and(|(id, sub)| valid_id(id) && gw_protocol::launch::is_step_key(sub))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -366,5 +387,28 @@ mod tests {
         assert!(!Topic::system().allows(&me, None));
         assert!(!Topic::notifications("me").allows(&me, None));
         assert!(!Topic::system().allows(&Authz::woven("h"), None));
+    }
+
+    #[test]
+    fn console_topics_take_one_step_sub_id_governed_by_the_server() {
+        let topic = Topic::parse("console:s-1:db.proxy_2").unwrap();
+        assert_eq!(topic, Topic::console_step("s-1", "db.proxy_2"));
+        assert_eq!(topic.id(), Some("s-1"));
+        assert_eq!(topic.sub_id(), Some("db.proxy_2"));
+        assert_eq!(topic.entity(), Some(Scope::new(ScopeKind::Server, "s-1")));
+        assert_eq!(Topic::console("s-1").sub_id(), None);
+        for key in [
+            "console:s-1:",
+            "console::db",
+            "console:s-1:a:b",
+            "console:s-1:a b",
+            "console:s-1:../x",
+            "console:s-1:a/b",
+            "server:s-1:db",
+            "host:h:db",
+            &format!("console:s-1:{}", "a".repeat(65)),
+        ] {
+            assert!(Topic::parse(key).is_err(), "{key:?}");
+        }
     }
 }

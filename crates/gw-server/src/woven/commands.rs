@@ -146,8 +146,12 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
         | K::ConfigApply { .. } => row(true, false, false, Server(Verb::ServerEdit)),
         K::LaunchValuesSet { .. } => row(true, false, true, Server(Verb::ServerEdit)),
         K::BackupRestore { .. } => row(true, false, false, Server(Verb::ServerBackup)),
-        K::FileWrite { .. } | K::FileDelete { .. } => {
-            row(true, false, false, Server(Verb::ServerFilesWrite))
+        K::FileWrite { .. }
+        | K::FileDelete { .. }
+        | K::FileRename { .. }
+        | K::ModInstall { .. } => row(true, false, false, Server(Verb::ServerFilesWrite)),
+        K::FileMkdir { .. } | K::RepairPermissions { .. } | K::ModUninstall { .. } => {
+            row(true, false, true, Server(Verb::ServerFilesWrite))
         }
         K::WovenUpdate { .. } => KindPolicy {
             resumable: true,
@@ -163,9 +167,12 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
             enqueue_deadline: Some(STEAM_GUARD_TTL),
             ..row(false, true, false, No)
         },
+        K::LogFetch { .. } | K::BackupRead { .. } => KindPolicy {
+            enqueue_deadline: Some(CONSOLE_TTL),
+            ..row(false, false, true, No)
+        },
         K::FileList { .. }
         | K::FileRead { .. }
-        | K::LogFetch { .. }
         | K::InventoryRefresh
         | K::DesiredStateSync { .. }
         | K::PortStatus { .. } => row(false, false, true, No),
@@ -1116,10 +1123,14 @@ impl CommandService {
             Outcome::Succeeded => (states::SUCCEEDED, None, None),
             Outcome::Cancelled => (states::CANCELLED, None, None),
         };
-        let stored = result
-            .data
-            .as_ref()
-            .filter(|d| matches!(d, ResultData::FileList { .. } | ResultData::Backup { .. }));
+        let stored = result.data.as_ref().filter(|d| {
+            matches!(
+                d,
+                ResultData::FileList { .. }
+                    | ResultData::Backup { .. }
+                    | ResultData::ModInstalled { .. }
+            )
+        });
         let result_json = stored.and_then(|d| serde_json::to_string(d).ok());
         self.finish(
             &row,
@@ -1457,6 +1468,7 @@ mod tests {
             CommandKind::BackupCreate {
                 server_id: s,
                 backup_id: s,
+                plan: Box::default(),
             },
             CommandKind::BackupDelete {
                 server_id: s,
@@ -1488,6 +1500,9 @@ mod tests {
             CommandKind::BackupRestore {
                 server_id: s,
                 backup_id: s,
+                source_server_id: None,
+                sha256: String::new(),
+                include: Vec::new(),
             },
             CommandKind::FileDelete {
                 server_id: s,
@@ -1520,6 +1535,7 @@ mod tests {
             CommandKind::ConsoleInput {
                 server_id: s,
                 line: Sensitive::new("say hi".into()),
+                step: None,
             },
             CommandKind::RconCommand {
                 server_id: s,
@@ -1577,7 +1593,10 @@ mod tests {
         assert_eq!(
             verb(CommandKind::BackupRestore {
                 server_id: s,
-                backup_id: s
+                backup_id: s,
+                source_server_id: None,
+                sha256: String::new(),
+                include: Vec::new(),
             }),
             CancelRule::Server(Verb::ServerBackup)
         );
@@ -1585,16 +1604,19 @@ mod tests {
             verb(CommandKind::FileWrite {
                 server_id: s,
                 path: "a".into(),
-                offset: 0,
-                data_base64: String::new(),
-                truncate: false
+                transfer_id: s,
+                size_bytes: 0,
+                sha256: "0".repeat(64),
+                expected_modified_at: None,
+                overwrite: false,
             }),
             CancelRule::Server(Verb::ServerFilesWrite)
         );
         assert_eq!(
             verb(CommandKind::ConsoleInput {
                 server_id: s,
-                line: "x".into()
+                line: "x".into(),
+                step: None,
             }),
             CancelRule::No
         );

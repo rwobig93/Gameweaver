@@ -18,4 +18,5 @@ pub fn register(registry: &mut SettingsRegistry) {
     crate::catalogue::profiles::register_settings(registry);
     crate::catalogue::steam::register_settings(registry);
     crate::servers::ports::register_settings(registry);
+    crate::servers::metrics::register_settings(registry);
 }

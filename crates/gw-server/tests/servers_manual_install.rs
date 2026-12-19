@@ -162,6 +162,9 @@ async fn insert_server(db: &Db, game: &str, host: &str, owner: &str) -> String {
         is_private: false,
         eula_accepted_by: None,
         eula_accepted_at: None,
+        max_players: None,
+        memory_min_mb: None,
+        memory_max_mb: None,
         delete_requested_at: None,
         delete_backups: false,
         delete_command_id: None,
@@ -299,6 +302,7 @@ async fn manual_installs_carry_their_plan_and_need_the_licence_accepted() {
                 exit_code: None,
                 config_hash: None,
                 console_tail: Vec::new(),
+                degraded_steps: Vec::new(),
             }))
             .await;
         let path = format!("{SERVERS}/{id}");

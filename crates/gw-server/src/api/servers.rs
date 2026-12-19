@@ -34,6 +34,7 @@ use crate::error::ApiError;
 use crate::rbac::manage::Rbac;
 use crate::rbac::{Authz, Policy, Routes, Verb};
 use crate::servers::create::CreateRequest;
+use crate::servers::limits::ServerLimits;
 use crate::servers::service::{
     DeleteOutcome, PasswordKind, PatchOutcome, ServerAction, ServerPatch, clean_name, scope_of,
 };
@@ -200,6 +201,15 @@ pub struct ServerView {
     /// Who accepted it.
     #[schema(required = true)]
     eula_accepted_by: Option<String>,
+    /// Player limit; null while not set.
+    #[schema(required = true)]
+    max_players: Option<i64>,
+    /// Minimum memory in megabytes; null while not set.
+    #[schema(required = true)]
+    memory_min_mb: Option<i64>,
+    /// Maximum memory in megabytes; null while not set.
+    #[schema(required = true)]
+    memory_max_mb: Option<i64>,
     /// The server is being deleted.
     deleting: bool,
     /// The caller marked it as a favourite.
@@ -242,6 +252,9 @@ impl ServerView {
             is_private: row.is_private,
             eula_accepted_at: row.eula_accepted_at,
             eula_accepted_by: row.eula_accepted_by,
+            max_players: row.max_players,
+            memory_min_mb: row.memory_min_mb,
+            memory_max_mb: row.memory_max_mb,
             version: row.version,
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -395,6 +408,16 @@ struct CreateServer {
     /// The creator accepts the game's EULA.
     #[serde(default)]
     eula_accepted: bool,
+    /// Player limit, 1 to 100000; required when the game's definition uses it.
+    #[serde(default)]
+    max_players: Option<i64>,
+    /// Minimum memory in megabytes, 64 to 1048576; required when the definition uses it.
+    #[serde(default)]
+    memory_min_mb: Option<i64>,
+    /// Maximum memory in megabytes, 64 to 1048576, not above the host's memory; required
+    /// when the definition uses it.
+    #[serde(default)]
+    memory_max_mb: Option<i64>,
     /// Join password, write-only.
     #[serde(default)]
     #[schema(value_type = Option<String>)]
@@ -470,6 +493,11 @@ async fn create(
         shared_profile_id: body.shared_profile_id,
         is_private: body.is_private,
         eula_accepted: body.eula_accepted,
+        limits: ServerLimits {
+            max_players: body.max_players,
+            memory_min_mb: body.memory_min_mb,
+            memory_max_mb: body.memory_max_mb,
+        },
     };
     let passwords = [
         (PasswordKind::Password, body.password),
@@ -518,8 +546,10 @@ async fn get_one(
 }
 
 #[allow(clippy::option_option)] // absent keeps the shared profile, null removes it
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(deserializer).map(Some)
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// Settings to change; absent fields stay.
@@ -545,6 +575,22 @@ struct PatchServer {
     /// `true` accepts the game's EULA.
     #[serde(default)]
     eula_accepted: Option<bool>,
+    /// New player limit, 1 to 100000; null clears it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>, nullable)]
+    #[allow(clippy::option_option)]
+    max_players: Option<Option<i64>>,
+    /// New minimum memory in megabytes, 64 to 1048576; null clears it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>, nullable)]
+    #[allow(clippy::option_option)]
+    memory_min_mb: Option<Option<i64>>,
+    /// New maximum memory in megabytes, 64 to 1048576, not above the host's memory; null clears
+    /// it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>, nullable)]
+    #[allow(clippy::option_option)]
+    memory_max_mb: Option<Option<i64>>,
     /// The version the change is based on, when no `If-Match` header is sent.
     #[serde(default)]
     expected_version: Option<i64>,
@@ -612,9 +658,12 @@ async fn patch(
         && body.override_document.is_none()
         && body.is_private.is_none()
         && body.eula_accepted.is_none()
+        && body.max_players.is_none()
+        && body.memory_min_mb.is_none()
+        && body.memory_max_mb.is_none()
     {
         return Err(ApiError::Validation(
-            "send at least one of name, shared_profile_id, override, is_private and eula_accepted"
+            "send at least one of name, shared_profile_id, override, is_private, eula_accepted, max_players, memory_min_mb and memory_max_mb"
                 .into(),
         ));
     }
@@ -625,6 +674,9 @@ async fn patch(
         override_document: body.override_document,
         is_private: body.is_private,
         eula_accepted: body.eula_accepted,
+        max_players: body.max_players,
+        memory_min_mb: body.memory_min_mb,
+        memory_max_mb: body.memory_max_mb,
     };
     match servers
         .update(&authz, &row, change, expected, rules, ip.addr)

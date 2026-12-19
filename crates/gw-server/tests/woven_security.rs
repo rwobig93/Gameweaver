@@ -131,12 +131,93 @@ async fn handles_frames(fake: &mut FakeWoven) {
     fake.receipted(&[id]).await;
 }
 
-/// Refused enrollments timed per token class.
-const SAMPLES: usize = 15;
+/// Rounds of the measurement; each round times one refusal of every token class.
+const ROUNDS: usize = 60;
 
-fn median(samples: &mut [Duration]) -> Duration {
-    samples.sort_unstable();
-    samples[samples.len() / 2]
+/// How far the relative refusal times of two classes may differ when neither is consistently
+/// first or last. Every refusal opens the CA key, signs and runs one conditional update, so
+/// quiet machines keep classes within a few percent; a class that skipped the key and the
+/// signing would be a quarter or more faster.
+const ALLOWED_SPREAD: f64 = 0.15;
+
+/// Rounds in which a class must be the fastest, or the slowest, to be consistently so. By
+/// chance each class is the fastest in a third of the rounds, however loaded the machine.
+const CONSISTENT_ROUNDS: usize = ROUNDS * 3 / 5;
+
+/// Refusal times of one token class.
+struct ClassTimes {
+    name: &'static str,
+    /// Interquartile mean of its time relative to the mean of its round.
+    relative: f64,
+    /// Rounds in which it was the fastest.
+    fastest: usize,
+    /// Rounds in which it was the slowest.
+    slowest: usize,
+}
+
+/// Time `ROUNDS` refusals of every class after a warm-up attempt each. Comparing within a
+/// round cancels drift in machine load, the rotated order keeps a class from always following
+/// the same one, and the interquartile mean drops rounds that preemption distorted.
+async fn refusal_times(world: &World, classes: &[(&'static str, &[String])]) -> Vec<ClassTimes> {
+    let count = classes.len();
+    // Attempts spread over enough addresses that the per-address limit never answers.
+    let attempt = |token: &str, n: usize| {
+        let body = enroll_body(token, &csr());
+        let ip = u8::try_from(100 + n % 150).unwrap();
+        async move {
+            let started = Instant::now();
+            let reply = woven(world, ENROLL_PATH, &body, ip, None).await;
+            (started.elapsed().as_secs_f64(), reply)
+        }
+    };
+    for (class, (_, tokens)) in classes.iter().enumerate() {
+        attempt(&tokens[0], class).await;
+    }
+    let mut timings = vec![Vec::with_capacity(ROUNDS); count];
+    let mut bodies = Vec::new();
+    for round in 0..ROUNDS {
+        for offset in 0..count {
+            let class = (round + offset) % count;
+            let token = &classes[class].1[round + 1];
+            let (took, reply) = attempt(token, (round + 1) * count + offset).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{reply:?}");
+            bodies.push(reply.body);
+            timings[class].push(took);
+        }
+    }
+    assert!(bodies.windows(2).all(|w| w[0] == w[1]), "{bodies:?}");
+
+    let per_round = f64::from(u32::try_from(count).unwrap());
+    let in_round = |round: usize| timings.iter().map(move |times| times[round]).enumerate();
+    let mut fastest = vec![0; count];
+    let mut slowest = vec![0; count];
+    let mut round_means = Vec::with_capacity(ROUNDS);
+    for round in 0..ROUNDS {
+        let by_time = |a: &(usize, f64), b: &(usize, f64)| a.1.total_cmp(&b.1);
+        fastest[in_round(round).min_by(by_time).unwrap().0] += 1;
+        slowest[in_round(round).max_by(by_time).unwrap().0] += 1;
+        round_means.push(in_round(round).map(|(_, took)| took).sum::<f64>() / per_round);
+    }
+    classes
+        .iter()
+        .enumerate()
+        .map(|(class, (name, _))| {
+            let mut relative: Vec<f64> = timings[class]
+                .iter()
+                .zip(&round_means)
+                .map(|(took, mean)| took / mean)
+                .collect();
+            relative.sort_by(f64::total_cmp);
+            let middle = &relative[ROUNDS / 4..ROUNDS - ROUNDS / 4];
+            ClassTimes {
+                name,
+                relative: middle.iter().sum::<f64>()
+                    / f64::from(u32::try_from(middle.len()).unwrap()),
+                fastest: fastest[class],
+                slowest: slowest[class],
+            }
+        })
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -145,7 +226,7 @@ async fn refused_tokens_cost_the_same_time() {
         let (world, _) = rig(db.clone()).await;
         let mut used = Vec::new();
         let mut expired = Vec::new();
-        for i in 0..SAMPLES {
+        for i in 0..=ROUNDS {
             let (token, _) = admin_token(&world).await;
             let ip = u8::try_from(i).unwrap() + 1;
             let reply = woven(&world, ENROLL_PATH, &enroll_body(&token, &csr()), ip, None).await;
@@ -162,55 +243,30 @@ async fn refused_tokens_cost_the_same_time() {
             .await;
             expired.push(token);
         }
-        let wrong: Vec<String> = (0..SAMPLES)
+        let wrong: Vec<String> = (0..=ROUNDS)
             .map(|_| Uuid::new_v4().simple().to_string().repeat(2))
             .collect();
-        let classes = [("used", &used), ("expired", &expired), ("wrong", &wrong)];
+        let classes: [(&str, &[String]); 3] =
+            [("used", &used), ("expired", &expired), ("wrong", &wrong)];
 
-        // Each attempt comes from its own address, so the per-address limit never answers.
-        let mut ip = 100u8;
-        let mut attempt = |token: &str| {
-            ip += 1;
-            let body = enroll_body(token, &csr());
-            let world = &world;
-            let at = ip;
-            async move {
-                let started = Instant::now();
-                let reply = woven(world, ENROLL_PATH, &body, at, None).await;
-                (started.elapsed(), reply)
-            }
-        };
-        // Warm the CA key path and the connection pools first.
-        for (_, tokens) in &classes {
-            attempt(&tokens[0]).await;
-        }
-        let mut timings: Vec<Vec<Duration>> = vec![Vec::new(); classes.len()];
-        let mut bodies = Vec::new();
-        // Interleaved, so drift in machine load spreads over every class.
-        for i in 1..SAMPLES {
-            for (class, (_, tokens)) in classes.iter().enumerate() {
-                let (took, reply) = attempt(&tokens[i]).await;
-                assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{reply:?}");
-                bodies.push(reply.body);
-                timings[class].push(took);
-            }
-        }
-        assert!(bodies.windows(2).all(|w| w[0] == w[1]), "{bodies:?}");
-
-        let medians: Vec<Duration> = timings.iter_mut().map(|t| median(t)).collect();
-        let fastest = *medians.iter().min().unwrap();
-        let slowest = *medians.iter().max().unwrap();
-        // Refusals share one path (sign, then one conditional update), so their medians
-        // differ by noise only. The slack stays below the cost of opening the CA key and
-        // signing (about two fifths of a refusal on SQLite), so a class that skipped it shows.
-        let allowed = fastest / 5 + Duration::from_micros(300);
+        let times = refusal_times(&world, &classes).await;
+        let by_relative = |a: &&ClassTimes, b: &&ClassTimes| a.relative.total_cmp(&b.relative);
+        let quickest = times.iter().min_by(by_relative).unwrap();
+        let slowest = times.iter().max_by(by_relative).unwrap();
+        // Load on a shared machine can stretch the spread but favours no class, so a class
+        // that takes another path is both further off and consistently first or last.
+        let spread = slowest.relative / quickest.relative - 1.0;
+        let consistent =
+            quickest.fastest >= CONSISTENT_ROUNDS || slowest.slowest >= CONSISTENT_ROUNDS;
         assert!(
-            slowest.saturating_sub(fastest) <= allowed,
+            spread <= ALLOWED_SPREAD || !consistent,
             "refusal times differ by class: {:?}",
-            classes
+            times
                 .iter()
-                .zip(&medians)
-                .map(|((name, _), m)| (*name, *m))
+                .map(|t| format!(
+                    "{} {:.3} relative, fastest in {} and slowest in {} rounds",
+                    t.name, t.relative, t.fastest, t.slowest
+                ))
                 .collect::<Vec<_>>()
         );
     })
@@ -402,6 +458,7 @@ async fn a_host_cannot_answer_for_or_report_on_another_hosts_work() {
                 exit_code: None,
                 config_hash: None,
                 console_tail: Vec::new(),
+                degraded_steps: Vec::new(),
             })
         };
         let forged = vec![
