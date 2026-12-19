@@ -27,6 +27,12 @@ allow = [
   "0BSD",
 ]
 
+# winx (pulled in by cap-std on Windows) is licensed only as Apache-2.0 WITH LLVM-exception,
+# a permissive exception that widens Apache-2.0.
+[[licenses.exceptions]]
+crate = "winx"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
 [bans]
 multiple-versions = "warn"
 # aws-lc-rs is the only TLS crypto provider (docs/dev/adr/0001-tls-crypto-provider.md).

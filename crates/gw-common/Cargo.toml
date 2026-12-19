@@ -12,21 +12,42 @@ workspace = true
 
 [features]
 # SSRF-guarded outbound HTTP client; the shim does not enable it.
-net = ["dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier", "dep:thiserror", "dep:tokio"]
+net = ["dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier", "dep:tokio"]
+# Confined file access, atomic writes, hashing and archive extraction. `paths::validate_relative`
+# is always available, so definition validation does not pull in the file system stack.
+fs = [
+    "dep:cap-std",
+    "dep:cap-fs-ext",
+    "dep:sha1",
+    "dep:sha2",
+    "dep:zip",
+    "dep:tar",
+    "dep:flate2",
+]
 
 [dependencies]
+thiserror.workspace = true
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-platform-verifier = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["net", "time"] }
+cap-std = { workspace = true, optional = true }
+cap-fs-ext = { workspace = true, optional = true, features = ["std"] }
+sha1 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
+windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
-
-[target.'cfg(windows)'.dev-dependencies]
 tempfile.workspace = true
+# Enables `fs` for the crate's own unit and integration tests.
+gw-common = { path = ".", features = ["fs"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["fs", "process"] }

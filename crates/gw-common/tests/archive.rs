@@ -1,0 +1,545 @@
+//! Archive extraction against malicious archives built in the test: zip-slip, absolute and
+//! reserved entry paths, symlink and hard-link entries, devices, bombs and limits.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::fs;
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+
+use gw_common::archive::{
+    ArchiveError, ArchiveKind, ExtractOptions, Limits, LinkPolicy, SpecialKind, extract,
+};
+use gw_common::paths::{Confined, FsError, PathError};
+use zip::write::SimpleFileOptions;
+
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    parent: PathBuf,
+}
+
+impl Fixture {
+    /// `<tmp>/root` is the confinement root; `<tmp>` must stay free of anything extracted.
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        Self {
+            parent: tmp.path().to_path_buf(),
+            _tmp: tmp,
+            root,
+        }
+    }
+
+    fn confined(&self) -> Confined {
+        Confined::open_root(&self.root).unwrap()
+    }
+
+    /// After a failed extraction: no target, no staging directory, nothing outside the root.
+    fn assert_nothing_extracted(&self) {
+        let in_root: Vec<_> = fs::read_dir(&self.root).unwrap().collect();
+        assert!(in_root.is_empty(), "root not empty: {in_root:?}");
+        let beside: Vec<_> = fs::read_dir(&self.parent)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(beside, ["root"], "something escaped the root");
+    }
+}
+
+fn run(fx: &Fixture, bytes: Vec<u8>, kind: ArchiveKind) -> Result<(), ArchiveError> {
+    run_with(fx, bytes, kind, &ExtractOptions::default()).map(|_| ())
+}
+
+fn run_with(
+    fx: &Fixture,
+    bytes: Vec<u8>,
+    kind: ArchiveKind,
+    options: &ExtractOptions,
+) -> Result<gw_common::archive::ExtractReport, ArchiveError> {
+    extract(Cursor::new(bytes), kind, &fx.confined(), "out", options)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Builders
+
+enum Item<'a> {
+    File(&'a str, &'a [u8]),
+    Dir(&'a str),
+    Symlink(&'a str, &'a str),
+}
+
+fn zip_of(items: &[Item<'_>], mode: Option<u32>) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut opts =
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    if let Some(mode) = mode {
+        opts = opts.unix_permissions(mode);
+    }
+    for item in items {
+        match item {
+            Item::File(name, data) => {
+                w.start_file(*name, opts).unwrap();
+                w.write_all(data).unwrap();
+            }
+            Item::Dir(name) => w.add_directory(*name, opts).unwrap(),
+            Item::Symlink(name, target) => w.add_symlink(*name, *target, opts).unwrap(),
+        }
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// A tar header with a raw (unchecked) name, as a hostile archiver would write it.
+fn raw_header(name: &[u8], kind: tar::EntryType, size: u64, mode: u32) -> tar::Header {
+    let mut h = tar::Header::new_gnu();
+    h.as_old_mut().name[..name.len()].copy_from_slice(name);
+    h.set_entry_type(kind);
+    h.set_size(size);
+    h.set_mode(mode);
+    h
+}
+
+fn tar_of(entries: &[(tar::Header, &[u8])]) -> Vec<u8> {
+    let mut b = tar::Builder::new(Vec::new());
+    for (header, data) in entries {
+        let mut header = header.clone();
+        header.set_cksum();
+        b.append(&header, *data).unwrap();
+    }
+    b.into_inner().unwrap()
+}
+
+fn tar_link(name: &[u8], target: &[u8], kind: tar::EntryType) -> tar::Header {
+    let mut h = raw_header(name, kind, 0, 0o777);
+    h.as_old_mut().linkname[..target.len()].copy_from_slice(target);
+    h
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(bytes).unwrap();
+    gz.finish().unwrap()
+}
+
+fn read(root: &Path, rel: &str) -> Vec<u8> {
+    fs::read(root.join(rel)).unwrap()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Happy paths
+
+#[test]
+fn extracts_zip_tar_and_tar_gz_into_the_target() {
+    let zip = zip_of(
+        &[
+            Item::Dir("bin/"),
+            Item::File("bin/server", b"elf"),
+            Item::File("cfg/a.ini", b"x=1"),
+        ],
+        None,
+    );
+    let tar = tar_of(&[
+        (raw_header(b"./", tar::EntryType::Directory, 0, 0o755), b""),
+        (
+            raw_header(b"./bin/", tar::EntryType::Directory, 0, 0o755),
+            b"",
+        ),
+        (
+            raw_header(b"./bin/server", tar::EntryType::Regular, 3, 0o755),
+            b"elf",
+        ),
+        (
+            raw_header(b"cfg/a.ini", tar::EntryType::Regular, 3, 0o644),
+            b"x=1",
+        ),
+    ]);
+    for (bytes, kind) in [
+        (zip, ArchiveKind::Zip),
+        (tar.clone(), ArchiveKind::Tar),
+        (gzip(&tar), ArchiveKind::TarGz),
+    ] {
+        assert_eq!(ArchiveKind::detect(&bytes), Some(kind));
+        let fx = Fixture::new();
+        let report = run_with(&fx, bytes, kind, &ExtractOptions::default()).unwrap();
+        assert_eq!(report.files, 2, "{kind:?}");
+        assert_eq!(read(&fx.root, "out/bin/server"), b"elf");
+        assert_eq!(read(&fx.root, "out/cfg/a.ini"), b"x=1");
+        let names: Vec<_> = fs::read_dir(&fx.root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["out"], "staging dir renamed, nothing else left");
+    }
+}
+
+#[test]
+fn strip_components_drops_the_wrapper_dir() {
+    let fx = Fixture::new();
+    let zip = zip_of(&[Item::File("server-1.2/run.sh", b"#!")], None);
+    let options = ExtractOptions {
+        strip_components: 1,
+        ..ExtractOptions::default()
+    };
+    run_with(&fx, zip, ArchiveKind::Zip, &options).unwrap();
+    assert_eq!(read(&fx.root, "out/run.sh"), b"#!");
+}
+
+#[cfg(unix)]
+#[test]
+fn set_id_and_sticky_bits_are_dropped() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+    let fx = Fixture::new();
+    let tar = tar_of(&[(
+        raw_header(b"suid", tar::EntryType::Regular, 1, 0o7755),
+        b"x",
+    )]);
+    run(&fx, tar, ArchiveKind::Tar).unwrap();
+    assert_eq!(mode(&fx.root.join("out/suid")), 0o755);
+    let fx = Fixture::new();
+    run(
+        &fx,
+        zip_of(&[Item::File("suid", b"x")], Some(0o4755)),
+        ArchiveKind::Zip,
+    )
+    .unwrap();
+    assert_eq!(mode(&fx.root.join("out/suid")), 0o755);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hostile paths
+
+#[test]
+fn zip_slip_is_rejected() {
+    for name in ["../../evil", "a/../../evil", "..\\..\\evil"] {
+        let fx = Fixture::new();
+        let err = run(
+            &fx,
+            zip_of(&[Item::File(name, b"pwn")], None),
+            ArchiveKind::Zip,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ArchiveError::InvalidPath {
+                    source: PathError::ParentComponent,
+                    ..
+                }
+            ),
+            "{name}: {err:?}"
+        );
+        assert_eq!(err.code(), "archive_invalid_path");
+        fx.assert_nothing_extracted();
+    }
+    let fx = Fixture::new();
+    let tar = tar_of(&[(
+        raw_header(b"../../evil", tar::EntryType::Regular, 3, 0o644),
+        b"pwn",
+    )]);
+    assert!(run(&fx, tar, ArchiveKind::Tar).is_err());
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn absolute_entries_are_rejected() {
+    for name in ["/etc/passwd", "C:/Windows/evil.dll", "\\\\server\\share\\x"] {
+        let fx = Fixture::new();
+        let err = run(
+            &fx,
+            zip_of(&[Item::File(name, b"pwn")], None),
+            ArchiveKind::Zip,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ArchiveError::InvalidPath {
+                    source: PathError::NotRelative,
+                    ..
+                }
+            ),
+            "{name}: {err:?}"
+        );
+        fx.assert_nothing_extracted();
+    }
+    let fx = Fixture::new();
+    let tar = tar_of(&[(
+        raw_header(b"/etc/passwd", tar::EntryType::Regular, 3, 0o644),
+        b"pwn",
+    )]);
+    let err = run(&fx, tar, ArchiveKind::Tar).unwrap_err();
+    assert!(matches!(err, ArchiveError::InvalidPath { .. }), "{err:?}");
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn reserved_names_and_streams_are_rejected_on_every_os() {
+    for name in ["CON", "dir/nul.txt", "COM1.log", "file.txt:hidden", "name."] {
+        let fx = Fixture::new();
+        let err = run(
+            &fx,
+            zip_of(&[Item::File(name, b"x")], None),
+            ArchiveKind::Zip,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ArchiveError::InvalidPath { .. }),
+            "{name}: {err:?}"
+        );
+        fx.assert_nothing_extracted();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Links and special entries
+
+#[test]
+fn symlink_to_etc_is_rejected() {
+    let fx = Fixture::new();
+    let zip = zip_of(&[Item::Symlink("etc", "/etc")], None);
+    let err = run(&fx, zip, ArchiveKind::Zip).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ArchiveError::Refused {
+                kind: SpecialKind::Symlink,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    fx.assert_nothing_extracted();
+
+    let fx = Fixture::new();
+    let tar = tar_of(&[
+        (tar_link(b"etc", b"/etc", tar::EntryType::Symlink), b""),
+        (
+            raw_header(b"etc/passwd", tar::EntryType::Regular, 3, 0o644),
+            b"pwn",
+        ),
+    ]);
+    let err = run(&fx, tar, ArchiveKind::Tar).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ArchiveError::Refused {
+                kind: SpecialKind::Symlink,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn skipped_links_are_reported_and_never_created() {
+    let fx = Fixture::new();
+    let tar = tar_of(&[
+        (tar_link(b"etc", b"/etc", tar::EntryType::Symlink), b""),
+        (tar_link(b"hard", b"/etc/shadow", tar::EntryType::Link), b""),
+        (raw_header(b"fifo", tar::EntryType::Fifo, 0, 0o644), b""),
+        (
+            raw_header(b"ok.txt", tar::EntryType::Regular, 2, 0o644),
+            b"ok",
+        ),
+    ]);
+    let options = ExtractOptions {
+        links: LinkPolicy::Skip,
+        ..ExtractOptions::default()
+    };
+    let report = run_with(&fx, tar, ArchiveKind::Tar, &options).unwrap();
+    let kinds: Vec<_> = report.skipped.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SpecialKind::Symlink,
+            SpecialKind::HardLink,
+            SpecialKind::Special
+        ]
+    );
+    let names: Vec<_> = fs::read_dir(fx.root.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["ok.txt"]);
+}
+
+#[test]
+fn hard_link_and_device_entries_are_rejected() {
+    for (header, kind) in [
+        (
+            tar_link(b"shadow", b"/etc/shadow", tar::EntryType::Link),
+            SpecialKind::HardLink,
+        ),
+        (
+            raw_header(b"dev", tar::EntryType::Char, 0, 0o644),
+            SpecialKind::Special,
+        ),
+        (
+            raw_header(b"blk", tar::EntryType::Block, 0, 0o644),
+            SpecialKind::Special,
+        ),
+        (
+            raw_header(b"fifo", tar::EntryType::Fifo, 0, 0o644),
+            SpecialKind::Special,
+        ),
+    ] {
+        let fx = Fixture::new();
+        let err = run(&fx, tar_of(&[(header, b"")]), ArchiveKind::Tar).unwrap_err();
+        assert!(
+            matches!(err, ArchiveError::Refused { kind: k, .. } if k == kind),
+            "{err:?}"
+        );
+        fx.assert_nothing_extracted();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bombs and limits
+
+#[test]
+fn zip_bomb_hits_the_ratio_cap() {
+    let fx = Fixture::new();
+    let zeros = vec![0u8; 8 * 1024 * 1024];
+    let bomb = zip_of(&[Item::File("bomb.bin", &zeros)], None);
+    assert!(
+        bomb.len() < 64 * 1024,
+        "fixture compresses well: {}",
+        bomb.len()
+    );
+    let err = run(&fx, bomb, ArchiveKind::Zip).unwrap_err();
+    assert!(matches!(err, ArchiveError::Ratio(200)), "{err:?}");
+    assert_eq!(err.code(), "archive_ratio");
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn tar_gz_bomb_hits_the_ratio_cap() {
+    let fx = Fixture::new();
+    let zeros = vec![0u8; 8 * 1024 * 1024];
+    let tar = tar_of(&[(
+        raw_header(
+            b"bomb.bin",
+            tar::EntryType::Regular,
+            zeros.len() as u64,
+            0o644,
+        ),
+        &zeros,
+    )]);
+    let err = run(&fx, gzip(&tar), ArchiveKind::TarGz).unwrap_err();
+    assert!(matches!(err, ArchiveError::Ratio(200)), "{err:?}");
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn small_compressible_files_are_below_the_ratio_floor() {
+    let fx = Fixture::new();
+    let text = vec![b' '; 512 * 1024];
+    run(
+        &fx,
+        zip_of(&[Item::File("spaces.txt", &text)], None),
+        ArchiveKind::Zip,
+    )
+    .unwrap();
+    assert_eq!(read(&fx.root, "out/spaces.txt").len(), text.len());
+}
+
+#[test]
+fn entry_count_file_size_and_total_caps_apply() {
+    let many: Vec<_> = (0..5).map(|i| format!("f{i}")).collect();
+    let items: Vec<_> = many.iter().map(|n| Item::File(n, b"x")).collect();
+    let limits = |f: fn(&mut Limits)| {
+        let mut options = ExtractOptions::default();
+        f(&mut options.limits);
+        options
+    };
+
+    let fx = Fixture::new();
+    let err = run_with(
+        &fx,
+        zip_of(&items, None),
+        ArchiveKind::Zip,
+        &limits(|l| l.max_entries = 4),
+    )
+    .unwrap_err();
+    assert!(matches!(err, ArchiveError::TooManyEntries(4)), "{err:?}");
+    fx.assert_nothing_extracted();
+
+    let fx = Fixture::new();
+    let err = run_with(
+        &fx,
+        zip_of(&[Item::File("big", &[1u8; 100])], None),
+        ArchiveKind::Zip,
+        &limits(|l| l.max_file_bytes = 99),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ArchiveError::FileTooLarge { limit: 99, .. }),
+        "{err:?}"
+    );
+    fx.assert_nothing_extracted();
+
+    let fx = Fixture::new();
+    let err = run_with(
+        &fx,
+        zip_of(&items, None),
+        ArchiveKind::Zip,
+        &limits(|l| l.max_total_bytes = 4),
+    )
+    .unwrap_err();
+    assert!(matches!(err, ArchiveError::TooLarge(4)), "{err:?}");
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn duplicate_entries_and_existing_targets_are_rejected() {
+    let fx = Fixture::new();
+    let tar = tar_of(&[
+        (
+            raw_header(b"a.txt", tar::EntryType::Regular, 1, 0o644),
+            b"1",
+        ),
+        (
+            raw_header(b"a.txt", tar::EntryType::Regular, 1, 0o644),
+            b"2",
+        ),
+    ]);
+    let err = run(&fx, tar, ArchiveKind::Tar).unwrap_err();
+    assert!(
+        matches!(err, ArchiveError::Duplicate(ref p) if p == "a.txt"),
+        "{err:?}"
+    );
+    fx.assert_nothing_extracted();
+
+    let fx = Fixture::new();
+    fs::create_dir(fx.root.join("out")).unwrap();
+    fs::write(fx.root.join("out").join("keep.txt"), b"keep").unwrap();
+    let err = run(
+        &fx,
+        zip_of(&[Item::File("x", b"x")], None),
+        ArchiveKind::Zip,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ArchiveError::Fs(FsError::Exists { .. })),
+        "{err:?}"
+    );
+    assert_eq!(read(&fx.root, "out/keep.txt"), b"keep");
+}
+
+#[test]
+fn garbage_is_a_format_error() {
+    let fx = Fixture::new();
+    let err = run(
+        &fx,
+        b"PK\x03\x04 not really a zip".to_vec(),
+        ArchiveKind::Zip,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ArchiveError::Format(_)), "{err:?}");
+    fx.assert_nothing_extracted();
+    assert_eq!(ArchiveKind::detect(b"plain text"), None);
+}

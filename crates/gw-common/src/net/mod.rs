@@ -295,6 +295,17 @@ impl NetRequest {
         )
     }
 
+    /// Send the request and hand back the response with its body unread. The request
+    /// timeout still bounds the whole transfer.
+    pub async fn stream(self) -> Result<NetStream, NetError> {
+        let response = self.0.send().await.map_err(NetError::from_reqwest)?;
+        Ok(NetStream {
+            status: response.status(),
+            headers: response.headers().clone(),
+            response,
+        })
+    }
+
     /// Send the request and read at most `cap` bytes of the body.
     pub async fn send(self, cap: usize) -> Result<NetResponse, NetError> {
         let mut response = self.0.send().await.map_err(NetError::from_reqwest)?;
@@ -318,6 +329,29 @@ impl NetRequest {
             headers,
             body,
         })
+    }
+}
+
+/// A response whose body is read in pieces, for downloads too large to buffer. The caller
+/// enforces its own size cap while reading.
+#[derive(Debug)]
+pub struct NetStream {
+    /// Status code.
+    pub status: StatusCode,
+    /// Response headers.
+    pub headers: HeaderMap,
+    response: reqwest::Response,
+}
+
+impl NetStream {
+    /// The next piece of the body, or `None` at the end.
+    pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, NetError> {
+        Ok(self
+            .response
+            .chunk()
+            .await
+            .map_err(NetError::from_reqwest)?
+            .map(|bytes| bytes.to_vec()))
     }
 }
 
