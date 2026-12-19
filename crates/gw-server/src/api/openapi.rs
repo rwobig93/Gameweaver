@@ -57,6 +57,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::builtins::Doc::openapi());
     doc.merge(super::portable::Doc::openapi());
     doc.merge(super::servers::Doc::openapi());
+    doc.merge(super::console::Doc::openapi());
+    doc.merge(super::ports::Doc::openapi());
+    doc.merge(super::steam_accounts::Doc::openapi());
     doc.merge(Doc::openapi());
     doc.components.get_or_insert_default().add_security_scheme(
         SESSION_COOKIE,

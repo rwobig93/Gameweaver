@@ -61,7 +61,7 @@ use crate::servers::service::{
 pub(super) struct Doc;
 
 const VIEW: &[Verb] = &[Verb::ServerView];
-const EDIT: &[Verb] = &[Verb::ServerEdit];
+pub(super) const EDIT: &[Verb] = &[Verb::ServerEdit];
 
 /// Routes of the game servers.
 pub fn routes() -> Routes {
@@ -255,7 +255,7 @@ async fn is_favorite(state: &AppState, authz: &Authz, id: &str) -> Result<bool, 
     Ok(state.servers()?.favorites_of(authz).await?.contains(id))
 }
 
-async fn with_etag(
+pub(super) async fn with_etag(
     state: &AppState,
     authz: &Authz,
     status: StatusCode,
@@ -279,7 +279,7 @@ pub struct ServerConflict {
     current: ServerView,
 }
 
-async fn stale(
+pub(super) async fn stale(
     state: &AppState,
     authz: &Authz,
     current: GameServerRow,
@@ -559,7 +559,7 @@ fn if_match(headers: &HeaderMap) -> Result<Option<i64>, ApiError> {
     text.trim_matches('"').parse().map(Some).map_err(|_| bad())
 }
 
-fn expected_version(headers: &HeaderMap, body: Option<i64>) -> Result<i64, ApiError> {
+pub(super) fn expected_version(headers: &HeaderMap, body: Option<i64>) -> Result<i64, ApiError> {
     match (if_match(headers)?, body) {
         (Some(a), Some(b)) if a != b => Err(ApiError::Validation(
             "If-Match and expected_version name different versions".into(),

@@ -294,16 +294,18 @@ pub enum PatchOutcome {
 pub struct ServerService {
     pub(super) db: Db,
     pub(super) repo: SqlGameServerRepo,
-    secrets: Arc<SecretStore>,
+    pub(super) secrets: Arc<SecretStore>,
     pub(super) events: Arc<EventBus>,
-    auth: Arc<AuthState>,
+    pub(super) auth: Arc<AuthState>,
     rbac: Arc<RbacState>,
     pub(super) woven: Arc<WovenState>,
     hooks: RwLock<Arc<CreateHooks>>,
     removals: RwLock<Vec<Arc<dyn ServerRemoval>>>,
     versions: VersionSources,
-    settings: Option<Arc<Settings>>,
+    pub(super) settings: Option<Arc<Settings>>,
     pub(super) notices: events::NoticeThrottle,
+    /// Recent console output of every server.
+    pub console: super::console::ConsoleStore,
 }
 
 impl fmt::Debug for ServerService {
@@ -410,6 +412,7 @@ impl ServerService {
             versions,
             settings,
             notices: events::NoticeThrottle::default(),
+            console: super::console::ConsoleStore::default(),
         })
     }
 
@@ -535,7 +538,7 @@ impl ServerService {
         authz.authorize(Verb::ServerCreate, Some(&host))
     }
 
-    async fn host(&self, id: &str) -> Result<HostRow, ApiError> {
+    pub(super) async fn host(&self, id: &str) -> Result<HostRow, ApiError> {
         SqlHostRepo::new(self.db.clone())
             .get(id)
             .await
@@ -806,6 +809,8 @@ impl ServerService {
             });
         }
         self.commands().enqueued(&install);
+        // The create effects (port allocation) wrote to the row after it was built.
+        let row = self.find(&row.id).await.unwrap_or(row);
         self.rbac.cache.invalidate(&Invalidation::User(owner));
         self.auth.audit(
             AuditEvent::new("server.create", audit_actor(authz))
@@ -826,7 +831,7 @@ impl ServerService {
 
     /// Whether the host holds the server's files: configuration can only be written once the
     /// install finished, and not while the server is being removed.
-    fn has_files(row: &GameServerRow) -> bool {
+    pub(super) fn has_files(row: &GameServerRow) -> bool {
         row.delete_requested_at.is_none()
             && !matches!(
                 row.actual_state.as_str(),
@@ -920,6 +925,15 @@ impl ServerService {
         } else {
             None
         };
+        // The host starts the game with the values it holds, so they are brought up to date
+        // right before every start.
+        let launch = if matches!(action, ServerAction::Start | ServerAction::Restart)
+            && Self::has_files(row)
+        {
+            Some(self.launch_command(authz, row).await?)
+        } else {
+            None
+        };
         let kind = match action {
             ServerAction::Install => CommandKind::ServerInstall {
                 server_id,
@@ -956,6 +970,7 @@ impl ServerService {
             action.desired(),
             timestamp(now()),
         );
+        let values = launch.clone();
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
@@ -965,6 +980,9 @@ impl ServerService {
                     if let Some(config) = &first {
                         commands.insert_in(tx, config).await?;
                     }
+                    if let Some(values) = &values {
+                        commands.insert_in(tx, values).await?;
+                    }
                     commands.insert_in(tx, &insert).await
                 })
             })
@@ -972,6 +990,9 @@ impl ServerService {
             .map_err(|e| ApiError::from(CommandError::from(e)))?;
         if let Some(config) = &config {
             self.commands().enqueued(config);
+        }
+        if let Some(values) = &launch {
+            self.commands().enqueued(values);
         }
         self.commands().enqueued(&prepared);
         if action.desired().is_some() {
@@ -1264,6 +1285,9 @@ impl ServerService {
                 .summary(format!("changed server {}", next.name)),
         );
         let after = self.find(&row.id).await?;
+        if patch.name.is_some() || patch.eula_accepted == Some(true) {
+            self.push_launch_values(authz, &after).await;
+        }
         events::publish(&self.events, &after);
         Ok(PatchOutcome::Saved(after))
     }
@@ -1271,7 +1295,7 @@ impl ServerService {
     /// The `config_apply` for a changed configuration of `next`, built from the new override
     /// `overlay` (the stored one when `None`). Failures are logged, without values, and
     /// answer `None`.
-    async fn pushed_config(
+    pub(super) async fn pushed_config(
         &self,
         authz: &Authz,
         next: &GameServerRow,
@@ -1380,6 +1404,7 @@ impl ServerService {
             })
             .await
             .map_err(db_error)?;
+        self.push_launch_values(authz, row).await;
         self.auth.audit(
             AuditEvent::new("server.secret", audit_actor(authz))
                 .target("server", &row.id)
@@ -1572,6 +1597,11 @@ pub fn start(state: AppState) -> anyhow::Result<AppState> {
     ServerOwnerSources::register(Arc::clone(&sources) as Arc<dyn ServerOwners>);
     DownloadGates::register(sources as Arc<dyn DownloadGate>);
     drop(events::start(Arc::clone(&service), state.shutdown.clone()));
+    drop(super::console::start(
+        Arc::clone(&service),
+        state.shutdown.clone(),
+    ));
+    super::steam_accounts::register(&service);
     Ok(state.with_servers(service))
 }
 

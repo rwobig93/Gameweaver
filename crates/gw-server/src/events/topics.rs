@@ -28,6 +28,9 @@ pub enum Access {
     Account,
     /// Any signed-in, enabled account.
     Signed,
+    /// Whoever holds the verb on the entity named by the topic id: globally, on the entity
+    /// or (for servers) on its host.
+    EntityVerb(ScopeKind, Verb),
 }
 
 /// One kind of topic.
@@ -77,6 +80,11 @@ pub const TOPICS: &[TopicSpec] = &[
         name: "game",
         has_id: true,
         access: Access::Global(Verb::GameView),
+    },
+    TopicSpec {
+        name: "console",
+        has_id: true,
+        access: Access::EntityVerb(ScopeKind::Server, Verb::ServerConsoleRead),
     },
 ];
 
@@ -157,6 +165,11 @@ impl Topic {
         Self::build("game", Some(id))
     }
 
+    /// Console output of one game server.
+    pub fn console(server_id: &str) -> Self {
+        Self::build("console", Some(server_id))
+    }
+
     /// The wire form.
     pub fn key(&self) -> &str {
         &self.key
@@ -176,7 +189,9 @@ impl Topic {
     /// [`Self::check`].
     pub fn entity(&self) -> Option<Scope> {
         match self.spec().access {
-            Access::Entity(kind) => self.id().map(|id| Scope::new(kind, id)),
+            Access::Entity(kind) | Access::EntityVerb(kind, _) => {
+                self.id().map(|id| Scope::new(kind, id))
+            }
             _ => None,
         }
     }
@@ -198,6 +213,12 @@ impl Topic {
             Access::Global(verb) => authz.authorize(verb, None).is_ok(),
             Access::Account => authz.account_id().is_some() && authz.account_id() == self.id(),
             Access::Signed => true,
+            Access::EntityVerb(_, verb) => {
+                let bare = self.entity();
+                resolved
+                    .or(bare.as_ref())
+                    .is_some_and(|scope| authz.authorize(verb, Some(scope)).is_ok())
+            }
         }
     }
 }

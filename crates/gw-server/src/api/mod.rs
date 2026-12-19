@@ -11,6 +11,7 @@ pub mod audit;
 pub mod auth;
 pub mod builtins;
 pub mod catalogue_export;
+pub mod console;
 pub mod game_files;
 pub mod games;
 pub mod grants;
@@ -25,6 +26,7 @@ pub mod notifications;
 pub mod oidc;
 pub mod openapi;
 pub mod portable;
+pub mod ports;
 pub mod profiles;
 pub mod roles;
 pub mod servers;
@@ -32,6 +34,7 @@ pub mod service_accounts;
 pub mod settings;
 pub mod smtp;
 pub mod steam;
+pub mod steam_accounts;
 pub mod tokens;
 
 /// Every route with its policy; handlers get `AppState`.
@@ -63,6 +66,9 @@ pub fn router() -> Routes {
         .merge(builtins::routes())
         .merge(portable::routes())
         .merge(servers::routes())
+        .merge(console::routes())
+        .merge(ports::routes())
+        .merge(steam_accounts::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

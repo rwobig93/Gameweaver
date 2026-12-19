@@ -260,7 +260,7 @@ pub enum InboundKind {
     Heartbeat,
     /// `event` of kind `server_state`.
     ServerState,
-    /// `event` of kind `console_lines`.
+    /// `event` of kind `console_lines` or `console_mark`.
     ConsoleLines,
     /// `event` of kind `host_metrics`.
     HostMetrics,
@@ -282,7 +282,7 @@ impl InboundKind {
             Body::Heartbeat(_) => Self::Heartbeat,
             Body::Event(event) => match event {
                 Event::ServerState { .. } => Self::ServerState,
-                Event::ConsoleLines { .. } => Self::ConsoleLines,
+                Event::ConsoleLines { .. } | Event::ConsoleMark { .. } => Self::ConsoleLines,
                 Event::HostMetrics(_) => Self::HostMetrics,
                 Event::ServerMetrics(_) => Self::ServerMetrics,
                 Event::Inventory(_) => Self::Inventory,

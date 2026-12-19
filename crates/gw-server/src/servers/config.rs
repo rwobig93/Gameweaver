@@ -22,6 +22,7 @@ use gw_gamedef::{
 use gw_protocol::command::{
     ConfigEdit, ConfigEditItem, ConfigFile, ConfigFormat, ConfigMode, Sensitive,
 };
+use gw_protocol::launch::LaunchValue;
 
 use super::service::SECRET_TABLE;
 use crate::crypto::{SecretBinding, SecretStore};
@@ -154,6 +155,18 @@ impl ConfigBuilder {
             .with_password(password)
             .with_admin_password(admin)
             .with_rcon_password(rcon))
+    }
+
+    /// The values Woven launches `row` with: every placeholder value the server holds except
+    /// the install directory, which only the host knows. Passwords are opened here and live in
+    /// the command as [`Sensitive`] values.
+    pub async fn launch_values(&self, row: &GameServerRow) -> Result<Vec<LaunchValue>, ApiError> {
+        let values = self.values(row).await?;
+        Ok(Placeholder::ALL
+            .into_iter()
+            .filter(|p| *p != Placeholder::InstallDir)
+            .filter_map(|p| values.get(p).map(|v| LaunchValue::new(p.name(), v)))
+            .collect())
     }
 
     async fn open(

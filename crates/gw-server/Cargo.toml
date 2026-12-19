@@ -25,6 +25,7 @@ gw-common = { workspace = true, features = ["net"] }
 gw-db.workspace = true
 gw-gamedef.workspace = true
 gw-protocol = { workspace = true, features = ["openapi"] }
+gw-query.workspace = true
 http-body-util.workspace = true
 jiff.workspace = true
 jsonwebtoken.workspace = true

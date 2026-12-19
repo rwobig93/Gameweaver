@@ -28,6 +28,7 @@ use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::{Rbac, audit_actor};
 use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
+use crate::servers::ports::MIN_PORT;
 use crate::woven::hosts::Hosts;
 use crate::woven::hub::{ConnectionError, ErrorStage};
 use crate::woven::telemetry::{LiveSample, minute_of};
@@ -601,7 +602,7 @@ fn clean_name(raw: &str) -> Result<String, ApiError> {
 fn clean_port_ranges(raw: &str) -> Result<String, ApiError> {
     let bad = || {
         ApiError::Validation(
-            "port_ranges: comma-separated ports or ranges between 1 and 65535, such as 27015-27050,7777".into(),
+            "port_ranges: comma-separated ports or ranges between 1024 and 65535, such as 27015-27050,7777".into(),
         )
     };
     let text: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
@@ -621,7 +622,7 @@ fn clean_port_ranges(raw: &str) -> Result<String, ApiError> {
                 .flatten()
         };
         match (port(low), port(high)) {
-            (Some(low), Some(high)) if low >= 1 && low <= high => {}
+            (Some(low), Some(high)) if low >= MIN_PORT && low <= high => {}
             _ => return Err(bad()),
         }
     }
@@ -742,7 +743,7 @@ mod tests {
         );
         assert_eq!(clean_port_ranges("").unwrap_or_default(), "");
         for bad in [
-            "0", "70000", "5-1", "a-b", "1,,2", "1-", "-5", "1-2-3", "+5",
+            "0", "80", "1-2000", "70000", "5-1", "a-b", "1,,2", "1-", "-5", "1-2-3", "+5",
         ] {
             assert!(clean_port_ranges(bad).is_err(), "{bad}");
         }

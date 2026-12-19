@@ -352,7 +352,7 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
         );
         finish(&mut woven, pushed.command_id).await;
 
-        // A rename alone pushes nothing: the next start carries it.
+        // A rename alone pushes no configuration (only the launch values): the next start carries it.
         let (status, _) = send(
             &world,
             Method::PATCH,
@@ -366,7 +366,10 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
             .await
         {
             assert!(
-                matches!(command.kind, CommandKind::DesiredStateSync { .. }),
+                matches!(
+                    command.kind,
+                    CommandKind::DesiredStateSync { .. } | CommandKind::LaunchValuesSet { .. }
+                ),
                 "{command:?}"
             );
             finish(&mut woven, command.command_id).await;
@@ -393,7 +396,10 @@ async fn a_start_and_a_change_of_the_override_push_the_rendered_configuration() 
 async fn next(woven: &mut FakeWoven) -> gw_protocol::command::Command {
     loop {
         let command = woven.command().await;
-        if matches!(command.kind, CommandKind::DesiredStateSync { .. }) {
+        if matches!(
+            command.kind,
+            CommandKind::DesiredStateSync { .. } | CommandKind::LaunchValuesSet { .. }
+        ) {
             finish(woven, command.command_id).await;
             continue;
         }

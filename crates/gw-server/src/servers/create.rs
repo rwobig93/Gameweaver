@@ -278,6 +278,7 @@ impl CreateEffect for OwnerGrant {
 pub fn register(hooks: &mut CreateHooks, state: &AppState) -> anyhow::Result<()> {
     let db = state.db.clone().context("no database is attached")?;
     hooks.effect(Arc::new(OwnerGrant::new(db.clone())));
+    hooks.effect(Arc::new(super::ports::PortAllocator::new(db.clone())));
     Ok(())
 }
 

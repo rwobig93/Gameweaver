@@ -1093,6 +1093,7 @@ dependencies = [
  "gw-db",
  "gw-gamedef",
  "gw-protocol",
+ "gw-query",
  "gw-testkit",
  "http-body-util",
  "jiff",
@@ -1186,6 +1187,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "clap",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "gw-common",
@@ -1209,6 +1211,7 @@ dependencies = [
  "sha1 0.11.0",
  "sqlx",
  "sysinfo",
+ "tar",
  "tempfile",
  "thiserror",
  "time",
@@ -1226,6 +1229,7 @@ dependencies = [
  "windows-sys 0.101.0",
  "x509-parser",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

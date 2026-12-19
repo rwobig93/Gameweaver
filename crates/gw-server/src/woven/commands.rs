@@ -139,6 +139,7 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
         K::ServerInstall { .. } | K::ServerUpdate { .. } | K::ConfigApply { .. } => {
             row(true, false, false, Server(Verb::ServerEdit))
         }
+        K::LaunchValuesSet { .. } => row(true, false, true, Server(Verb::ServerEdit)),
         K::BackupRestore { .. } => row(true, false, false, Server(Verb::ServerBackup)),
         K::FileWrite { .. } | K::FileDelete { .. } => {
             row(true, false, false, Server(Verb::ServerFilesWrite))
@@ -158,7 +159,8 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
         | K::FileRead { .. }
         | K::LogFetch { .. }
         | K::InventoryRefresh
-        | K::DesiredStateSync { .. } => row(false, false, true, No),
+        | K::DesiredStateSync { .. }
+        | K::PortStatus { .. } => row(false, false, true, No),
     }
 }
 
