@@ -115,13 +115,14 @@ impl ReconcileRepo {
         Ok(())
     }
 
-    /// Lift the crash-loop stop and the backoff of `server_id` because someone asked
-    /// for a state again. The crash counters stay, so the crash-loop limit still holds.
+    /// Lift the crash-loop stop and the backoff of `server_id` and clear its crash counter
+    /// and window, because someone asked for a state again: the server gets the full
+    /// restart allowance.
     pub async fn release(&self, server_id: &str, now: i64) -> Result<(), StateError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
-            "UPDATE server_reconcile SET gave_up_at = NULL, \
-             next_start_at = NULL, updated_at = ?2 WHERE server_id = ?1",
+            "UPDATE server_reconcile SET gave_up_at = NULL, next_start_at = NULL, \
+             restart_count = 0, window_started_at = NULL, updated_at = ?2 WHERE server_id = ?1",
         )
         .bind(server_id)
         .bind(now)

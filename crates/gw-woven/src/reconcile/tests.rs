@@ -568,6 +568,43 @@ async fn a_host_reboot_is_not_a_crash_and_starts_the_servers_that_should_run() {
 }
 
 #[tokio::test]
+async fn a_user_start_gives_the_server_the_full_restart_allowance_again() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_RUNNING, "stopped").await;
+    rig.runtime.fail_starts(id, true);
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    for wait in [5, 15, 45, 120, 300] {
+        rig.advance(wait);
+        rig.reconciler.pass().await.unwrap();
+    }
+    assert_eq!(rig.runtime.starts(id), 6);
+    assert!(rig.counters(id).await.gave_up_at.is_some());
+
+    // Still inside the old window: the user start clears the counter along with the stop.
+    rig.reconciler.record_intent(id, true).await.unwrap();
+    let cleared = rig.counters(id).await;
+    assert_eq!(cleared.restart_count, 0);
+    assert_eq!(cleared.window_started_at, None);
+    assert_eq!(cleared.gave_up_at, None);
+
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 7);
+    for (n, wait) in [(8, 5), (9, 15), (10, 45), (11, 120), (12, 300)] {
+        rig.advance(wait - 1);
+        rig.reconciler.pass().await.unwrap();
+        assert_eq!(rig.runtime.starts(id), n - 1, "retry {n} waits {wait} s");
+        rig.advance(1);
+        rig.reconciler.pass().await.unwrap();
+        assert_eq!(rig.runtime.starts(id), n);
+    }
+    rig.advance(3600);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 12);
+    assert!(rig.counters(id).await.gave_up_at.is_some());
+}
+
+#[tokio::test]
 async fn a_host_reboot_does_not_restart_a_server_the_restart_limit_stopped() {
     let rig = Rig::new().await;
     let id = server_id(1);
