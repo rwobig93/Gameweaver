@@ -40,6 +40,25 @@ repo_suite!(user_repo_suite, |db: Db| async move {
     assert_eq!(repo.get(&alice.id).await.expect("get"), alice);
     assert!(matches!(repo.get("missing").await, Err(DbError::NotFound)));
 
+    // A display name changes alone and bumps the update stamp.
+    repo.set_display_name(&alice.id, "Alice A", T1)
+        .await
+        .expect("display name");
+    let renamed = repo.get(&alice.id).await.expect("get");
+    assert_eq!(
+        (renamed.display_name.as_str(), renamed.updated_at.as_str()),
+        ("Alice A", T1)
+    );
+    assert_eq!(renamed.username, alice.username);
+    assert!(matches!(
+        repo.set_display_name("missing", "x", T1).await,
+        Err(DbError::NotFound)
+    ));
+    repo.set_display_name(&alice.id, &alice.display_name, T0)
+        .await
+        .expect("restore");
+    assert_eq!(repo.get(&alice.id).await.expect("get"), alice);
+
     // Username and email are unique.
     let mut dup = user("alice");
     dup.email = Some("other@example.com".into());

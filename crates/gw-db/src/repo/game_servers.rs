@@ -242,6 +242,16 @@ pub trait GameServerRepo: Send + Sync {
         reason: Option<&str>,
         at: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record the launch steps Woven reported as down, in start order; empty when every step
+    /// runs. [`DbError::NotFound`] when unknown.
+    fn set_degraded_steps(
+        &self,
+        id: &str,
+        steps: &[String],
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The launch steps last reported as down; empty for an unknown server.
+    fn degraded_steps(&self, id: &str)
+    -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
     /// Point a password column at `secret_id` (or clear it) and bump the version.
     fn set_secret_in(
         &self,
@@ -352,6 +362,8 @@ mod sql {
         "UPDATE game_servers SET desired_state = $2, updated_at = $3 WHERE id = $1";
     pub const SET_ACTUAL: &str = "UPDATE game_servers SET actual_state = $2, state_reason = $3, \
         state_changed_at = $4 WHERE id = $1";
+    pub const SET_DEGRADED: &str = "UPDATE game_servers SET degraded_steps = $2 WHERE id = $1";
+    pub const GET_DEGRADED: &str = "SELECT degraded_steps FROM game_servers WHERE id = $1";
     pub const SET_OWNER: &str = "UPDATE game_servers SET owner_id = $2, updated_at = $3, \
         version = version + 1 WHERE id = $1";
     pub const SET_PORTS: &str = "UPDATE game_servers SET game_port = $2, peer_port = $3, \
@@ -608,6 +620,29 @@ impl GameServerRepo for SqlGameServerRepo {
             .execute(pool)
             .await?
             .rows_affected()))
+    }
+
+    async fn set_degraded_steps(&self, id: &str, steps: &[String]) -> Result<(), DbError> {
+        let joined = steps.join(",");
+        one(on_writer!(&self.db, |pool| sqlx::query(sql::SET_DEGRADED)
+            .bind(id)
+            .bind(&joined)
+            .execute(pool)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn degraded_steps(&self, id: &str) -> Result<Vec<String>, DbError> {
+        let joined: Option<String> = read!(&self.db, |pool| sqlx::query_scalar(sql::GET_DEGRADED)
+            .bind(id)
+            .fetch_optional(pool)
+            .await?);
+        Ok(joined
+            .unwrap_or_default()
+            .split(',')
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+            .collect())
     }
 
     async fn set_secret_in(

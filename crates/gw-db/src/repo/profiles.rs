@@ -148,6 +148,12 @@ pub trait ProfileRepo: Send + Sync {
         &self,
         game_id: &str,
     ) -> impl Future<Output = Result<Option<ProfileRow>, DbError>> + Send;
+    /// The default profile of a game inside `tx`, if it has one.
+    fn default_for_game_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Option<ProfileRow>, DbError>> + Send;
     /// Every profile matching the query, without documents.
     fn list(
         &self,
@@ -337,6 +343,27 @@ impl ProfileRepo for SqlProfileRepo {
                 sqlx::query_as(sql::DEFAULT_FOR_GAME)
                     .bind(game_id)
                     .fetch_optional(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn default_for_game_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> Result<Option<ProfileRow>, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_as(sql::DEFAULT_FOR_GAME)
+                    .bind(game_id)
+                    .fetch_optional(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query_as(sql::DEFAULT_FOR_GAME)
+                    .bind(game_id)
+                    .fetch_optional(c)
                     .await?
             }
         })

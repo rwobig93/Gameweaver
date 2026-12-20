@@ -162,6 +162,13 @@ pub trait UserRepo: Send + Sync {
         disabled: bool,
         now: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Replace the display name of an account; [`DbError::NotFound`] when the id is unknown.
+    fn set_display_name(
+        &self,
+        id: &str,
+        display_name: &str,
+        now: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Whether first-run setup has been claimed.
     fn setup_claimed(&self) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Claim first-run setup for `user_id`; [`DbError::Conflict`] when it is already claimed.
@@ -292,6 +299,10 @@ mod sql {
         "UPDATE users SET disabled = ?, updated_at = ? WHERE id = ?";
     pub const SET_DISABLED_PG: &str =
         "UPDATE users SET disabled = $1, updated_at = $2 WHERE id = $3";
+    pub const SET_DISPLAY_NAME_SQLITE: &str =
+        "UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?";
+    pub const SET_DISPLAY_NAME_PG: &str =
+        "UPDATE users SET display_name = $1, updated_at = $2 WHERE id = $3";
     pub const SETUP_CLAIMED: &str = "SELECT COUNT(*) FROM setup_claim";
     pub const CLAIM_SQLITE: &str =
         "INSERT INTO setup_claim (singleton, user_id, claimed_at) VALUES (1, ?, ?)";
@@ -427,6 +438,31 @@ impl UserRepo for SqlUserRepo {
             }
         };
         Ok(row)
+    }
+
+    async fn set_display_name(
+        &self,
+        id: &str,
+        display_name: &str,
+        now: &str,
+    ) -> Result<(), DbError> {
+        let affected = match &self.db {
+            Db::Sqlite(p) => sqlx::query(sql::SET_DISPLAY_NAME_SQLITE)
+                .bind(display_name)
+                .bind(now)
+                .bind(id)
+                .execute(&p.writer)
+                .await?
+                .rows_affected(),
+            Db::Postgres(p) => sqlx::query(sql::SET_DISPLAY_NAME_PG)
+                .bind(display_name)
+                .bind(now)
+                .bind(id)
+                .execute(&p.pool)
+                .await?
+                .rows_affected(),
+        };
+        expect_one(affected)
     }
 
     async fn set_password_hash_in(

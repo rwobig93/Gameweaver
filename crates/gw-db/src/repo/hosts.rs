@@ -223,6 +223,8 @@ pub struct HostTelemetryRow {
     pub failed_versions: String,
     /// Port ranges the server may allocate from, such as `27015-27050,7777-7800`.
     pub port_ranges: String,
+    /// `public` or `private`; who may create servers on the host.
+    pub visibility: String,
 }
 
 /// What `hello` told the server about a host.
@@ -256,6 +258,12 @@ pub trait HostTelemetryRepo: Send + Sync {
     /// One host's telemetry columns; [`DbError::NotFound`] when the id is unknown.
     fn telemetry(&self, id: &str)
     -> impl Future<Output = Result<HostTelemetryRow, DbError>> + Send;
+    /// One host's telemetry columns inside `tx`; [`DbError::NotFound`] when the id is unknown.
+    fn telemetry_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<HostTelemetryRow, DbError>> + Send;
     /// Every host's telemetry columns.
     fn list_telemetry(&self)
     -> impl Future<Output = Result<Vec<HostTelemetryRow>, DbError>> + Send;
@@ -296,8 +304,8 @@ pub trait HostTelemetryRepo: Send + Sync {
 }
 
 mod telemetry_sql {
-    pub const GET: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges FROM hosts WHERE id = $1";
-    pub const LIST: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges FROM hosts ORDER BY created_at, id";
+    pub const GET: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges, visibility FROM hosts WHERE id = $1";
+    pub const LIST: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges, visibility FROM hosts ORDER BY created_at, id";
     pub const SET_HELLO: &str = "UPDATE hosts SET os = $2, arch = $3, woven_version = $4, failed_versions = $5 WHERE id = $1";
     pub const SET_INVENTORY: &str = "UPDATE hosts SET inventory_json = $2, inventory_at = $3, install_kind = $4, target = $5 WHERE id = $1";
     pub const SET_NAME: &str = "UPDATE hosts SET name = $2 WHERE id = $1";
@@ -318,6 +326,23 @@ impl HostTelemetryRepo for SqlHostRepo {
                 sqlx::query_as(telemetry_sql::GET)
                     .bind(id)
                     .fetch_one(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn telemetry_in(&self, tx: &mut Tx, id: &str) -> Result<HostTelemetryRow, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_as(telemetry_sql::GET)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query_as(telemetry_sql::GET)
+                    .bind(id)
+                    .fetch_one(c)
                     .await?
             }
         })

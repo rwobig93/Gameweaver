@@ -245,6 +245,27 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         Err(DbError::NotFound)
     ));
 
+    // Degraded steps are stored apart from the row, replaced as a whole and empty by default.
+    assert_eq!(
+        repo.degraded_steps(&alpha.id).await.expect("steps"),
+        Vec::<String>::new()
+    );
+    repo.set_degraded_steps(&alpha.id, &["db".to_owned(), "proxy".to_owned()])
+        .await
+        .expect("set steps");
+    assert_eq!(
+        repo.degraded_steps(&alpha.id).await.expect("steps"),
+        ["db", "proxy"]
+    );
+    repo.set_degraded_steps(&alpha.id, &[])
+        .await
+        .expect("clear steps");
+    assert_eq!(
+        repo.degraded_steps(&alpha.id).await.expect("steps"),
+        Vec::<String>::new()
+    );
+    assert_eq!(repo.get(&alpha.id).await.expect("get").version, 2);
+
     // Settings writes bump the version.
     let (write, id, owner) = (repo.clone(), alpha.id.clone(), f.other.clone());
     tx(&db, move |tx| {

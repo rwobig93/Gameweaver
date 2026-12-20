@@ -53,6 +53,10 @@ pub struct AuditQuery {
     pub target_type: Option<String>,
     /// Exact target id.
     pub target_id: Option<String>,
+    /// Exact request id.
+    pub request_id: Option<String>,
+    /// Exact outcome (`success`, `denied`, `error`).
+    pub outcome: Option<String>,
     /// Inclusive lower bound on `at`.
     pub from: Option<String>,
     /// Exclusive upper bound on `at`.
@@ -139,6 +143,12 @@ macro_rules! build_query {
         }
         if let Some(v) = &q.target_id {
             b.push(" AND target_id = ").push_bind(v.clone());
+        }
+        if let Some(v) = &q.request_id {
+            b.push(" AND request_id = ").push_bind(v.clone());
+        }
+        if let Some(v) = &q.outcome {
+            b.push(" AND outcome = ").push_bind(v.clone());
         }
         if let Some(v) = &q.from {
             b.push(" AND at >= ").push_bind(v.clone());
