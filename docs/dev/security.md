@@ -518,7 +518,7 @@ Every update is verified on the device that installs it, by the component (serve
 | `crates/gw-update/src/download.rs` | Size- and hash-checked staging |
 | `crates/gw-update/src/swap.rs` | Binary swap and rollback, called only by the helper |
 | `crates/gw-update/src/records.rs` | Update request, health and restore reports, helper state and published status |
-| `crates/gw-update-helper/` | Privileged helper: spool rules, apply, health wait, rollback and recover ([ADR 0004](adr/0004-privileged-update-helper.md)) |
+| `crates/gw-update-helper/` | Privileged helper: spool rules, apply, health wait, rollback and recover, and `seed-package`, which verifies an installed package against a signed `SHA256SUMS` or bundle manifest before caching it as the rollback source ([ADR 0004](adr/0004-privileged-update-helper.md)) |
 | `crates/gw-verify/` | Standalone checker for the install scripts |
 | `keys/` | Committed public keys |
 

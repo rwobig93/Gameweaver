@@ -33,5 +33,6 @@ else
         gw_say "warning: could not enable gameweaver-server.service; run: systemctl enable gameweaver-server"
     gw_say "Installed. Edit /etc/gameweaver/server.toml, then start with: systemctl start gameweaver-server"
     gw_say "Open http://127.0.0.1:8080; the first-run setup token is in /var/lib/gameweaver/setup-token"
+    gw_rollback_hint server
 fi
 exit 0

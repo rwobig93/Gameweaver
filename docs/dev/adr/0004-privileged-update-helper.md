@@ -71,10 +71,36 @@ The helper never writes, renames or deletes in the spool, and it reopens the spo
 | deb, rpm | `dpkg -i` or `rpm -U` with the component package and the helper package in one call | Reinstall only the cached component package (`rpm -U --oldpackage` for rpm); the helper is never downgraded |
 | nsis | Run the installer with `/S`, `TMP` and `TEMP` pointing at a fresh empty dir in the work dir, deleted afterwards | Run the cached installer with `/S /ALLOWDOWNGRADE=1` |
 
-- The previous version is cached before the first change: archives copy the live files and record a hash of the copy; packages reuse the package the last confirmed update installed (`installed/` and `installed.json`), or take `previous-package` from the spool when its SHA-256 is listed in `previous-SHA256SUMS`, which must carry a valid release signature (`previous-SHA256SUMS.minisig2`), and its metadata name and version (deb, rpm) or file-name version (nsis) match. Without a cached previous package the update is refused before anything stops
-- The helper has no network access (the `gw-update` `net` feature is off), so the component places these files in the spool
+- The previous version is cached before the first change: archives copy the live files and record a hash of the copy; packages reuse the package the last confirmed update installed or [`seed-package`](#seeding-the-installed-package) cached (`installed/` and `installed.json`), or take `previous-package` from the spool when its SHA-256 is listed in `previous-SHA256SUMS`, which must carry a valid release signature (`previous-SHA256SUMS.minisig2`), and its metadata name and version (deb, rpm) or file-name version (nsis) match. Without a cached previous package the update is refused before anything stops
+- The helper has no network access (the `gw-update` `net` feature is off), so the package must already be in its cache or the component places these files in the spool. Woven never stages `previous-*` (a push from the server's bundle must not reach the internet), so Woven package installs rely on the cache; the server stages them best effort from the release server
 - Bundle dirs are replaced as a whole: the new dir is written as `<dir>.gw-new`, the live dir moved aside and the new one renamed in, so a rollback restores the old bundle byte for byte
 - On Windows zip, the helper removes other version dirs under `UpdateHelper\bin\` when it starts, retrying on the next start while one is in use
+
+### Seeding the installed package
+
+Owner decision (2026-12-20): every package install gets its rollback source at install time, so no later update needs the network. A maintainer script cannot read the package file it came from, so seeding happens in whatever installs the package with the file in hand, through `gw-update-helper seed-package` (root, or an elevated administrator on Windows):
+
+```text
+gw-update-helper seed-package --component server|woven --package <file>
+                              (--sums SHA256SUMS | --bundle-manifest woven-bundle.json)
+                              [--signature <file>]      default: the listing's path + .minisig2
+```
+
+1. Refused for tarball and zip installs (they cache the live files) and while an attempt is open
+2. The signature of the listing must be valid for an embedded key the helper has not revoked: the release's `SHA256SUMS` (both components), or the server's `woven-bundle.json` (Woven only), which must also be for exactly the installed version and carry the `woven-<kind>-<target>` entry
+3. The package is copied (at most 1 GiB) into `seed/` in the work dir and only the copy is checked: listed by SHA-256 (and size for a manifest entry), and package metadata naming the component's package at the installed version (deb, rpm) or a file name with that version ending in `.exe` (NSIS). The version is the installed binary's `version` output, the same value an apply records as `from`
+4. The copy becomes `installed/installed-<version>.<deb|rpm|exe>` and `installed.json`, exactly what a confirmed update leaves, then `seed/` is removed. A state written for another install kind is saved with the new kind first, so the next run keeps the entry
+
+Input paths come from the administrator's command line: a final link is not followed (`O_NOFOLLOW`, or `FILE_FLAG_OPEN_REPARSE_POINT` and a reparse point check), `O_NONBLOCK` keeps a FIFO from blocking, and the handle must be a regular file. File names in the cache are fixed by the helper. Who seeds:
+
+| Install | Seeding |
+| --- | --- |
+| `install.sh --kind deb\|rpm`, from the server or an offline copy with `--bundle-manifest` | The script runs `seed-package --bundle-manifest` with the manifest it verified; a failure only warns and names the command |
+| `install.sh --kind deb\|rpm --from-file` without a manifest, `apt install ./...`, `dnf install ./...`, hand upgrades | The administrator runs `seed-package --sums SHA256SUMS`; the postinst prints the command on a first install |
+| A confirmed update or a rollback through the helper | `after_confirm` and `after_rollback` keep the installed package (unchanged) |
+| NSIS installer (later) | The same command (`gw-update-helper.exe seed-package ... --package <setup.exe> --sums SHA256SUMS`) into `%ProgramData%\Gameweaver\UpdateHelper\<component>\installed\` |
+
+Without a cache entry for the installed version and without `previous-*` in the spool, an apply is refused before anything stops with a message that names the `seed-package` command. Develop snapshots have no signed `SHA256SUMS`, so their packages cannot be seeded and package updates of a snapshot host are refused.
 
 ### Health and database restore
 
@@ -104,15 +130,15 @@ The helper crate has none. Handle-based ACLs (`gw_common::acl::apply_sddl`) and 
 
 ## Consequences
 
-- The deb and rpm packages and the NSIS installer must install the helper package and unit (packaging work), and keep a copy of the installed package, because the helper cannot download
-- The component must place `previous-package` and its signed sums in the spool for the first package update after an install, and must write `health.json` and `restore.json` as described
+- The deb and rpm packages and the NSIS installer must install the helper package and unit (packaging work), and the installers must seed the installed package (`seed-package`), because the helper cannot download
+- A component may place `previous-package` and its signed sums in the spool when the cache has no entry for the installed version, and must write `health.json` and `restore.json` as described
 - A stuck component during a restore keeps the helper waiting; the component's own restore timeout bounds it
 - Rollback reverts binaries and, with a snapshot, the database; anything written after the snapshot is lost by design
 
 ## Evidence
 
 - Linux polkit and Windows SCM grants: [ADR 0003, Update helper](0003-persistent-game-processes.md#update-helper) (spike with a stand-in helper on Debian 13, Rocky 10 and Windows 11)
-- Unprivileged tests in `crates/gw-update-helper`: apply, rollback and recover for every kind against a fake platform with a simulated component (`src/flow_tests.rs`); signed-manifest refusals with the `gw-update` test fixtures; link, junction and hard-link refusal; SID and SDDL construction; packaging text (`tests/packaging.rs`)
+- Unprivileged tests in `crates/gw-update-helper`: apply, rollback and recover for every kind against a fake platform with a simulated component (`src/flow_tests.rs`); seeding (signed listings accepted and refused, a seeded deb and rpm rolling back, fixed cache names, links and directories refused); signed-manifest refusals with the `gw-update` test fixtures; link, junction and hard-link refusal; SID and SDDL construction; packaging text (`tests/packaging.rs`)
 
 ## Open checks
 

@@ -91,7 +91,7 @@ The unit tells systemd when the server is ready and keeps a watchdog: a server t
 
 ## Install from a .deb or .rpm package
 
-The release also offers packages for Debian-family and RPM-family systems: `gameweaver-server-<version>-amd64.deb` or `-arm64.deb` and `gameweaver-server-<version>-x86_64.rpm` or `-aarch64.rpm`, plus `gameweaver-update-helper-<version>-<arch>.<deb|rpm>`, which the server package needs. Ubuntu 24.04 on x86_64 is the tested platform; the rpm and arm64 packages are built and linted but not tested. Check the files against the release's signed `SHA256SUMS` as described [above](#download-and-check-the-release); the packages themselves are not signed.
+The release also offers packages for Debian-family and RPM-family systems: `gameweaver-server-<version>-amd64.deb` or `-arm64.deb` and `gameweaver-server-<version>-x86_64.rpm` or `-aarch64.rpm`, plus `gameweaver-update-helper-<version>-<arch>.<deb|rpm>`, which the server package needs. Ubuntu 24.04 on x86_64 is the tested platform; the rpm and arm64 packages are built and linted but not tested. Check the files against the release's signed `SHA256SUMS` as described [above](#download-and-check-the-release) and keep `SHA256SUMS` and `SHA256SUMS.minisig2` next to them for the rollback step below. The `.deb` packages are not signed; release `.rpm` packages are to be GPG-signed, and development snapshots stay unsigned.
 
 ```bash
 sudo apt install ./gameweaver-update-helper-<version>-amd64.deb ./gameweaver-server-<version>-amd64.deb
@@ -107,9 +107,15 @@ The package creates the `gameweaver` account, writes `/etc/gameweaver/server.tom
 sudo systemctl start gameweaver-server
 ```
 
+So that an update from **Admin > Updates** can roll back without downloading anything, keep the installed package for the update helper (it checks the package against the signed `SHA256SUMS` first; see [updates](updates.md#keep-the-installed-package-for-rollbacks)):
+
+```bash
+sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component server --package ./gameweaver-server-<version>-amd64.deb --sums ./SHA256SUMS
+```
+
 The layout matches the tarball install except that programs live in `/usr/bin` (`gw-server`) and `/usr/libexec/gameweaver` (the update helper), the install kind in `/usr/lib/gameweaver/install-kind` and the Woven bundle in `/usr/share/gameweaver/woven-bundle/`. Configuration, key and data are in the same places as in the table above. The package manager owns the program files, so do not mix a package and a tarball install on one host.
 
-Upgrade by installing the newer packages the same way (`apt install ./...` or `dnf upgrade ./...`), or from **Admin > Updates**, which runs the package manager through the update helper. An upgrade keeps an edited `server.toml` and the key, replaces the bundle with the new release's and restarts the server. Removing the packages (`apt remove`, `dnf remove`) stops the service and keeps configuration, key, data and the `gameweaver` account; an edited `server.toml` stays as `server.toml.rpmsave` after an rpm removal. On Fedora, `rpm -U` refuses unsigned packages unless you add `--nosignature`; `dnf install ./...` asks nothing for local files.
+Upgrade by installing the newer packages the same way (`apt install ./...` or `dnf upgrade ./...`), or from **Admin > Updates**, which runs the package manager through the update helper. An upgrade keeps an edited `server.toml` and the key, replaces the bundle with the new release's and restarts the server. After upgrading by hand, run the `seed-package` command again with the new package; updates from **Admin > Updates** keep it themselves. Removing the packages (`apt remove`, `dnf remove`) stops the service and keeps configuration, key, data and the `gameweaver` account; an edited `server.toml` stays as `server.toml.rpmsave` after an rpm removal. The update helper always lets rpm check package signatures and never adds `--nosignature`. On Fedora, `rpm -U` and updates from **Admin > Updates** therefore refuse unsigned packages (development snapshots, and releases until rpm signing is in place); install those by hand with `dnf install ./...`, which asks nothing for local files, or `rpm -U --nosignature`.
 
 ## Upgrade
 

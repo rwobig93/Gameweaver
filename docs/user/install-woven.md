@@ -84,7 +84,7 @@ sudo sh install.sh woven --server https://gw.example.test:7443 --ca-sha256 <fing
 .\install.ps1 -Component woven -Server https://gw.example.test:7443 -CaSha256 <fingerprint>
 ```
 
-Add `--kind deb` or `--kind rpm` (`-Kind nsis` on Windows, which runs the guided setup silently) for a package install (the script installs the Woven and update helper packages in one `apt-get` or `dnf` call, which needs polkit from the configured repositories); `-Kind zip` is the default on Windows. The script asks for the one-time token with a hidden prompt; for unattended runs set `GW_ENROLL_TOKEN` instead. The token is never a parameter, so it does not appear in the process list, the console or a transcript; `-NoEnroll` (`--no-enroll` on Linux) installs without enrolling and `-Yes` (`--yes`) skips the confirmation. It then:
+Add `--kind deb` or `--kind rpm` (`-Kind nsis` on Windows, which runs the guided setup silently) for a package install (the script installs the Woven and update helper packages in one `apt-get` or `dnf` call, which needs polkit from the configured repositories, then has the update helper keep the verified Woven package so later updates can [roll back](updates.md#keep-the-installed-package-for-rollbacks)); `-Kind zip` is the default on Windows. The script asks for the one-time token with a hidden prompt; for unattended runs set `GW_ENROLL_TOKEN` instead. The token is never a parameter, so it does not appear in the process list, the console or a transcript; `-NoEnroll` (`--no-enroll` on Linux) installs without enrolling and `-Yes` (`--yes`) skips the confirmation. It then:
 
 1. Connects to the Woven listener over TLS 1.3 and checks that the server's certificate chains to a certificate authority with the fingerprint (and matches the host name) before it sends the token. Windows PowerShell 5.1 and PowerShell 7 both work
 2. Downloads the signed bundle manifest (`woven-bundle.json` and `woven-bundle.json.minisig2`), the signature checker and the package from `GET /woven/v1/install/files/<name>`, sending the token only in the `Authorization` header
@@ -103,7 +103,7 @@ For a host without access to the server's Woven port, pick **Offline copy**. Dow
 sudo sh install.sh woven --from-file gameweaver-woven-1.3.0-x86_64-unknown-linux-musl.tar.gz --bundle-manifest woven-bundle.json --server https://gw.example.test:7443 --ca-sha256 <fingerprint>
 ```
 
-The dialog lists the SHA-256 of each file so you can compare them after copying. On Linux the script finds the file in the signed manifest by its size and SHA-256 and refuses a file that has no entry; with `--server` and `--ca-sha256` it enrolls afterwards, without them it only installs. A `.deb` or `.rpm` also needs `--helper-file <update helper package>` from the same bundle.
+The dialog lists the SHA-256 of each file so you can compare them after copying. On Linux the script finds the file in the signed manifest by its size and SHA-256 and refuses a file that has no entry; with `--server` and `--ca-sha256` it enrolls afterwards, without them it only installs. A `.deb` or `.rpm` also needs `--helper-file <update helper package>` from the same bundle; the update helper then keeps the package for rollbacks, checked against the same manifest. Without `--bundle-manifest` the script installs the package as given and tells you the command that keeps it.
 
 ### Which script to trust
 
@@ -137,7 +137,7 @@ It lists the running game server units, asks before stopping them, removes the u
 
 ## Install Woven from a package
 
-For Ubuntu 24.04 and other Debian- or RPM-family hosts, the release offers `gameweaver-woven-<version>-<arch>.deb` or `.rpm` and the matching `gameweaver-update-helper` package (the same file the server package needs). Ubuntu 24.04 on x86_64 is the tested platform; rpm and arm64 packages are best effort. Check the files against the release's signed `SHA256SUMS` first (see [install the server on Linux](install-server-linux.md#download-and-check-the-release)); the packages themselves are not signed. Woven needs `polkitd`, which the package pulls in.
+For Ubuntu 24.04 and other Debian- or RPM-family hosts, the release offers `gameweaver-woven-<version>-<arch>.deb` or `.rpm` and the matching `gameweaver-update-helper` package (the same file the server package needs). Ubuntu 24.04 on x86_64 is the tested platform; rpm and arm64 packages are best effort. Check the files against the release's signed `SHA256SUMS` first (see [install the server on Linux](install-server-linux.md#download-and-check-the-release)) and keep `SHA256SUMS` and `SHA256SUMS.minisig2` next to them; the `.deb` packages are not signed, release `.rpm` packages are to be GPG-signed. Woven needs `polkitd`, which the package pulls in.
 
 ```bash
 sudo apt install ./gameweaver-update-helper-<version>-amd64.deb ./gameweaver-woven-<version>-amd64.deb
@@ -155,6 +155,14 @@ The package creates the accounts `gameweaver-woven`, `gameweaver-game` and `game
 sudo /usr/bin/gw-woven enroll --server <url> --ca-sha256 <fingerprint>
 sudo systemctl start gameweaver-woven
 ```
+
+So that Woven updates from the server can roll back, keep the installed package for the update helper, which checks it against the signed `SHA256SUMS` first (`install.sh --kind deb|rpm` does this for you; see [updates](updates.md#keep-the-installed-package-for-rollbacks)):
+
+```bash
+sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component woven --package ./gameweaver-woven-<version>-amd64.deb --sums ./SHA256SUMS
+```
+
+Run it again after upgrading the packages by hand.
 
 Programs live in `/usr/bin/gw-woven` and `/usr/libexec/gameweaver`; everything else is where [Where Woven keeps its files](#where-woven-keeps-its-files) says. Upgrading (installing the newer packages, or from the server's **Admin > Updates**) keeps `woven.toml`, restarts only `gameweaver-woven` and leaves game servers running with the same process. Removing the packages stops Woven and, after listing them, every running game server unit; configuration, data and the accounts stay. Do not mix a package and a tarball install on one host.
 

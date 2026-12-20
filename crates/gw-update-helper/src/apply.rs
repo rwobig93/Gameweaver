@@ -109,7 +109,12 @@ impl Engine<'_> {
         Ok(Prepared { tree: None })
     }
 
-    fn check_package(&self, path: &Path, name: &str, version: &Version) -> Result<(), Refusal> {
+    pub(crate) fn check_package(
+        &self,
+        path: &Path,
+        name: &str,
+        version: &Version,
+    ) -> Result<(), Refusal> {
         let meta = self
             .platform
             .package_metadata(path)
@@ -232,7 +237,9 @@ impl Engine<'_> {
         let attempt = self.store.work_path().join(ATTEMPT_DIR);
         let missing = || {
             Refusal::new(format!(
-                "the installed {from} package is not cached and the spool has no verifiable copy; refusing the update because it could not be rolled back"
+                "the installed {from} package is not in the update helper's cache and the spool has no verifiable copy, so the update could not be rolled back and is refused; seed the cache with `{} seed-package --component {} --package <the installed {from} package> --sums SHA256SUMS` (the release's signed checksums, with SHA256SUMS.minisig2 next to it) and try again",
+                seed_program(self.kind),
+                self.component
             ))
         };
         if spool.open_untrusted(PREVIOUS_PACKAGE)?.is_none() {
@@ -266,19 +273,46 @@ impl Engine<'_> {
             .ok_or_else(missing)?;
         copy_bounded(file, &dest, self.max_file_bytes)
             .map_err(|e| Refusal::new(format!("copying the previous package failed: {e}")))?;
-        let sha = file_hash(&dest).map_err(|e| Refusal::new(e.to_string()))?;
-        let text = String::from_utf8_lossy(&sums);
-        let name = sums_entry(&text, &sha).ok_or_else(|| {
-            Refusal::new("the previous package is not listed in the signed SHA256SUMS")
-        })?;
-        if self.is_package() {
-            self.check_package(&dest, self.component.package(), from)?;
-        } else if !names_version(&name, from) || !name.to_ascii_lowercase().ends_with(".exe") {
-            return Err(Refusal::new(format!(
-                "the signed SHA256SUMS names the previous installer {name}, not a {from} installer"
-            )));
-        }
+        let listing = SignedListing::Sums(String::from_utf8_lossy(&sums).into_owned());
+        self.check_listed(&listing, &dest, from)?;
         Ok(dest)
+    }
+
+    /// Checks a copied release file against a verified signed listing: listed by its SHA-256
+    /// (and size, for a manifest entry), and the component's package of `version` (deb and
+    /// rpm metadata) or a `version` installer (NSIS file name).
+    pub(crate) fn check_listed(
+        &self,
+        listing: &SignedListing,
+        file: &Path,
+        version: &Version,
+    ) -> Result<(), Refusal> {
+        let sha = file_hash(file).map_err(|e| Refusal::new(e.to_string()))?;
+        let name = match listing {
+            SignedListing::Sums(text) => sums_entry(text, &sha).ok_or_else(|| {
+                Refusal::new("the package is not listed in the signed SHA256SUMS")
+            })?,
+            SignedListing::Entry { name, sha256, size } => {
+                let len = fs::metadata(file)
+                    .map_err(|e| Refusal::new(e.to_string()))?
+                    .len();
+                if !sha256.eq_ignore_ascii_case(&sha) || *size != len {
+                    return Err(Refusal::new(
+                        "the package does not match its entry in the signed manifest",
+                    ));
+                }
+                name.clone()
+            }
+        };
+        if self.is_package() {
+            self.check_package(file, self.component.package(), version)
+        } else if names_version(&name, version) && name.to_ascii_lowercase().ends_with(".exe") {
+            Ok(())
+        } else {
+            Err(Refusal::new(format!(
+                "the signed listing names the installer {name}, not a {version} installer"
+            )))
+        }
     }
 
     /// Stops the component, installs the new version and starts it. A failure after the stop
@@ -407,7 +441,9 @@ impl Engine<'_> {
         self.cache_installed(Path::new(&cached.path), &cached.version)
     }
 
-    fn cache_installed(&self, source: &Path, version: &Version) -> Result<(), String> {
+    /// Copies `source` into `installed/` under a fixed name and records it in `installed.json`
+    /// as the package of the installed `version`, replacing any earlier entry.
+    pub(crate) fn cache_installed(&self, source: &Path, version: &Version) -> Result<(), String> {
         let dir = self
             .store
             .fresh_dir(&format!("{INSTALLED_DIR}.new"))
@@ -439,7 +475,32 @@ impl Engine<'_> {
     }
 }
 
-fn package_extension(kind: InstallKind) -> &'static str {
+/// What a release signature vouches for, once the signature is verified: the text of a
+/// signed `SHA256SUMS`, or one artifact entry of a signed manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SignedListing {
+    /// A `sha256sum`-format list.
+    Sums(String),
+    /// One manifest artifact.
+    Entry {
+        /// Its file name.
+        name: String,
+        /// Lower-case hex SHA-256.
+        sha256: String,
+        /// Size in bytes.
+        size: u64,
+    },
+}
+
+/// How an administrator runs the helper on `kind`, for messages.
+pub(crate) fn seed_program(kind: InstallKind) -> &'static str {
+    match kind {
+        InstallKind::Deb | InstallKind::Rpm => "sudo /usr/libexec/gameweaver/gw-update-helper",
+        _ => "gw-update-helper",
+    }
+}
+
+pub(crate) fn package_extension(kind: InstallKind) -> &'static str {
     match kind {
         InstallKind::Deb => "deb",
         InstallKind::Rpm => "rpm",
@@ -590,7 +651,7 @@ fn copy_file(source: &Path, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_bounded(reader: File, dest: &Path, max: u64) -> io::Result<()> {
+pub(crate) fn copy_bounded(reader: File, dest: &Path, max: u64) -> io::Result<()> {
     let mut out = File::create(dest)?;
     let copied = io::copy(&mut reader.take(max + 1), &mut out)?;
     if copied > max {

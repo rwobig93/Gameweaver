@@ -87,6 +87,8 @@ CA_FILE=''
 HDR_FILE=''
 STAGE=''
 MANIFEST_ENTRIES=''
+PROOF_MANIFEST=''
+PROOF_SIG=''
 RESOLVED=0
 OFFLINE=0
 SERVER_FETCH_VERIFIER=0
@@ -522,6 +524,8 @@ load_manifest() {
     verify_signature "$1" "$2" || die "the bundle manifest signature is not valid for this release's keys; nothing was installed"
     MANIFEST_ENTRIES=$(parse_manifest "$1") || die "the bundle manifest has an unexpected shape; nothing was installed"
     BUNDLE_VERSION_HINT=$(manifest_version)
+    PROOF_MANIFEST=$1
+    PROOF_SIG=$2
 }
 
 # Settles on a checker or minisign; stops with the fix list when there is none.
@@ -986,6 +990,23 @@ install_packages() {
     esac
 }
 
+# Keeps the installed package in the update helper's cache: package updates roll back by
+# reinstalling it, and the helper never downloads. The helper verifies the package against the
+# signed bundle manifest it was installed from; without one it is left to the administrator.
+seed_rollback_package() {
+    # package
+    hint="sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component $COMPONENT --package <this package> --sums SHA256SUMS"
+    if [ -z "$PROOF_MANIFEST" ]; then
+        warn "the package was installed unchecked, so it was not kept for rollbacks; updates are refused until you run: $hint"
+        return 0
+    fi
+    if "$P/usr/libexec/gameweaver/gw-update-helper" seed-package --component "$COMPONENT" --package "$1" \
+        --bundle-manifest "$PROOF_MANIFEST" --signature "$PROOF_SIG"; then
+        return 0
+    fi
+    warn "the package could not be kept for rollbacks; updates are refused until you run: $hint"
+}
+
 enroll() {
     [ -n "$SERVER_URL" ] || return 0
     [ "$NO_ENROLL" -eq 0 ] || return 0
@@ -1085,6 +1106,7 @@ main() {
     fi
     if [ "$KIND" != tarball ]; then
         install_packages "$FROM_FILE" "$HELPER_FILE"
+        seed_rollback_package "$FROM_FILE"
     else
         install_stage
     fi

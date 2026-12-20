@@ -4,11 +4,15 @@
 //!   `gameweaver-update@<component>.service`; Windows: the helper service's binary path).
 //! - `service install|uninstall --component server|woven` (Windows): registers or removes the
 //!   helper service and applies its DACL.
+//! - `seed-package --component server|woven --package FILE (--sums FILE | --bundle-manifest
+//!   FILE) [--signature FILE]` (root or an elevated administrator): verifies the installed
+//!   package against its signed listing and caches it as the rollback source of the next update.
 //! - `version`.
 //!
-//! The component is the only input. Start arguments the Windows service manager passes are
-//! ignored, and nothing is read from the environment.
+//! The component is the only input of `run`. Start arguments the Windows service manager passes
+//! are ignored, and nothing is read from the environment.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -16,6 +20,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use gw_update_helper::request::HEALTH_TIMEOUT_BOUNDS;
+use gw_update_helper::seed::{SeedProof, SeedRequest};
 use gw_update_helper::{Helper, HelperComponent};
 
 #[derive(Parser)]
@@ -43,6 +48,30 @@ enum Command {
     Service {
         #[command(subcommand)]
         action: ServiceAction,
+    },
+    /// Verify the installed package (deb, rpm or NSIS installer) against the release's signed
+    /// SHA256SUMS or the server's signed Woven bundle manifest and keep it as the rollback
+    /// source of the next update.
+    SeedPackage {
+        /// `server` or `woven`.
+        #[arg(long, value_parser = parse_component)]
+        component: HelperComponent,
+        /// The installed package file.
+        #[arg(long)]
+        package: PathBuf,
+        /// The release's SHA256SUMS.
+        #[arg(
+            long,
+            required_unless_present = "bundle_manifest",
+            conflicts_with = "bundle_manifest"
+        )]
+        sums: Option<PathBuf>,
+        /// Woven only: the server's woven-bundle.json.
+        #[arg(long)]
+        bundle_manifest: Option<PathBuf>,
+        /// The signature; defaults to the listing's path with `.minisig2` appended.
+        #[arg(long)]
+        signature: Option<PathBuf>,
     },
     /// Print the version.
     Version,
@@ -88,7 +117,42 @@ fn main() -> ExitCode {
             exit(run(component, timeout, console))
         }
         Command::Service { action } => exit(service(action)),
+        Command::SeedPackage {
+            component,
+            package,
+            sums,
+            bundle_manifest,
+            signature,
+        } => {
+            let proof = match (sums, bundle_manifest) {
+                (Some(path), _) => SeedProof::Sums(path),
+                (None, Some(path)) => SeedProof::BundleManifest(path),
+                (None, None) => return exit(Err("pass --sums or --bundle-manifest".into())),
+            };
+            exit(seed(
+                component,
+                &SeedRequest::new(package, proof, signature),
+            ))
+        }
     }
+}
+
+fn seed(component: HelperComponent, request: &SeedRequest) -> Result<i32, String> {
+    #[cfg(unix)]
+    if !rustix::process::geteuid().is_root() {
+        return Err("seed-package needs root; run it with sudo".into());
+    }
+    let (config, securer, factory) = platform::setup(component, None)?;
+    let cached = Helper::new(config, securer, factory, Arc::new(AtomicBool::new(false)))
+        .seed(request)
+        .map_err(|e| format!("nothing was cached: {e}"))?;
+    println!(
+        "cached the installed {} {} package ({}) as the rollback source of the next update",
+        component.package(),
+        cached.version,
+        cached.path
+    );
+    Ok(0)
 }
 
 fn exit(result: Result<i32, String>) -> ExitCode {

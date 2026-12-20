@@ -23,12 +23,13 @@ use gw_update::records::{
 use gw_update::{InstallKind, Target, Version};
 use jiff::Timestamp;
 
-use crate::apply::{ATTEMPT_DIR, dir_hash, file_hash};
+use crate::apply::{ATTEMPT_DIR, SignedListing, dir_hash, file_hash};
 use crate::health::Timing;
 use crate::helper::{Config, Helper, RunOutcome};
 use crate::layout::{InstallLayout, Layout, install_layout};
 use crate::platform::{PackageMeta, Platform, PlatformError, parse_version_output};
-use crate::request::{ApplyPlan, HelperComponent, LoadedRequest, StagedFile};
+use crate::request::{ApplyPlan, HelperComponent, LoadedRequest, Refusal, StagedFile};
+use crate::seed::{SeedProof, SeedRequest};
 use crate::spool::{DEFAULT_MAX_FILE_BYTES, SpoolDir, SpoolPolicy};
 use crate::state::{InstalledPackage, PlainSecurer};
 
@@ -860,7 +861,7 @@ fn package_update_without_a_cached_previous_package_is_refused_untouched() {
     rig.fake.healthy("1.3.0");
     let outcome = rig.apply_verified("1.3.0", None);
     assert!(
-        matches!(&outcome, RunOutcome::Refused(r) if r.contains("not cached")),
+        matches!(&outcome, RunOutcome::Refused(r) if r.contains("not in the update helper's cache") && r.contains("seed-package --component woven")),
         "{outcome:?}"
     );
     assert_eq!(rig.fake.calls(), Vec::<String>::new());
@@ -1344,4 +1345,292 @@ fn work_dir_holds_state_and_status_mirrors_it() {
     assert_eq!(state.published(), rig.status());
     assert!(rig.layout.status_file().ends_with("status/woven.json"));
     assert!(rig.layout.work_dir.ends_with("woven"));
+}
+
+// Seeding the installed package (`seed-package`): verification with the signed fixtures,
+// caching after verification with listings built here (the fixtures' artifacts cannot be
+// reproduced).
+
+impl Rig {
+    fn base(&self) -> PathBuf {
+        self.layout.state_root.parent().unwrap().to_path_buf()
+    }
+
+    /// A downloaded file outside the work dir.
+    fn download(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.base().join("downloads").join(name);
+        write(&path, bytes);
+        path
+    }
+
+    fn package_file(&self, name: &str, version: &str) -> PathBuf {
+        self.download(
+            name,
+            format!("{} {version}", self.component.package()).as_bytes(),
+        )
+    }
+
+    fn seed_listed(
+        &self,
+        listing: &SignedListing,
+        package: &Path,
+    ) -> Result<CachedPrevious, Refusal> {
+        let mut helper = self.helper();
+        let session = helper.open_session().unwrap();
+        let ctx = helper.ctx(&session);
+        let installed = ctx.platform.installed_version().unwrap();
+        helper.seed_verified(&ctx, listing, package, &installed)
+    }
+
+    fn seed(&self, package: &Path, proof: SeedProof) -> Result<CachedPrevious, String> {
+        self.helper()
+            .seed(&SeedRequest::new(package.to_path_buf(), proof, None))
+            .map_err(|e| e.to_string())
+    }
+
+    fn installed_record(&self) -> Option<InstalledPackage> {
+        fs::create_dir_all(&self.layout.work_dir).unwrap();
+        InstalledPackage::load(&Confined::open_root(&self.layout.work_dir).unwrap()).unwrap()
+    }
+}
+
+fn entry_for(path: &Path, name: &str) -> SignedListing {
+    SignedListing::Entry {
+        name: name.to_owned(),
+        sha256: file_hash(path).unwrap(),
+        size: fs::metadata(path).unwrap().len(),
+    }
+}
+
+#[test]
+fn a_seeded_package_install_rolls_back_with_the_seeded_package() {
+    for kind in [InstallKind::Deb, InstallKind::Rpm] {
+        let rig = Rig::new(HelperComponent::Woven, kind);
+        let package = rig.package_file("gameweaver-woven-1.2.0.pkg", "1.2.0");
+        let cached = rig
+            .seed_listed(&entry_for(&package, "gameweaver-woven-1.2.0.pkg"), &package)
+            .unwrap();
+        let ext = if kind == InstallKind::Deb {
+            "deb"
+        } else {
+            "rpm"
+        };
+        assert_eq!(cached.version, v("1.2.0"));
+        assert_eq!(
+            Path::new(&cached.path),
+            rig.layout
+                .work_dir
+                .join("installed")
+                .join(format!("installed-1.2.0.{ext}"))
+        );
+        assert_eq!(cached.sha256, file_hash(&package).unwrap());
+        assert!(!rig.layout.work_dir.join("seed").exists());
+
+        rig.fake.healthy("1.2.0");
+        assert_eq!(
+            rig.apply_verified("1.3.0", None),
+            RunOutcome::Ended(Phase::RolledBack),
+            "{kind:?}"
+        );
+        assert!(
+            rig.fake
+                .calls()
+                .contains(&"install gameweaver-woven=1.2.0 downgrade=true".to_owned()),
+            "{kind:?}: {:?}",
+            rig.fake.calls()
+        );
+        assert_eq!(rig.fake.package("gameweaver-woven"), Some(v("1.2.0")));
+    }
+}
+
+#[test]
+fn a_package_listed_in_signed_sums_is_seeded_for_the_server_and_confirmed_updates_replace_it() {
+    let rig = Rig::new(HelperComponent::Server, InstallKind::Rpm);
+    let package = rig.package_file("gameweaver-server-1.2.0-x86_64.rpm", "1.2.0");
+    let sums = format!(
+        "{}  other.rpm\n{}  gameweaver-server-1.2.0-x86_64.rpm\n",
+        "b".repeat(64),
+        file_hash(&package).unwrap()
+    );
+    rig.seed_listed(&SignedListing::Sums(sums), &package)
+        .unwrap();
+    assert_eq!(rig.installed_record().unwrap().file.version, v("1.2.0"));
+    rig.fake.healthy("1.3.0");
+    assert_eq!(
+        rig.apply_verified("1.3.0", None),
+        RunOutcome::Ended(Phase::Confirmed)
+    );
+    assert_eq!(rig.state().cached_previous.unwrap().version, v("1.2.0"));
+    assert_eq!(rig.installed_record().unwrap().file.version, v("1.3.0"));
+}
+
+#[test]
+fn a_package_that_is_not_the_installed_one_is_not_seeded() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Deb);
+    let older = rig.package_file("old.deb", "1.1.0");
+    let err = rig
+        .seed_listed(&entry_for(&older, "old.deb"), &older)
+        .unwrap_err();
+    assert!(err.0.contains("expected gameweaver-woven 1.2.0"), "{err}");
+    let listed = rig.package_file("listed.deb", "1.2.0");
+    let other = rig.download("other.deb", b"gameweaver-woven 1.2.0 tampered");
+    let err = rig
+        .seed_listed(&entry_for(&listed, "listed.deb"), &other)
+        .unwrap_err();
+    assert!(err.0.contains("does not match its entry"), "{err}");
+    let err = rig
+        .seed_listed(
+            &SignedListing::Sums(format!("{}  x.deb\n", "a".repeat(64))),
+            &listed,
+        )
+        .unwrap_err();
+    assert!(err.0.contains("not listed"), "{err}");
+    assert_eq!(rig.installed_record(), None);
+}
+
+#[test]
+fn seed_inputs_must_be_regular_files_and_the_cache_name_is_fixed() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Deb);
+    let dir = rig.base().join("downloads").join("a-dir.deb");
+    fs::create_dir_all(&dir).unwrap();
+    let err = rig
+        .seed_listed(&SignedListing::Sums(String::new()), &dir)
+        .unwrap_err();
+    assert!(
+        err.0.contains("not a regular file") || err.0.contains("cannot open"),
+        "{err}"
+    );
+    let odd = rig.package_file("..evil name..deb", "1.2.0");
+    let cached = rig.seed_listed(&entry_for(&odd, "x.deb"), &odd).unwrap();
+    assert_eq!(
+        Path::new(&cached.path),
+        rig.layout
+            .work_dir
+            .join("installed")
+            .join("installed-1.2.0.deb")
+    );
+    let names: Vec<_> = fs::read_dir(rig.layout.work_dir.join("installed"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["installed-1.2.0.deb"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_seed_input_is_refused() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Deb);
+    let package = rig.package_file("real.deb", "1.2.0");
+    let link = rig.base().join("downloads").join("link.deb");
+    std::os::unix::fs::symlink(&package, &link).unwrap();
+    let err = rig
+        .seed_listed(&entry_for(&package, "real.deb"), &link)
+        .unwrap_err();
+    assert!(err.0.contains("a link"), "{err}");
+    assert_eq!(rig.installed_record(), None);
+}
+
+#[test]
+fn seed_proofs_must_carry_a_valid_release_signature() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Deb);
+    let package = rig.package_file("gameweaver-woven_1.2.0_amd64.deb", "1.2.0");
+    // A signed file that does not list the package: the signature passes, the lookup fails.
+    let sums = rig.download("SHA256SUMS", &fixture("release-1.3.0.json"));
+    rig.download(
+        "SHA256SUMS.minisig2",
+        &fixture("release-1.3.0.json.minisig2"),
+    );
+    let err = rig
+        .seed(&package, SeedProof::Sums(sums.clone()))
+        .unwrap_err();
+    assert!(err.contains("not listed"), "{err}");
+
+    let mut tampered = fixture("release-1.3.0.json");
+    let at = tampered.iter().position(|b| *b == b'1').unwrap();
+    tampered[at] = b'2';
+    fs::write(&sums, tampered).unwrap();
+    let err = rig
+        .seed(&package, SeedProof::Sums(sums.clone()))
+        .unwrap_err();
+    assert!(err.contains("signature of SHA256SUMS was refused"), "{err}");
+
+    fs::remove_file(rig.base().join("downloads").join("SHA256SUMS.minisig2")).unwrap();
+    let err = rig.seed(&package, SeedProof::Sums(sums)).unwrap_err();
+    assert!(err.contains("cannot open"), "{err}");
+    assert_eq!(rig.installed_record(), None);
+    assert!(!rig.layout.work_dir.join("seed").exists());
+}
+
+#[test]
+fn a_bundle_manifest_proves_only_the_installed_woven_version() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Deb);
+    let manifest = rig.download("woven-bundle.json", &fixture("woven-bundle-1.3.0.json"));
+    rig.download(
+        "woven-bundle.json.minisig2",
+        &fixture("woven-bundle-1.3.0.json.minisig2"),
+    );
+    let package = rig.package_file("gameweaver-woven_1.2.0_amd64.deb", "1.2.0");
+    let err = rig
+        .seed(&package, SeedProof::BundleManifest(manifest.clone()))
+        .unwrap_err();
+    assert!(err.contains("bundle manifest was refused"), "{err}");
+
+    // Installed 1.3.0: the signed manifest is accepted and its deb entry is compared.
+    rig.install_version("1.3.0");
+    let package = rig.package_file("gameweaver-woven_1.3.0_amd64.deb", "1.3.0");
+    let err = rig
+        .seed(&package, SeedProof::BundleManifest(manifest.clone()))
+        .unwrap_err();
+    assert!(err.contains("does not match its entry"), "{err}");
+    assert_eq!(rig.installed_record(), None);
+
+    let server = Rig::new(HelperComponent::Server, InstallKind::Deb);
+    let manifest = server.download("woven-bundle.json", &fixture("woven-bundle-1.3.0.json"));
+    let err = server
+        .seed(&package, SeedProof::BundleManifest(manifest))
+        .unwrap_err();
+    assert!(err.contains("lists only Woven packages"), "{err}");
+}
+
+#[test]
+fn seeding_is_refused_for_archives_and_during_an_update() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Tarball);
+    let package = rig.package_file("x.deb", "1.2.0");
+    let err = rig
+        .seed(&package, SeedProof::Sums(package.clone()))
+        .unwrap_err();
+    assert!(err.contains("nothing to seed"), "{err}");
+
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Rpm);
+    rig.prepare_dirs();
+    let work = Confined::open_root(&rig.layout.work_dir).unwrap();
+    let mut state = HelperState::new(gw_update::Component::Woven, InstallKind::Rpm);
+    let mut attempt =
+        gw_update::records::Attempt::new(UpdateAction::Apply, v("1.2.0"), v("1.3.0"), None, None);
+    attempt.mark_applied().unwrap();
+    state.attempt = Some(attempt);
+    state.store(&work).unwrap();
+    let package = rig.package_file("x.rpm", "1.2.0");
+    let err = rig
+        .seed(&package, SeedProof::Sums(package.clone()))
+        .unwrap_err();
+    assert!(err.contains("update is in progress"), "{err}");
+}
+
+#[test]
+fn a_seed_after_an_install_kind_change_survives_the_next_run() {
+    let rig = Rig::new(HelperComponent::Woven, InstallKind::Deb);
+    rig.prepare_dirs();
+    let work = Confined::open_root(&rig.layout.work_dir).unwrap();
+    HelperState::new(gw_update::Component::Woven, InstallKind::Tarball)
+        .store(&work)
+        .unwrap();
+    let package = rig.package_file("x.deb", "1.2.0");
+    // Refused at the signature, after the state took the new kind.
+    let _ = rig.seed(&package, SeedProof::Sums(package.clone()));
+    assert_eq!(rig.state().install_kind, InstallKind::Deb);
+    rig.seed_listed(&entry_for(&package, "x.deb"), &package)
+        .unwrap();
+    assert_eq!(rig.run(), RunOutcome::Idle);
+    assert_eq!(rig.installed_record().unwrap().file.version, v("1.2.0"));
 }

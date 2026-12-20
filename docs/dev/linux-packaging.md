@@ -66,6 +66,7 @@ Preconditions run before any network contact: root, `curl` 7.55 or newer, `opens
 2. The token comes from `GW_ENROLL_TOKEN` or a hidden prompt and is written to a 0600 header file in the private temp dir; requests use `curl -H @file`, so it is never on a command line. `set -x` is turned off at the top of the script. Enrollment gets the token on standard input (`gw-woven enroll --token-file -`)
 3. The manifest and its signature are fetched with size limits and verified before parsing. The parser accepts only the exact line format below; any other line, a scope other than `woven-bundle`, a duplicate key or an unsafe file name stops the script
 4. `woven-<kind>-<target>` (and `update-helper-<kind>-<target>` for deb and rpm) is downloaded with a size cap and checked against the manifest's size and SHA-256 before installing. HTTP 401 prints one message for every refusal; 429 and 503 print the `Retry-After` time
+5. For deb and rpm, after the package manager call, the update helper caches the Woven package as the rollback source, checked against the same verified manifest (see [Rollback source](#rollback-source))
 
 ### Manifest line format
 
@@ -114,7 +115,7 @@ Maintainer scripts (`packaging/nfpm/scripts/`) are POSIX sh, idempotent, downloa
 
 | When | Server | Woven |
 | --- | --- | --- |
-| First install | create `gameweaver`, fix config ownership, create the key-encryption key, `daemon-reload`, enable the unit without starting it, print the next steps | create the three accounts and the group membership, fix config ownership, create `/srv/gameweaver-woven/servers`, tmpfiles, enable `gw-steam.socket` (started) and `gameweaver-woven` (not started), print the enroll hint (the command `install.sh` prints) |
+| First install | create `gameweaver`, fix config ownership, create the key-encryption key, `daemon-reload`, enable the unit without starting it, print the next steps and the `seed-package` command | create the three accounts and the group membership, fix config ownership, create `/srv/gameweaver-woven/servers`, tmpfiles, enable `gw-steam.socket` (started) and `gameweaver-woven` (not started), print the enroll hint (the command `install.sh` prints) and the `seed-package` command |
 | Upgrade or downgrade | `daemon-reload`, `try-restart gameweaver-server` | `daemon-reload`, `try-restart gameweaver-woven`; `gw-game@*` instances are never touched |
 | Removal | stop and disable the unit | stop every `gw-game@*` instance (listed first), Woven and the Steam units, disable |
 | After removal | `daemon-reload` | `daemon-reload` |
@@ -123,9 +124,19 @@ Configuration, the key, data and the accounts stay after removal, and after `apt
 
 ### Inputs for the pipeline
 
-`package-nfpm.sh` needs a built `target/<arch>-unknown-linux-musl/release` (or `--bin-dir`), `nfpm` on `PATH`, `--woven-bundle` for the server, and the environment `GW_HOMEPAGE` (the project URL, `CI_PROJECT_URL`), `GW_MAINTAINER` (default a placeholder address), `SOURCE_DATE_EPOCH` and `REQUIRE_SIGNED_BUNDLE` as in `package-tarball.sh`. It writes `gameweaver-<component>-<version>-<arch>.<deb|rpm>` with `<arch>` `amd64` or `arm64` for deb and `x86_64` or `aarch64` for rpm (no `~` in the names, so they fit the bundle manifest's file name rule). Build the helper and Woven packages first: they are bundle inputs of the server package. Packages are not signed in v1; integrity is the signed `SHA256SUMS` and the bundle manifest. Repository signing (apt `Release` signature, `rpm --addsign`) belongs with a future apt or yum repository. rpm 6 (Fedora) refuses unsigned packages for `rpm -U` unless `--nosignature` is given; rpm 4 on Rocky and RHEL accepts them. Until the decision on signing rpm packages is made, the helper does not pass `--nosignature`, so a package update on rpm 6 is refused by rpm; the flag is the single switch `RPM_SKIP_SIGNATURE_CHECK` in `crates/gw-update-helper/src/platform.rs`.
+`package-nfpm.sh` needs a built `target/<arch>-unknown-linux-musl/release` (or `--bin-dir`), `nfpm` on `PATH`, `--woven-bundle` for the server, and the environment `GW_HOMEPAGE` (the project URL, `CI_PROJECT_URL`), `GW_MAINTAINER` (default a placeholder address), `SOURCE_DATE_EPOCH` and `REQUIRE_SIGNED_BUNDLE` as in `package-tarball.sh`. It writes `gameweaver-<component>-<version>-<arch>.<deb|rpm>` with `<arch>` `amd64` or `arm64` for deb and `x86_64` or `aarch64` for rpm (no `~` in the names, so they fit the bundle manifest's file name rule). Build the helper and Woven packages first: they are bundle inputs of the server package. Deb packages are not signed; their integrity is the signed `SHA256SUMS` and the bundle manifest. Repository signing (apt `Release` signature) belongs with a future apt repository. rpm 6 (Fedora) refuses unsigned packages for `rpm -U` unless `--nosignature` is given; rpm 4 on Rocky and RHEL accepts them. Owner decision (2026-12-20): release rpm packages are GPG-signed in the release pipeline (planned, not built yet) and the helper keeps rpm signature checks on: it never passes `--nosignature` (`RPM_SKIP_SIGNATURE_CHECK` in `crates/gw-update-helper/src/platform.rs` stays `false`). Develop snapshots stay unsigned, so rpm 6 refuses them for helper updates; install them by hand.
 
 The helper installs the helper package together with the component package only when the staged helper version is newer than the installed one (`dpkg-query` or `rpm -q`, compared as semver, so `~rc` sorts before the release). rpm 6 fails with "already installed" on an equal version, and `dpkg -i` would downgrade a newer helper left by the other component's update.
+
+### Rollback source
+
+The helper rolls a package update back by reinstalling the installed package, and it never downloads, so every package install keeps that package in the helper's work dir (`installed/installed-<version>.<deb|rpm>`), verified by `gw-update-helper seed-package` ([ADR 0004](adr/0004-privileged-update-helper.md#seeding-the-installed-package)). A maintainer script never sees the package file, so:
+
+- `install.sh --kind deb|rpm` (server mode, or `--from-file` with `--bundle-manifest`) runs `/usr/libexec/gameweaver/gw-update-helper seed-package --component woven --package <file> --bundle-manifest <verified manifest>` after the package manager call. A failed seed only warns, because the packages are installed; `--from-file` without a manifest skips it with the same warning. Both name the command to run
+- The server and Woven postinst print the `seed-package --sums SHA256SUMS` command on a first install, for hand installs
+- After a confirmed update the helper keeps the package it installed; after a rollback, the restored one
+
+Without an entry for the installed version the helper refuses a package update before stopping anything, and the refusal names the command.
 
 ### Package lint results
 
@@ -137,7 +148,7 @@ The helper installs the helper package together with the component package only 
 
 ## Tests
 
-- `scripts/ci/test-install-scripts.sh`: builds fake releases with `package-tarball.sh` (stand-in binaries and a stand-in checker whose signature is the file's SHA-256), then covers stamps, reproducibility, bundle checks, layout, modes (skipped where the file system keeps none), upgrade keeping config, bundle swap, unpacked-directory install, uninstall and purge, offline manifest checks (tampered file, bad signature, unexpected line, other scope), checker pinning (a checker with another hash never runs), the registry flow with the download stubbed, and, with `openssl` and `curl`, server mode against `openssl s_server`: wrong pin, matching checker, another release's checker, `--minisign`, tampered artifact and manifest, token never in output. Run it on Ubuntu to match dash and mawk:
+- `scripts/ci/test-install-scripts.sh`: builds fake releases with `package-tarball.sh` (stand-in binaries and a stand-in checker whose signature is the file's SHA-256), then covers stamps, reproducibility, bundle checks, layout, modes (skipped where the file system keeps none), upgrade keeping config, bundle swap, unpacked-directory install, uninstall and purge, offline manifest checks (tampered file, bad signature, unexpected line, other scope), checker pinning (a checker with another hash never runs), the registry flow with the download stubbed, the rollback seed of a package install (the helper gets the package and the verified manifest; a failed or skipped seed only warns and names the command), and, with `openssl` and `curl`, server mode against `openssl s_server`: wrong pin, matching checker, another release's checker, `--minisign`, tampered artifact and manifest, token never in output. Run it on Ubuntu to match dash and mawk:
 
   ```bash
   docker run --rm -v "$PWD:/w:ro" ubuntu:24.04 bash -c 'apt-get update -qq && apt-get install -y -qq curl openssl >/dev/null && bash /w/scripts/ci/test-install-scripts.sh'

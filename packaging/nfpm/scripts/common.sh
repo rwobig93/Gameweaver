@@ -63,3 +63,11 @@ gw_ensure_dir() {
 gw_reload() {
     if gw_systemd_running; then systemctl daemon-reload || true; fi
 }
+
+# Package updates roll back by reinstalling the installed package, which a maintainer script
+# cannot keep because it never sees the package file.
+gw_rollback_hint() {
+    # component
+    gw_say "Updates from the web app roll back by reinstalling this package; unless install.sh installed it, keep a verified copy with:"
+    gw_say "  sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component $1 --package <this package> --sums SHA256SUMS"
+}

@@ -173,8 +173,9 @@ pub fn helper_package_needed(installed: Option<&Version>, staged: &Version) -> b
     installed.is_none_or(|installed| staged > installed)
 }
 
-/// Whether `rpm` gets `--nosignature`. rpm 6 refuses unsigned packages without it; the
-/// packages are unsigned until the signing decision is made, so this stays the one switch.
+/// Whether `rpm` gets `--nosignature`: never. Release rpm packages are to be GPG-signed by the
+/// release pipeline, so rpm keeps checking signatures; develop snapshots are unsigned and rpm 6
+/// refuses them for a helper update.
 pub const RPM_SKIP_SIGNATURE_CHECK: bool = false;
 
 /// Arguments of `rpm` for installing packages (before the package paths).

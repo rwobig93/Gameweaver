@@ -82,10 +82,11 @@ On a host's page, **Update Woven to <version>** shows where the version comes fr
 - Woven first waits up to 15 minutes for running commands such as installs, updates and backups; if they are still running then, the update fails with `busy` and nothing changes
 - a version the host already failed or rolled back needs an extra confirmation
 - a release target can be newer than this server
+- a **Release notes** link opens the notes of the target version in a new tab; it comes from the signed manifest and is left out when the manifest has none
 
 The page then follows the update: verifying, downloading, staging, restarting. It succeeds when the host reconnects with the new version, fails when the host comes back on the old one, and expires after 15 minutes without either.
 
-On the hosts list, **Update Woven** pushes several hosts in stages of N at a time (5 by default). Each host gets its own target and package; hosts without an available update are listed as skipped with the reason, hosts that already failed a version are skipped, and a stage that fails stops the next ones. The page must stay open while the stages run.
+On the hosts list, **Update Woven** pushes several hosts in stages of N at a time (5 by default). Each host gets its own target and package; hosts without an available update are listed as skipped with the reason, hosts that already failed a version are skipped, and a stage that fails stops the next ones. The dialog links the release notes of each target version when the manifest has them. The page must stay open while the stages run.
 
 How the server gets the package depends on the source. From the bundle, nothing is downloaded from the internet. From a release (the source `release` or the fallback), the server downloads the package from the release server after the push, checks its size and SHA-256 against the signed manifest, keeps only the newest version in `<data dir>/woven-release/`, and checks the file again on every download. Either way the host downloads the package from the server over its own certificate, only while its update runs, and Woven and the update helper check the signature, the hash, the version (never older than one they already saw) and that the package is for their own install kind and system.
 
@@ -93,7 +94,7 @@ How the server gets the package depends on the source. From the bundle, nothing 
 
 The update helper keeps the previous Woven and a copy of Woven's settings database (`woven.db`: queued results, local secrets, settings) taken just before the update. If the new Woven does not report healthy within 6 minutes, the helper puts the previous Woven back and Woven restores that copy before it starts. The runtime database (`runtime.db`: running servers, their launch secrets and the command journal) is never copied or restored, so the previous Woven still re-attaches every running game server, including servers started by the new version. The host's page and the update's activity show the rolled back version and the reason, and the version is marked as failed on that host.
 
-For `.deb`, `.rpm` and Windows installer hosts, the helper can roll back only when it has the previous package and its signed checksum list in its cache; without them it refuses the update before anything stops.
+For `.deb`, `.rpm` and Windows installer hosts, the helper rolls back by reinstalling the previous package, so it needs that package in its records; without it the update is refused before anything stops. See [keep the installed package for rollbacks](#keep-the-installed-package-for-rollbacks).
 
 ### Automatic Woven updates
 
@@ -104,7 +105,7 @@ With `updates.woven_auto_update` on (off by default; needs `system.update` and, 
 3. It pushes one canary host. Once a host succeeded, it pushes up to 5 hosts at a time, each batch after the previous one finished.
 4. A failed or expired update pauses the rollout and everyone with `system.update` gets a notification. **Resume** or **Cancel** it under **Automatic Woven updates** in **Admin > Updates**. A host that was `busy` goes to the end of the queue, three tries at most.
 
-Only enabled, online hosts whose target is the bundled version are pushed; hosts on a release or fallback target, hosts that already failed the version, and newer or up-to-date hosts are listed as skipped with the reason. Hosts that come online later, including newly added ones with an older Woven, are queued while the rollout is open. Nothing is pushed in maintenance, while a server update or rollback runs, after a server rollback, or with `updates.woven_source` set to `release`. Turning the setting off cancels the queued hosts and lets running updates finish. Automatic pushes are audited with the actor `system` and the reason `auto_update`, and reach hosts of every owner.
+Only enabled, online hosts whose target is the bundled version are pushed; hosts on a release or fallback target, hosts that already failed the version, and newer or up-to-date hosts are listed as skipped with the reason. Hosts that come online later, including newly added ones with an older Woven, are queued while the rollout is open. Nothing is pushed in maintenance, while a server update or rollback runs, after a server rollback, or with `updates.woven_source` set to `release`. Turning the setting off cancels the queued hosts and lets running updates finish. A server restart does not lose the rollout: its queue is kept in the database, hosts already pushed are not pushed again, and the rollout continues when the hosts reconnect (or stays cancelled if you turned the setting off meanwhile). Automatic pushes are audited with the actor `system` and the reason `auto_update`, and reach hosts of every owner.
 
 ## Roll back an update
 
@@ -185,6 +186,24 @@ The helper is the only part of Gameweaver that runs as `root` (Linux) or `SYSTEM
 
 Only `root` or Administrators can read the helper records. Do not edit them: they hold the list of releases already seen, which protects against installing an old release.
 
+## Keep the installed package for rollbacks
+
+A `.deb` or `.rpm` install rolls an update back by reinstalling the package of the version that ran before, and the update helper never downloads anything. It keeps that package in its records folder (`installed/`):
+
+- `install.sh --kind deb` or `--kind rpm`, from the server or from an offline copy with `--bundle-manifest`, puts the package it installed there after the helper checked it against the signed bundle manifest
+- every confirmed update keeps the package it installed, and a rollback keeps the restored one
+- after you install or upgrade a package yourself (`apt install ./...`, `dnf install ./...`, `rpm -U`, or `install.sh --from-file` without a manifest), put it there yourself
+
+Download the release's `SHA256SUMS` and `SHA256SUMS.minisig2` into the folder with the package, then run:
+
+```bash
+sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component woven --package ./gameweaver-woven-<version>-amd64.deb --sums ./SHA256SUMS
+```
+
+Use `--component server` and the server package on a server. The helper checks the signature of `SHA256SUMS` with its own release keys, that it lists the package and that the package is the installed version, then copies it into its records; anything else is refused and nothing is kept. For Woven, the server's signed bundle manifest also works (`--bundle-manifest woven-bundle.json` instead of `--sums`) when it is for the installed version. Run it while no update is running.
+
+Without the package, an update of the host is refused before anything stops, and the reason names this command. A server with internet access also downloads its previous package from the release server when it updates itself. Development snapshots have no signed `SHA256SUMS`, so their packages cannot be kept and package updates of a snapshot install are refused. Tarball and zip installs need nothing: the helper copies the installed files before each update.
+
 ## Recover from an interrupted update
 
 If the machine lost power or the helper was stopped during an update, start the helper again. It finishes the update or puts the previous version back; it never leaves a half-installed version.
@@ -226,6 +245,7 @@ On Windows, read `helper.log` in the helper records folder.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | The update was refused and nothing changed | The release failed a check: bad signature, older than a release already seen, or a package of another type | Read the reason in the helper log; download the release again |
+| The update was refused because the installed package is not in the update helper's cache | A `.deb` or `.rpm` was installed or upgraded by hand, so the helper has nothing to roll back to | Run the `seed-package` command from [keep the installed package for rollbacks](#keep-the-installed-package-for-rollbacks), then update again |
 | The update was rolled back | The service did not report healthy on the new version | Check the service log for the new version's startup error; the failed version is skipped by automatic updates |
 | Apply says `pg_tools_missing` or `pg_restore_not_permitted` | PostgreSQL client tools of the database's major version are missing or untrusted, or the role cannot recreate the schema | Install the tools and set `updates.pg_bin_dir`, fix the role, or update with the acknowledgement; see [PostgreSQL client tools](#postgresql-client-tools) |
 | The server does not start after a rollback and its log says restoring the database snapshot failed | A PostgreSQL restore was interrupted after Gameweaver renamed its schema aside; the data sits in a `<schema>_pre_restore_<time>` schema | Start the server again: it renames the schema back before retrying the restore. If it still fails, run `ALTER SCHEMA "<schema>_pre_restore_<time>" RENAME TO "<schema>"` as the database owner and start it |

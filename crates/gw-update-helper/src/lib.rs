@@ -16,6 +16,7 @@
 //! - [`apply`]: per-kind apply, previous-version cache and restore.
 //! - [`health`]: waiting for health and restore reports.
 //! - `rollback` and `recover`: rollback paths and recover mode.
+//! - [`seed`]: verifying and caching the installed package outside an update.
 //! - [`platform`]: the privileged effects behind a trait.
 //! - [`service_windows`]: the Windows helper service, its DACL and version dirs.
 
@@ -29,6 +30,7 @@ pub mod platform;
 mod recover;
 pub mod request;
 mod rollback;
+pub mod seed;
 pub mod service_windows;
 pub mod spool;
 pub mod state;

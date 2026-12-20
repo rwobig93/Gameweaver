@@ -363,6 +363,48 @@ rc_is 0 "minisign 2.0 is used when no pinned checker matches ($OUT)"
 run_install "$EVIL/install.sh" woven --from-file "$EVIL/woven.tar.gz" --bundle-manifest "$EVIL/woven-bundle.json" --minisign "$WORK/minisign-old" --yes
 rc_not0 "minisign older than 2.0 is refused"
 
+# --- the installed package kept for rollbacks (deb and rpm installs) ----------------------------
+
+log_info "install.sh seeds the update helper's package cache"
+SEED="$WORK/seed"
+mkdir -p "$SEED/root/usr/libexec/gameweaver"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >"%s"\nexit "${GW_TEST_SEED_RC:-0}"\n' "$SEED/args" \
+    >"$SEED/root/usr/libexec/gameweaver/gw-update-helper"
+chmod 0755 "$SEED/root/usr/libexec/gameweaver/gw-update-helper"
+# Sourced next to the stamped script and checker, so load_manifest verifies for real.
+cat >"$OFFLINE/seed-run.sh" <<'RUN'
+GW_INSTALL_SOURCE_ONLY=1
+. "$(dirname "$0")/install.sh"
+detect_target
+TMP=$(mkprivate)
+trap cleanup EXIT
+COMPONENT=woven
+if [ "${GW_TEST_SEED_PROOF:-1}" = 1 ]; then
+    load_manifest "$(dirname "$0")/woven-bundle.json" "$(dirname "$0")/woven-bundle.json.minisig2"
+fi
+seed_rollback_package /downloads/woven.deb
+RUN
+seed_case() { # proof helper-rc
+    rm -f "$SEED/args"
+    set +e
+    OUT="$(GW_INSTALL_ROOT="$SEED/root" TMPDIR="$WORK" GW_TEST_SEED_PROOF="$1" GW_TEST_SEED_RC="$2" sh "$OFFLINE/seed-run.sh" 2>&1)"
+    RC=$?
+    set -e
+}
+seed_case 1 0
+rc_is 0 "seeding after a verified package install succeeds ($OUT)"
+check_text "$(cat "$SEED/args" 2>/dev/null)" \
+    "seed-package --component woven --package /downloads/woven.deb --bundle-manifest $OFFLINE/woven-bundle.json --signature $OFFLINE/woven-bundle.json.minisig2" \
+    "the helper gets the package and the verified bundle manifest"
+seed_case 1 1
+rc_is 0 "a failed seed does not fail the install"
+expect_in "a failed seed names the command to run" "$OUT" "seed-package --component woven --package <this package> --sums SHA256SUMS"
+seed_case 0 0
+rc_is 0 "an unchecked package install still succeeds"
+check_not "an unchecked package is never handed to the helper" test -e "$SEED/args"
+expect_in "an unchecked package install names the command to run" "$OUT" "updates are refused until you run"
+check_not "no temporary files are left after seeding" leftover_temp
+
 # --- downloads from the registry, with the network stubbed --------------------------------------
 
 log_info "install.sh registry download"

@@ -169,6 +169,10 @@ impl Helper {
         self.config.layout.component
     }
 
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
     pub(crate) fn log(&self, store: Option<&Store>, message: &str) {
         let line = format!(
             "{} gw-update-helper[{}]: {message}",

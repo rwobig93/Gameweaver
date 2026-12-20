@@ -35,5 +35,6 @@ else
     gw_say "Installed. Enroll this host with the command from the server's Add host dialog:"
     gw_say "  sudo /usr/bin/gw-woven enroll --server <url> --ca-sha256 <fingerprint>"
     gw_say "then start Woven with: systemctl start gameweaver-woven"
+    gw_rollback_hint woven
 fi
 exit 0
