@@ -37,8 +37,10 @@ fn text() -> impl Strategy<Value = String> {
     "[ -~]{0,64}"
 }
 
+/// A confined relative path: components start with a letter that is not a device-name prefix
+/// and never end in a dot, so `.`, `..`, `con`, `com1` and `x.` cannot be generated.
 fn path() -> impl Strategy<Value = String> {
-    "[a-z0-9_]{1,12}(/[a-z0-9_.]{1,12}){0,3}"
+    "f[a-z0-9_]{0,11}(/f[a-z0-9_.]{0,10}[a-z0-9_]){0,3}"
 }
 
 fn semver() -> impl Strategy<Value = String> {

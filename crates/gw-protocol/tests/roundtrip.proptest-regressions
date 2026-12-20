@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9518af729053387eed6e468a1bb885c195645f9e9561e04705edc0c009f5905a # shrinks to envelope = Envelope { v: 1, id: 00000000-0000-0000-0000-000000000000, correlation_id: None, seq: 0, sent_at: 0, body: Command(Command { command_id: 00000000-0000-0000-0000-000000000000, lease_secs: 1, attempt: 1, kind: ModInstall { server_id: 00000000-0000-0000-0000-000000000000, plan: ModInstallPlan { mod_id: 00000000-0000-0000-0000-000000000000, source: File { version: "a", artifact: Artifact { source: ServerFile { file_id: 00000000-0000-0000-0000-000000000000 }, hash_kind: Sha256, hash: "a00a0a0a0aa0aa000a0aaa000a000aa0000a0a00aa00cf8e5cee4ad30eba29a0", max_bytes: 39982218883 }, file_name: "pls_r.jar", archive: Some(ModArchive { strip_components: 3, max_extracted_bytes: None }) }, target_dir: "xr__g_8im8_/tu/4c_/..9y.z.", stop_first: false } } }) }
