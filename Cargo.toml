@@ -18,6 +18,7 @@ gw-protocol = { path = "crates/gw-protocol" }
 gw-query = { path = "crates/gw-query" }
 gw-testkit = { path = "crates/gw-testkit" }
 gw-update = { path = "crates/gw-update" }
+gw-update-helper = { path = "crates/gw-update-helper" }
 # Woven uses the protocol, spec and exit record only; the supervisor is behind the `shim` feature.
 gw-shim = { path = "crates/gw-shim", default-features = false }
 
@@ -33,6 +34,8 @@ sha2 = { version = "0.11.3", default-features = false }
 sha1 = { version = "0.11.0", default-features = false }
 # Verifies minisign signatures (legacy Ed25519 and SLH-DSA): catalogue upstream bundles.
 minisign-verify = { version = "0.3.2", default-features = false }
+# Release version ordering for update manifests and the anti-rollback trust state.
+semver = { version = "1.0.28", default-features = false, features = ["std"] }
 
 # Errors and logging
 thiserror = { version = "2.0.21", default-features = false }
@@ -60,6 +63,8 @@ croner = { version = "5.1.0", default-features = false, features = ["std", "jiff
 serde_json_path = { version = "0.7.2", default-features = false }
 # Limits the body of ordinary requests while file uploads stream.
 http-body-util = { version = "0.1.5", default-features = false }
+# Decodes and re-encodes uploaded avatars (PNG, JPEG, WebP only).
+image = { version = "0.25.10", default-features = false }
 
 # TLS and certificates. aws-lc-rs is the only crypto provider in the workspace
 # (docs/dev/adr/0001-tls-crypto-provider.md): never enable the ring features, and

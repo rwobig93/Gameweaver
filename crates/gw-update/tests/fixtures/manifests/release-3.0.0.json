@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "product": "gameweaver",
+  "scope": "release",
+  "channel": "stable",
+  "version": "3.0.0",
+  "released_at": "2026-12-01T00:00:00Z",
+  "min_version_allowed": "2.0.0",
+  "notes_url": "https://example.invalid/gameweaver/releases/3.0.0",
+  "artifacts": {
+    "server-tarball-x86_64-unknown-linux-musl": {
+      "url": "https://example.invalid/gameweaver/3.0.0/gameweaver-server-3.0.0-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "960dfcf920bcaa94de141b928d9df1d2dffb2246415c1aa7adf7a278fe91b931",
+      "size": 21000000
+    },
+    "server-deb-x86_64-unknown-linux-musl": {
+      "url": "https://example.invalid/gameweaver/3.0.0/gameweaver-server_3.0.0_amd64.deb",
+      "sha256": "64d0c6e68d3618ff54ab8c93cd66a416363846f83a5915c1ea1981175f08bd9b",
+      "size": 20000000
+    },
+    "server-nsis-x86_64-pc-windows-msvc": {
+      "url": "https://example.invalid/gameweaver/3.0.0/gameweaver-server-3.0.0-setup.exe",
+      "sha256": "404ded8ff175d4254a3c04aa99d971c734aa274022c89a16d78512983c3ac217",
+      "size": 22000000
+    },
+    "woven-deb-x86_64-unknown-linux-musl": {
+      "url": "https://example.invalid/gameweaver/3.0.0/gameweaver-woven_3.0.0_amd64.deb",
+      "sha256": "443acae8f06c40b92a85ec44b4116b26e4063e7b566fd5a3ffcc7bebb343f3ad",
+      "size": 9000000
+    },
+    "woven-zip-x86_64-pc-windows-msvc": {
+      "url": "https://example.invalid/gameweaver/3.0.0/gameweaver-woven-3.0.0-x86_64-pc-windows-msvc.zip",
+      "sha256": "5d17ae34f1afe1554350d1a71077cb87cc35b2b46db33a74cd2b1b05906db370",
+      "size": 9500000
+    },
+    "update-helper-deb-x86_64-unknown-linux-musl": {
+      "url": "https://example.invalid/gameweaver/3.0.0/gameweaver-update-helper_3.0.0_amd64.deb",
+      "sha256": "10369741d2359146b3f35bd004363cd0ce93ceb3965c82179d8d381e26a85085",
+      "size": 2000000
+    }
+  }
+}

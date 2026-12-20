@@ -1,0 +1,30 @@
+[package]
+name = "gw-verify"
+description = "Standalone release signature checker for the install scripts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Swaps the embedded release keys for the gw-update test keys. Never enabled in release
+# builds; the crate's own tests enable it through the dev-dependency below.
+test-keys = []
+
+[[bin]]
+name = "gw-verify"
+path = "src/main.rs"
+
+# Only minisign-verify and std, so the checker stays small and auditable (guarded by
+# tests/deps.rs).
+[dependencies]
+minisign-verify.workspace = true
+
+[dev-dependencies]
+gw-verify = { path = ".", features = ["test-keys"] }
+gw-update = { workspace = true, features = ["test-keys"] }
+tempfile.workspace = true
