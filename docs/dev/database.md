@@ -92,3 +92,37 @@ repo_suite!(user_repo_suite, |db: gw_db::Db| async move {
 3. Run `cargo test -p gw-db` on SQLite, and on PostgreSQL with `GW_TEST_PG_URL` set.
 
 A database that records a migration the binary does not embed fails startup with `SchemaNewer`, so an older server never runs against a newer schema.
+
+## Tables
+
+Each migration file adds the tables of one feature; `crates/gw-db/migrations/sqlite/` is the list. By area:
+
+<!-- sync:tables -->
+
+| Area | Tables |
+| --- | --- |
+| Schema and secrets | `schema_meta`, `secrets`, `secret_kek` |
+| Accounts and sessions | `users`, `sessions`, `password_reset_tokens`, `setup_claim`, `user_mfa`, `recovery_codes`, `email_tokens`, `invitations`, `invitation_roles`, `pending_registrations`, `api_tokens`, `api_token_scopes`, `identity_providers`, `identity_provider_roles`, `identity_links`, `oidc_preauth`, `user_preferences`, `user_avatars` |
+| Authorization | `roles`, `role_permissions`, `user_roles`, `grants` |
+| Platform | `audit_events`, `job_runs`, `job_settings`, `job_locks`, `notifications`, `notification_channels`, `notification_deliveries`, `notification_subscriptions`, `server_watches`, `host_watches`, `settings`, `email_outbox`, `email_status`, `ip_rules` |
+| Self-update | `update_db_restores`, `update_carried_audit`, `woven_restore_notices`, `woven_auto_rollouts`, `woven_auto_rollout_hosts` |
+| Hosts and Woven | `hosts`, `enroll_tokens`, `enroll_token_downloads`, `woven_ca`, `woven_certs`, `commands`, `command_secrets`, `host_metrics_1m` |
+| Catalogue | `games`, `game_metadata`, `game_versions`, `game_files`, `game_version_checks`, `profiles`, `steam_import_failures`, `discovery_reports` |
+| Currency | `currency_balances`, `currency_transactions`; the column `games.currency_cost` |
+| Servers | `game_servers`, `favorites`, `port_allocations`, `steam_accounts`, `server_steam_accounts`, `backups`, `backup_schedules`, `server_metrics_1m`, `mods`, `server_mods`, `server_schedules`, `server_schedule_runs`, `idempotency_keys` |
+
+<!-- /sync:tables -->
+
+Discovery: `discovery_reports` holds one scan of a server directory (`files_json` as the host reported it, at most 1 MiB), the OS it ran on and its state (`pending`, `accepted`, `dismissed`); suggestions are computed from `files_json` on read. Storing a report replaces the pending one of the same server and keeps the latest 10 decided reports per game (`repo/discovery_reports.rs`).
+
+Currency: `currency_transactions` is the ledger (`kind`, signed `amount` between -1,000,000 and 1,000,000 and never 0, `refund_of`, `actor_id`, `note`) and `currency_balances.balance` its materialised sum, never negative; both change in one transaction (`repo/currency.rs`, `currency/ledger.rs`). A unique partial index on `refund_of` (`WHERE refund_of IS NOT NULL`) lets a charge be refunded or moved once, and the inserts use `ON CONFLICT DO NOTHING` so the loser of a race reports nothing instead of aborting. `games.currency_cost` is 0 to 1,000,000 by check constraint.
+
+Notification channels: `notification_channels` keeps `kind` (`webhook` or `discord`), a `name` (unique per owner through the index on `COALESCE(owner_id, '')` and `name`, so two accounts may use the same name and instance-wide channels share one namespace), the display `host`, the JSON `events` list, `enabled`, the nullable `owner_id` (null for an instance-wide channel, an account id for a personal one; no foreign key, indexed) and the latest attempt (`last_status`, `last_error`, `last_attempt_at`, `last_success_at`); the destination URL and signing secret are one sealed JSON secret referenced by `secret_id` (`ON DELETE RESTRICT`, deleted with the channel). `notification_deliveries` is the bounded queue (`queued`, `sent`, `failed`, `attempts`, `next_attempt_at` doubling as the lease) with `ON DELETE CASCADE` from the channel; `notification_subscriptions` holds the per-user email opt-ins (`channel` is `email` only; in-app needs no row). The repository is `repo/notification_channels.rs`.
+
+IP rules: `ip_rules` holds one row per `(cidr, action)` (unique index) with `action` `allow` or `deny`, `source` `manual` or `auto`, `reason` (at most 256 characters), an optional `expires_at`, `created_by` (`ON DELETE SET NULL`) and `hits`. A check constraint keeps automatic rows temporary denies. `upsert_auto` restarts the block of an automatic row in place and never overwrites a manual one (`ON CONFLICT ... DO UPDATE ... WHERE source = 'auto'`); `purge_expired` drops expired manual rows and automatic rows past the repeat window (`repo/ip_rules.rs`).
+
+Host allotment: `hosts` carries `visibility` (`private` default or `public`), `max_servers` and `max_servers_per_user` (null or 1 to 100,000), and the reserves `reserve_cpu_pct` (0 to 100), `reserve_ram_mb` and `reserve_disk_gb`, all check constrained (`repo/host_allotment.rs`). `lock_in` serialises creates on a host: `SELECT ... FOR UPDATE` on PostgreSQL, the single writer on SQLite.
+
+Self-update: `update_db_restores` records each restored snapshot by its SHA-256 (unique, so a snapshot is never restored twice), with the source (`rollback` or `cli`), the versions, the counts of carried-over audit rows, deleted sessions and revoked tokens, the JSON list of undone auth changes and `dismissed_at`. `update_carried_audit` marks the audit rows re-appended by a restore without touching the append-only `audit_events` (`ON DELETE CASCADE` from the restore). `woven_restore_notices` remembers per host which restore its last session was told about, so `db_restored_since_last_session` is sent once (`repo/updates.rs`). The applied migration level for the rollback rule is read from `_sqlx_migrations`.
+
+Woven keeps its own SQLite files (`woven.db` and `runtime.db`, embedded from `crates/gw-woven/migrations/`); they do not use `gw-db`. See [woven.md](woven.md#local-state).

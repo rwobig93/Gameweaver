@@ -168,6 +168,13 @@ TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside 
 - Resume: the manager keeps `lastSeq` and `epoch` per topic and resubscribes with `since_seq` and `epoch`. Events at or below `lastSeq` are dropped. `resync_required` sets the position, invalidates the mapped queries and calls `onResync`. A topic the server denies is not resubscribed.
 - `ConnectionBanner` (top of the shell, `role="status"`) is hidden while live. It shows a countdown with "Retry now", "Server unreachable" with the last update time after 3 failed attempts, "Sign in again" when refused, and the offline state. The countdown is `aria-hidden` so the region is not re-announced every second.
 
+### Dates, density and uploads
+
+- Dates and times go through `lib/format/dateTime.ts` (`formatDateTime`, `formatDate`, `formatTime`, `dateTimeFormat.custom`), never `toLocaleString()` directly, so the account's `timezone` preference applies everywhere. `AccountPreferencesSync` calls `applyDisplay` when the preferences load or change; it sets the zone and `data-density` on `<html>`. `styles/tokens.css` scales the `--gw-space-*` tokens under `:root[data-density="compact"]`. Pages already on screen pick a changed zone up at their next render.
+- `ApiTransport.upload` (`lib/api/client.ts`) sends multipart forms over `XMLHttpRequest` for progress with the CSRF and request-id headers, and repeats the form once after a 401 re-authentication or a step-up, as `fetch` does. Build the form inside the callback so a retry gets a fresh body.
+- `useConsoleStream` loads the REST snapshot (`/servers/{id}/console?step=`) for a non-primary launch step, as the live stream only follows the primary.
+- The launch arguments of a discovery review use `ArgumentListEditor` (one argument per row, so an argument can contain spaces).
+
 ## Sign-in and setup pages
 
 - `features/auth/`: `api.ts` (`AuthApi` and the error message mappers; later auth calls append sections there), `AuthPage` (centred card; children render below the heading, so provider buttons go between the heading and `LoginForm`), `LoginForm`, `SetupSteps` and `SetupAccountStep`, `passwordStrength.ts` (length only, mirrors the server policy of 12 to 128 characters).
@@ -224,7 +231,8 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 - `AddHostDialog` keeps the enrollment token only in component state, so closing the dialog drops it; the token is never put in a URL, a query cache or a log. There is no list-level host topic, so the waiting state polls `GET /api/v1/hosts` every 3 seconds and treats a host id that was not present when the token was made as the new host. `Connected: <name>` shows once that host is online. `InstallFromServerSlot` (per OS) is where the install-from-this-server methods mount; `HostUpdateSlot` is where the Woven update action mounts in the detail header. Both render nothing until then.
 - `HostDetail` is the generated detail with `inventory` typed as the protocol `Inventory` (the schema leaves it an opaque object); the enrollment response is the generated `HostEnrollmentView`.
 - Port ranges are validated client-side with the same rules as the server (`checkPortRanges`); the allocations table is built from the `ports` of the servers on the host.
-- Tests: `Hosts.test.tsx` (format helpers, card, dialog, ports editor, detail page).
+- `HostWarnings` shows `HostDetail.warnings` (isolation_none in the danger style) and an expiring or expired `certificate_expires_at`; `HostDiagnostics` lists both. `RenameHostDialog` and the grants editor (`HostPermissions`) appear for `host.manage` and `host.permissions`.
+- Tests: `Hosts.test.tsx` (format helpers, card, dialog, ports editor, detail page, warnings, rename, grants).
 
 ## Server pages
 
@@ -234,8 +242,38 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 - `useServerLive` reads the server and follows `server:{id}`: `server_state` patches the cached detail, `activity` refreshes the activity query (and backups, mods and files when a command ends), `server_metrics` supplies the player count, and `removed` calls `onGone`. `topicQueries.server` refetches the detail and list on `resync_required`.
 - `components/layout/FloatingToolbar` is `position: sticky` under the app bar (so it keeps the column width) and writes its height into `scroll-padding-top` of the document so a focused field is never hidden behind it (WCAG 2.4.11). `OverflowMenu` is the Radix dropdown used for Kill and for the narrow layout.
 - Edit mode: `useServerDraft` holds the field drafts and the override overlay; Save sends one PATCH with only the changed fields and `expected_version`, a 412 `version_conflict` keeps the edits and refetches. `EditGuard` (router blocker plus `beforeunload`) blocks leaving the page while the draft or an open file is dirty; tab changes are not blocked, except that dirty file edits ask first. The override overlay comes from `GET /api/v1/profiles/{override_profile_id}`; when that is refused the configuration is read-only. Rows come from `rowsOfEffective` over the effective config and are rendered by `features/profiles/ConfigEditor`.
-- Permissions: the session only carries global verbs, so `useServerAccess` treats admins, the owner and global holders as allowed and everyone else as allowed until the server answers 403 for that verb, which then switches the control off with the reason. Replace this with a per-server permission summary when the API provides one.
+- Permissions: `useServerAccess(viewer, ownerId, summary)` reads `GET /api/v1/servers/{id}/permissions`. While the summary loads only what the session proves is allowed; with it, `hidden(verb)` removes the control. When the summary is unavailable (`null`) the old rule applies: allowed until the server answers 403, then switched off with the reason. Hosts use `useHostAccess` and `HOST_VERBS` the same way.
+- Sharing: `features/people` holds `UserPicker` (debounced search of `GET /api/v1/users/lookup`, minimum 2 characters) and `AddGrantForm`, used by the server and host Permissions tabs and the ownership dialog.
+- The Activity tab shows `SteamGuardPrompt` for an activity in phase `awaiting_steam_guard`; it posts to `/api/v1/activity/{id}/steam-guard`. `degraded_steps` of the server detail drives the degraded banner; the state reason is only a fallback.
 - Console steps come from the effective config's launch steps (`consoleSteps`: steps for the host OS, primary is the marked one or the last in start order) and are passed to `ConsoleView`. A `degraded: a, b` state reason renders the degraded banner.
 - Files: the tab is a directory browser with breadcrumbs next to a lazy CodeMirror editor (`RawFileEditor`). Saves send `expected_modified_at`; `stale_file` keeps the edit and offers a reload. Downloads and uploads first fetch a single-use transfer token. Uploads use `XMLHttpRequest` for progress.
 - The Schedules tab mounts `SchedulesPanel` from `features/schedules`.
 - Tests: `Servers.test.tsx` (helpers, header actions, live states, kill and delete confirmations, edit mode, tabs from the URL, activity cancel, mods warning, 403 handling).
+
+## Dashboard
+
+`features/dashboard` owns `/` (`routes/_authed/index.tsx`). `DashboardApi` reads `GET /api/v1/dashboard/summary` (counts and attention items over what the caller can see) next to the server and host lists. `SummaryTiles`, `AttentionList`, `ServerCard` and `HostCard` render them. `Live.tsx` mounts one `TopicWatch` per visible `server:{id}` and `host:{id}` topic; `server_state`, `host_presence` and `activity` events and `resync_required` refresh the dashboard queries (`refresh.ts`). `useStableOrder` freezes the card order while the pointer or focus is inside a group, so cards do not move under the cursor; new items join at the end.
+
+## Create server wizard
+
+`features/wizard` owns `/servers/new` (`routes/_authed/servers/new.tsx`). Steps are `game`, `host`, `settings` (profile and settings), `access` (credentials and ports) and `review` (`STEP_LABELS`, `steps.tsx`).
+
+- `schema.ts` holds the per-step zod rules; they mirror the server's validation, which stays the authority. The options come from `GET /api/v1/servers/create-options`: host eligibility with reasons, a read-only port preview from the allocator, required acceptances and the definition's settings
+- `useDraft.ts` (`DraftStore`) keeps the draft in `sessionStorage` under `gw.create-server.draft.<user id>`. The three passwords (`SecretField`) are never written to it
+- `WizardApi.create` sends the request with an `Idempotency-Key` header, so a retry after a lost answer returns the first result (the server replays for 10 minutes and answers 422 when the key is reused with another body)
+- `HostPicker` and `PortPreview` show why a host is not eligible and which ports the server would get
+
+## Schedules tab
+
+`features/schedules` holds `SchedulesPanel` (mounted by the server page's Schedules tab), `ScheduleDialog` (cadence, action, warnings, missed-run policy), `RunsDialog` (bounded run history) and `form.ts` (the form model and its validation). The next run times shown in the dialog come from `POST /api/v1/servers/{id}/schedule-preview`, so the zone and DST rules stay on the server.
+
+## Admin pages
+
+`routes/_authed/admin.tsx` is the layout of every admin page: it renders `AdminNav` (`features/admin/AdminNav.tsx`, which lists the sections the session may open) above the outlet. Each admin route calls `requireVerb(session, verb)` (`features/admin/guard.ts`) in `beforeLoad`, which throws `notFound()`; a `null` verb means Admin only. List and detail routes sit in folders (`admin/users/index.tsx`, `admin/users/$userId.tsx`, the same for roles) so the detail route is not nested under the list route.
+
+- `features/admin/users`: `UsersPage` (shared list shell with status, type and role filters), `UserDetailPage` (roles, `ResetPasswordDialog`, MFA reset, disable and enable, `ServiceAccountTokens`), `InviteDialog`, `InvitationsPanel`, `ServiceAccountDialog`. `UsersApi.find` lists accounts for pickers. Actions follow the server's `manageable` flag and the actor's Admin status; refusals render through `ActionError` with the request id. `TokenSecret` keeps a new token's text and warnings on screen until the person ticks that they copied it. Emailing a reset link calls the public `POST /api/v1/auth/forgot`, so it carries the usual 30-minute link and answers the same whether or not mail goes out
+- `features/admin/roles`: role list and editor; `PermissionChecklist` renders the catalogue from `GET /api/v1/permissions/catalog` grouped by `group` and is reused for service-account token scopes. `editableVerbs` disables verbs the editor does not hold
+- `features/admin/audit`: `AuditPage` keeps its filters, and the open event, in the URL (`auditSearchSchema`); dates are UTC days and `to` is inclusive. `auditCsv` writes the export: a leading apostrophe on formula starters (`=`, `+`, `-`, `@`, tab, carriage return) and quoting of separators. The export fetches at most 5,000 rows. `TroubleshootPage` looks a request id up in the audit trail
+- `features/admin/jobs`: `JobsPage` polls every 2 seconds while a job runs; `ScheduleDialog` shows the server's validation text. `features/admin/security`: step-up switches over the `auth.stepup.*` settings
+- `features/admin/ip-rules`: `IpRulesPage` (caller's address, rules table with client-side action, source and status filters, active automatic blocks), `AddRuleDialog` and `RemoveRuleButton`. A 409 `ip_rule_locks_out_caller` renders `LockoutWarning` with the server's message and the recovery commands, and only a second, explicit button resends with `confirm_lockout`. Tests: `ip-rules/ip-rules.test.tsx`, `web/e2e/admin-ip-rules.spec.ts`
+- Tests: `features/admin/pages.test.tsx` (account actions and visibility, token acknowledgement, checklist, step-up switches, jobs), `guard.test.ts`, `audit/audit.test.ts`, `jobs/format.test.ts`, `roles/groups.test.ts`

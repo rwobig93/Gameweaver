@@ -6,7 +6,7 @@ Each game server has a desired state: running or stopped. Starting or stopping a
 
 ## Create a server
 
-Send `POST /api/v1/servers` with a `name` (1 to 64 characters), the `host_id`, the `game_id` and, optionally, a `shared_profile_id`, `is_private`, `eula_accepted` and the passwords `password`, `admin_password` and `rcon_password`
+In the web interface, use the create wizard described in [first-game-server](first-game-server.md). To create a server through the API, send `POST /api/v1/servers` with a `name` (1 to 64 characters), the `host_id`, the `game_id` and, optionally, a `shared_profile_id`, `is_private`, `eula_accepted` and the passwords `password`, `admin_password` and `rcon_password`
 
 - You need `server.create` on the host, or `server.create` and `host.view` everywhere. The Operator role has both
 - The game must run on the host's operating system, and the host must have connected at least once so its operating system is known
@@ -36,6 +36,10 @@ A kill cannot be cancelled once it is queued, not even by someone who may stop t
 Before a start or restart of an installed server, and after you change its override or shared profile, Gameweaver sends the host the configuration files with your settings filled in (name, ports, passwords, licence acceptance). Settings that have no value yet are not written
 
 A server left running is started again after its host reboots, because running is its desired state. Stopping or killing it is what keeps it down
+
+## Servers that need setup
+
+When the game's default profile has no start-up step for the host's operating system, the install still runs but the server cannot start. After the install, the host scans the server directory and reports suggested executables and configuration files; someone with `game.manage` reviews them on the game's default profile page ([install discovery](profiles.md#install-discovery)). The game's discovery overview (`GET /api/v1/games/{id}/discovery`) lists the operating systems that still need a start-up step in `launch_missing_for`
 
 ## Settings and passwords
 
@@ -93,6 +97,8 @@ Every server level except View includes reading the console; only Edit and Admin
 ## Scheduled tasks
 
 A server can run tasks on a schedule: restart it, send a console line or an RCON command, take a backup, update it or delete old log files. Each task can warn players in the game first
+
+In the web interface, open the server's **Schedules** tab. **New schedule** opens a form with the name, the action and its parameters, a ready-made or custom cadence (cron or a daily time), the time zone, the player warning, what to do with a missed run and the **Enabled** switch; the form lists the next runs before you save. Each row has an Enabled switch, **Run now**, the run history, **Edit** and **Delete**. The routes below do the same
 
 | What | Route | Permission |
 | --- | --- | --- |
@@ -229,6 +235,7 @@ With Steam Guard on the account, the install waits for a code and the activity s
 
 - `GET /api/v1/servers` lists the servers you can see. Filter with `filter[game_id]`, `filter[host_id]`, `filter[state]`, `filter[owned]=true` and `filter[favorite]=true`, and search names with `q`
 - `POST /api/v1/servers/<id>/favorite` adds a server you can see to your favourites; `DELETE` removes it
+- `GET`, `PUT` and `DELETE /api/v1/servers/<id>/watch` read, start and stop your watch of a server you can see and return `{"watching": bool, "owner": bool}`; owners are always notified and `owner` is true for them
 - A private server (`is_private`) is listed only for its owner, Admins and accounts with a grant on the server or its host. Anyone else who can view every server still reaches it by its id
 - `POST /api/v1/servers/<id>/owner` with `{"user_id": "..."}` hands the server to another user account. Only the owner or an Admin can
 
@@ -237,14 +244,14 @@ With Steam Guard on the account, the install waits for a code and the activity s
 `DELETE /api/v1/servers/<id>` needs `server.delete`, which only the Admin level on the server (owners have it) or the Admin role include
 
 1. The server is marked as being deleted and its desired state becomes stopped. Actions on it answer `409` from now on
-2. Woven stops the server and removes its files from the host
-3. When that succeeds the server is removed from Gameweaver, with its sharing grants, its own override profile and its passwords
+2. Woven stops the server and removes its folder (`<servers_root>/<server id>`) and its launch files from the host. Links inside the folder are removed, never followed, so nothing outside the folder is touched
+3. When that succeeds the server is removed from Gameweaver, with its sharing grants, its own override profile and its passwords. If the server cost currency, the cost is refunded once
 
-Backups are kept unless you add `?delete_backups=true`. If removing the files fails, the deletion is given up, the server stays and the reason shows as its state reason; delete it again to retry. A server on a disabled host is removed from Gameweaver at once (`204`), because nothing can run on that host
+Backups are kept unless you add `?delete_backups=true`; they are stored apart from the server folder and stay on the host. If stopping the server or removing the files fails, the deletion is given up, the server stays and the reason shows as its state reason; delete it again to retry, and the deletion carries on where it stopped. If files cannot be removed because of their permissions, run **Repair permissions** in the Files tab first. A server folder outside the host's current `servers_root` (after the setting changed) is left on disk. Per-server systemd drop-ins you added under `/etc/systemd/system/gw-game@<id>.service.d` are not removed. A server on a disabled host is removed from Gameweaver at once (`204`), because nothing can run on that host
 
 ## States and notifications
 
-The state Woven reports - `not_installed`, `installing`, `stopped`, `starting`, `running`, `stopping`, `updating`, `crashed` or `failed` - shows as `actual_state`, with the reason (such as `user`, `crash`, `boot`, `host_reboot` or `reattached`) as `state_reason`. When a server crashes or fails, its owner and everyone granted to view it on the server or its host get a notification, at most once every 10 minutes per server
+The state Woven reports - `not_installed`, `installing`, `stopped`, `starting`, `running`, `stopping`, `updating`, `crashed` or `failed` - shows as `actual_state`, with the reason (such as `user`, `crash`, `boot`, `host_reboot` or `reattached`) as `state_reason`. When a server crashes or fails, its owner and everyone who watches it (and can still view it) get a notification, at most once every 10 minutes per server; see [notifications](notifications.md#watch-a-server-or-host)
 
 | State | Meaning |
 | --- | --- |
@@ -283,11 +290,13 @@ A crashed server is restarted after 5 seconds, then 15 seconds, 45 seconds, 2 mi
 
 Servers lists every server you can see at `/servers`. Search, the state, game and host filters and the sort order are part of the address, so you can share a view. Tick servers to start or stop several at once; servers in another state are skipped. On a narrow screen the table becomes cards
 
-A server opens at `/servers/<id>`. The header shows the name, game, host, the live state with its reason, the players online, and the address to connect to (with a copy button, and a Steam link for Steam games). Start, Stop and Restart wait while the server is changing state; Kill is in the menu behind the three dots and asks for confirmation, because a kill cannot be cancelled once sent. A server with several launch steps shows `Degraded` with the names of the steps that are down while the main process still runs. When the game has a newer version, **Update available** opens a check that shows the players online, offers a backup first and, for Steam games, file verification
+A server opens at `/servers/<id>`. The header shows the name, game, host, the live state with its reason, the players online, and the address to connect to (with a copy button, and a Steam link for Steam games). Start, Stop and Restart wait while the server is changing state; Kill is in the menu behind the three dots and asks for confirmation, because a kill cannot be cancelled once sent. A server with several launch steps shows `Degraded` with the names of the steps that are down while the main process still runs; the list is stored with the server, so it survives a reload and is in `degraded_steps` of `GET /api/v1/servers/<id>` (empty in lists). When the game has a newer version, **Update available** opens a check that shows the players online, offers a backup first and, for Steam games, file verification
 
-The bar below the header stays in view while you scroll. **Edit** switches the Config tab to edit mode; **Save** stores all changes together and **Cancel** drops them. Leaving the page with unsaved changes asks first. Favourite, Ownership and Delete sit in the same bar (in a menu on a narrow screen). Delete needs you to type the server name and says how many backups the server has; they are kept unless you tick the box
+The bar below the header stays in view while you scroll. **Edit** switches the Config tab to edit mode; **Save** stores all changes together and **Cancel** drops them. Leaving the page with unsaved changes asks first. The header also has a **Watch** button (**Watching** once on; owners see **Owner - always notified**) that decides whether you are told when the server crashes or a backup fails. Favourite, Ownership and Delete sit in the same bar (in a menu on a narrow screen). Delete needs you to type the server name and says how many backups the server has; they are kept unless you tick the box
 
 The tabs are part of the address (`?tab=`), so a reload or Back returns to the same tab
+
+The Console, Files and Backups tabs appear only for accounts with `server.console.read`, `server.files.read` and `server.backup` on the server
 
 | Tab | What it shows |
 | --- | --- |
@@ -297,12 +306,13 @@ The tabs are part of the address (`?tab=`), so a reload or Back returns to the s
 | Files | Browse the server folder, edit text files (a changed file is refused so you do not overwrite newer content), upload, download, rename, create folders, delete and repair permissions |
 | Backups | Back up now, restore, download and delete backups, and the schedule |
 | Mods | Install a Steam Workshop item, enable, update and remove mods. Mods run inside the game with the same rights as the game, so install only mods you trust |
-| Metrics and Logs | Resource charts and log files |
+| Metrics | Resource charts |
+| Logs | Log files |
 | Activity | Commands for this server with their phase and progress. Cancel is offered only for commands that can be cancelled, never for a kill. Finished commands are removed after the retention period an administrator sets (30 days by default) |
 | Schedules | Scheduled tasks for the server |
 | Permissions | Who has access to the server, by role and by user, with their level |
 
-Buttons you may not use are switched off with the reason once the server has refused them. Passwords are never shown; a field only sets a new value or clears the old one
+Buttons you may not use are left out from the start: the page asks `GET /api/v1/servers/<id>/permissions`, which lists what you hold on this server, and shows only those actions. Buttons that are allowed but cannot run now are switched off with the reason once the server has refused them. Passwords are never shown; a field only sets a new value or clears the old one
 
 ## What happens when the Gameweaver server is unreachable
 

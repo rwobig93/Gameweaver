@@ -17,7 +17,7 @@ A request that sends both a token and the session cookie is refused with `ambigu
 
 A token acts as your account, limited to the permissions you pick for it (its scopes). It never holds more than you do: if you lose a permission, your tokens lose it at their next request.
 
-1. Sign in to the web UI. Tokens are created with a signed-in session, never with another token
+1. Sign in to the web UI. Tokens are created with a signed-in session, never with another token. The **API tokens** section of **Account > Security** does the same as the routes below
 2. Send `POST /api/v1/me/tokens` with a name, the scopes and, optionally, a lifetime in days (1 to 365, default 90):
 
    ```json

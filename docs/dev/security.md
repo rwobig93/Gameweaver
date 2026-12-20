@@ -159,7 +159,7 @@ The CSRF middleware refuses `multipart/form-data` except under the prefixes in `
 
 Call `state.auth.audit(AuditEvent::new(action, actor)...)` from a handler or service. Events never carry passwords, tokens or hashes.
 
-- `DbAuditSink` (`audit/sink.rs`) is the server's sink. `record` writes the `gw_audit` log line and pushes onto a bounded queue (4096) that one writer task drains in batches of up to 128 rows per transaction, retrying a failed batch twice. A full queue drops routine events and counts them (`dropped()`); security events (`AuditEvent::is_security`: any non-success outcome and the `auth.`, `user.`, `role.`, `grant.`, `token.`, `mfa.` prefixes) wait up to 2 s on a helper task instead. `shutdown()` flushes and stops the writer and runs before the database closes
+- `DbAuditSink` (`audit/sink.rs`) is the server's sink. `record` writes the `gw_audit` log line and pushes onto a bounded queue (4096) that one writer task drains in batches of up to 128 rows per transaction, retrying a failed batch twice. A full queue drops routine events and counts them (`dropped()`); security events (`AuditEvent::is_security`: any non-success outcome and the `auth.`, `user.`, `role.`, `grant.`, `token.`, `mfa.`, `setting.` and `ip_rule.` prefixes) wait up to 2 s on a helper task instead. `shutdown()` flushes and stops the writer and runs before the database closes
 - The recovery CLI runs in its own process and uses a `DbAuditSink` next to the stderr sink, flushed before exit, so its rows land in the same table
 - `LogAuditSink` and `StderrAuditSink` remain for tests and tools without a database; `FanoutAuditSink` combines sinks
 - Field changes go through `audit::diff::diff(entity, &before, &after)`. Secret fields are redacted by name: `ENTITY_SECRETS` lists them per entity type (add a line when an entity gets a secret field), and any field whose name contains `password`, `secret`, `token`, `hash`, `rcon`, `sealed` and similar is redacted regardless. The sink runs `diff::scrub` over `changes` again as a last defence. `diff::secret_changed(field)` builds the changes of a replaced secret when only the fact matters
@@ -260,6 +260,55 @@ pub fn routes() -> Routes {
 
 Endpoints that change another account (password reset, second-factor reset, session reset, disable, email change) call `Rbac::target_account(&authz, id, action, ip)` first. It returns 404 for an unknown account and 403 `grant_exceeds_actor`, audited as denied, when the actor's grants are not a superset of the target's.
 
+## IP rules
+
+User-facing behaviour, the settings and the recovery commands are in [docs/user/security.md](../user/security.md#limit-which-addresses-can-reach-gameweaver). This section covers where the filter sits and the decisions behind it.
+
+### Where the code lives
+
+- `crates/gw-server/src/http/ipfilter.rs` - `enforce` middleware, `RuleSet` and `Verdict`, `IpFilter` (rule snapshot, hit counters, failure log, clock), automatic blocks, settings, the refresher task (`start`)
+- `crates/gw-server/src/client_ip.rs` - `ClientIpResolver` and `IpNet` (parsing, normalisation, containment)
+- `crates/gw-server/src/api/ipfilter.rs` - `GET`, `POST /api/v1/ip-rules` and `DELETE /api/v1/ip-rules/{id}` (`settings.manage`), the lockout guard
+- `crates/gw-server/src/cli_ip_rules.rs` - `gw-server ip-rules list|clear|allow`
+- `crates/gw-db/src/repo/ip_rules.rs` - the `ip_rules` table
+- `web/src/features/admin/ip-rules/` - the admin page
+
+### Request path
+
+`enforce` is the outermost layer after the security headers, request context, header redaction and trace span, and runs before the body limit, the CSRF check, routing, session lookup and the authorization guard (see [architecture.md](architecture.md#request-path-of-the-browser-listener)). It only sits on the browser listener; the Woven listener authenticates hosts by client certificate instead. With no rules stored, or `security.ip_rules.enabled` off, it passes every request without resolving the address.
+
+### Client address behind a reverse proxy
+
+`enforce` calls `AppState::client_ip.resolve(peer, headers)`, the resolver every other feature uses; it never reads forwarding headers itself. Only a peer inside `http.trusted_proxies` may name the client: the right-most `X-Forwarded-For` entry that is not a trusted proxy wins (`Forwarded: for=` when no `X-Forwarded-For` is present), so a client cannot prepend an address, and an unparsable entry keeps the proxy's address. Headers from any other peer are ignored and set `proxy_misconfigured` (the Admin banner, `setup.proxy_misconfigured` in `GET /api/v1/session`) with a warning in the log at most once a minute. Addresses are compared in canonical form, so an IPv4-mapped IPv6 peer matches IPv4 rules.
+
+### Decisions
+
+| Concern | Choice | Why |
+| --- | --- | --- |
+| Local exemption | A client passes every rule when its resolved address is loopback and no `X-Forwarded-For` or `Forwarded` header was sent | Keeps the host a recovery path; a same-host proxy missing from `trusted_proxies` forwards remote clients from loopback with a header, so they never count as local |
+| Precedence | Local, then deny (manual or automatic), then allowlist mode; deny wins over allow | Deny by default: a deny can carve a range out of an allowed network, and no allow rule can lift a block |
+| Missing peer address | Refused once any rule exists | Fail closed; production always attaches `ConnectInfo` |
+| Refusal body | `403` with the generic `forbidden` code and message | Says nothing about the rules or the address |
+| Rule storage | One row per `(cidr, action)`, `cidr` normalised (host bits cleared, IPv4-mapped IPv6 as IPv4) | Equal ranges compare and deduplicate; matching never depends on how a range was typed |
+| Rule cache | An `Arc<RuleSet>` snapshot swapped after every API change and every 10 s refresh, which also flushes hit counters and deletes expired manual rules and automatic rules expired more than a day ago | No database read per request; changes from the CLI process apply within one refresh; expiry is checked against the clock on each request, so it is exact |
+| Automatic blocks | Login failures (wrong credentials or throttled) and refused registrations (`400`, `429`) are counted per address, IPv6 per /64, in a sliding window kept in memory (at most 50,000 addresses); the failure past the threshold upserts a deny for the address's `/32` or `/64` | Failures are counted in the API handlers after the sign-in throttle decided, so one place sees both; the per-/64 key matches the throttle's keying |
+| Repeat offenders | The automatic row is kept for a day after it expires; a new block within that day doubles the last block's length, up to `security.autoblock.max_block_secs` | Persistent attackers get longer blocks without a separate history table |
+| Exemptions from automatic blocks | Local clients and addresses covered by a manual allow rule; at most 10,000 live automatic blocks | Avoids blocking the operator's own network through a shared NAT; bounds memory and matching cost under a botnet |
+| Lockout guard | Every API change is simulated against the caller's resolved address; a change that turns the caller from admitted to refused needs `confirm_lockout` and is audited as confirmed | The UI warns before the change applies; the server check covers API clients and races |
+| Recovery | Local clients, `gw-server ip-rules` (database writes picked up on the next refresh) and `GW_SETTING__SECURITY__IP_RULES__ENABLED=false` | Each works when the others cannot: no shell on the host, no direct loopback access, or a damaged rule table |
+| Audit | `ip_rule.create`, `ip_rule.delete`, `ip_rule.auto_block` (actor `system` `ip-autoblock`), `ip_rule.clear` (CLI); the `ip_rule.` prefix counts as security for the audit queue | Rule changes survive a full audit queue like other access-control changes |
+
+An open browser WebSocket keeps the address it connected from and is closed with code 1008 (`address refused`) at its next periodic check (15 seconds) once a rule refuses that address (`http::ipfilter::refuses`, which does not count hits).
+
+Creating or removing a rule needs a fresh second factor in the `users_roles` step-up group and notifies the Admins; changing any `security.*` setting needs the same and counts as security-relevant (admin notice, security audit flag). Requests from local clients are counted per minute over the last hour while rules are in effect (`IpFilter::local_bypassed`) and shown on the IP rules page, because a same-host proxy that sends no forwarding header makes every visitor local.
+
+### Tests
+
+- `crates/gw-server/src/http/ipfilter.rs` and `client_ip.rs` unit tests: precedence, expiry, normalisation, /64 keying, the failure window and doubling
+- `crates/gw-server/tests/ip_rules.rs`: deny and allowlist enforcement before routing, spoofed forwarding headers from untrusted peers, trusted-proxy forwarding, the 21st failure creating a block that expires on time on a paused clock, the lockout guard, input validation, the CLI against a running refresher, and the `authz_cases` rows
+- `crates/gw-server/tests/ip_rules_local_proxy.rs` (own binary for log capture): a forwarded request from loopback in allowlist mode is refused, raises `proxy_misconfigured` and logs the warning
+- `crates/gw-db/tests/ip_rules_repo.rs`: `IpRuleRepo` conformance on both backends
+
 ## Background jobs
 
 - There is no unauthenticated job dashboard: `GET /api/v1/jobs`, `POST /api/v1/jobs/{name}/run` and `PATCH /api/v1/jobs/{name}` all require the global `jobs.manage` verb.
@@ -301,12 +350,15 @@ Endpoints that change another account (password reset, second-factor reset, sess
 
 Every server-side fetch made for a user goes through `gw_common::net::NetClient`. URLs must be `https` (`http` only for allowlisted hosts) without userinfo, and may be limited to caller hosts. Addresses are filtered at connect time inside the `reqwest::dns::Resolve` resolver, which returns only vetted addresses, so DNS rebinding cannot swap in a second answer; IP-literal URLs skip DNS and get the same rules from the URL check. Loopback, RFC 1918, CGNAT, unique-local and site-local addresses are private and allowed only through `net.allowed_private_hosts`; unspecified, link-local (including cloud metadata), documentation, benchmark, multicast, reserved and non-global IPv6 ranges are always refused, and IPv4-mapped, IPv4-compatible, NAT64 and 6to4 addresses are judged by the embedded IPv4 address. Allowlist name entries cover resolution and allow `http`; address and CIDR entries cover IP-literal URLs only. Redirects follow at most 3 hops, each re-checked; identity-provider requests (discovery, key set, token, profile) follow none, so a 3xx can never make the server resend a client secret or code, and discovery endpoints go through the same URL check. `64:ff9b:1::/48` (local-use NAT64) is always refused. System proxy variables are ignored; with an explicit proxy the filter sees only the proxy address. Timeouts are 10 seconds, bodies are capped per request, and TLS is rustls with the `aws-lc-rs` provider and the platform verifier.
 
+Notification channels (`notifications/channels.rs`, `delivery.rs`, `webhook.rs`) use the same client: an Admin with `settings.manage` supplies the URL, so it is checked when saved (`check_destination`, plus the Discord host and path shape) and again by `NetClient` on every request, with no redirects (a 3xx is a failed delivery). The URL and the webhook signing secret are one sealed secret bound to the channel row; the API never returns them and the audit log records only that a field changed. Failure text on a channel is one of a fixed set of messages (blocked, timeout, connect, HTTP status) and never carries the URL, headers or reply body. A webhook is signed with HMAC-SHA-256 over `<timestamp>.<body>`; receivers should reject old timestamps. Email notifications go only to the address of the subscribed account once verified, and links use `http.public_url`, never the request host.
+
 ## Identity providers
 
 - The browser flow uses PKCE `S256`, a state bound to the browser cookie (single use, 10 minutes, stored only as hashes), a nonce derived by HMAC from the cookie key and the state, and an exact redirect URI from `http.public_url`. Any failed callback consumes the state.
 - ID tokens are accepted only with `RS256`, `ES256` or `EdDSA`, verified with `jsonwebtoken` on `aws-lc-rs` against a JWKS taken only from the issuer's discovery document (cached 1 hour, refetched on an unknown `kid` with a 30 second cooldown), with issuer, audience, expiry and nonce checks.
 - Accounts are never linked by email. Auto-provisioning needs a verified, unused email and grants no default roles; group-to-role mapping touches only the mapped roles, never removes the sole enabled Admin, and applies live through the grant cache.
 - Provider sign-ins create sessions only through `Sessions::create_with(.., SignIn::IdentityProvider { .. })`, so the MFA gate applies. A provider satisfies MFA only when it is trusted, names `required_amr` or `required_acr` (a provider with neither is refused and never counts) and the token's `amr` or `acr` matches; Re-authentication (`prompt=login`, `max_age=0`, `auth_time` within 5 minutes) is offered for every enabled OIDC or Google provider and proves presence, which unlocks second-factor enrollment; only a provider trusted for MFA whose token matches the required `amr` or `acr` also makes the second factor fresh. Discord and Spotify cannot force a re-login, so a fresh sign-in through them is the re-authentication.
+- A generic OIDC `picture` claim is fetched only on the first sign-in of an account without an avatar, over https through the SSRF-guarded client, within the avatar size limit and re-encoded by `avatar::process`; failures never affect the sign-in.
 - Client secrets are sealed through `SecretStore`, never returned and redacted from the audit log; credential changes (including `enabled`, `allow_auto_provision` and the MFA trust fields) need step-up (`secrets` group), mapping changes need the `users_roles` group, and every change notifies the Admins. `auth.sso_only` is a convenience, not a security boundary: the local form stays reachable with `local: true`.
 
 ## Woven PKI
@@ -450,3 +502,68 @@ Every finding of the review has a regression test; none is open. The suffix list
 | S4-7 | medium | `allowed_download_hosts` wildcards need two labels after `*.` and may not cover a known multi-label public suffix (`*.co.uk`, `*.github.io`) | `catalogue_security.rs` `download_host_wildcards_over_public_suffixes_are_refused` |
 | S4-8 | low | `csv_cell` neutralises a formula after leading blanks and format characters | `catalogue_security.rs` `csv_cells_with_leading_blanks_cannot_start_a_formula` |
 | S4-9 | low | upload file names lose Cf format characters | `catalogue_security.rs` `upload_filenames_lose_bidi_and_format_characters` |
+
+## Update signing
+
+Every update is verified on the device that installs it, by the component (server or Woven) and again by the privileged update helper. The panel only relays signed manifests and artifacts, so a compromised panel cannot push unsigned code. Key custody and rotation are in [release.md](release.md#release-keys).
+
+### Where the code lives
+
+| Path | Role |
+| --- | --- |
+| `crates/gw-update/src/manifest.rs` | Manifest schema, scopes and kind-aware artifact keys |
+| `crates/gw-update/src/keys.rs` | Embedded release keys (current and next), key IDs, `keys.json` statements |
+| `crates/gw-update/src/verify.rs` | Signature, scope, replay, version, major-jump and floor checks |
+| `crates/gw-update/src/trust.rs` | Anti-rollback trust state and `rollback_allowed` |
+| `crates/gw-update/src/download.rs` | Size- and hash-checked staging |
+| `crates/gw-update/src/swap.rs` | Binary swap and rollback, called only by the helper |
+| `crates/gw-update/src/records.rs` | Update request, health and restore reports, helper state and published status |
+| `crates/gw-update-helper/` | Privileged helper: spool rules, apply, health wait, rollback and recover ([ADR 0004](adr/0004-privileged-update-helper.md)) |
+| `crates/gw-verify/` | Standalone checker for the install scripts |
+| `keys/` | Committed public keys |
+
+### Decisions
+
+- Signatures are minisign 2 SLH-DSA-SHA2-128s (post-quantum), verified with `minisign-verify`. Detached `.minisig2` files are about 10.6 KB, so signature reads allow 16 KiB and manifests 1 MiB
+- Every binary embeds two keys from `keys/`: the current release key and the next key. A missing next key is a compile error. The `test-keys` feature swaps in the test keys under `crates/gw-update/tests/fixtures/keys/` and is never enabled in release builds
+- Verification order: size limits, signature by an embedded key that is not revoked, schema, scope, not older than the effective highest-seen version, newer than installed, at most one major version above the installed major, not below the effective floor. Manifests never expire and `released_at` is informational
+- Two manifests share one schema and differ by `scope`: `release` (`manifest.json`, https URLs) and `woven-bundle` (`woven-bundle.json` inside the server packages, bare file names). A server self-update accepts only `release`; a Woven update accepts both. `verify_bundle` checks the server's own bundle: `woven-bundle` scope and exactly the server's version
+- Artifact keys are `<component>-<kind>-<target-triple>`, for example `woven-deb-x86_64-unknown-linux-musl`. Kinds must match the target OS (deb, rpm and tarball on Linux, zip and nsis on Windows). The helper selects the artifact with its root-owned `install-kind` file and its compiled target, never values from a request, so a server cannot make the helper apply a package of another kind
+- Bundle-only entries `install-sh`, `install-ps1` and `verifier-<target>` let first installs fetch the scripts and checker from the server. `artifact_for` never returns them and a `release` manifest that lists them fails the schema check
+- The server verifies its own bundle at start, in the background (`crates/gw-server/src/woven/bundle.rs`): it opens the bundle folder with the update helper's spool rules (no symbolic links, junctions or hard-linked files), checks `woven-bundle.json` with `verify_bundle` against the helper's revoked keys, then the size and SHA-256 of every listed file. Any failure makes the whole bundle invalid, so nothing is served or offered from it. Every download re-hashes the file through the open handle; a file changed since the check marks the bundle `bundle_changed` until restart. A folder not owned by root or Administrators, or writable by others, is a warning on the Updates page, not a refusal. Hosts, the helper and the install scripts verify the manifest and artifacts again themselves; the server's check only decides what it offers
+- First-install downloads (`/woven/v1/install/files/{name}`, see [protocol.md](protocol.md)) are gated by a live enrollment token, admitted without consuming it and capped at 32 requests per token in `enroll_token_downloads`; every refusal is byte-identical to a refused enrollment so the route reveals nothing about tokens
+- Unknown artifact keys, http URLs, URLs with credentials, queries, fragments or dot segments, upper-case or short hashes, zero sizes and versions with build metadata fail the schema check
+
+### Trust state
+
+- The trust state holds the highest manifest version and the highest `min_version_allowed` seen per signer key ID, revoked key IDs and failed versions. It is updated only from a fully verified manifest (`TrustState::record` takes a `Verified<Manifest>`)
+- The authoritative copy lives only in the helper's root- or SYSTEM-only work dir. The service and Woven read the helper's published status (`status/<component>.json` next to the work dirs) for their own pre-checks; a compromised service can rewrite its copy, which only makes its own pre-checks wrong
+- Effective highest-seen and floor are maxima over keys that are not revoked. Revoking a key drops every value it recorded, so versions a stolen key pushed up cannot lock out later releases, and the major-jump limit bounds how far it can push them before revocation
+- `rollback_allowed` refuses a rollback target below the effective floor
+
+### Key statements
+
+A signed `keys.json` revokes an embedded key. It never adds trust: both keys it names must already be embedded, and the successor must be in a later slot than the revoked key. The signer must be the revoked key itself (planned retirement) or the successor (recovery after a compromise). A stolen current key can therefore retire itself but never revoke the next key.
+
+```json
+{"schema": 1, "product": "gameweaver", "revoke_key_id": "<current key ID>", "successor_key_id": "<next key ID>", "issued_at": "<RFC 3339 time>"}
+```
+
+### Update records
+
+Records only grow optional fields and readers ignore unknown fields and accept newer `schema` numbers, because after a rollback an older binary reads records a newer one wrote. Attempt phases move `staged -> applied -> confirmed`, or on failure `applied -> restoring -> rolled_back` (`applied -> rolled_back` without a snapshot); a rollback action moves `staged -> restoring -> rolled_back` (`staged -> rolled_back` binary only). Any open phase may become `failed` and `staged` may become `interrupted`. `confirmed` and `rolled_back` need a health report for the expected version, and `rolled_back` after `restoring` needs a successful restore report for the same snapshot. Other jumps are refused.
+
+### Install-time checker
+
+`gw-verify` is the checker the install scripts run on hosts without minisign 2.0+.
+
+- It depends only on `minisign-verify` and std (`crates/gw-verify/tests/deps.rs` guards this), forbids unsafe code and embeds the same two keys as `gw-update`
+- CLI: `gw-verify verify <file> <signature>` and `gw-verify keys` (prints the version and both key IDs). There is no option for a key, key file or trusted comment, so a caller cannot point it at another key
+- `verify` reads at most 1 MiB of the file (manifests and `SHA256SUMS`, never artifacts) and 16 KiB of the signature, and tries the current then the next key. Exit 0 prints the signer key ID; 1 means an invalid signature or a key that is not embedded; 2 means usage, I/O or size errors. Output never includes file contents
+- It cannot see revocations, which live in the helper's trust state. The scripts trust a copy of it only through the SHA-256 stamped into them, so a server or registry that serves another binary cannot get it run
+- Woven, the server and the helper never run it; they verify with `gw-update`
+- `crates/gw-verify/tests/agree.rs` checks that both verifiers reach the same verdict and signer on every fixture
+
+### Accepted risk
+
+Manifests do not expire, so an attacker who can intercept the update fetch could withhold newer releases (freeze attack). TLS to the release host with system roots and the latest-known release date in the UI mitigate it; the owner accepted the risk for a self-hosted home app.

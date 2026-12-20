@@ -37,6 +37,14 @@ just hooks
 
 This runs `git config core.hooksPath .githooks`, which enables the commit message check. `just setup` already does this.
 
+## Run the app
+
+```bash
+just dev
+```
+
+This runs `scripts/dev.sh` (`scripts/dev.ps1` on Windows): `gw-server run --config dev/server.dev.toml` plus the Vite dev server, and stops both when either exits. The development configuration listens on `127.0.0.1:8080` over plain HTTP, puts the Woven listener on `127.0.0.1:7443` and keeps the database, key and setup token under `temp/`. The Vite dev server proxies `/api` to the server. To exercise a real Woven, enroll one against that listener as described in [woven.md](woven.md#enrollment-and-trust).
+
 ## Find the tasks
 
 ```bash

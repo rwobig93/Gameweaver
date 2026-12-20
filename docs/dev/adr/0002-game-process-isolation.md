@@ -15,7 +15,7 @@ Owner decisions this rests on:
 - "hosts are single owner (no mutual-distrust isolation between users on one host in v1)"
 - One dedicated low-privilege account per host for game processes, `gameweaver-game`; per-server isolation is a later change
 - SteamCMD runs as `gameweaver-steam`, never as the game account or Woven (ADR 0003)
-- Woven service defaults: "accept SYSTEM in the identity key ACL, no `ConfigurationDirectory=` (8-4 creates /etc/gameweaver-woven as root), Linux servers_root /srv/gameweaver-woven/servers and backups_root /var/lib/gameweaver-woven/backups"
+- Woven service defaults: "accept SYSTEM in the identity key ACL, no `ConfigurationDirectory=` (the installer creates /etc/gameweaver-woven as root), Linux servers_root /srv/gameweaver-woven/servers and backups_root /var/lib/gameweaver-woven/backups"
 - After a host reboot nothing is held: servers wanted running are started, and the crash restart limit applies
 
 ## Shared trust boundary

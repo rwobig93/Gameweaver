@@ -1,0 +1,134 @@
+# Install the server on Linux
+
+Audience: people who install and run Gameweaver.
+
+This page installs the Gameweaver server as a systemd service from the release tarball or from a `.deb` or `.rpm` package (see [Install from a package](#install-from-a-deb-or-rpm-package)). Ubuntu 24.04 LTS on x86_64 is the tested platform. Other systemd distributions (Debian, Rocky/RHEL/EL, Fedora) and aarch64 are built and may work, but they are not tested. You need root (for example `sudo`), systemd and, for updating from the web app, polkit (`polkitd`).
+
+The tarball also carries the signed Woven installers of the same release, so hosts can install and update Woven from this server. That makes the server download larger than the server binary alone; see [install Woven](install-woven.md#install-woven-from-the-server).
+
+## Download and check the release
+
+The release page offers one tarball per system, `gameweaver-server-<version>-x86_64-unknown-linux-musl.tar.gz` or `...-aarch64-unknown-linux-musl.tar.gz`, with `SHA256SUMS` and `SHA256SUMS.minisig2` next to it, and the release's signature checker `gameweaver-verify-<version>-<target>`.
+
+`install.sh` checks all of this for you when it downloads the release itself. To check by hand:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+```bash
+chmod +x gameweaver-verify-<version>-x86_64-unknown-linux-musl
+./gameweaver-verify-<version>-x86_64-unknown-linux-musl verify SHA256SUMS SHA256SUMS.minisig2
+```
+
+The checker has the release keys built in and takes no key option; it prints the signer's key id and exits with 0 when the signature is valid. `minisign` 2.0 or newer works as an independent check with the key in the project's `keys` folder (`minisign -V -m SHA256SUMS -x SHA256SUMS.minisig2 -p release-signing.pub`); older versions cannot read `.minisig2` files. The hash check is only worth trusting once the signature is valid.
+
+## Install
+
+Unpack the tarball and run the script from inside it:
+
+```bash
+tar -xzf gameweaver-server-<version>-x86_64-unknown-linux-musl.tar.gz
+cd gameweaver-server-<version>-x86_64-unknown-linux-musl
+sudo sh install.sh server
+```
+
+Run from the unpacked directory, the script installs that directory as it is and says that no signature was checked, so check the tarball first as above. To let the script download the release again and verify it (the script and its checker belong to one release, so nothing else is needed), run `install.sh` on its own, outside the unpacked directory:
+
+```bash
+sudo sh install.sh server
+```
+
+Other forms:
+
+| Command | Does |
+| --- | --- |
+| `sudo sh install.sh server --version <X>` | Installs release X, checked with this script's own release checker |
+| `sudo sh install.sh server --from-file <tarball>` | Installs a tarball you already have, as given; nothing checks its signature and the script says so. Use it for development snapshots, which are unsigned |
+| `--verifier <path>` | Names a `gw-verify` of the script's release; used only when its SHA-256 equals the value stamped into the script |
+| `--minisign <path>` | Names minisign 2.0 or newer; used when no matching checker is available |
+| `--registry-base <url>` | Downloads from another registry address |
+
+The script, in order:
+
+1. Checks the system and the signature of `SHA256SUMS`, then the tarball's hash; a mismatch stops it before anything is installed
+2. Creates the system account `gameweaver` (no login shell) when it is missing
+3. Installs the binaries, the update helper, the units and the update polkit rule
+4. Writes `/etc/gameweaver/server.toml` from the example when none exists, and creates the key-encryption key `/etc/gameweaver/kek` when none exists
+5. Places the Woven bundle
+6. Enables and starts `gameweaver-server`
+
+Open `http://127.0.0.1:8080` on the same machine. The first-run setup token is in `/var/lib/gameweaver/setup-token`; see [getting started](getting-started.md). The web port listens on loopback only: put a TLS reverse proxy in front before other people reach the server (see [reverse proxy](reverse-proxy.md)) or turn on the built-in TLS in [configuration](configuration.md). Hosts connect to the Woven port (TCP 7443 by default), which must be reachable from them.
+
+### Where files live
+
+| What | Location | Who can change it |
+| --- | --- | --- |
+| Program files | `/opt/gameweaver/bin/gw-server` (linked from `/usr/local/bin`), `/opt/gameweaver/libexec/gw-update-helper`, `/opt/gameweaver/install-kind` | root; the service account cannot write them |
+| Woven bundle | `/opt/gameweaver/share/woven-bundle/` | root; replaced as a whole folder on install, update and rollback |
+| Configuration | `/etc/gameweaver/server.toml` | root; the service can only read it |
+| Key-encryption key | `/etc/gameweaver/kek` | read-only to the service, mode 0400. Back it up apart from database backups, see [security](security.md) |
+| Data (database, backups, generated certificates, update spool) | `/var/lib/gameweaver` | the service |
+| Logs | the journal (`journalctl -u gameweaver-server`), or `/var/log/gameweaver` when `log.dir` is set | the service |
+
+Because the service account cannot write its program folder, configuration or key, a compromised server cannot replace its binaries or change its own key. Check it:
+
+```bash
+sudo -u gameweaver test -w /opt/gameweaver/bin || echo "not writable"
+```
+
+Manage the service with systemd:
+
+```bash
+sudo systemctl status gameweaver-server
+```
+
+```bash
+sudo systemctl restart gameweaver-server
+```
+
+The unit tells systemd when the server is ready and keeps a watchdog: a server that stops answering for 90 seconds is restarted. Updates stop and start the unit through the update helper; see [updates](updates.md).
+
+## Install from a .deb or .rpm package
+
+The release also offers packages for Debian-family and RPM-family systems: `gameweaver-server-<version>-amd64.deb` or `-arm64.deb` and `gameweaver-server-<version>-x86_64.rpm` or `-aarch64.rpm`, plus `gameweaver-update-helper-<version>-<arch>.<deb|rpm>`, which the server package needs. Ubuntu 24.04 on x86_64 is the tested platform; the rpm and arm64 packages are built and linted but not tested. Check the files against the release's signed `SHA256SUMS` as described [above](#download-and-check-the-release); the packages themselves are not signed.
+
+```bash
+sudo apt install ./gameweaver-update-helper-<version>-amd64.deb ./gameweaver-server-<version>-amd64.deb
+```
+
+```bash
+sudo dnf install ./gameweaver-update-helper-<version>-x86_64.rpm ./gameweaver-server-<version>-x86_64.rpm
+```
+
+The package creates the `gameweaver` account, writes `/etc/gameweaver/server.toml` and the key-encryption key `/etc/gameweaver/kek`, and enables `gameweaver-server` without starting it, so you can edit the configuration first:
+
+```bash
+sudo systemctl start gameweaver-server
+```
+
+The layout matches the tarball install except that programs live in `/usr/bin` (`gw-server`) and `/usr/libexec/gameweaver` (the update helper), the install kind in `/usr/lib/gameweaver/install-kind` and the Woven bundle in `/usr/share/gameweaver/woven-bundle/`. Configuration, key and data are in the same places as in the table above. The package manager owns the program files, so do not mix a package and a tarball install on one host.
+
+Upgrade by installing the newer packages the same way (`apt install ./...` or `dnf upgrade ./...`), or from **Admin > Updates**, which runs the package manager through the update helper. An upgrade keeps an edited `server.toml` and the key, replaces the bundle with the new release's and restarts the server. Removing the packages (`apt remove`, `dnf remove`) stops the service and keeps configuration, key, data and the `gameweaver` account; an edited `server.toml` stays as `server.toml.rpmsave` after an rpm removal. On Fedora, `rpm -U` refuses unsigned packages unless you add `--nosignature`; `dnf install ./...` asks nothing for local files.
+
+## Upgrade
+
+Run the install command again with the new release. An upgrade never overwrites `server.toml` or the key, replaces binaries by rename, replaces the Woven bundle folder as a whole (the new folder is staged next to the old one and renamed in, so files of two bundles are never mixed) and restarts the server. A server with the update feature on can also update itself from **Admin > Updates**.
+
+## Uninstall
+
+```bash
+sudo sh uninstall.sh server
+```
+
+This stops and removes the service, units, rules, binaries and bundle, and keeps the configuration, key and data. Add `--purge` to delete them and the `gameweaver` account too; the script lists what it deletes and asks first (`--yes` skips the question). Without the key file, the encrypted secrets in a database backup cannot be read. `--dry-run` prints what would be removed. The script is in the tarball; `install.sh server --uninstall` runs it when it sits next to it.
+
+## Troubleshooting
+
+- "run as root": use `sudo`
+- "the signature of SHA256SUMS is not valid" or a hash mismatch: the download is damaged or was changed; download it again and do not install it
+- "no way to check the release signature": the script has no checker of its own release. Put `gw-verify` from the tarball next to the script, pass `--verifier`, install minisign 2.0 or newer, or allow outbound access to the release registry
+- The service stops right after it starts: `journalctl -u gameweaver-server -n 50`. A missing or unreadable key file is the usual reason
+- Other problems: [troubleshooting](troubleshooting.md)
+
+Back to the [user guide](README.md).

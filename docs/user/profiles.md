@@ -118,6 +118,21 @@ A profile page has four tabs, and the tab is kept in the address:
 
 Changes stay a draft until you choose **Save**; leaving the page with unsaved changes asks first. When the server refuses a document, the message appears at the top and, where it names a setting, next to that setting. If someone else saved the profile in the meantime, you are offered to discard your draft and reload.
 
+## Install discovery
+
+A game that has no start-up step in its default profile cannot start yet. This is common for a Steam game added from the catalogue. Gameweaver still creates and installs servers of such a game. After the install finishes, the host scans the server's directory without running anything and reports what it found. The suggestions appear on the game's **default profile** page, in an **Install discovery** panel, for anyone who may change the catalogue (`game.manage`).
+
+- **Start-up executable**: programs in the top level of the server directory (`.exe` on Windows; `.sh` scripts and executable files on Linux), best first. A name that contains `server` or `dedicated`, or the game's name, ranks higher; installers, redistributables, crash reporters and anti-cheat helpers are left out. The panel offers executables only for an operating system the default profile has no start-up step for
+- **Configuration files**: `.ini`, `.cfg`, `.json`, `.xml` and `.properties` files up to 1 MiB, in the top level, one folder down, or below a folder called `Config`, `Settings`, `Saved` and similar. Files that are not text are skipped
+- Each suggestion shows how likely it is. Nothing is added by itself: pick what you want, edit the step key, its arguments and each file's resource key and content type, then choose **Review changes**. The preview lists exactly what would be added; **Add to default profile** saves it as a normal edit of the default profile, with the same checks
+- **Dismiss** drops a report without changing anything. A report you accepted or dismissed is kept for reference (the latest 10 per game)
+- **Scan for suggestions** scans a server that is already installed. The scan reads names, sizes and the first bytes of small configuration files; files that belong to an account other than the game account, the SteamCMD account or Woven's own are never read
+- Accepting is refused when the default profile changed since you opened the page (reload and review again), when it already has a start-up step for that operating system, or when a key or file is already used by a resource
+
+The accepted step starts with the arguments you gave; check the game's documentation for the arguments a dedicated server needs. The panel is hidden from accounts that may not manage the catalogue.
+
+Through the API: `GET /api/v1/games/{id}/discovery`, `POST .../discovery/scan` (body `server_id`), `POST .../discovery/{report_id}/preview`, `.../accept` (send the default profile's `expected_version`) and `.../dismiss`. All need `game.manage`; a scan also needs `server.view` on the server. See [API](api.md).
+
 ## Automatic cleanup
 
 Set `allow_auto_delete` on a shared profile to let the `profiles.cleanup` job remove it once no server uses it and 30 days passed since its last change. The job runs daily and can be switched off with the `profiles.auto_cleanup` setting. Default and server profiles are never removed this way.

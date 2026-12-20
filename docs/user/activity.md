@@ -37,7 +37,9 @@ Finished activities are kept for 30 days. Once a day the `commands.retention` jo
 
 ## Steam Guard codes
 
-When an install or update logs in to Steam with Steam Guard, the host waits for a code. Only the person who started the activity or the owner of the Steam account can send it, within 5 minutes. The code is sent to the host and never stored in plain text
+When an install or update logs in to Steam with Steam Guard, the host waits for a code. Only the person who started the activity or the owner of the Steam account can send it, within 5 minutes. The code is sent to the host and never stored in plain text.
+
+In the web interface the activity shows a **Steam Guard code** box while the host waits. Type the code (letters and digits) and select **Send code**; if you are not allowed to send it, the page says so
 
 ## API
 

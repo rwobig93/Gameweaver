@@ -17,9 +17,17 @@ A backup is an archive of a game server's save, config and backup files, written
 }
 ```
 
-- `quiesce` commands are sent to the console of a running server in order before the archive is written, then Woven waits `wait_secs`; the `after` commands are always sent once a `before` command went out, also when the backup failed
+- `quiesce` commands are sent to the console of a running server (or to its RCON port with `"via": "rcon"`, using the server's RCON password) in order before the archive is written, then Woven waits `wait_secs`; the `after` commands are always sent once a `before` command went out, also when the backup failed
 - Woven reads the server directory without following links. Links, files with more than one hard link and files owned by another account than the game or Woven account are left out and listed with the backup (`skipped`, with a reason such as `hard_linked`), so a game or mod cannot make Woven copy files it cannot read itself
 - A game definition that names no such paths cannot be backed up (`409` `backup_nothing_included`)
+
+## In the web interface
+
+Open a server and choose the **Backups** tab. The tab appears for accounts with `server.backup` on the server.
+
+- **Back up now** asks for an optional note and starts a manual backup
+- The table lists the server's backups with their status. **Download**, **Restore** and **Delete** act on a backup; restore and delete ask for confirmation. The web interface restores a backup into the server it belongs to; restoring into another server needs the API
+- **Schedule** holds the cron expression, how many scheduled backups to keep and the switch **Back up before every update**. Save them with **Save schedule**
 
 ## Take a backup
 

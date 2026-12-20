@@ -23,7 +23,7 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/conn/renew.rs` | certificate renewal with key rotation and the crash-safe key and cert swap |
 | `src/service/mod.rs` | `ServiceHost` life cycle, `StatusSink`, the `Woven` service and the `run` command |
 | `src/service/systemd.rs` | `Type=notify` readiness and `service start|stop|status` via `systemctl` |
-| `src/service/windows.rs` | SCM status reporting, `service install|uninstall|start|stop|status`, ProgramData ACLs |
+| `src/service/windows.rs` | SCM status reporting, `service install|uninstall|start|stop|status`, ProgramData ACLs, and `service prepare` (game and SteamCMD account folders and DPAPI-stored passwords read from standard input, run by the installer: [windows-packaging.md](windows-packaging.md)) |
 | `src/service/windows_ffi.rs` | FFI: `define_windows_service!` entry point and control handler registration |
 | `src/exec/mod.rs` | `Exec` (wires the executor and the outbox pump to the connection), `ExecConfig`, `CommandError`, the stable failure codes, the `Link` seam |
 | `src/exec/executor.rs` | journaling, deduplication, `ack`, routing, per-server order and the execution slots, `cancel` and Steam Guard relay, restart recovery |
@@ -32,6 +32,7 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/exec/handlers.rs` | `Handler`, `CommandContext` and the append-only `HandlerRegistry::builtin` list |
 | `src/exec/handlers/config_apply.rs` | the `config_apply` handler: confined, capped, atomic config writes, hashes and the ownership hand-back hook; see [Config apply](#config-apply) |
 | `src/exec/handlers/lifecycle.rs` | the `server_start`, `server_stop`, `server_restart` and `server_kill` handlers over the `Runtime`, registered by `Woven::connect` |
+| `src/exec/handlers/uninstall.rs` | the `server_uninstall` handler: stop, launch file and server directory removal, state cleanup; see [Uninstall](#uninstall) |
 | `src/inventory.rs` | the host inventory (OS, CPU, memory, disks, interfaces, Woven build and install kind), `inventory_refresh` handler |
 | `src/metrics.rs` | host metric sampling, network rates, 15 s averaging and the reporter that sends inventory on connect and metrics while a session is up |
 | `src/runtime/mod.rs` | the `Runtime` trait (attach, start, stop, kill, status, orphans, condition, last lines, changes), its contract and `stop_all`; `runtime/fake.rs` is the test runtime |
@@ -67,7 +68,15 @@ Woven (`gw-woven`) is the host service. This page maps its modules and explains 
 | `src/exec/handlers/install_steam.rs` | handler for `server_install` and `server_update` of Steam games; fetches the `SteamSource` from the server; other commands go to the handler registered before it |
 | `packaging/systemd/gw-steam.socket`, `gw-steam@.service`, `packaging/linux/tmpfiles.d/gameweaver-steam.conf` | the SteamCMD socket, the per-connection unit that runs SteamCMD as `gameweaver-steam`, and its directories |
 | `src/files/mod.rs`, `src/files/transfer.rs` | file manager operations on a `Confined` root (list, read, checked writes, delete, rename, mkdir), `TrustedOwners`, and the HTTP client of the transfer channel; see [File manager](#file-manager) |
+| `src/files/scan.rs` | the install discovery scan behind `discovery_scan` (served by the file handlers); see [Install discovery scan](#install-discovery-scan) |
 | `src/exec/handlers/files.rs` | the `file_list`, `file_read`, `file_write`, `file_delete`, `file_rename`, `file_mkdir` and `repair_permissions` handlers |
+| `src/state/` | `StateStore` over `woven.db` and `runtime.db`: repositories (`servers.rs`, `outbox.rs`, `journal.rs`, `runtime.rs`, `reconcile.rs`), sealing (`secrets.rs`), the runtime schema lint (`runtime_db.rs`); see [Local state](#local-state) |
+| `src/install/` | manual game install, update and rollback (`manual.rs`), resumable download (`download.rs`), first-run discovery, Java and acceptance checks (`requirements.rs`); handler in `src/exec/handlers/install_manual.rs`; see [Manual install](#manual-install) |
+| `src/runtime/launch_values.rs`, `src/runtime/port_check.rs`, `src/exec/handlers/ports.rs` | sealed launch values per server, the pre-start port check and the `launch_values_set` and `port_status` handlers; see [Launch values and ports](#launch-values-and-ports) |
+| `src/backup/`, `src/exec/handlers/backup.rs` | backup archives (tar and zstd), restore, the `backup-task` child and the four backup handlers; see [Backups](#backups) |
+| `src/mods.rs`, `src/exec/handlers/mods.rs` | mod install and uninstall and the per-mod file records in `woven.db`; see [Mods](#mods) |
+| `src/update.rs`, `src/exec/handlers/woven_update.rs` | self-update through the update helper: verification, download, drain, `woven.db` snapshot and hand-over, and at boot the helper recovery, the `woven.db` restore and the health confirmation; see [Self-update](#self-update) |
+| `src/metrics_server.rs`, `src/exec/handlers/logs.rs` | per-server metrics reporter and the `log_fetch` handler; see [Per-server metrics and logs](#per-server-metrics-and-logs) |
 
 `#[allow(unsafe_code)]` appears only on the FFI modules (`keystore_windows_ffi.rs`, `service/windows_ffi.rs`, `runtime/ipc_windows_ffi.rs`, `runtime/isolation_windows_ffi.rs`, `runtime/net_windows_ffi.rs`). `service/windows_ffi.rs` contains no hand-written `unsafe` block; the allowance covers the `extern "system"` function and argument parsing the `windows-service` macro expands to.
 
@@ -152,8 +161,8 @@ The remaining exposure comes from settings Woven needs: network access, AF_UNIX 
 
 | File | Tables | Update rollback |
 | --- | --- | --- |
-| `woven.db` | `servers` (with `desired_state`), `outbox`, `local_secrets`, `settings` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
-| `runtime.db` | `server_runtime`, `runtime_secrets`, `command_journal`, `host_boot`, `server_reconcile` | never touched: game servers keep running through a rollback |
+| `woven.db` | `servers` (with `desired_state`), `outbox`, `local_secrets`, `settings`, `server_mods` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
+| `runtime.db` | `server_runtime`, `server_step_runtime`, `runtime_secrets`, `command_journal`, `host_boot`, `server_reconcile` | never touched: game servers keep running through a rollback |
 
 Both files are created as owner-only before SQLite opens them and the protection is re-checked on every open (the same Unix mode and Windows ACL rules as the identity files); a file that others can read stops Woven. Secrets are sealed with AES-256-GCM, bound to their table and name, under `identity/local.key`. Woven refuses to start when the key is missing but sealed secrets exist, instead of silently making a new key. `runtime.db` follows the additive-only schema contract in [ADR 0003](adr/0003-persistent-game-processes.md#runtime-state-schema-contract); a test lints every migration in `migrations/runtime/`.
 
@@ -204,7 +213,7 @@ A background loop renews at two thirds of the certificate's lifetime plus an hou
 
 1. The command is journaled in `command_journal`. A repeated id is never executed twice: a finished command gets its stored result queued again, an open one gets another `ack`. The exception is a stored `woven_restarted` failure, which means the command never ran to an end; the server only retries such commands for kinds it may run again, so the journal row is reopened and the command runs under the same id
 2. `ack` is sent as a reply to the command frame
-3. A command naming a server that is not in local state fails with `unknown_server`, except `server_install`. A kind without a registered handler fails with `unsupported_command`
+3. A command naming a server that is not in local state fails with `unknown_server`, except `server_install`, `server_uninstall` (a repeat after the server was forgotten succeeds) and `backup_delete` and `backup_read` (the archives of a deleted server stay on the host until the server deletes them). A kind without a registered handler fails with `unsupported_command`
 4. The command is scheduled by kind, mirroring the server's kind policy:
 
 | Kinds | Per-server order | Execution slot |
@@ -214,6 +223,33 @@ A background loop renews at two thirds of the certificate's lifetime plus an hou
 | bypass (`server_kill`, `cancel`, `steam_guard_code`, `console_input`, `rcon_command`) | no | no |
 
 Slots come from a semaphore of `limits.max_parallel_commands` (default 4). Bypass kinds take no slot so a kill or cancel is never stuck behind long work, and a Steam Guard code always reaches an install that holds a slot. Per-server order is a chain: each mutating command waits for the previous one of its server to finish, whatever way it finishes. Every accepted command, waiting or running, is listed in each heartbeat so its lease does not lapse while Woven holds it.
+
+### Handler map
+
+Every command kind and where Woven handles it. Kinds marked "none" have no registered handler, so the executor answers them with `unsupported_command`.
+
+<!-- sync:woven-handlers -->
+
+| Kind | Handled by |
+| --- | --- |
+| `server_install`, `server_update` | `src/exec/handlers/install_manual.rs` for a manual plan, otherwise `src/exec/handlers/install_steam.rs` |
+| `server_rollback` | `src/exec/handlers/install_manual.rs` |
+| `server_uninstall` | `src/exec/handlers/uninstall.rs`, registered by `Woven::connect`; see [Uninstall](#uninstall) |
+| `server_start`, `server_stop`, `server_restart`, `server_kill` | `src/exec/handlers/lifecycle.rs` |
+| `config_apply` | `src/exec/handlers.rs` registers the `config_apply` module |
+| `launch_values_set`, `port_status` | `src/exec/handlers.rs` registers the `ports` module |
+| `inventory_refresh` | `src/exec/handlers.rs` registers `inventory::RefreshHandler` |
+| `console_input`, `rcon_command` | `src/exec/handlers/console.rs` |
+| `backup_create`, `backup_restore`, `backup_delete`, `backup_read` | `src/exec/handlers/backup.rs` |
+| `file_list`, `file_read`, `file_write`, `file_delete`, `file_rename`, `file_mkdir`, `repair_permissions`, `discovery_scan` | `src/exec/handlers/files.rs` |
+| `log_fetch` | `src/exec/handlers/logs.rs` |
+| `mod_install`, `mod_uninstall` | `src/exec/handlers/mods.rs` |
+| `desired_state_sync` | `Reconciler::install` in `src/reconcile.rs` |
+| `cancel` | the executor (`src/exec/executor.rs`), no registered handler |
+| `steam_guard_code` | the executor, which relays the code to the waiting install; no registered handler |
+| `woven_update` | `src/exec/handlers/woven_update.rs`, registered by `Woven::connect`; the executor keeps it across a restart and the server settles it from the next `hello` |
+
+<!-- /sync:woven-handlers -->
 
 ### Handlers and supervision
 
@@ -268,7 +304,7 @@ Tests in `src/exec/handlers/config_apply/tests.rs` write into a temp root and co
 
 ## Inventory and metrics
 
-`inventory::InventoryCollector` reads the host with sysinfo (blocking, run in `spawn_blocking`) and `inventory::report` queues it as an `inventory` event. It leaves out MAC addresses, serial numbers and pseudo file systems, caps disks and interfaces, and records the Woven build: the target triple exported by `build.rs` (`GW_TARGET`) and the install kind read from the first readable `install-kind` file (`/opt/gameweaver`, `/usr/lib/gameweaver`, or next to the Windows binary; at most 64 bytes, a regular file), `unmanaged` when none is. GPUs are not reported because sysinfo does not cover them. Game server sizes are reported as 0 for now.
+`inventory::InventoryCollector` reads the host with sysinfo (blocking, run in `spawn_blocking`) and `inventory::report` queues it as an `inventory` event. It leaves out MAC addresses, serial numbers and pseudo file systems, caps disks and interfaces, and records the Woven build: the target triple exported by `build.rs` (`GW_TARGET`) and the install kind read from the first readable `install-kind` file (`/opt/gameweaver`, `/usr/lib/gameweaver`, or next to the Windows binary; at most 64 bytes, a regular file), `unmanaged` when none is. GPUs are not reported because sysinfo does not cover them. `inventory::set_standing_warnings` is called once by `runtime/boot.rs` with the isolation warning (`isolation_none`) and the drift findings (`ownership_drift`); every inventory carries them (at most 32, control characters removed, 512 bytes each). Game server sizes are reported as 0 for now.
 
 `metrics::run` is started by the service next to the executor. It watches the connection state: when a session starts it reports the inventory, then every 5 s it samples CPU, memory and non-loopback network counters and every third sample it queues a `host_metrics` event (CPU and rates averaged, memory the latest, plus disks, uptime and the load average on Unix). It samples nothing while disconnected, so the outbox holds no stale readings. `RateTracker` turns cumulative interface counters into bytes per second: a new interface contributes nothing until seen twice and a counter that went down (interface restart) counts its new value instead of wrapping. `inventory_refresh` is answered by `inventory::RefreshHandler`, registered in `HandlerRegistry::builtin()`; handlers reach the outbox through `CommandContext::outbox()`.
 
@@ -566,7 +602,7 @@ Metrics (`src/metrics_server.rs`): `run` queues one `server_metrics` event per r
 
 - Tree: the root is the runtime record's `main_pid` (the Linux unit's main process, the shim) or `shim_pid` (Windows); `ProcessTable` reads every process with sysinfo (CPU needs two refreshes, so the table primes itself on creation) and `sum_tree` adds CPU and resident memory of the root and every descendant, once each. A server with several launch steps also adds the trees of its step records in `server_step_runtime` (`sum_trees`; a process counts once, a server without its primary reports nothing). Servers re-attached after a Woven restart are covered because the roots come from `runtime.db`
 - Players come from `Observed::players`, which the readiness monitor sets from every query probe (`ProbeOutcome::player_counts`); a silent probe clears it. Uptime is the time since the record's `launched_at`
-- Network: the `NetCounters` seam. `UnitIpCounters` (Unix) runs `systemctl show --property=IPIngressBytes --property=IPEgressBytes gw-game@<id>.service`; the game unit sets `IPAddressDeny=`, which makes systemd account IP traffic. Only the primary unit is read; launch step units are not added. `parse_ip_counters` treats `[not set]` and the unset value as unavailable. Counters become rates through `metrics::RateTracker`. Other hosts use `NoNetCounters` and send no rates, so the server reports the network as unavailable
+- Network: the `NetCounters` seam. `UnitIpCounters` (Unix) runs `systemctl show --property=IPIngressBytes --property=IPEgressBytes gw-game@<id>.service`; the game unit sets `IPAddressDeny=`, which makes systemd account IP traffic. The primary unit and the unit of every launch step record (`unit_name`) are read and their rates add up (`RateTracker` keeps one baseline per unit); only `gw-game@<instance>.service` names reach `systemctl` (`is_game_unit`). `parse_ip_counters` treats `[not set]` and the unset value as unavailable. Counters become rates through `metrics::RateTracker`. Other hosts use `NoNetCounters` and send no rates, so the server reports the network as unavailable
 
 Logs (`src/exec/handlers/logs.rs`): `log_fetch` sources `file { path }` (tail as `Logs`), `directory { path }` (`FileList`) and `chunk { path, offset, max_bytes }` (`FileContent`, base64 through `gw_protocol::b64`, at most 256 KiB). A path is served only when the stored definition names it for this OS (a `LogFile`, a file directly in a `LogPathRoot`) or it is a shim console log file (`.gameweaver/console.log[.N]`, or `.gameweaver/s<n>/console.log[.N]` with n = 1 to 3 for another launch step; `directory` accepts `.gameweaver` and `.gameweaver/s<n>` and lists only console log files there); anything else fails `log_not_allowed`. Files open through `Confined::open_read_untrusted` with the game account as owner (`log_untrusted`); with isolation `none` they open as Woven's own files. The handler is not registered when the game account cannot be found on an isolating host. Console log lines are parsed from the shim format, other text is cleaned with `clean_line`.
 
@@ -579,7 +615,7 @@ Woven side (`src/backup/`, `src/exec/handlers/backup.rs`): `backup_create`, `bac
 - Archives are `backups_root/<source server id>/<backup id>.tar.zst` (tar, GNU headers, zstd level 3), written as `.tar.zst.partial` and renamed when complete; the partial is removed on failure or cancel. SHA-256 and size are computed while writing
 - Reads go through `Confined::walk_untrusted` / `open_read_untrusted` with the accepted owners (`OwnerId::for_host`: the game account, Woven's account and, on Windows, Administrators). Links, hard links, foreign owners, special files, invalid names and too-deep paths are skipped and reported (`ResultData::Backup.skipped`, at most `MAX_BACKUP_SKIPPED`, plus `skipped_total`); a file that shrinks while read is padded and reported `changed_while_read`
 - Archive work runs in a child process (`gw-woven backup-task`, hidden subcommand: one JSON `TaskRequest` line on stdin, one `TaskAnswer` on stdout) started with `IsolationLauncher::run_task(.., RunAs::Woven)`; the child lowers its own priority (`nice(10)` on Unix, `PROCESS_MODE_BACKGROUND_BEGIN` on Windows). `InProcess` is the same work in-process, for tests. The handler `touch`es the command every 5 s while the worker runs
-- Quiesce: `run_quiesced` sends `before` to the console in order (only when the server runs and the console is attached), waits `wait_secs` (cancellable), runs the archive, then always sends `after` once a `before` line went out
+- Quiesce: `run_quiesced` sends `before` to the console in order (only when the server runs and the console is attached), waits `wait_secs` (cancellable), runs the archive, then always sends `after` once a `before` line went out. `Quiesce.via` picks the channel: `console` (default, the shim's stdin) or `rcon` (`RconStop::send` with the server's RCON launch value); a channel the host lacks sends nothing, so the saves are never paused and nothing is resumed. A Woven older than `via` ignores it and uses the console
 - Restore: `restore::extract` verifies the SHA-256 against the server-supplied digest first (`backup_corrupt` before any file changes), unpacks through `gw_common::archive::extract` (`LinkPolicy::Reject`, limits in `restore::LIMITS`) into `<server>/.gameweaver/restore-<id>`; only then the server is stopped through the runtime, `restore::swap` replaces every included path (moving the current one to `restore-previous-<id>` and rolling every path back on error), and `repair_permissions` hands the files back to the game account. The reconciler starts the server again when its desired state is running
 - `backup_read` returns `FileContent` (base64, at most `MAX_BACKUP_CHUNK_BYTES`) from an offset; `backup_delete` is idempotent
 
@@ -606,6 +642,33 @@ Woven side (`src/mods.rs`, `src/exec/handlers/mods.rs`): `mod_install` and `mod_
 
 Server side (`gw-server/src/mods/`, `api/mods.rs`, `gw-db/src/repo/mods.rs`): `mods` (one row per game, source and external id; `latest_version`, `file_id` of the newest file of a manual mod) and `server_mods` (state `installing`, `installed`, `failed`, `uninstalling`, `installed_version`, `enabled`, `load_order`, `command_id`, `last_error`). A game supports mods through the `mods` section of its default definition (`ModSpec`: `mod_dir` names a `mod_path_root` resource, optional `workshop_app_id`, `file_layout` `folder` or `flat`). The target is the resource's path for the host OS plus, for `folder`, the workshop item id or the file name without its archive suffix. Manual mods are files of the game's file store, named by file name; the newest file of that name is installed. `mods::start` registers a `DownloadGate` (a host may fetch a game file while it runs a `mod_install` of that file) and settles rows from `CommandService::subscribe_finished` (plus a sweep at start, on lag and on list). `mods.update_check` (hourly) reads workshop `time_updated` in batches of 100 through `ISteamRemoteStorage/GetPublishedFileDetails/v1/` with the SSRF-guarded client (`WorkshopClient`; links pasted by users are parsed, never fetched) and compares manual mods with the newest file of their name, records newer versions once and notifies server owners; updates install only through `POST /api/v1/servers/{id}/mods/update`. `enabled` and `load_order` are stored for the launch and UI work that reads them.
 
+## Uninstall
+
+`server_uninstall` (`src/exec/handlers/uninstall.rs`, `Uninstaller`) removes a server from the host. The server sends it after a `server_stop` when a user deletes the server, always with `delete_data: true`, and removes the server's row (running the removal hooks: currency refund, transfer token revocation, backup deletion when asked) only once it succeeds. Each step can be repeated, so a command that failed part-way completes on the next delete, and a server this host does not know succeeds once its leftovers are gone:
+
+1. The desired state becomes `stopped` and `Runtime::stop` stops every launch step with the definition's graceful timeout. A server that still runs afterwards fails with `server_running` and nothing is removed. A failed stop is `runtime_failed`. Without a server row nothing can stop a launch, so a runtime row left for an unknown server also fails with `server_running`
+2. Launch files named after the server's launch instances (`<id>` and `<id>-s<n>`, matched with `gw_shim::spec::parse_instance`) are removed: on Linux the spec directories in the runtime directory and leftover `.secret` files in the launch secret directory; on Windows the spec files in `runtime\launch` and the shim logs in `logs\shim`. Failures are only logged. Game units are template instances: nothing per server is left in systemd, and admin drop-ins under `/etc/systemd/system/gw-game@<id>.service.d` stay (Woven cannot write there). Windows jobs end with their processes
+3. With `delete_data`, `<servers_root>/<id>` is removed through a `Confined` handle of `servers_root`: links and junctions are removed as links and never followed, and a directory replaced by a link loses only the link. A stored install directory that is not `<servers_root>/<id>` (for example after `servers_root` moved) is left alone with a warning. A removal error is `uninstall_failed`; what is left stays for the next attempt. `delete_data: false` keeps the files and only forgets the server
+4. The runtime rows (primary and steps with their IPC secrets), the reconciler row and last the server row are removed; the server row takes the sealed launch values and, through a trigger, the mod records with it
+
+Backups live under `backups_root` and are never touched by the uninstall. The executor runs `backup_delete` and `backup_read` for servers it no longer knows, so the server can delete or read the archives of a deleted server. The handler runs to the end once begun (a cancel only stops it before the first step) and touches the watchdog every 5 s.
+
+`src/exec/handlers/uninstall/tests.rs` covers a running server stopped, removed and forgotten while another server and its launch files stay, links out of the server directory (a symlink on Linux, a junction on Windows) removed and never followed, a server directory replaced by a link, an install directory outside `servers_root` left alone, `delete_data: false`, a failed stop that removes nothing followed by a repeat that completes, unknown servers (nothing, a leftover directory, a repeat), a recorded launch of an unknown server refused, a missing `servers_root`, and the host layout. Real systemd and Windows hosts are owner checks.
+
+## Lifecycle follow-ups
+
+Decisions and behaviour added after the first lifecycle pass:
+
+- Launch values: `servers_launch_values_capture.rs` sets a global tracing subscriber and checks that join, admin and RCON password values reach the host in `launch_values_set` and appear in no log line, audit entry, event on `server:{id}` or `host:{id}` and API answer.
+- Transfer tokens: `Invalidation::Server(id)` is what a server removal announces; the grant cache drops everything, browser sessions re-check, and `FileTransfers` revokes only the tokens of that server. `All` (a role or grant of a role changed) still revokes every token.
+- Mods: `enabled = false` keeps a mod installed but leaves it out of `POST .../mods/update`; `load_order` orders the list (lowest first). Using either at launch (for games that take a mod list as an argument) needs a launch placeholder and is not done. A `SteamCMD` workshop failure line (`ERROR! Download item ... failed`) is `workshop_download_failed`, one for an item only an owning account can fetch is `workshop_needs_account`, and `workshop_item_missing` is left for a run that ended without the item's files. Downloads stay anonymous: an owned-account download needs the server to pick a Steam account per mod and Woven to fetch its login as installs do, and is not done. Vendor URL and Modrinth sources need an allowlisted fetch with pinned hashes on the server (a new outbound service) and are not done; manual mods cover them by upload.
+- Step input: the server re-checks `CONSOLE_STEPS` in the live session of the host when a `console_input` with a `step` is dispatched (`StepInputGate`, a pre-dispatch hook), so a Woven that rolled back to a build without step input fails the command with `unsupported_on_host` instead of writing to the primary. A Woven cannot check this itself: the build that lacks the feature cannot be changed.
+- Schedule actor: commands a schedule queues use `CommandActor::Schedule { id, owner }`; the command row's `actor_id` is the schedule's creator (NULL once that account is deleted), the audit actor is the system actor `schedule` and the `command.enqueue` summary ends with `(schedule <id>)`.
+- Metrics: figures stay process-tree sums from the runtime record's root pid (sysinfo), not cgroup or job accounting. A cgroup read would count processes that detach from the tree and give exact CPU time, but it needs a unit per server on every platform and a Windows job object reader; the tree sum is kept because the host owner trusts every server on the host and a detached process is rare.
+- Deleted servers: with `delete_backups`, a backup still being written is cancelled (`CommandService::cancel_unneeded`) and its row removed; without it the backup finishes and stays.
+- Downloads: log and backup downloads read one chunk per `backup_read` or `log_fetch` command. Chunk data is not stored in the command row (only file lists, backup and mod results are), so a row is a few hundred bytes and `commands.retention_days` removes it. Moving large downloads to the transfer channel is not done.
+- Tests: `src/exec/tests.rs` holds each command until the test releases it instead of sleeping, so the serial and parallel checks do not depend on timing.
+
 ## File manager
 
 Woven side (`src/files/`, `src/exec/handlers/files.rs`): `file_list`, `file_read`, `file_write`, `file_delete`, `file_rename`, `file_mkdir` and `repair_permissions`, registered in `Woven::connect` by `files::register_for_host`. Every path passes `validate_relative` again and every operation runs on a `Confined` handle of the server directory; Woven never trusts the server's checks.
@@ -618,6 +681,10 @@ Woven side (`src/files/`, `src/exec/handlers/files.rs`): `file_list`, `file_read
 - All file kinds are `Mutating` except `file_list` and `file_read`, and every kind is in the reconciler's exclusive set, so they never overlap an install, update or restore of the same server
 
 Server side (`gw-server/src/servers/files.rs`, `api/files.rs`): `FileTransfers` holds transfer slots (an outbound slot feeds the browser response through a bounded channel; an inbound slot holds editor content in memory or an upload under `<data_dir>/transfers`, removed when dropped) and the transfer tokens. A slot answers only the host its command went to; chunks out of order, past the announced size or past `max_bytes` abort the transfer. Tokens are 256 random bits stored as their SHA-256, bound to account, server, path and direction, valid 60 s, removed on first use whatever the outcome, capped per account, and revoked on `Invalidation::User`/`All` and by a `ServerRemoval` hook. Writes are refused with `server_busy` while `server_install`, `server_update`, `server_rollback`, `server_uninstall` or `backup_restore` is open for the server. Woven failure codes map to HTTP in `files::failure`. The content routes (`GET`/`PUT .../files/content`, `download`, `upload`) skip the global request limits (`app::is_file_upload`) and apply their own size limits and timeouts; the Woven listener gives only the transfer routes a 1 MiB body limit.
+
+### Install discovery scan
+
+`files::scan::scan` (command `discovery_scan`, read-only, registered with the file handlers) walks the server directory breadth first on a blocking thread: depth at most 8, at most 50,000 entries, links and special files never entered or listed, the reserved `.gameweaver` directory skipped, names that are not valid relative paths counted in `skipped`. Candidates are top-level `.exe` files, top-level `.sh` files and extensionless top-level executables (Unix execute bit read from the opened handle), and configuration files by `gw_protocol::discovery::is_config_candidate`. A file is opened only through `TrustedOwners::open` (game account, SteamCMD account or Woven's own; others are counted as skipped), configuration files over 1 MiB are not candidates, and at most 4,096 bytes are read to sniff the format (`sniff`: NUL means binary, then XML, JSON, INI sections, `key=value` lines). At most 1,024 candidates are reported, shallowest first; the rest set `truncated`. The server ranks the report: [architecture](architecture.md#flows). Tests: `src/files/tests.rs` (`scan_tests`) and `files::scan::tests`.
 
 Tests: `src/files/tests.rs` (traversal and absolute paths, symlink and junction escapes listed but not read, hard links, owners, stale times, verified atomic writes without exec bits, delete, rename and mkdir rules, listing caps), `src/exec/handlers/files/tests.rs` (chunking, empty files, refusals, size and digest mismatches, missing link, cancel), `gw-server/src/servers/files/tests.rs` (token use, binding, expiry, revocation, chunk ordering, host binding, staging) and `gw-server/tests/servers_files.rs` (routes end to end over a fake Woven, path refusals, token use, download headers, the allow and deny table).
 
@@ -638,6 +705,28 @@ Woven file operations on server, backup and download paths go through the `gw-co
 On Windows, deletes and renames act on an open handle (`fs_meta_windows.rs`, the only `unsafe` code here): the entry is opened without following reparse points, checked, and then deleted or renamed through that same handle, with the destination given as a directory handle plus a name. Opens go through `cap-std`, which resolves each component relative to a directory handle. `create_dir_all` and directory listing in `cap-std` still build a path from the directory handle on Windows; a race there cannot redirect file content, which is always written through handles.
 
 `crates/gw-common/tests/paths.rs` and `tests/archive.rs` cover zip-slip, absolute, reserved and stream entry names, symlinks to `/etc`, a zip bomb and a tar.gz bomb, link and junction escapes, hard-link and foreign-owner refusal, planted-link removal, and atomic writes that survive a crash before the rename. Junction tests run on every Windows host; symlink tests on Windows need the create-symlink privilege or Developer Mode and print `SKIPPED` without it. The foreign-owner test uses a real file owned by `nobody` only when it runs as root on Linux. To check a file truly owned by another account on Windows, run as an Administrator: create a file in a temp dir, `icacls <file> /setowner <other user>`, then confirm that `open_read_untrusted` with the current user's SID fails with `untrusted_file`.
+
+## Self-update
+
+Woven updates itself only through the privileged update helper ([ADR 0004](adr/0004-privileged-update-helper.md)): its account cannot write its own binaries. The helper's published status (`<state>/status/woven.json`) is the source of truth for the attempt and the anti-rollback state; Woven only reads and mirrors it.
+
+`woven_update` (`Updater::run` in `src/update.rs`):
+
+1. `verifying`: refuse while the helper shows an open attempt (`update_in_progress`); require an install kind from the root-owned `install-kind` file (`unmanaged_install` otherwise) and `artifact_key` equal to `woven-<kind>-<compiled target>` (`artifact_key_mismatch`); verify the manifest and signature with the embedded keys against the helper's trust state (highest seen, floor, revoked keys), the running version and the major-jump limit, scope `release` or `woven-bundle` (`update_refused`). On deb and rpm the `update-helper-<kind>-<target>` package from the same manifest is added; its key is derived, never taken from the command.
+2. `downloading`: each file comes from the server's `/woven/v1/updates/{version}/{key}` over the host's client certificate and is staged in the spool through `gw_update::download::Stager`, which checks the manifest size and SHA-256 (`download_failed`). 503 and other transient answers are retried every 5 s for up to 10 minutes.
+3. `staging`: the drain. `CommandContext::drain` holds every command that has not started yet (bypass kinds such as `cancel` and `server_kill` still run) and waits up to 15 minutes for running ones; a timeout fails the update with `busy` and lifts the hold, so nothing is interrupted. Running game servers are not commands and never wait or stop. Then `StateStore::snapshot_woven` writes `woven.db` with `VACUUM INTO` to the spool; `runtime.db` is never snapshotted.
+4. `restarting`: the manifest, signature and `update-request.json` (component `woven`, `health_timeout_secs` 360) are written and the helper is started (`gameweaver-update@woven.service` through polkit, or `GameweaverUpdateWoven`). The helper re-verifies everything against its own state, stops only the Woven service, swaps per install kind and starts the new Woven. If Woven is still running when the helper ends the attempt as failed, the command fails with `update_failed`; normally the server settles it from the next `hello`.
+
+At boot, before `woven.db` opens (`update::boot`):
+
+- an attempt left open while the helper is not running starts the helper again (recover mode)
+- a rollback that waits for the database (`Duty::RestoreDatabase`) restores `woven.db` from the spool snapshot once its SHA-256 matches, removes the WAL files, writes `restore.json` for the helper and records the hash in `update-restores.json`, so a second boot of the same rollback does not restore again
+- `hello` mirrors the ended attempt (`update_outcome`) and the helper's failed versions (`failed_versions`, newest first, at most 64)
+- after a confirmed restore or when this binary is the attempt's target, `confirm_when_stable` writes `health.json` once the same session has stayed up for 60 s; the helper rolls back an attempt that is not confirmed within 6 minutes
+
+Game servers are re-attached from `runtime.db` in every case (see [Reconciliation](#reconciliation)). For deb, rpm and Windows installer kinds the helper also needs the previous package and a signed `SHA256SUMS` in its cache to roll back; without them it refuses before anything is stopped.
+
+Tests: `src/update/tests.rs` verifies the signed manifest fixtures of `gw-update` with the test keys (own key, other kinds and targets, downgrade, same version, a replayed older manifest, the major jump, a foreign key, a changed manifest, a swapped signature) and runs everything after verification with plans built in the test, since the fixtures' artifacts cannot be reproduced: staging and hand-over, a tampered artifact, the drain timeout, a helper refusal, an open attempt, the recover start, the restore (once, never `runtime.db`) and the `hello` mirror. `src/exec/tests.rs` checks that the drain waits for a running install, holds new commands and lifts the hold on timeout. Real systemd, polkit and Windows SCM runs are owner checks.
 
 ## Tests
 

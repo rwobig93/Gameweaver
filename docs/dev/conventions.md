@@ -19,6 +19,7 @@ crates/
   gw-gamedef/                                 game definitions, profile layering, placeholders, config formats
   gw-query/                                   A2S and Minecraft SLP query clients
   gw-update/                                  signed manifest, verification, verified download, update records
+  gw-verify/                                  standalone signature checker for the install scripts (minisign-verify only)
   gw-update-helper/                           privileged update helper that verifies and applies updates
   gw-db/                                      repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
   gw-server/                                  axum server (api, auth, rbac, audit, jobs, events, ws, ...)
@@ -27,7 +28,7 @@ crates/
   gw-testkit/                                 fake Woven, helper binaries, test fixtures (dev only)
 fuzz/                                         cargo-fuzz targets (separate workspace)
 web/                                          React SPA: src/{app,routes,features,components,lib,styles,test}, e2e/
-keys/                                         release public keys (release-signing.pub, optional release-signing-next.pub)
+keys/                                         release public keys (release-signing.pub, release-signing-next.pub)
 packaging/                                    one directory per target: linux/, systemd/, nfpm/, windows/, docker/, examples/
 scripts/                                      development, setup and human-run scripts
 scripts/ci/                                   pipeline scripts shared with local runs
@@ -35,7 +36,7 @@ scripts/lib/                                  shared shell and PowerShell helper
 .gitlab-ci.yml, .gitlab/ci/                   pipeline split by concern
 .gitlab/merge_request_templates/              merge request templates
 ci/image-pins.env, ci/tool-versions.env       pinned CI images and tool versions
-docs/                                         human-only docs: user/, dev/ (adr/, security/), images/, screenshots.md
+docs/                                         human-only docs: user/, dev/ (adr/), images/, screenshots.md
 temp/                                         local scratch, plans and throwaway tests; never committed
 ```
 

@@ -15,17 +15,24 @@ The server pushes changes to the web UI over one WebSocket per browser tab. Feat
 | `crates/gw-server/src/ws/mod.rs` | `SocketLimits` and `SocketHub` (connection caps) |
 | `crates/gw-server/src/notifications/` | `Notifier`, validation and the retention job |
 | `crates/gw-server/src/api/notifications.rs` | REST routes for the signed-in user's notifications |
+| `crates/gw-server/src/api/notification_channels.rs` | Channel administration, personal channels and the caller's email opt-ins |
 
 ## Topics
+
+<!-- sync:topics -->
 
 | Key | Who may subscribe |
 | --- | --- |
 | `server:{id}` | Whoever can view the server (`server.view` globally, on the server or on its host) |
 | `host:{id}` | Whoever can view the host (`host.view`) |
-| `console:{id}` | Holders of `server.console.read` globally, on the server or on its host; carries `console_lines` and `console_gap` |
+| `console:{id}` and `console:{id}:{step}` | Holders of `server.console.read` globally, on the server or on its host; carries `console_lines` and `console_gap`. The primary launch step uses `console:{id}`, other steps the suffixed key |
+| `game:{id}` | Holders of `game.view`; carries `game_version` when a version check finds a new build |
+| `settings` | Holders of `settings.manage`; carries `settings_changed` with the changed keys, never values |
 | `jobs` | Holders of `jobs.manage` |
 | `notifications:{user_id}` | Only that account, Admins included |
-| `system` | Any signed-in, enabled account |
+| `system` | Any signed-in, enabled account; carries `update_status_changed` with the phase of a server self-update (holders of `system.update` then read `GET /api/v1/updates/status`) |
+
+<!-- /sync:topics -->
 
 To add a topic, append one `TopicSpec` to `TOPICS` in `topics.rs`, add a constructor on `Topic` if code publishes to it, and add a variant to `EventPayload` in the protocol crate. Payloads contain only what every permitted subscriber may see; subscribers are authorized per topic, never per field. Payloads over 32 KiB serialized are refused by `publish`.
 
@@ -101,3 +108,43 @@ Marking read also publishes `notification_read` or `notifications_read_all` so o
 ## Tests
 
 `crates/gw-server/tests/ws_browser.rs` runs a real listener on 127.0.0.1 with a tokio-tungstenite client (`tests/support/ws.rs`). `tests/notifications_api.rs` covers the REST routes with the shared authorization helper.
+
+## Notification channels
+
+`state.dispatcher()?.dispatch(&NotifyEvent { kind, level, title, body, link }, &recipients)` is how a feature announces something people may want to hear about. `EventKind` (`notifications/event.rs`) lists the event types: `server_crashed`, `server_stalled`, `update_available`, `backup_failed`, `host_offline`, `activity_failed`. One call does three things, each best effort and logged on failure:
+
+| Part | What happens |
+| --- | --- |
+| In-app | A notification for each recipient through the `Notifier`, always |
+| Email | For each recipient subscribed to the event type with a verified address, an `Outgoing` of `Template::Notification` is queued in the email outbox (`email_channel.rs`); nothing is queued until the SMTP status is verified. The link uses `http.public_url` inside the template, never a request header |
+| Channels | One `notification_deliveries` row per enabled channel whose `events` list holds the type; the queue holds at most 1,000 waiting rows and drops further events with a warning |
+
+Producers decide the recipients through `Recipients::server(&GameServerRow)` or `Recipients::host(&HostRow)` (`notifications/audience.rs`), reading owner and watches at dispatch time: the entity owner (always, no row needed), plus the enabled accounts in `server_watches` or `host_watches` that still hold `server.view` on the server or `host.view` on the host (`EffectiveGrants`, so a watcher who lost access, or a non-watching admin or grantee, gets nothing), deduplicated, disabled accounts dropped. Administrators are not added; they get an entity event only by watching it or through an instance-wide channel. The resulting `Audience` carries `recipients` and `owners`; `Audience::announce` calls `Dispatcher::dispatch_owned(event, recipients, owners)`. `dispatch` (no owners) is for events without an owner, such as `update_available`.
+
+Channels with no `owner_id` are instance-wide and receive every event of their types. A personal channel (`owner_id` set) is queued only when its owner is in `owners`, which the producer reads from the entity at dispatch time, so an ownership transfer moves future events; personal channels cannot subscribe to `update_available` (`EventKind::has_entity_owner`).
+
+| Producer | Where | Fires |
+| --- | --- | --- |
+| `server_crashed` | `servers/events.rs` `notify_failure` (`Recipients::server`: owner plus watchers who can still view) | On the transition into `crashed` or `failed`, throttled to once per server per 10 minutes |
+| `backup_failed` | `servers/backups.rs` `announce_failure` (`Recipients::server`, as for crashes) | When `BackupRepo::finish` moves a pending backup to `failed`, so once per backup |
+| `host_offline` | `hosts/offline.rs` `HostOfflineNotices` (`Recipients::host`: owner plus watchers who can still see the host; started in `main` after the email service) | When a session ends and the host has not returned within the 2 minute grace; shutdown, revoke and server-requested disconnects are not announced; once per loss |
+| `update_available` | `updates/self_update.rs` | Per release, to `system.update` holders |
+
+`server_stalled` and `activity_failed` have no producer yet.
+
+`DeliveryWorker` (`delivery.rs`, started in `main`, joined at shutdown) polls every 5 seconds, claims due rows with a 2 minute lease, applies a per-channel limit of 30 sends a minute (a held-back row waits without using an attempt), opens the sealed destination and sends through `state.oidc.client(settings)`, the SSRF-guarded client whose allowlist follows `net.allowed_private_hosts` and which follows no redirects. A timeout, connection error, 408, 425, 429 or 5xx retries after 30 s, 60 s and 120 s (four attempts); other errors fail at once. The outcome of each attempt is stored on the channel (`last_status`, a short error without URL, headers or body). The `notifications.retention` job also deletes sent deliveries after 7 days and failed ones after 30.
+
+`webhook.rs` sends a webhook body built in `templates.rs` with `X-Gameweaver-Signature: sha256=<hex>` (HMAC-SHA-256 of `<timestamp>.<body>` under the channel secret, computed with `aws-lc-rs`), `X-Gameweaver-Timestamp`, `X-Gameweaver-Event` and `X-Gameweaver-Delivery`; Discord gets one embed with `allowed_mentions.parse` empty and clipped title and description. Variables only enter JSON through the serializer. A Discord URL must be on `discord.com`, `discordapp.com`, `canary.discord.com` or `ptb.discord.com` (or a listed host) with a path under `/api/webhooks/`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET`, `POST /api/v1/admin/notification-channels` | List with delivery status; create (`settings.manage`) |
+| `PATCH`, `DELETE /api/v1/admin/notification-channels/{id}` | Change (a new URL or secret reseals the destination) or delete with its queued deliveries |
+| `POST /api/v1/admin/notification-channels/{id}/test` | Send a test message now and record the outcome; 10 per 10 minutes per account |
+| `GET`, `POST /api/v1/me/notification-channels` | The caller's personal channels; create needs the caller to own a server or host and caps at 10 per account |
+| `PATCH`, `DELETE /api/v1/me/notification-channels/{id}`, `POST .../{id}/test` | Same operations on a personal channel; another account's id is 404 (`row_owned`) |
+| `GET`, `PUT /api/v1/me/notification-preferences` | The event types and the caller's email opt-ins; `PUT {email: [ids]}` replaces them |
+
+Personal channels reuse `ChannelService` with `owner_id` set: `row_owned` answers 404 for a channel of another account, the per-account cap is `MAX_OWNER_CHANNELS` (10) and creation needs `SqlNotificationChannelRepo::owns_entities`. The admin routes list every channel (`owner_id` in the view); on a personal channel they accept only `{enabled: false}` and delete, and refuse test with 403. Names stay unique across the installation (one `UNIQUE` index), so a taken name is a 409 even for another account's channel.
+
+Create, update, delete and test are audited as `notification_channel.*`; the URL and secret are never returned or audited. Tests: `crates/gw-server/tests/notification_producers.rs` (crash, backup failure and host offline notify once per transition with a channel delivery each; owner always, watcher only while it can view, non-watching viewers and admins not at all, transfer moves the owner notice; personal channels receive only their owner's events, also after a transfer; another account's channel is a 404), `crates/gw-server/tests/notification_channels.rs` (signature verified independently, private addresses refused, retries with backoff, rate limit, email for verified subscribers only, authorization rows); the web side in `web/src/features/notifications/` (`NotificationBell`, `NotificationCenter`, `Preferences`, `ChannelsPage`, `JobToasts`) with `Notifications.test.tsx`.

@@ -2,7 +2,7 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers accounts and sign-in, the second factor, secrets at rest (how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it) and how far game servers on one host are kept apart.
+This page covers accounts and sign-in, the second factor, IP allow and deny rules, secrets at rest (how the server encrypts stored secrets, where the key lives, how to back it up and how to rotate it) and how far game servers on one host are kept apart.
 
 ## Accounts and sign-in
 
@@ -18,7 +18,7 @@ There are no default credentials. On first start the server prints a one-time se
 
 ## Second factor
 
-Any account can add an authenticator app as a second factor (TOTP, RFC 6238). Once it is on, a password alone no longer opens the account. The web UI pages for it are coming soon; until then use the API routes named below, described in the [API reference](api.md)
+Any account can add an authenticator app as a second factor (TOTP, RFC 6238). Once it is on, a password alone no longer opens the account. Set it up on [your account security page](#your-account-security-page), or use the API routes named below, described in the [API reference](api.md)
 
 ### Turn it on
 
@@ -35,7 +35,7 @@ After the password, the server asks for a code, sent to `POST /api/v1/auth/mfa` 
 
 ### Require it for a role
 
-No role requires a second factor out of the box, and the first admin is never forced to enroll. An Admin can turn on **Require MFA** for a role. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrollment, session info and sign-out is refused with `mfa_enrollment_required` until they enroll. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
+No role requires a second factor out of the box, and the first admin is never forced to enroll. An Admin can turn on `require_mfa` for a role with `PATCH /api/v1/roles/<id>`; the web interface has no page for roles yet. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrollment, session info and sign-out is refused with `mfa_enrollment_required` until they enroll. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
 
 ### Confirm sensitive changes
 
@@ -59,9 +59,95 @@ When someone loses their authenticator and their recovery codes, a holder of `us
 
 The authenticator secret is stored encrypted like other [secrets](#how-secrets-are-stored), and recovery codes only as hashes
 
+## Your account security page
+
+Open **Account > Security** to manage your own sign-in:
+
+- **Password**: enter the current password and a new one. Your other sessions are signed out.
+- **Two-factor authentication**: optional unless an administrator requires enrollment. Set it up from this page, or turn it off with a code from the app or a recovery code, which signs out your other sessions. Sensitive operations, such as creating API tokens, can ask for a fresh code; an administrator controls which ones under the step-up settings.
+- **Sessions**: every browser signed in to the account with its address and last activity. **Revoke** ends one other session and **Log out everywhere** ends all of them, including the current one.
+- **API tokens**: create a token with a name, a lifetime of 1 to 365 days and the permissions it may use. The token text is shown once; copy it then. Revoke a token here when it is no longer needed.
+- **Linked identities**: link or unlink identity providers. Gameweaver refuses to unlink the last way you can sign in.
+
 ## Sign-in through identity providers
 
 People can also sign in through OIDC providers, Google, Discord and Spotify. See [sign in with an identity provider](sso.md) for the setup, how accounts are linked, when a provider counts as a second factor, and SSO-only mode.
+
+## Limit which addresses can reach Gameweaver
+
+IP rules decide which client addresses may use the web UI and the API. They apply before sign-in, so a refused address gets a plain `403 forbidden` and never reaches a sign-in form or a handler. They do not apply to the Woven port, which only accepts hosts with a certificate.
+
+Manage them under **Admin > IP rules** (needs `settings.manage`). Adding or removing a rule, and changing any `security.*` setting, asks for a fresh authenticator code like the other account-access changes (the users and roles step-up group), and every Admin gets a notification. The page shows your own address as the server sees it, every rule with filters for action, source and status, and the addresses blocked automatically with the time each block ends.
+
+### How a request is decided
+
+1. A client on the server host itself always gets in: its address is loopback (`127.0.0.1` or `::1`) and the request carries no `X-Forwarded-For` or `Forwarded` header
+2. A deny rule that covers the address refuses it, even when an allow rule covers it too
+3. Once any allow rule exists (allowlist mode), only addresses an allow rule covers get in
+4. Any other address gets in
+
+A rule holds one IPv4 or IPv6 address or a CIDR range, such as `192.0.2.0/24` or `2001:db8::/48`. The server stores ranges in a standard form: `192.0.2.77/24` becomes `192.0.2.0/24`, and an IPv4-mapped IPv6 address such as `::ffff:192.0.2.7` becomes `192.0.2.7/32`. An IPv6 range never covers IPv4 clients, so `::/0` does not match `192.0.2.7`. A rule can expire after 1 hour, 1 day, 7 days or 30 days, or stay until it is removed. Adding or removing a rule applies at once and is recorded in the [audit log](audit.md).
+
+Behind a reverse proxy, list the proxy in `http.trusted_proxies` (see [reverse proxy](reverse-proxy.md)). The server then takes the client address from the proxy's `X-Forwarded-For` or `Forwarded` header. Forwarding headers from any other address are ignored, so a client cannot claim an allowed address. A proxy on the server host that is missing from `http.trusted_proxies` makes every visitor look like they come from loopback with a forwarding header: they are not treated as local, allowlist mode refuses them unless loopback is allowed, and Admins see the [proxy warning](admin.md#proxy-warning).
+
+A proxy on the server host must send `X-Forwarded-For` and be listed in `http.trusted_proxies`. A same-host proxy that sends no forwarding header (for example nginx `proxy_pass` without `proxy_set_header X-Forwarded-For`, or a plain TCP proxy) makes every visitor look local, so no rule or automatic block applies to anyone. While rules exist, the IP rules page shows how many requests from this host bypassed them in the last hour; a high number means the proxy is not forwarding addresses. Behind Docker, the host's own loopback reaches the container as the bridge gateway address, so recover access with `docker exec` and `gw-server ip-rules` instead of relying on the local exemption.
+
+An address a new rule refuses also loses its open live connections (console and log streams) within seconds.
+
+### Automatic blocks
+
+An address with more than 20 failed sign-ins or refused registrations within 10 minutes is blocked for 1 hour. A sign-in refused for too many attempts counts as a failure too. When the same address is blocked again within a day of its last block ending, the block doubles, up to 24 hours. IPv6 clients are blocked by their /64, so a new address from the same network does not escape. Addresses an allow rule covers and clients on the server host are never blocked automatically.
+
+Remove an automatic block early with **Unblock** on the IP rules page. Tune the behaviour with these [runtime settings](configuration.md#runtime-settings):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `security.autoblock.enabled` | `true` | Block addresses after repeated failures |
+| `security.autoblock.threshold` | `20` | Failures allowed within the window, 3 to 1000; one more blocks the address |
+| `security.autoblock.window_secs` | `600` | The window in seconds, 60 to 86400 |
+| `security.autoblock.block_secs` | `3600` | Length of a first block in seconds, 60 to 604800 |
+| `security.autoblock.max_block_secs` | `86400` | Longest block in seconds, 60 to 2592000 |
+
+### Do not lock yourself out
+
+When a new rule, or removing one, would refuse your own address, the page warns you first and names the address. The change goes through only when you confirm it again, and your browser loses access as soon as it applies. Through the API, the same change is refused with `409 ip_rule_locks_out_caller` until the request sets `confirm_lockout`.
+
+### Recover access from the server host
+
+If the rules refuse you, use one of these from the server host. Pass `--config <path>` when the config file is not in its default location. The commands work while the server runs; it picks up the change within 10 seconds.
+
+Allow your address and lift the automatic blocks inside it:
+
+```bash
+gw-server ip-rules allow 203.0.113.25
+```
+
+The command warns when a manual deny rule still covers the address, because deny wins, and when the allow rule turns on allowlist mode.
+
+Remove only the automatic blocks:
+
+```bash
+gw-server ip-rules clear --auto-only
+```
+
+Remove every rule:
+
+```bash
+gw-server ip-rules clear
+```
+
+List the rules:
+
+```bash
+gw-server ip-rules list
+```
+
+Each change is recorded in the [audit log](audit.md) with actor `local-cli`. In Docker, prefix the command with `docker exec <container>`; on Windows, run it in an elevated PowerShell.
+
+Two more ways back in:
+
+- Open the web UI from the server host itself, for example through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 <server-host>`, then browse to `http://127.0.0.1:8080`). A direct loopback connection is always allowed
+- Turn the rules off: set the environment variable `GW_SETTING__SECURITY__IP_RULES__ENABLED=false` and restart the server. The rules stay stored but none applies until you remove the variable and restart
 
 ## Outbound connections
 
@@ -128,7 +214,7 @@ On Windows, run in an elevated PowerShell:
 gw-server secrets init-kek
 ```
 
-This writes `%ProgramData%\Gameweaver\kek` when the config file is in its default location. If the service runs under its own account rather than `LocalSystem`, give that account read access:
+This writes `%ProgramData%\Gameweaver\kek` when the config file is in its default location. `install.ps1` does this and also gives the service account read access. For a key you create by hand, give the service account (`NT SERVICE\GameweaverServer` for the zip install) read access:
 
 ```powershell
 icacls "$env:ProgramData\Gameweaver\kek" /grant "<service-account>:R"

@@ -45,7 +45,7 @@ Open **Games** in the navigation. The page shows the catalogue as a poster grid;
 - **Import** reads an exported game, profile or catalogue document. The page first runs a dry run and lists what is new, changed, unchanged or turned down, with the reasons. Nothing is written until you choose **Apply import**.
 - **Export CSV** downloads the games list as a spreadsheet file.
 
-A game page shows the cover, the store link, the systems it supports, its versions with the current one marked, and the Steam description as sanitised text. Steam games have **Check now** and **Sync Steam catalogue**. Every game can be exported as a document or deleted (type the name to confirm); a game with servers cannot be deleted.
+A game page shows the cover, the store link, the systems it supports, its versions with the current one marked, and the Steam description as sanitised text. Steam games have **Check now** and **Sync Steam catalogue**. Every game can be edited (**Edit game**: name, description, links and images; only the changed fields are sent), exported as a document or deleted (type the name to confirm); a game with servers cannot be deleted.
 
 ## Steam sync
 
@@ -99,6 +99,10 @@ The server sends the app ids it looks up to those hosts and, only for the games-
 ### Version checks
 
 Every 15 minutes the `steam.version_check` job reads the public build id of each Steam game that has at least one server, and every successful check updates the time of the last check. A new build becomes the game's newest version, is added to its history, and the owners of the affected servers get an "Update available" notification. Manual games are never checked against Steam. `POST /api/v1/catalogue/steam/check/<game id>` checks one game now. Change the interval on the jobs page.
+
+## Games without a start-up step
+
+A game's default profile says how to start its server. A game without a start-up step (often a Steam game just added from the catalogue) can still get servers and installs; after the install, Gameweaver scans the server directory and suggests a start-up executable and configuration files. A person with `game.manage` reviews them and adds the ones to keep to the default profile. Nothing is added automatically and nothing found is run by the scan. See [install discovery](profiles.md#install-discovery).
 
 ## Remove a game
 

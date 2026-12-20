@@ -12,11 +12,15 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/version.rs` | `PROTOCOL_VERSION`, `negotiate`, `is_semver` |
 | `crates/gw-protocol/src/command.rs` | `Command`, `CommandKind`, `Sensitive` |
 | `crates/gw-protocol/src/event.rs` | `Ack`, `Progress`, `CommandResult`, `Event`, `Heartbeat`, `Busy`, `Receipt` |
-| `crates/gw-protocol/src/inventory.rs`, `metrics.rs` | Host inventory and metrics payloads |
+| `crates/gw-protocol/src/inventory.rs`, `metrics.rs` | Host inventory and metrics payloads; `Inventory.warnings` (`[{kind, message}]`, additive, at most the list limit) carries standing warnings such as `isolation_none` and `ownership_drift` |
+| `crates/gw-protocol/src/discovery.rs` | `DiscoveredFile` and `DiscoveredFormat` of the `discovery_scan` result, the configuration directory and extension lists both sides use |
 | `crates/gw-protocol/src/install.rs` | `ManualInstallPlan` and its artifact, layout, acceptance and discovery parts, carried by `server_install` and `server_update` of manual games |
 | `crates/gw-protocol/src/limits.rs` | Size limits and the `Validate` trait |
 | `crates/gw-protocol/src/listener.rs` | Woven listener HTTP paths, the enroll and renew request and response bodies, session close codes |
 | `crates/gw-protocol/src/files.rs` | File manager transfer channel path and chunk query, `DirEntry` and `FileKind` for `dir_listing`, path and digest checks |
+| `crates/gw-protocol/src/backup.rs`, `mods.rs`, `launch.rs`, `steam.rs` | `BackupPlan` and its limits, `ModInstallPlan`, launch values and their hash, the `SteamSource` and `SteamLogin` bodies of `POST /woven/v1/steam/source` |
+| `crates/gw-protocol/src/console.rs`, `b64.rs` | The console text cleaner shared by Woven and the server, base64 helpers for chunked content |
+| `crates/gw-protocol/src/browser.rs` | Browser WebSocket and notification types (see [realtime.md](realtime.md)) |
 | `crates/gw-protocol/tests/roundtrip.rs` | Property round-trip tests and limit tests |
 
 ## Envelope
@@ -48,7 +52,7 @@ The server supports the current protocol and the one before it (N-1) so a fleet 
 | `busy` | server to Woven | Hold ingest messages (`maintenance`, `db_restored`) and resend after `retry_after_secs` |
 | `receipt` | server to Woven | Envelope ids (1 to 256) of `progress`, `result` and `event` frames the server has handled; Woven deletes them from its outbox |
 
-Command kinds: server install, update, uninstall, start, stop, restart, kill; config apply; console input; RCON; backup create, restore, delete, read; file list, read, write, delete; mod install, uninstall; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync; cancel (stop another command).
+Command kinds: server install, update, rollback, uninstall, start, stop, restart, kill; config apply; launch values set; port status; console input; RCON; backup create, restore, delete, read; file list, read, write, delete, rename, mkdir; repair permissions; mod install, uninstall; log fetch; Woven update; inventory refresh; Steam Guard code; desired state sync; cancel (stop another command).
 
 ## Limits
 
@@ -166,6 +170,7 @@ stateDiagram-v2
 - The `commands.retention` job runs daily and deletes commands in `succeeded`, `failed`, `cancelled` or `expired` that finished more than `commands.retention_days` ago (admin-only runtime setting, default 30, 1 to 365), with their sealed fields. Open commands are never deleted, and a command whose cancellation is still open is kept until it ends.
 - `GET /woven/v1/files/{file_id}` (`woven/downloads.rs`) streams a manual game file to a host with a client certificate. It answers 403 unless the host holds an active `server_install` command for the file's game (or a registered `DownloadGate` admits it, which is how server updates plug in), supports one `Range` per request, and sets `ETag` to the file's SHA-256 and `Content-Disposition: attachment`.
 - `PUT` and `GET /woven/v1/transfers/{transfer_id}` (`servers/files.rs`) carry file manager content. `file_read` names a transfer the host `PUT`s the file into, in order, in chunks of at most 1 MiB (`offset`, `size`, `modified_at`, `eof` in the query; 204 accepted, 404 unknown or another host's, 409 out of order, 413 too large, 410 the reader is gone). `file_write` names a transfer the host `GET`s once; the content must match the command's `size_bytes` and `sha256`. Results are `file_sent`, `file_written`, `dir_listing` and `permissions_repaired`; no file content is ever in a frame.
+- `GET /woven/v1/install/files/{name}` (`woven/install.rs`) serves the server's Woven bundle to the install scripts before a host has a certificate; a presented certificate is ignored. `name` is `woven-bundle.json`, `woven-bundle.json.minisig2` or an artifact key the verified bundle lists (`woven-<kind>-<target>`, `update-helper-<kind>-<target>`, `install-sh`, `install-ps1`, `verifier-<target>`). Order: the per-address install window (30 a minute, separate from enrollment; 429 with `Retry-After`), then the enrollment token from `Authorization: Bearer` only, admitted without being consumed and counted per token up to 32 (`enroll_token_downloads`); every refusal is byte-identical to a refused `POST /woven/v1/enroll` (401 `enrollment refused`). After admission: 503 `bundle_unavailable` unless the bundle is verified, 404 for any other name, 503 `install_busy` with `Retry-After` when the 4 installer download slots (shared with the signed-in download) are taken. The file streams with `Content-Length`, `application/octet-stream`, `nosniff` and `no-store`, re-hashed through the open handle first. Artifact downloads are audited as `host.install_download` on behalf of the token creator, with the token row id, never the token.
 
 ### Config apply payload
 
@@ -187,14 +192,30 @@ Vendor URLs must be `https` without user info, at most 2048 bytes, and their hos
 
 `server_rollback {server_id}` puts back the files the last manual install or update replaced; the server must be stopped, and Woven answers `failed` `no_previous` when nothing is kept.
 
+### Woven update payload
+
+`woven_update {manifest, artifact_url, signature, artifact_key}`, queued by `POST /api/v1/hosts/{id}/woven-update` (or the bulk route) and the automatic rollout:
+
+- `manifest` - the signed manifest as published: the bundle's `woven-bundle.json` (source `server`) or the release manifest from the update check's cache (source `release` or the release fallback); at most 64 KiB
+- `signature` - its detached `.minisig2` signature, at most 16 KiB; Woven checks it with its embedded keys only
+- `artifact_key` - `woven-<install kind>-<target>`, the key of the host's own build; Woven refuses any other key, and on deb and rpm hosts derives `update-helper-<kind>-<target>` itself
+- `artifact_url` - the download path `/woven/v1/updates/{version}/{artifact_key}` on the Woven listener; Woven builds the path from the verified manifest version and its own key and ignores the host part
+
+`signature` and `artifact_key` were added later and default to empty, so an older sender still parses; Woven refuses an update without them (`update_refused`, `artifact_key_mismatch`).
+
+`GET /woven/v1/updates/{version}/{artifact_key}` serves a host only while it has an active (`dispatched`, `acked` or `running`) `woven_update` whose `expect_version` is `version` and whose key is `artifact_key` (or the helper package derived from it); anything else, including a request without a client certificate, is 404. The file comes from the verified bundle when the command carries the bundle's manifest byte for byte, else from the release cache, which the server fills in the background and re-hashes against the manifest on every open (a file that does not match is deleted and fetched again). At most four update downloads run at a time; more, and a release file still being fetched, are answered 503 `update_busy` or `update_preparing` with `Retry-After: 5`, which Woven retries for up to 10 minutes. Woven's failure codes are `update_refused`, `artifact_key_mismatch`, `unmanaged_install`, `download_failed`, `busy` (the drain timed out), `update_in_progress`, `staging_failed`, `helper_unavailable` and `update_failed`.
+
 ### Backups
 
-- `backup_create {server_id, backup_id, plan}` - `plan` (`BackupPlan`) holds `include` (1 to 64 relative paths, no `.`/`..` segments, no leading separator), `exclude` (at most 64 globs of 256 bytes) and an optional `quiesce` (`before`, `after`: at most 16 console lines each; `wait_secs` at most 300). Woven answers `ResultData::Backup {backup_id, size_bytes, sha256, files, skipped, skipped_total}`; `skipped` lists at most `MAX_BACKUP_SKIPPED` entries (`path`, `reason`)
+- `backup_create {server_id, backup_id, plan}` - `plan` (`BackupPlan`) holds `include` (1 to 64 relative paths, no `.`/`..` segments, no leading separator), `exclude` (at most 64 globs of 256 bytes) and an optional `quiesce` (`before`, `after`: at most 16 console lines each; `wait_secs` at most 300; `via` is `console` (default) or `rcon`). Woven answers `ResultData::Backup {backup_id, size_bytes, sha256, files, skipped, skipped_total}`; `skipped` lists at most `MAX_BACKUP_SKIPPED` entries (`path`, `reason`)
 - `backup_restore {server_id, backup_id, source_server_id?, sha256, include}` - restores the archive of `source_server_id` (default `server_id`) into `server_id`; `sha256` is the digest the server recorded and is checked before any file changes (`backup_corrupt`)
 - `backup_delete {server_id, backup_id}` - `server_id` is the source server; succeeds when the archive is already gone
+- `discovery_scan {server_id}` - read-only walk of the server directory (breadth first, depth 8, 50,000 entries) that answers `ResultData::DiscoveryScan {files, truncated, skipped}`: at most `MAX_DISCOVERED_FILES` (1,024) candidates, each `{path, size_bytes, format, executable}`. Candidates are top-level `.exe` files, top-level `.sh` files and executable files without an extension, and configuration files (`ini`, `cfg`, `json`, `xml`, `properties`, at most 1 MiB, top level, one folder down or below a `CONFIG_DIRS` folder). `format` (`ini`, `json`, `xml`, `properties`, `text`, `binary`) comes from the first 4,096 bytes of a configuration file; those are read only from files owned by the game account, the SteamCMD account or Woven's account (`TrustedOwners`), others count in `skipped`. Links, special files and `.gameweaver` are never listed. Nothing is executed
 - `backup_read {server_id, backup_id, offset, max_bytes}` - one chunk (1 to `MAX_BACKUP_CHUNK_BYTES`) as `ResultData::FileContent`, for downloads; `backup_not_found` when the archive is missing
 
 ### Kind policy
+
+<!-- sync:command-kinds -->
 
 | Kinds | Serialised per server | Retried | Attempts | Cancel needs |
 | --- | --- | --- | --- | --- |
@@ -204,13 +225,16 @@ Vendor URLs must be `https` without user info, at most 2048 bytes, and their hos
 | `backup_create`, `backup_delete` | yes | yes | 3 | `server.backup` |
 | `server_install`, `server_update`, `server_rollback`, `config_apply` | yes | no | 1 | `server.edit` |
 | `backup_restore` | yes | no | 1 | `server.backup` |
-| `file_write`, `file_delete`, `file_rename` | yes | no | 1 | `server.files.write` |
-| `file_mkdir`, `repair_permissions` | yes | yes | 3 | `server.files.write` |
+| `file_write`, `file_delete`, `file_rename`, `mod_install` | yes | no | 1 | `server.files.write` |
+| `file_mkdir`, `repair_permissions`, `mod_uninstall` | yes | yes | 3 | `server.files.write` |
+| `launch_values_set` | yes | yes | 3 | `server.edit` |
 | `woven_update` | no (host-wide) | no, resumable | 1 | `host.manage` on the host |
 | `server_kill`, `cancel` | bypass | yes | 3 | not cancellable |
 | `console_input`, `rcon_command`, `steam_guard_code` | bypass | no | 1 | not cancellable |
-| `file_list`, `file_read`, `log_fetch`, `inventory_refresh`, `desired_state_sync` | read-only | yes | 3 | not cancellable |
-| `backup_read` | read-only | yes | 3 | not cancellable (30 s lifetime) |
+| `file_list`, `file_read`, `inventory_refresh`, `desired_state_sync`, `port_status`, `discovery_scan` | read-only | yes | 3 | not cancellable |
+| `backup_read`, `log_fetch` | read-only | yes | 3 | not cancellable (30 s lifetime) |
+
+<!-- /sync:command-kinds -->
 
 `Failed{code: "woven_restarted"}` from an active command requeues retried kinds while attempts remain and fails the others; it never ends a `woven_update`.
 
@@ -227,7 +251,7 @@ Vendor URLs must be `https` without user info, at most 2048 bytes, and their hos
 
 `Sensitive` fields (console input line, RCON command, config file content, Steam Guard code) are sealed in `secrets` when the command is queued, bound to `("commands", id, "payload.{n}")`; `payload_json` holds only their ids and `command_secrets` links them. The dispatcher opens them just before sending and the secrets are deleted in the transaction that ends the command. Before that, a `PreDispatchAuthorize` hook registered for the kind (`CommandService::hooks().register_pre_dispatch`) can refuse; the command then fails with the hook's code and nothing is opened. `register_steam_owner` lets the owner of a Steam account relay Steam Guard codes besides the command's actor.
 
-Command state is published as `activity` events on `jobs` and, for server commands, on `server:{id}`. Result data is not stored except for `file_list` and backup results; `subscribe_finished()` delivers it in process.
+Command state is published as `activity` events on `jobs` and, for server commands, on `server:{id}`. Result data is not stored except for `file_list`, `discovery_scan` and backup results; `subscribe_finished()` delivers it in process.
 
 ### Desired state
 

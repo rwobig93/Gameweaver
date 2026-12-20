@@ -4,7 +4,7 @@ Audience: administrators who run Gameweaver.
 
 People can sign in with an account they already have elsewhere: any OpenID Connect (OIDC) provider such as Authentik or Keycloak, or Google, Discord and Spotify. You can add as many providers as you need. This page shows how to register Gameweaver at each provider, how to add the provider in Gameweaver, how provider groups become roles, when a provider sign-in counts as a second factor, and how SSO-only mode works.
 
-The web UI pages for providers are coming soon. Until then, Admins manage providers with the API routes named below, described in the [API reference](api.md).
+Admins manage providers under **Admin > Sign-in providers** (see [administer the server](admin.md#sign-in-providers)) or with the API routes named below, described in the [API reference](api.md). The form asks for the provider type, the name in the address (the slug), the name on the sign-in page, the issuer address, client ID and secret, scopes, claims, the group to role mappings, **Create accounts for new people with a verified email** and **Trust this provider's second factor**.
 
 ## Before you start
 
@@ -161,6 +161,8 @@ If the sign-in does not work, the page that you land on says why, in words, and 
 | The account is disabled | Ask an Admin |
 
 If your account has its own second factor, the sign-in continues with the code page after the provider.
+
+When a generic OpenID Connect provider sends a `picture` claim and you have no avatar yet, the first sign-in downloads it (https only, through the same vetted client as other outbound requests, within the avatar size limit) and stores it as your avatar after the usual re-encoding. A failed download never blocks the sign-in. Discord and Spotify pictures are not used
 
 ## Use SSO-only mode
 

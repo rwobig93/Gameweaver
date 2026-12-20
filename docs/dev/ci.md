@@ -19,7 +19,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
 
-Later pipeline files (test, guards, security, windows, build, package, release) are added to the `include:` list by the change that creates them.
+The package and release stages are added to the `include:` list by the change that creates them; see [release.md](release.md) for the release flow.
 
 Stages in order: `lint`, `test`, `build`, `package`, `publish`. Jobs use `needs` for a DAG where it helps rather than waiting for whole stages.
 

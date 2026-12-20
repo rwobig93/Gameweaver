@@ -4,10 +4,19 @@ Audience: people who use the Gameweaver web interface.
 
 ## Layout
 
-- The app bar at the top has the navigation button, the refresh button and your avatar. The avatar opens the settings panel.
+- The app bar at the top has the navigation button, the refresh button, the notification bell (with the unread count; see [notifications](notifications.md)) and your avatar. The avatar opens the settings panel.
 - The navigation on the left starts as a narrow icon rail. Use the navigation button to widen it and show labels; Gameweaver remembers the choice in this browser.
 - Breadcrumbs above the page show where you are and link back up.
-- Entries you have no permission for, such as Admin, do not appear.
+- Entries you have no permission for do not appear. Admins see all of them.
+
+| Entry | Opens | Shown to |
+| --- | --- | --- |
+| Dashboard | Status overview | Everyone |
+| Admin | Settings, email and sign-in providers | `settings.manage` |
+| Games | The [game catalogue](games.md) | `game.view` |
+| Profiles | [Profiles](profiles.md) | `profile.view` |
+| Hosts | [Hosts](hosts.md) | `host.view` |
+| Servers | [Game servers](game-servers.md) | Everyone |
 
 ## Dashboard
 
@@ -26,7 +35,7 @@ Under 768px wide the navigation button opens the navigation as a panel over the 
 
 ## Settings panel
 
-Open it from your avatar. It shows your account, the theme buttons, the Gamer Mode switch, the motion setting, your timezone and when the session ends, and the Log out button. See [themes](themes.md) for the choices.
+Open it from your avatar. It shows your account, the theme buttons, the Gamer Mode switch, the motion setting, your time zone (the one you chose in your [display options](accounts.md#display-options)) and when the session ends, and the Log out button. See [themes](themes.md) for the choices.
 
 ## Keyboard and screen readers
 

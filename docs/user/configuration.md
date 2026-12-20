@@ -57,6 +57,8 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `log.format` | `text` | `text` or `json` |
 | `log.dir` | unset | Directory for daily-rotated log files; stderr when unset |
 | `paths.data_dir` | platform default | Database, backups and other state |
+| `updates.pg_bin_dir` | unset | Absolute directory holding `pg_dump` and `pg_restore` for update snapshots and `gw-server backup` on PostgreSQL; without it only root- or Administrators-owned `PATH` directories are searched; see [PostgreSQL client tools](updates.md#postgresql-client-tools) |
+| `updates.woven_bundle_dir` | unset | Absolute directory of the signed Woven bundle, replacing the folder of the install kind; for development runs. Never a runtime setting; see [where the bundle lives](updates.md#where-the-bundle-lives) |
 
 ## Background jobs
 
@@ -74,6 +76,8 @@ Operators with the `jobs.manage` permission list, run, disable and reschedule jo
 
 The config file holds what the server needs before it can start: addresses, the database, key locations and logging. Everything else that administrators change while the server runs is a runtime setting, stored in the database and applied at once without a restart. Holders of the `settings.manage` permission list and change them with `GET` and `PATCH` on `/api/v1/settings`; a `PATCH` changes every key it names or none, and a value of `null` restores a key to its default. An invalid value is refused with `400` and the reason for each key.
 
+<!-- sync:settings -->
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `auth.registration_enabled` | `false` | Let people create their own accounts from the sign-in page. Only an Admin can turn it on, after SMTP is verified (`409 smtp_not_ready` before); it has no effect while `auth.sso_only` is on. See [accounts](accounts.md#let-people-register) |
@@ -82,12 +86,43 @@ The config file holds what the server needs before it can start: addresses, the 
 | `metrics.host_retention_days` | `14` | Days to keep one-minute host metric history, 1 to 365; see [hosts](hosts.md#live-metrics) |
 | `commands.retention_days` | `30` | Days to keep finished activities (succeeded, failed, cancelled or expired) before the daily `commands.retention` job deletes them, 1 to 365; only an Admin can change it; see [activity](activity.md#history) |
 | `files.max_upload_bytes` | `2147483648` | Largest game file in bytes that can be uploaded or fetched by a version check, 1 MiB to 64 GiB; only an Admin can change it; see [manual games](manual-games.md#add-a-game-and-upload-a-file) |
+| `users.avatar_max_bytes` | `1048576` | Largest avatar upload in bytes, 16 KiB to 16 MiB; the picture is stored again as a PNG of at most 256 by 256 pixels; see [themes and avatar](themes.md#avatar) |
 | `catalogue.public_export` | `false` | Let anyone without an account read the catalogue `changes` and `export` routes; only an Admin can change it; see [sharing catalogues](games.md#sharing-catalogues) |
 | `catalogue.upstream_url` | empty | Base URL (https) of an upstream catalogue imported once a day; only an Admin can change it; see [sharing catalogues](games.md#follow-an-upstream-catalogue) |
 | `catalogue.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
 | `catalogue.max_import_bytes` | `16777216` | Largest catalogue import bundle in bytes after decompression, 1 KiB to 256 MiB |
+| `ui.allowed_image_hosts` | the Steam CDN hosts | Hosts game images may be loaded from (`https` only, up to 32 entries); the content security policy follows it; see [images](games.md#images) |
+| `currency.enabled` | `false` | Charge a cost per game when a server is created on a host the creator does not own; see [currency](currency.md) |
+| `currency.name` | `Server Tokens` | What the currency is called, up to 32 characters |
+| `currency.starting_balance` | `3` | What a new account starts with, 0 to 1,000,000 |
+| `currency.charge_own_hosts` | `false` | Charge creators on hosts they own too |
+| `currency.transfer_moves_cost` | `true` | Move the cost of a server to its new owner when ownership is transferred |
+| `hosts.default_visibility` | `private` | `public` or `private`: the visibility a newly enrolled host starts with; see [hosts](hosts.md#sharing-and-limits) |
+| `ui.banner_top`, `ui.banner_bottom` | off | Banners above and below the page content; only an Admin can change them; see [administer the server](admin.md#banners) |
+| `steam.sync_enabled` | `false` | Sync games with a dedicated server from Steam once a day; only an Admin can change it; see [Steam sync](games.md#steam-sync) |
+| `steam.web_api_key` | empty | Optional Steam Web API key, stored encrypted; only an Admin can change it; see [Web API key](games.md#web-api-key) |
+| `steam.filter_mode` | `strict` | `strict` or `lenient`; only an Admin can change it |
+| `steam.server_name_patterns`, `steam.excluded_name_patterns` | built-in lists | Phrases that mark a Steam app as a dedicated server and words that exclude beta, demo and tool builds; only an Admin can change them |
+| `profiles.max_file_bytes` | `10485760` | Largest profile document and raw config file, 1 KiB to 1 GiB; only an Admin can change it |
+| `profiles.auto_cleanup` | `true` | Delete shared profiles that allow it once unused for 30 days; see [profiles](profiles.md#automatic-cleanup) |
+| `ports.reachability_probe` | `false` | Let a port test probe the host's public addresses from the server; see [ports](game-servers.md#ports-and-firewall) |
+| `metrics.server_retention_days` | `14` | Days to keep one-minute game server metric history, 1 to 365; see [metrics](game-servers.md#metrics-and-logs) |
+| `users.avatar_max_bytes` | `1048576` | Largest avatar upload, 16 KiB to 16 MiB |
 | `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |
-| `smtp.host`, `smtp.port`, `smtp.tls_mode`, `smtp.username`, `smtp.password`, `smtp.from_address`, `smtp.from_name`, `smtp.timeout_secs`, `smtp.max_per_minute` | see [email](email.md) | Outbound email; only an Admin can change them, and changing them notifies every Admin |
+| `security.ip_rules.enabled` | `true` | Apply the IP allow and deny rules; force it off with `GW_SETTING__SECURITY__IP_RULES__ENABLED=false` to recover from a lockout; see [IP rules](security.md#limit-which-addresses-can-reach-gameweaver); changing any `security.*` setting asks for a fresh second factor |
+| `security.autoblock.enabled`, `security.autoblock.threshold`, `security.autoblock.window_secs`, `security.autoblock.block_secs`, `security.autoblock.max_block_secs` | on, 20 failures in 600 s, 3600 s doubling to 86400 s | Temporary blocks after repeated failed sign-ins or registrations; see [automatic blocks](security.md#automatic-blocks) |
+| `smtp.host`, `smtp.port`, `smtp.tls_mode`, `smtp.username`, `smtp.password`, `smtp.from_address`, `smtp.from_name`, `smtp.timeout_secs`, `smtp.max_per_minute`, `smtp.ca_certificate`, `smtp.trust_all_certificates` | see [email](email.md) | Outbound email; only an Admin can change them, and changing them notifies every Admin |
+| `updates.check_enabled` | `true` | Look for new Gameweaver releases every 12 hours; off fetches nothing; see [updates](updates.md#what-the-update-check-contacts) |
+| `updates.channel` | `stable` | Release channel; `stable` is the only one |
+| `updates.manifest_url` | set at build time, else empty | `https` URL of the signed release manifest; empty turns the check off |
+| `updates.auto_install` | `false` | Install a new release without an admin; never a version that failed before |
+| `updates.health_timeout_secs` | `120` | Seconds, 30 to 1800, the new version has to report healthy before the helper rolls back |
+| `updates.keep_snapshots` | `1` | Pre-update database snapshots kept in the update folder, 1 to 10 |
+| `updates.woven_source` | `server` | Where hosts get Woven updates: `server`, the version bundled with this server, or `release`, the latest release from the update manifest; see [Woven updates for hosts](updates.md#woven-updates-for-hosts) |
+| `updates.woven_release_fallback` | `false` | When the bundled Woven cannot be used for a host, offer the latest release instead (needs `updates.check_enabled`; can be newer than the server); no effect with source `release` |
+| `updates.woven_auto_update` | `false` | After a confirmed server update, push the Woven version bundled with this server to hosts in staged batches (a canary, then 5 at a time, after 30 minutes); only with source `server`; needs `system.update`; see [automatic Woven updates](updates.md#automatic-woven-updates) |
+
+<!-- /sync:settings -->
 
 Some settings need more than `settings.manage`. Every `updates.*` setting also needs the `system.update` permission. The list marks settings you cannot change as read-only. Values of secret settings, such as a mail password, are stored encrypted, shown as `********` and left out of the [audit log](audit.md). Changing an `auth.*`, `net.*` or `smtp.*` setting also sends every Admin a notification.
 

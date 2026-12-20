@@ -23,6 +23,10 @@ A game takes mods when its game definition has a `mods` section that names the m
 
 Other games answer `409` `mods_not_supported`
 
+## In the web interface
+
+Open a server and choose the **Mods** tab. It lists each mod with its version, an **Update available** badge, an **Enabled** switch and a **Remove** button. **Update all** installs every pending update. Under **Install a mod**, enter a Steam Workshop item id or link and choose **Install mod**. Installing from an uploaded game file needs the API.
+
 ## Add a mod
 
 `POST /api/v1/servers/<id>/mods` with one of:
@@ -42,7 +46,9 @@ Mod files are checked before they go anywhere:
 
 `GET /api/v1/servers/<id>/mods` lists the mods with `state` (`installing`, `installed`, `failed` or `uninstalling`), the `installed_version`, the `latest_version` known, `update_available` and `last_error` when the last activity failed. For Workshop items the version is the time of the item's last update. You need `server.view`
 
-`PATCH /api/v1/servers/<id>/mods/<mod_id>` with `{"enabled": false}` or `{"load_order": 5}` stores whether a mod should load and in which order (lowest first)
+`PATCH /api/v1/servers/<id>/mods/<mod_id>` with `{"enabled": false}` or `{"load_order": 5}` stores whether a mod is enabled and in which order mods are listed (lowest first). A disabled mod stays installed but is left out of `POST /api/v1/servers/<id>/mods/update`
+
+A Workshop download that fails reports `workshop_download_failed`; an item that only accounts owning it can download reports `workshop_needs_account` (Workshop items are downloaded anonymously)
 
 ## Updates
 

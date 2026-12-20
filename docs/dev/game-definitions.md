@@ -11,6 +11,7 @@ A game definition is data that tells Woven how to run one game: which files it m
 | `src/placeholders.rs` | `Placeholder`, `Template`, `PlaceholderValues`, `Escape` contexts and `render_resource` |
 | `src/formats/` | The config merge engine: `Format::apply`, `Mode`, and `ini.rs`, `xml.rs`, `json.rs`, `raw.rs`; golden tests in `tests/formats/` |
 | `src/launch.rs` | `build_launch()`: argv arrays per launch step |
+| `src/backup.rs` | `BackupSpec`, `QuiesceSpec` and the resource and path selection of a backup |
 | `src/validate.rs` | `validate_definition`, `validate_overlay`, `validate_relative_path` and the admin-only flags |
 | `src/lib.rs` | re-exports and the JSON Schema export (`definition_schema`, `overlay_schema`) |
 
@@ -28,7 +29,9 @@ A definition has:
 - `readiness` - `checks` (any of `port` with a role, `query`, `log_regex` with a Rust `regex` pattern) and `stall_timeout_secs` (default 900, 10 to 86400).
 - `query` - `protocol` (`a2s`, `minecraft`, `none`) and `port_role`.
 - `ports` - one entry per role (`game`, `peer`, `query`, `rcon`) with `protocol` (`tcp`, `udp`, `both`) and an optional `offset_from` such as query = game + 1.
-- `requires` - optional host prerequisites. `java_min_major` (1 to 99) is the lowest Java major version the game runs on. The definition only carries it: Woven enforces it. Overlays cannot change it.
+- `requires` - optional host prerequisites. `java_min_major` (1 to 99) is the lowest Java major version the game runs on. The definition only carries it: Woven enforces it. Overlays cannot change it. `min_ram_mb` (1 to 16,777,216) and `min_disk_gb` (1 to 1,048,576) are the memory and disk space the host must have free for one server; the server checks them against the host's latest live sample and its reserves when a server is created (see [architecture](architecture.md#currency-and-host-allotment)); Woven does not enforce them.
+- `mods` - optional mod support (`ModSpec`): `mod_dir` is the key of the `mod_path_root` resource that holds mods, `workshop_app_id` the Steam app whose workshop items the game loads, and `file_layout` is `folder` (one folder per mod, the default) or `flat` (files straight into the directory). Without it the game has no mod management. Overlays cannot change it.
+- `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`). Overlays cannot change it.
 
 Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key` and `friendly_name`. Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
 

@@ -8,6 +8,28 @@ Every request is checked against the caller's permissions. Anything not explicit
 
 A permission is a verb such as `server.start` or `user.manage`. `GET /api/v1/permissions/catalog` lists every verb with a description and the levels that include it. Some verbs are global only (`user.manage`, `role.manage`, `audit.read`, `settings.manage`, `jobs.manage`, `system.update`, `host.enroll`, `game.view`, `game.manage`); the rest can also be granted on one entity.
 
+<!-- sync:permissions -->
+
+| Permission | Allows | Granted on |
+| --- | --- | --- |
+| `user.manage` | Create, disable and reset accounts and service accounts; assign roles | Everywhere only |
+| `role.manage` | Create, edit and delete roles and global grants | Everywhere only |
+| `audit.read` | Read the audit log | Everywhere only |
+| `settings.manage` | Change runtime settings; shows Admin in the navigation | Everywhere only |
+| `jobs.manage` | Run, enable and disable background jobs | Everywhere only |
+| `system.update` | Apply server and Woven updates | Everywhere only |
+| `host.view`, `host.manage`, `host.permissions` | See a host; change its settings or remove it; share it | Everywhere or on a host |
+| `host.enroll` | Enroll new hosts | Everywhere only |
+| `game.view`, `game.manage` | See the catalogue; add, edit and remove games | Everywhere only |
+| `profile.view`, `profile.edit`, `profile.permissions` | See a profile; edit it; share it | Everywhere or on a profile |
+| `server.view`, `server.edit`, `server.start`, `server.stop`, `server.delete`, `server.permissions` | See a server; change its settings; start; stop; delete; share it | Everywhere, on a host or on a server |
+| `server.create` | Create servers | Everywhere or on a host |
+| `server.console.read`, `server.console.write` | Read the console; send console commands | Everywhere, on a host or on a server |
+| `server.files.read`, `server.files.write` | Read and change the server's files; also install mods | Everywhere, on a host or on a server |
+| `server.backup` | Back up and restore a server | Everywhere, on a host or on a server |
+
+<!-- /sync:permissions -->
+
 You receive permissions in three ways:
 
 - **Roles** - each account holds any number of roles; a role's verbs apply everywhere
@@ -47,9 +69,15 @@ The person who creates an entity owns it. The owner, an Admin, and anyone holdin
 
 Each level includes View. Grant several levels to combine them, for example Start and Stop.
 
+In the web interface the Permissions tab of a host or server has an **Add a grant** form: choose a role or search a person by display name (2 or more characters), pick a level and add it; the trash button on a row removes it with a confirmation. The same person search is used when you transfer ownership of a server.
+
 To share, send `POST /api/v1/grants` with the grantee (`principal_type` `user` or `role`, `principal_id`), the `permission` (a level such as `level:start` or a single verb such as `server.backup`), `scope_type` (`host`, `server` or `profile`) and `scope_id`. `GET /api/v1/grants?scope_type=server&scope_id=<id>` lists who has access; `DELETE /api/v1/grants/<id>` removes a grant.
 
 Someone without access to an entity gets `404 Not Found` for it, as if it did not exist. Someone who can see it but lacks the permission for an action gets `403 Forbidden`.
+
+## Manage roles in the web interface
+
+**Admin > Roles** (needs `role.manage`) creates, edits and deletes custom roles with a checklist of the permission catalogue, grouped by area; **Admin > Users** assigns roles to an account. The pages offer only what your own permissions allow: Admin is not offered to non-Admins, permissions you do not hold cannot be ticked, and an account holding more than you is read-only. If the server still refuses, the message names the rule. See [administer the server](admin.md#users).
 
 ## Limits on what you can hand out
 

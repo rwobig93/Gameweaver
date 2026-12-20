@@ -84,7 +84,7 @@ Shim output and IPC messages are untrusted. The shim runs as the game user, in t
 
 ### Identity record
 
-4-6 creates `server_runtime` with these columns:
+Woven creates `server_runtime` with these columns:
 
 | Column | Type | Linux | Windows |
 | --- | --- | --- | --- |
@@ -113,11 +113,11 @@ Re-attach after a Woven restart:
 - Linux: `GetUnit` returns the unit; `ActiveState`, `InvocationID` and `MainPID` must match the record
 - Windows: `OpenJobObjectW(job_name)` must succeed; `QueryInformationJobObject` must list `shim_pid`; the shim's creation time must equal `shim_created_at`
 
-A mismatch means the server stopped while Woven was down, and 4-10 reconciles it.
+A mismatch means the server stopped while Woven was down, and the desired-state reconciler resolves it.
 
 ### Re-attach threshold
 
-The re-attach time is measured from the Woven start command until every expected shim has attached. The pass threshold is **2000 ms on both OSes**. 6-3 tests against it.
+The re-attach time is measured from the Woven start command until every expected shim has attached. The pass threshold is **2000 ms on both OSes**. The native runtime tests check it.
 
 | OS | Woven down under 1 s (10 runs) | Woven down 10 s, shim at backoff cap (3 runs) | Max |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ The threshold is 2000 ms because:
 - the 500 ms shim backoff cap can add up to 500 ms after Woven starts listening, so the practical worst case is about 900 ms
 - the remaining margin (more than 2x the practical worst case, more than 5x the measured worst) covers slower hosts, CI runners and antivirus scans; the spike harness's own candidate of 3000 ms is not used because a threshold that loose would hide a regression in the dial backoff
 
-One value is used for both OSes so 6-3 has a single test constant.
+One value is used for both OSes so the runtime tests have a single constant.
 
 ## Pass/fail table
 
@@ -161,7 +161,7 @@ Every row passes on both OSes, so the spike gate is not triggered and each OS na
 | --- | --- | --- | --- |
 | `gameweaver-woven` (Linux) | polkit `manage-units` for `start`, `stop`, `kill` on `gw-game@<uuid>.service`, non-transient | Start, stop and kill game units without root | A compromised Woven can start, stop or kill any game server on the host, all of which it can already do through its normal role; it cannot change the unit's user, command or limits |
 | `gameweaver-woven` (Linux) | supplementary group `gameweaver-game` | Group-own the IPC socket dir and manage server files | Woven can read and write every server dir, as the game user can |
-| `NT SERVICE\GameweaverWoven` (Windows) | `SeAssignPrimaryTokenPrivilege`, `SeIncreaseQuotaPrivilege`, granted as LSA account rights | `CreateProcessAsUserW` with a token for `gameweaver-game`. Without them the call fails with error 1314 ([W5](#w5-elevated-launch-and-privileges)) | Woven can start processes with any primary token it obtains. The unprivileged virtual account's token already holds `SeImpersonatePrivilege` and `SeCreateGlobalPrivilege`; `SeImpersonatePrivilege` is already the typical route from a service compromise to SYSTEM, so this widens an existing gap rather than opening one. A virtual account can hold both grants, so no dedicated local service user is needed. The privileges appear disabled in the token and Woven enables them before the call. Record in the threat model (11-1) |
+| `NT SERVICE\GameweaverWoven` (Windows) | `SeAssignPrimaryTokenPrivilege`, `SeIncreaseQuotaPrivilege`, granted as LSA account rights | `CreateProcessAsUserW` with a token for `gameweaver-game`. Without them the call fails with error 1314 ([W5](#w5-elevated-launch-and-privileges)) | Woven can start processes with any primary token it obtains. The unprivileged virtual account's token already holds `SeImpersonatePrivilege` and `SeCreateGlobalPrivilege`; `SeImpersonatePrivilege` is already the typical route from a service compromise to SYSTEM, so this widens an existing gap rather than opening one. A virtual account can hold both grants, so no dedicated local service user is needed. The privileges appear disabled in the token and Woven enables them before the call. |
 | `NT SERVICE\GameweaverWoven` (Windows) | the `gameweaver-game` password, generated at install and DPAPI-protected in Woven state | `LogonUserW` for the game token | Woven can log on as the game user, which it controls anyway |
 | `gameweaver-game` (Windows) | `SeBatchLogonRight` | `LOGON32_LOGON_BATCH` | None beyond the account itself |
 | `gameweaver-game` (Windows) | `(X)` traverse on Woven's data dir, `RX` on the versioned shim dir, `Modify` on `servers_root` | Reach the shim binary and write server files without reading Woven state | The game user can write every server dir (shared trust boundary, see Limitations) |
@@ -195,11 +195,13 @@ Layout (Windows, proven in the elevated run):
 
 Residual risk (both OSes): a game-planted link still redirects SteamCMD's writes to anything `gameweaver-steam` can write. On Windows that is the whole SteamCMD root, because one account runs every Steam login: a junction at `steamapps` redirected SteamCMD's `downloading\`, `temp\` and `appmanifest_*.acf` writes into `steam\canary`, a sibling of the Steam account homes. The dedicated account therefore confines redirected writes to steam-owned paths (never Woven state or the game's own files outside the install dir), but it does not separate Steam accounts from each other: a game could redirect SteamCMD into another Steam account's home or sentry dir. Per-Steam-account OS accounts would separate them but add an account and a password per Steam login, which is out of proportion for the single-owner boundary.
 
-**Chosen mitigation** (owner decision): before every SteamCMD run Woven walks `force_install_dir` without following links and removes every planted link it finds. Reparse points (junction, symlink, mount point) on Windows and symlinks on Linux are removed as links, never through them, so their targets are untouched. A regular file with a link count above 1 (`st_nlink > 1` on Linux) has that directory entry removed, and SteamCMD downloads a fresh copy. Each removal is logged and audited with the server id and path. After the run Woven walks the tree again; a link found then fails the command and is removed the same way. `fs.protected_symlinks` and `fs.protected_hardlinks` stay enabled. The pre-run removal has a time-of-check-to-time-of-use window while SteamCMD runs: a hostile game process can plant a link after the walk. This window is an **owner-accepted residual risk** (accepted 2026-12-17) under the single-owner trust boundary (all servers on a host share one trust boundary with the host owner). 6-4 implements the check.
+**Chosen mitigation** (owner decision): before every SteamCMD run Woven walks `force_install_dir` without following links and removes every planted link it finds. Reparse points (junction, symlink, mount point) on Windows and symlinks on Linux are removed as links, never through them, so their targets are untouched. A regular file with a link count above 1 (`st_nlink > 1` on Linux) has that directory entry removed, and SteamCMD downloads a fresh copy. Each removal is logged and audited with the server id and path. After the run Woven walks the tree again; a link found then fails the command and is removed the same way. `fs.protected_symlinks` and `fs.protected_hardlinks` stay enabled. The pre-run removal has a time-of-check-to-time-of-use window while SteamCMD runs: a hostile game process can plant a link after the walk. This window is an **owner-accepted residual risk** (accepted 2026-12-17) under the single-owner trust boundary (all servers on a host share one trust boundary with the host owner). Woven implements the check before every run.
 
-**Rocky 10 cannot run SteamCMD natively.** `linux32/steamcmd` is a 32-bit ELF, and Enterprise Linux 10 ships no i686 packages: `dnf list --available glibc.i686` returns "No matching Packages", and the binary fails with "cannot execute: required file not found". Rocky/RHEL/EL is a best-effort platform (see Open checks), so 6-4 reports the missing-libraries error clearly and adds no container path.
+**Rocky 10 cannot run SteamCMD natively.** `linux32/steamcmd` is a 32-bit ELF, and Enterprise Linux 10 ships no i686 packages: `dnf list --available glibc.i686` returns "No matching Packages", and the binary fails with "cannot execute: required file not found". Rocky/RHEL/EL is a best-effort platform (see Open checks), so Woven reports the missing-libraries error clearly and adds no container path.
 
 ## Update helper
+
+The spike proved the grants with a stand-in helper. The production helper, its spool rules and its apply and rollback flow are in [ADR 0004](0004-privileged-update-helper.md).
 
 ### Linux (proven)
 
@@ -212,11 +214,11 @@ Evidence on both distros, run as `gameweaver` (the server account):
 - These were all denied: `@woven`, `@other`, `StopUnit`, `RestartUnit`, `EnqueueUnitJob`, `SetUnitProperties`, `StartTransientUnit` with the helper name and with another name, and an arbitrary root unit
 - `gameweaver-woven` could start only `@woven`
 - `gameweaver-game` could start neither
-- The helper rejects an unknown component
+- The stand-in helper rejected an unknown component
 
 ### Windows (proven)
 
-The helper is a demand-start LocalSystem service per component. The DACL `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LCRP;;;<component service SID>)` grants `SERVICE_START` (`RP` includes start) only to the component's service SID, and the helper ignores start arguments.
+The helper is a demand-start LocalSystem service per component. The spike DACL `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LCRP;;;<component service SID>)` grants `SERVICE_START` (`RP` includes start) only to the component's service SID, and the stand-in helper ignored start arguments. The production DACL (full control for SYSTEM and Administrators) is in ADR 0004.
 
 For replacement, the helper runs from `UpdateHelper\bin\<version>\`. The NSIS installer, running as SYSTEM with a private `TMP` and `TEMP`, adds `bin\<v2>\` and repoints `binPath` with `sc.exe config`. The running v1 is unaffected, the next start runs v2, and `bin\<v1>\` is deleted after v1 exits.
 
@@ -249,7 +251,7 @@ The scheduled-task fallback was not needed.
   - `mount --make-rshared /`, because `LoadCredential=` failed under Docker's private mount propagation
   - a polkitd drop-in with `--log-level=info` to see rule logs
   - atomic rule installs (`.tmp` then `mv`), because a partial rules file raced polkit's inotify reload
-- **Windows evidence scope**: one Windows 11 x64 machine (build 26300). The elevated run used a spike service with its own account names; the shipped service names, installer and account provisioning are 8-7 and 6-2
+- **Windows evidence scope**: one Windows 11 x64 machine (build 26300). The elevated run used a spike service with its own account names; the shipped service names, installer and account provisioning belong to the installer and service provisioning work
 - **SELinux**: Rocky ran without SELinux enforcing. On an enforcing host, systemd reading the credential source file, the shim's socket connect and SteamCMD under `/var/lib` are unverified
 - **polkit message dependency**: the transient guard matches systemd's untranslated `polkit.message` text, so a systemd upgrade that renames it would reopen the transient path. The package test must re-run the transient denial on every supported systemd version
 - **Minimum versions**: JavaScript rules need polkit 0.106 or later, so Ubuntu 22.04 (polkit 0.105, `.pkla` only) cannot express the rule. systemd passes `unit` and `verb` details from v226 (per systemd NEWS, cited on systemd-devel; not re-checked here). Measured passing: systemd 257 with polkit 126 (Debian 13) and polkit 125 (Rocky 10). Other versions are unverified
@@ -266,7 +268,7 @@ The scheduled-task fallback was not needed.
 
 The spike harness is deleted, so these are re-checks by the owning items rather than reruns.
 
-Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". The server container is the distroless image (owner decision, 2026-12-17). Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation items 4-4 (unit, polkit rule and privileges) and 6-3 (detached start and re-attach).
+Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". The server container is the distroless image (owner decision, 2026-12-17). Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation work on the unit, polkit rule and privileges and on detached start and re-attach.
 
 - Replacing a running Windows shim through the versioned copy under Woven's state dir: `crates/gw-shim/tests/shim.rs` places a new version while a game runs from the old copy and removes the old copy once that game has stopped. A full Woven update with a running game is still to be checked once the supervisor and installer use it
 - The package tests re-run the transient denial on Ubuntu (a validated platform); systemd and polkit versions there are unverified by the spike
@@ -294,7 +296,7 @@ Back up the whole state directory, both databases and `identity/local.key`: the 
 The shim treats an operating system stop request like a graceful stop from Woven:
 
 - **Linux**: `systemctl stop`, a host shutdown or anything else that stops the unit sends `SIGTERM` to the shim only (`KillMode=mixed`). The shim runs the server's stop spec once (the stdin command, or `SIGTERM` to the game's process group), waits up to `graceful_timeout_secs`, then kills the game's process group. A second `SIGTERM` or `SIGINT` does not run the stop spec again
-- **Windows**: the shim handles console close, Ctrl+Break, Ctrl+C and system shutdown events the same way. The stop spec signal method sends `CTRL_BREAK_EVENT` to the game's process group. Logoff events are ignored because the shim runs in a service session. Windows waits only a limited time for a console process at shutdown (5 s by default for a process that is not a service, per the [HandlerRoutine](https://learn.microsoft.com/windows/console/handlerroutine) documentation) and skips the handler entirely in a process that loads `user32.dll` or `gdi32.dll`; the shim loads neither, but a longer graceful timeout is cut short. Woven, as a service, should therefore stop its servers itself during service pre-shutdown (6-3); this is not yet measured on a real host shutdown. The shim must be started with a console (`CREATE_NO_WINDOW`, not `DETACHED_PROCESS`), or neither the shutdown handler nor `CTRL_BREAK_EVENT` to the game's group works
+- **Windows**: the shim handles console close, Ctrl+Break, Ctrl+C and system shutdown events the same way. The stop spec signal method sends `CTRL_BREAK_EVENT` to the game's process group. Logoff events are ignored because the shim runs in a service session. Windows waits only a limited time for a console process at shutdown (5 s by default for a process that is not a service, per the [HandlerRoutine](https://learn.microsoft.com/windows/console/handlerroutine) documentation) and skips the handler entirely in a process that loads `user32.dll` or `gdi32.dll`; the shim loads neither, but a longer graceful timeout is cut short. Woven, as a service, should therefore stop its servers itself during service pre-shutdown (the detached start and re-attach work); this is not yet measured on a real host shutdown. The shim must be started with a console (`CREATE_NO_WINDOW`, not `DETACHED_PROCESS`), or neither the shutdown handler nor `CTRL_BREAK_EVENT` to the game's group works
 - **Exit record**: the shim writes `server_dir/.gameweaver/last-exit.json` before it reports and exits. A stop caused this way is a clean stop with `reason` `shutdown`; the other reasons are `exited` (the game ended by itself), `stop` (Woven asked for a graceful stop), `killed` (Woven asked for a kill) and `spawn_failed`. The record carries the server and launch ids, so Woven ignores a file left by an earlier launch
 - **Stop timeout**: the unit's `TimeoutStopSec` must be longer than the stop spec's `graceful_timeout_secs` plus a few seconds for the shim to write the record and report, otherwise systemd kills the shim before the game has stopped. The template unit sets 90 s, and Woven refuses to start a server whose graceful timeout plus 15 s does not fit; a longer timeout needs a drop-in ([ADR 0002](0002-game-process-isolation.md#deviations-from-the-plan))
 

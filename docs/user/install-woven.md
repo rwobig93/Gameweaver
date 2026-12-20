@@ -2,7 +2,7 @@
 
 Audience: people who install and run Gameweaver.
 
-Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. The installers are coming soon. This page covers enrolling a host with a token from the server, then running and managing the service once the binary is installed.
+Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. On Windows the `install.ps1` script from the release zip installs it (see [Install Woven on Windows](#install-woven-on-windows)); the Linux tarball is installed with `install.sh` (see [Install Woven on Linux](#install-woven-on-linux)) and Debian- and RPM-family hosts can use the packages (see [Install Woven from a package](#install-woven-from-a-package)); the Windows installer program is coming soon. This page covers installing and enrolling a host with a token from the server, then running and managing the service.
 
 Game servers run outside the Woven service, so stopping, restarting or updating Woven does not stop them.
 
@@ -25,20 +25,20 @@ The response is shown once and is not stored in readable form, so copy it before
 - `expires_at` - the token is refused at or after this time
 - `server_url` - where the host reaches the server
 - `ca_sha256` - the fingerprint of the server's Woven certificate authority; the host trusts the server only when its certificate chains to this key
-- `commands.linux` and `commands.windows` - the enrollment command for each system
+- `commands.linux` (tarball or `install.sh`), `commands.linux_package` (deb or rpm package) and `commands.windows` - the enrollment command for each install
 
 The commands have this shape, with the values filled in for you:
 
 ```bash
-gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
+/opt/gameweaver/bin/gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
 ```
 
-On Windows the command starts with `gw-woven.exe`. Run it on the host with `sudo` on Linux, or from an elevated PowerShell on Windows, so the identity files go to the Woven service account. On Linux the `gameweaver-woven` account must exist first; enrollment stops if it does not.
+On Windows the command starts with `& "$env:ProgramFiles\Gameweaver\Woven\gw-woven.exe"`, the path `install.ps1` installs to. Run it on the host with `sudo` on Linux, or from an elevated PowerShell on Windows, so the identity files go to the Woven service account. On Linux the `gameweaver-woven` account must exist first; enrollment stops if it does not.
 
 A token on the command line can end up in the shell history. To keep it out, put the token in a file and use `--token-file` in place of `--token`, or leave both out and paste the token when asked. `--token-file -` reads it from standard input:
 
 ```bash
-sudo gw-woven enroll --server <server> --token-file /root/woven-token --ca-sha256 <fingerprint>
+sudo /opt/gameweaver/bin/gw-woven enroll --server <server> --token-file /root/woven-token --ca-sha256 <fingerprint>
 ```
 
 Delete the token file afterwards; Woven never stores the token.
@@ -66,6 +66,129 @@ Revocation takes effect at once, even though the host's certificate has not expi
 
 Creating a token, enrollment, renewal, disabling and removing a host are all recorded in the [audit log](audit.md). Tokens never appear in it.
 
+## Install Woven from the server
+
+Every server carries the signed Woven installers of its own release, so a new host can install Woven straight from the server instead of the release page. After you create a token, the **Add host** dialog shows a **From this server** section for Linux and Windows with two methods. Both need `host.enroll` and the server's Woven bundle to be verified; otherwise the section says why it is unavailable (see [updates](updates.md#woven-updates-for-hosts)).
+
+`install.sh` (Linux) and `install.ps1` (Windows) work as described here. `install.sh` needs root, `curl` 7.55 or newer, `openssl` and `sha256sum` on the host; Ubuntu 24.04 has all of them.
+
+### Install script
+
+Download the install script (`install.sh` or `install.ps1`) from the dialog, copy it to the host and run the command the dialog shows. It names the server and the fingerprint of the server's certificate authority, never the token:
+
+```bash
+sudo sh install.sh woven --server https://gw.example.test:7443 --ca-sha256 <fingerprint>
+```
+
+```powershell
+.\install.ps1 -Component woven -Server https://gw.example.test:7443 -CaSha256 <fingerprint>
+```
+
+Add `--kind deb` or `--kind rpm` (`-Kind nsis` on Windows, which runs the guided setup silently) for a package install (the script installs the Woven and update helper packages in one `apt-get` or `dnf` call, which needs polkit from the configured repositories); `-Kind zip` is the default on Windows. The script asks for the one-time token with a hidden prompt; for unattended runs set `GW_ENROLL_TOKEN` instead. The token is never a parameter, so it does not appear in the process list, the console or a transcript; `-NoEnroll` (`--no-enroll` on Linux) installs without enrolling and `-Yes` (`--yes`) skips the confirmation. It then:
+
+1. Connects to the Woven listener over TLS 1.3 and checks that the server's certificate chains to a certificate authority with the fingerprint (and matches the host name) before it sends the token. Windows PowerShell 5.1 and PowerShell 7 both work
+2. Downloads the signed bundle manifest (`woven-bundle.json` and `woven-bundle.json.minisig2`), the signature checker and the package from `GET /woven/v1/install/files/<name>`, sending the token only in the `Authorization` header
+3. Checks the manifest signature with its own built-in release keys, and the size and SHA-256 of the package, before it installs anything
+4. Enrolls the host, which uses up the token
+
+Downloads do not use up the token: it still enrolls exactly one host and keeps its lifetime. One token allows at most 32 download requests (a full run makes four to six); after that the server answers as for a used token. Each address may make 30 download requests a minute.
+
+No minisign is needed. On Linux, `--verifier <path>` names a checker and `--minisign <path>` minisign 2.0 or newer. The script checks signatures with the checker (`gw-verify`) bundled with the same server, and runs it only when its SHA-256 matches the value stamped into the script. A script from another release cannot use this server's checker: it fetches its own release's checker from the internet, or uses minisign 2.0 or newer when installed, and otherwise stops with a version-mismatch message. Download the script from the same dialog to avoid that.
+
+### Offline copy
+
+For a host without access to the server's Woven port, pick **Offline copy**. Download the package for the host's install kind and system, the install script, the checker for that system and both manifest files, put them in one folder on the host and run the command shown, for example:
+
+```bash
+sudo sh install.sh woven --from-file gameweaver-woven-1.3.0-x86_64-unknown-linux-musl.tar.gz --bundle-manifest woven-bundle.json --server https://gw.example.test:7443 --ca-sha256 <fingerprint>
+```
+
+The dialog lists the SHA-256 of each file so you can compare them after copying. On Linux the script finds the file in the signed manifest by its size and SHA-256 and refuses a file that has no entry; with `--server` and `--ca-sha256` it enrolls afterwards, without them it only installs. A `.deb` or `.rpm` also needs `--helper-file <update helper package>` from the same bundle.
+
+### Which script to trust
+
+The script checks the packages it installs, but the script itself is only as trustworthy as where it came from. A script downloaded from a server that an attacker controls could be altered. When you do not trust the server, download the script from the release page and check it against the release's signed `SHA256SUMS` instead.
+
+## Install Woven on Linux
+
+Ubuntu 24.04 LTS on x86_64 is the tested platform; other systemd distributions and aarch64 are best effort. The tarball installer needs root, systemd and polkit (`polkitd`). To install from the server instead, see [Install Woven from the server](#install-woven-from-the-server). To install from the release, download `gameweaver-woven-<version>-<target>.tar.gz`, `SHA256SUMS` and `SHA256SUMS.minisig2` and check them as described for the server in [install the server on Linux](install-server-linux.md#download-and-check-the-release), then:
+
+```bash
+tar -xzf gameweaver-woven-<version>-x86_64-unknown-linux-musl.tar.gz
+cd gameweaver-woven-<version>-x86_64-unknown-linux-musl
+sudo sh install.sh woven
+```
+
+Run on its own, outside the unpacked folder, `sudo sh install.sh woven` downloads the release and verifies it; `--version <X>` picks another release and `--from-file <tarball>` installs a file as given (nothing checks its signature, and the script says so). The script:
+
+1. Creates the accounts `gameweaver-woven`, `gameweaver-game` and `gameweaver-steam` (no login shell) and adds `gameweaver-woven` to the group `gameweaver-game`
+2. Installs `gw-woven`, `gw-shim` and the update helper below `/opt/gameweaver` (root owned, never writable by the service accounts), links `gw-woven` into `/usr/local/bin` and writes `/opt/gameweaver/install-kind`
+3. Installs the units `gameweaver-woven.service`, `gw-game@.service`, `gw-steam.socket` and `gw-steam@.service`, the update helper unit, and the polkit rules that let Woven manage only `gw-game@` units and start only its own update helper
+4. Writes `/etc/gameweaver-woven/woven.toml` from the example when none exists (root owns the folder; Woven can read the file but never change it) and creates `/srv/gameweaver-woven/servers`
+5. Enables and starts `gameweaver-woven` and `gw-steam.socket`
+
+Then enroll the host with the command from the server's **Add host** dialog (**Installed from** set to **Tarball or install script**); it starts with `/opt/gameweaver/bin/gw-woven` and needs `sudo`. Upgrading is running the script again with the new tarball: it keeps `woven.toml`, replaces binaries by rename and restarts only `gameweaver-woven`. Game servers run in their own `gw-game@` units and keep running with the same process. Remove Woven with the `uninstall.sh` from the tarball:
+
+```bash
+sudo sh uninstall.sh woven
+```
+
+It lists the running game server units, asks before stopping them, removes the units, rules and binaries, and keeps data and configuration. `--purge` also deletes data, the game servers folder, configuration and the three accounts after listing them and asking (`--yes` skips the questions); `--dry-run` only prints what would be removed.
+
+## Install Woven from a package
+
+For Ubuntu 24.04 and other Debian- or RPM-family hosts, the release offers `gameweaver-woven-<version>-<arch>.deb` or `.rpm` and the matching `gameweaver-update-helper` package (the same file the server package needs). Ubuntu 24.04 on x86_64 is the tested platform; rpm and arm64 packages are best effort. Check the files against the release's signed `SHA256SUMS` first (see [install the server on Linux](install-server-linux.md#download-and-check-the-release)); the packages themselves are not signed. Woven needs `polkitd`, which the package pulls in.
+
+```bash
+sudo apt install ./gameweaver-update-helper-<version>-amd64.deb ./gameweaver-woven-<version>-amd64.deb
+```
+
+```bash
+sudo dnf install ./gameweaver-update-helper-<version>-x86_64.rpm ./gameweaver-woven-<version>-x86_64.rpm
+```
+
+A server also carries these packages for its release, so [Install Woven from the server](#install-woven-from-the-server) with `--kind deb` or `--kind rpm` does the download, the check and this install in one step.
+
+The package creates the accounts `gameweaver-woven`, `gameweaver-game` and `gameweaver-steam`, the configuration `/etc/gameweaver-woven/woven.toml` and `/srv/gameweaver-woven/servers`, and enables `gameweaver-woven` without starting it. Enroll the host with the command from the server's **Add host** dialog, choosing **deb or rpm package** under **Installed from** so the command starts with `/usr/bin/gw-woven`, then start the service:
+
+```bash
+sudo /usr/bin/gw-woven enroll --server <url> --ca-sha256 <fingerprint>
+sudo systemctl start gameweaver-woven
+```
+
+Programs live in `/usr/bin/gw-woven` and `/usr/libexec/gameweaver`; everything else is where [Where Woven keeps its files](#where-woven-keeps-its-files) says. Upgrading (installing the newer packages, or from the server's **Admin > Updates**) keeps `woven.toml`, restarts only `gameweaver-woven` and leaves game servers running with the same process. Removing the packages stops Woven and, after listing them, every running game server unit; configuration, data and the accounts stay. Do not mix a package and a tarball install on one host.
+
+## Install Woven on Windows
+
+Windows 11 on x64 is the tested platform; Windows on ARM is built and best effort. Use an elevated Windows PowerShell 5.1 or PowerShell 7 prompt. Binaries are not code signed: read [the SmartScreen, hash and signature checks](install-server-windows.md#download-and-check-the-release) before you run anything, and the notes there on Smart App Control and application control.
+
+Unzip `gameweaver-woven-<version>-<target>.zip` and run from that folder:
+
+```powershell
+.\install.ps1 -Component woven
+```
+
+`-ZipPath <zip>` installs a zip you already have, as given and without a signature check, which is how a development build is installed. To install from your own server instead, with the command and fingerprint the **Add host** dialog shows, see [Install Woven from the server](#install-woven-from-the-server).
+
+The script installs `gw-woven.exe`, `gw-shim.exe` and the update helper into `%ProgramFiles%\Gameweaver\Woven` and registers the `GameweaverWoven` service. It also:
+
+- creates the local accounts `gameweaver-game` and `gameweaver-steam` with random passwords that are never shown, and grants them the "Log on as a batch job" right
+- grants Woven's service account the two rights it needs to start processes as the game account, "Replace a process level token" and "Adjust memory quotas for a process"
+- runs `gw-woven service prepare`, which creates and secures the game account's folders and stores the two passwords encrypted for this computer in `%ProgramData%\Gameweaver\Woven\state`
+- starts the service
+
+The service account has read and execute access to the install folder and nothing more, so a compromised Woven cannot replace its own program files. Then enroll the host with the command from the **Add host** dialog.
+
+Upgrade by running the script again with the new release. It stops only the Woven service, replaces the program files, adds the new update helper beside the old one and starts the service again. Running game servers keep running with the same process ids, because their supervisors run from their own copies of `gw-shim.exe` in the Woven state folder. Configuration, host identity and accounts are kept.
+
+Remove it with `uninstall.ps1`:
+
+```powershell
+.\uninstall.ps1 -Component woven
+```
+
+The script lists the game server processes it finds below `%ProgramData%\Gameweaver\Woven` and stops them after asking (`-Force` skips the question), then removes both services and the program files. Data and the host identity are kept; `-Purge` also deletes `%ProgramData%\Gameweaver\Woven`, including every game server's files, and the two accounts. Back up what you want to keep first.
+
 ## Where Woven keeps its files
 
 | What | Linux | Windows |
@@ -80,7 +203,7 @@ Woven reads the config file at start-up and never writes it. Every key is option
 
 ## Manage the service on Linux
 
-The package installs the `gameweaver-woven.service` unit and the `gameweaver-woven` account; packages are coming soon. Woven runs as that account, never as root.
+The installer (the tarball's `install.sh`, or a package) installs the `gameweaver-woven.service` unit and the `gameweaver-woven` account. Woven runs as that account, never as root.
 
 Start the service:
 
@@ -157,6 +280,8 @@ gw-woven service uninstall
 ```
 
 Uninstall stops and removes the service but keeps `%ProgramData%\Gameweaver\Woven`, including the host identity, so a reinstall reconnects as the same host.
+
+`gw-woven service prepare` is part of the install: it reads the two account passwords from standard input and sets up the game account's folders. Run it by hand only on a development host.
 
 Stopping the service does not stop game servers; they keep running and Woven re-attaches to them when it starts again.
 

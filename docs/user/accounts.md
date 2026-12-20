@@ -58,6 +58,16 @@ Holders of `user.manage` invite an address with `POST /api/v1/invitations`, nami
 - `GET /api/v1/invitations` lists pending invitations (never the link), `POST /api/v1/invitations/<id>/resend` sends a new link and ends the old one, and `DELETE /api/v1/invitations/<id>` revokes the invitation
 - An address can have one pending invitation, and an address that already has an account cannot be invited
 
+In the web interface, **Admin > Users** does the same: **Invite user** takes the address and roles, and pending invitations can be resent, renewed or revoked. **Reset password** on an account emails a link or shows a one-time link; see [administer the server](admin.md#users).
+
+## Change your display name
+
+Open **Account** and edit the **Display name**, then **Save**. It is 1 to 64 characters without control characters; spaces around it are removed. Other people see it next to your servers and in the lists used to share a host, server or profile. Your username does not change. Each change is written to the [audit log](audit.md) as `user.display_name_change`. `PATCH /api/v1/me/profile` with `{"display_name": "..."}` does the same.
+
+## Display options
+
+**Account > Preferences** has two display options besides the theme. **Density** set to Compact tightens the spacing of every page. **Time zone** shows every date and time in the chosen zone instead of the browser's; leave it on Browser default to follow the browser. Both are saved with **Save** and follow you to other browsers.
+
 ## Change your email address
 
 `POST /api/v1/me/email` with the new address and your current password sends a confirmation link to the new address. Your account keeps its current address until the link is used; then the address changes, your other sessions end and the old address receives a notice. The request needs verified SMTP, and the answer does not depend on whether another account already uses the new address.
@@ -69,6 +79,8 @@ Holders of `user.manage` invite an address with `POST /api/v1/invitations`, nami
 Every command signs the account out of all its sessions and writes an audit line with actor `local-cli` to standard error and to the [audit log](audit.md).
 
 Pass `--config <path>` when the config file is not in its default location.
+
+When IP rules refuse your address rather than your account, use `gw-server ip-rules` instead; see [IP rules](security.md#recover-access-from-the-server-host).
 
 ### Reset a password
 

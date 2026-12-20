@@ -32,7 +32,7 @@ The server sets its own security headers (Content-Security-Policy, HSTS over HTT
 
 ## Requirements for every proxy
 
-- Forward `X-Forwarded-For` and `X-Forwarded-Proto`, and replace any value the client sent.
+- Forward `X-Forwarded-For` and `X-Forwarded-Proto`, and replace any value the client sent. Without the header, a proxy on the same host makes every visitor look local and [IP rules](security.md#limit-which-addresses-can-reach-gameweaver) and automatic blocks do not apply to them.
 - Upgrade WebSocket connections on `/api/ws` and keep them open for long periods.
 - Do not buffer or cache `/api/` responses.
 
