@@ -169,6 +169,8 @@ pub struct VerifiedBundle {
     pub manifest: Vec<u8>,
     /// The exact verified bytes of its signature.
     pub signature: Vec<u8>,
+    /// Release notes link of the signed manifest, an https URL.
+    pub notes_url: Option<String>,
     /// When it was verified.
     pub verified_at: Timestamp,
     /// The key that signed it; `None` only for a bundle loaded without a signature in tests.
@@ -414,7 +416,22 @@ impl BundledWoven {
                 read_small(&spool, MANIFEST_FILE, MAX_MANIFEST_BYTES).unwrap_or_default();
             let signature =
                 read_small(&spool, SIGNATURE_FILE, MAX_SIGNATURE_BYTES).unwrap_or_default();
-            index(&spool, &dir, version, entries, manifest, signature, None)
+            let notes_url = serde_json::from_slice::<serde_json::Value>(&manifest)
+                .ok()
+                .and_then(|m| m.get("notes_url")?.as_str().map(str::to_owned))
+                .filter(|url| url.starts_with("https://"));
+            index(
+                &spool,
+                &dir,
+                version,
+                entries,
+                Signed {
+                    manifest,
+                    signature,
+                    notes_url,
+                    signer: None,
+                },
+            )
         })
         .await
         .unwrap_or_else(|error| BundleStatus::Invalid {
@@ -725,6 +742,7 @@ fn verify_dir(dir: &Path, expected: &Version, revoked: &BTreeSet<KeyId>) -> Bund
         }
     };
     let signer = verified.signer();
+    let notes_url = verified.get().notes_url().map(str::to_owned);
     let entries = verified
         .get()
         .entries()
@@ -735,9 +753,12 @@ fn verify_dir(dir: &Path, expected: &Version, revoked: &BTreeSet<KeyId>) -> Bund
         dir,
         expected.clone(),
         entries,
-        manifest,
-        signature,
-        Some(signer),
+        Signed {
+            manifest,
+            signature,
+            notes_url,
+            signer: Some(signer),
+        },
     )
 }
 
@@ -747,15 +768,27 @@ pub fn is_bundle_file_name(name: &str) -> bool {
     name.len() <= MAX_NAME_LEN && is_plain_name(name) && !name.contains("..")
 }
 
+/// The manifest bytes of a bundle with what was read from them.
+struct Signed {
+    manifest: Vec<u8>,
+    signature: Vec<u8>,
+    notes_url: Option<String>,
+    signer: Option<KeyId>,
+}
+
 fn index(
     spool: &(SpoolDir, bool),
     dir: &Path,
     version: Version,
     listed: Vec<(ArtifactKey, Artifact)>,
-    manifest: Vec<u8>,
-    signature: Vec<u8>,
-    signer: Option<KeyId>,
+    signed: Signed,
 ) -> BundleStatus {
+    let Signed {
+        manifest,
+        signature,
+        notes_url,
+        signer,
+    } = signed;
     let invalid = |reason: String| BundleStatus::Invalid { reason };
     let mut warnings = Vec::new();
     let mut flagged = spool.1;
@@ -794,6 +827,7 @@ fn index(
         entries,
         manifest,
         signature,
+        notes_url,
         verified_at: Timestamp::now(),
         signer,
         warnings,

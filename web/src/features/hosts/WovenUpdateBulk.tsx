@@ -6,6 +6,7 @@ import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import type { HostSummary } from "./api";
 import classes from "./Hosts.module.css";
+import { ReleaseNotesLink, safeNotesUrl } from "./ReleaseNotesLink";
 import { describeReason, describeSource, FINAL_STATES, wovenUpdateApi } from "./wovenUpdate";
 
 /** Largest stage the dialog offers. */
@@ -52,6 +53,13 @@ export function WovenUpdateBulk({ hosts }: { hosts: HostSummary[] }) {
 	const client = useQueryClient();
 	const candidates = hosts.filter((host) => host.update_available && host.update.version);
 	const blocked = hosts.filter((host) => !host.update_available && host.update.state === "unavailable");
+	const notes = new Map<string, string>();
+	for (const host of candidates) {
+		const url = safeNotesUrl(host.update.notes_url);
+		if (url && host.update.version) {
+			notes.set(host.update.version, url);
+		}
+	}
 	const [open, setOpen] = useState(false);
 	const [selected, setSelected] = useState<Set<string>>(new Set());
 	const [stage, setStage] = useState("5");
@@ -174,6 +182,9 @@ export function WovenUpdateBulk({ hosts }: { hosts: HostSummary[] }) {
 					</li>
 				))}
 			</ul>
+			{[...notes].map(([version, url]) => (
+				<ReleaseNotesLink key={version} url={url} version={version} />
+			))}
 			<TextField
 				label="Hosts per stage"
 				inputMode="numeric"

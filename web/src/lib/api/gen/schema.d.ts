@@ -8136,6 +8136,8 @@ export interface components {
 			fallback: boolean;
 			/** @description Why the fallback supplied the target. */
 			fallback_reason: string | null;
+			/** @description Release notes of the target, from the verified manifest; always an https URL. */
+			notes_url: string | null;
 			/** @description The host's updater already failed or rolled back to this target version. */
 			previously_failed: boolean;
 			/** @description Why no update is available, when the state is `unavailable`. */

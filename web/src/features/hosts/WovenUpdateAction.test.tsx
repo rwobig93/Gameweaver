@@ -19,6 +19,7 @@ function host(update: Partial<HostDetail["update"]>): HostDetail {
 			previously_failed: false,
 			fallback: false,
 			fallback_reason: null,
+			notes_url: null,
 			...update,
 		},
 	} as HostDetail;
@@ -77,6 +78,25 @@ describe("WovenUpdateAction", () => {
 		await user.click(await screen.findByRole("button", { name: "Update Woven to 1.3.0" }));
 		const dialog = await screen.findByRole("alertdialog");
 		expect(within(dialog).getByText(/bundled Woven cannot be used \(bundle_missing\)/)).toBeInTheDocument();
+	});
+
+	it("links the release notes from the confirm dialog and hides unsafe or missing links", async () => {
+		const user = userEvent.setup();
+		canManage(true);
+		const notes = "https://example.invalid/gameweaver/releases/1.3.0";
+		const { unmount } = await renderWithApp(<WovenUpdateAction host={host({ notes_url: notes })} />);
+		await user.click(await screen.findByRole("button", { name: "Update Woven to 1.3.0" }));
+		const link = within(await screen.findByRole("alertdialog")).getByRole("link", { name: /Release notes for 1\.3\.0/ });
+		expect(link).toHaveAttribute("href", notes);
+		expect(link).toHaveAttribute("target", "_blank");
+		expect(link).toHaveAttribute("rel", "noopener noreferrer");
+		unmount();
+		for (const notesUrl of [null, "javascript:alert(1)"]) {
+			const view = await renderWithApp(<WovenUpdateAction host={host({ notes_url: notesUrl })} />);
+			await user.click(await screen.findByRole("button", { name: "Update Woven to 1.3.0" }));
+			expect(within(await screen.findByRole("alertdialog")).queryByRole("link")).not.toBeInTheDocument();
+			view.unmount();
+		}
 	});
 
 	it("needs an extra confirmation for a version the host already failed", async () => {

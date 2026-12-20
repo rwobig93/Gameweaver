@@ -26753,7 +26753,7 @@
 			"UpdateStatus": {
 				"type": "object",
 				"description": "The answer of an [`UpdateTargets`] provider for one host.",
-				"required": ["state", "version", "source", "reason", "previously_failed", "fallback", "fallback_reason"],
+				"required": ["state", "version", "source", "reason", "previously_failed", "fallback", "fallback_reason", "notes_url"],
 				"properties": {
 					"fallback": {
 						"type": "boolean",
@@ -26762,6 +26762,10 @@
 					"fallback_reason": {
 						"type": ["string", "null"],
 						"description": "Why the fallback supplied the target."
+					},
+					"notes_url": {
+						"type": ["string", "null"],
+						"description": "Release notes of the target, from the verified manifest; always an https URL."
 					},
 					"previously_failed": {
 						"type": "boolean",

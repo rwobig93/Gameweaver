@@ -62,6 +62,9 @@ pub struct UpdateStatus {
     /// Why the fallback supplied the target.
     #[schema(required = true)]
     pub fallback_reason: Option<String>,
+    /// Release notes of the target, from the verified manifest; always an https URL.
+    #[schema(required = true)]
+    pub notes_url: Option<String>,
 }
 
 impl UpdateStatus {
@@ -79,6 +82,7 @@ impl UpdateStatus {
             previously_failed: false,
             fallback: false,
             fallback_reason: None,
+            notes_url: None,
         }
     }
 }
@@ -141,6 +145,7 @@ impl UpdateTargets for ServerVersionTargets {
             previously_failed,
             fallback: false,
             fallback_reason: None,
+            notes_url: None,
         }
     }
 }

@@ -191,8 +191,9 @@ impl SourceTargets {
         let Some(order) = semver_cmp(query.woven_version, &target) else {
             return unavailable(SERVER, reasons::UNKNOWN_VERSION);
         };
+        let notes = self.bundle.verified().and_then(|b| b.notes_url.clone());
         if order != Ordering::Less {
-            return compared(SERVER, order, &target, query);
+            return compared(SERVER, order, &target, notes, query);
         }
         let bundle = match self.bundle.status() {
             BundleStatus::Verified(bundle) => bundle,
@@ -202,7 +203,7 @@ impl SourceTargets {
         };
         match woven_key(query) {
             Some(key) if bundle.entries.contains_key(&key) => {
-                compared(SERVER, order, &target, query)
+                compared(SERVER, order, &target, notes, query)
             }
             _ => unavailable(SERVER, reasons::NO_ARTIFACT),
         }
@@ -222,14 +223,15 @@ impl SourceTargets {
         let Some(order) = semver_cmp(query.woven_version, &target) else {
             return unavailable(RELEASE, reasons::UNKNOWN_VERSION);
         };
+        let notes = manifest.notes_url().map(str::to_owned);
         if order != Ordering::Less {
-            return compared(RELEASE, order, &target, query);
+            return compared(RELEASE, order, &target, notes, query);
         }
         match woven_key(query) {
             Some(gw_update::ArtifactKey::Package {
                 kind, target: t, ..
             }) if manifest.artifact_for(Component::Woven, kind, t).is_some() => {
-                compared(RELEASE, order, &target, query)
+                compared(RELEASE, order, &target, notes, query)
             }
             _ => unavailable(RELEASE, reasons::NO_ARTIFACT),
         }
@@ -275,7 +277,13 @@ pub(crate) fn woven_key(query: &UpdateQuery<'_>) -> Option<gw_update::ArtifactKe
     })
 }
 
-fn compared(source: &str, order: Ordering, target: &str, query: &UpdateQuery<'_>) -> UpdateStatus {
+fn compared(
+    source: &str,
+    order: Ordering,
+    target: &str,
+    notes_url: Option<String>,
+    query: &UpdateQuery<'_>,
+) -> UpdateStatus {
     let state = match order {
         Ordering::Less => UpdateState::Available,
         Ordering::Equal => UpdateState::UpToDate,
@@ -293,6 +301,7 @@ fn compared(source: &str, order: Ordering, target: &str, query: &UpdateQuery<'_>
         previously_failed,
         fallback: false,
         fallback_reason: None,
+        notes_url,
     }
 }
 
@@ -305,6 +314,7 @@ fn unavailable(source: &str, reason: &str) -> UpdateStatus {
         previously_failed: false,
         fallback: false,
         fallback_reason: None,
+        notes_url: None,
     }
 }
 

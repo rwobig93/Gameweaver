@@ -7,6 +7,7 @@ import { queryKeys } from "@/lib/api/keys";
 import { HOST_VERBS, useHostAccess } from "./access";
 import type { HostDetail } from "./api";
 import classes from "./Hosts.module.css";
+import { ReleaseNotesLink } from "./ReleaseNotesLink";
 import { describeReason, describeSource, FINAL_STATES, wovenUpdateApi } from "./wovenUpdate";
 
 const PHASES: Record<string, string> = {
@@ -136,6 +137,7 @@ export function WovenUpdateAction({ host }: { host: HostDetail }) {
 					<Switch label="Try this version again" checked={confirmFailed} onCheckedChange={setConfirmFailed} />
 				</>
 			) : null}
+			<ReleaseNotesLink url={update.notes_url} version={target} />
 		</AlertDialog>
 	);
 }
