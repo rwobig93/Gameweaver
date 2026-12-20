@@ -10,6 +10,7 @@
 #   GW_SMOKE_WOVEN_PORT  Woven listener port on 127.0.0.1 (default 17443)
 #   GW_SMOKE_SKIP_BUILD  set to 1 to reuse the existing web/dist and gw-server binary
 #   GW_SMOKE_KEEP        set to 1 to keep temp/e2e-smoke/ (server.log, data) after the run
+#   GW_SMOKE_CONFIG      Playwright config to run (default playwright.smoke.config.ts); use playwright.config.ts with `--project=a11y` for the accessibility specs
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 cd "$GW_ROOT"
@@ -92,6 +93,9 @@ format = "text"
 data_dir = "$DATA_DIR"
 TOML
 
+# One setting is forced from the environment so the settings page can be checked for a read-only field
+export GW_SETTING__COMMANDS__RETENTION_DAYS=45
+
 log_info "starting gw-server on $URL"
 "$SERVER_BIN" run --config "$(native_path "$RUN_DIR/server.toml")" >"$RUN_DIR/server.log" 2>&1 &
 server_pid=$!
@@ -112,6 +116,6 @@ fi
 [[ -s "$RUN_DIR/data/setup-token" ]] || die "gw-server did not write the setup token"
 
 log_info "running the smoke specs"
-(cd web && GW_SMOKE_URL="$URL" GW_SMOKE_DATA_DIR="$DATA_DIR" pnpm exec playwright test -c playwright.smoke.config.ts "$@")
+(cd web && GW_SMOKE_URL="$URL" GW_SMOKE_DATA_DIR="$DATA_DIR" pnpm exec playwright test -c "${GW_SMOKE_CONFIG:-playwright.smoke.config.ts}" "$@")
 
 log_ok "e2e smoke passed"

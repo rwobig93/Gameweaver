@@ -100,16 +100,21 @@ section_hardening() {
     ensure_job_token_scope
 }
 
-# Registry cleanup policy: keep 10 newest tags per image plus release, branch and cache tags,
-# remove the rest after 14 days, run daily. Compared field by field against the
+# Registry cleanup policy: every tag is a delete candidate (name_regex ".*") except `develop`,
+# `latest-v<major>` and semver release tags (X.Y.Z with an optional pre-release suffix), which
+# name_regex_keep protects whatever their age. keep_n is null so only the keep regex decides;
+# older_than 1d is the shortest allowed age. Patterns are RE2 and GitLab anchors them to the
+# whole tag name. Runs daily. Cleanup only removes tags; untagged manifests are reclaimed by
+# registry garbage collection (docs/dev/release.md). Compared field by field against the
 # container_expiration_policy object; any difference queues the whole attributes hash.
 ensure_registry_cleanup() {
-    local keep_re='^(v\d+\.\d+\.\d+|latest|develop|main|buildcache)$'
+    local keep_re='develop|latest-v[0-9]+|(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?'
     local want have
     want="$(jq -nc --arg re "$keep_re" \
-        '{enabled: true, cadence: "1d", keep_n: 10, older_than: "14d", name_regex_keep: $re}')"
+        '{enabled: true, cadence: "1d", keep_n: null, older_than: "1d",
+          name_regex: ".*", name_regex_keep: $re}')"
     have="$(jq -c '.container_expiration_policy
-        | {enabled, cadence, keep_n, older_than, name_regex_keep}' <<<"$PROJECT_JSON")"
+        | {enabled, cadence, keep_n, older_than, name_regex, name_regex_keep}' <<<"$PROJECT_JSON")"
     if [[ "$have" == "$want" ]]; then
         log_skip "container_expiration_policy already $have"
     else

@@ -69,3 +69,11 @@ e2e-smoke *args:
 # Prove the branch is ready for the pipeline: lint and repeated no-retry tests in the pipeline image on a constrained container (see --help)
 ci-ready *args:
     bash scripts/ci/ci-ready.sh {{ args }}
+
+# Build the server image for one architecture from a local musl binary and Woven bundle directory (see --help)
+docker-build *args:
+    bash scripts/docker-build-local.sh {{ args }}
+
+# Test the Windows install script helpers and zip packaging (Windows only; no elevation)
+test-windows-packaging:
+    ./scripts/ci/test-windows-packaging.ps1

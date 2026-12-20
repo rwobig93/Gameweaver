@@ -56,6 +56,7 @@ Thumbs.db
 desktop.ini
 
 # CI cache directories (cargo, pnpm)
+.pnpm-store/
 .cache/
 # Test reports
 junit.xml
