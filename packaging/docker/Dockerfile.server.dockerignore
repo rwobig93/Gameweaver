@@ -1,0 +1,4 @@
+# Deny by default: only the binaries and the bundle belong in the build context.
+*
+!dist/
+!woven-bundle/

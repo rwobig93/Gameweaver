@@ -1,0 +1,1275 @@
+<#
+.SYNOPSIS
+Installs, upgrades or removes the Gameweaver server or Woven (the host service) from the release zip.
+
+.DESCRIPTION
+Run from an elevated Windows PowerShell 5.1 or PowerShell 7 prompt. Installs below
+%ProgramFiles%\Gameweaver\<Component>, registers the Windows service, and keeps configuration,
+data and (for Woven) running game servers on upgrade.
+
+Verification is fail closed. The release zip comes from the release registry with its
+SHA256SUMS and SHA256SUMS.minisig2: the signature is checked with the release's own checker
+(gw-verify.exe, whose SHA-256 and size are stamped into this script) or with minisign 2.0 or
+newer, and then the zip is compared with its line in SHA256SUMS. A zip given with -ZipPath is
+installed as given, without a signature check, unless -BundleManifest names a signed
+woven-bundle.json that lists it.
+
+Server mode (-Component woven with -Server) installs Woven from a Gameweaver server. The server
+certificate authority is pinned by -CaSha256 before the enrollment token is sent; the token is
+only ever sent to a server that passed the pin. The bundle manifest is verified with the checker
+before any file from it is installed.
+
+.PARAMETER Component
+server or woven.
+
+.PARAMETER Version
+Release to download; defaults to the version stamped into this script. The checker always comes
+from this script's own release.
+
+.PARAMETER ZipPath
+Install this local zip instead of downloading one.
+
+.PARAMETER InstallerPath
+Install this local NSIS setup instead of downloading one (server mode offline use, -Kind nsis).
+
+.PARAMETER BundleManifest
+A woven-bundle.json whose signature is checked, and which must list the file given with
+-ZipPath or -InstallerPath (offline use).
+
+.PARAMETER Verifier
+A gw-verify.exe to use; it must match the SHA-256 stamped into this script.
+
+.PARAMETER Minisign
+A minisign.exe 2.0 or newer, used when no matching checker is available.
+
+.PARAMETER Uninstall
+Remove the component through uninstall.ps1 next to this script.
+
+.PARAMETER Purge
+With -Uninstall: also delete data, configuration and the accounts the installer created.
+
+.PARAMETER Force
+With -Uninstall: stop running game servers without asking.
+
+.PARAMETER Server
+Woven only: the server to install from, https://host:port (the Woven listener).
+
+.PARAMETER CaSha256
+Woven only: the SHA-256 of the server certificate authority's public key shown with the token.
+
+.PARAMETER Kind
+Woven only, server mode: zip (default) or nsis.
+
+.PARAMETER NoEnroll
+Server mode: install only, do not enroll.
+
+.PARAMETER Yes
+Do not ask for confirmation.
+
+.PARAMETER OpenFirewall
+Server only: add a Windows Firewall rule for the Woven listener port without asking.
+
+.EXAMPLE
+.\install.ps1 -Component server
+
+.EXAMPLE
+.\install.ps1 -Component woven -ZipPath .\gameweaver-woven-1.0.0-x86_64-pc-windows-msvc.zip
+
+.EXAMPLE
+.\install.ps1 -Component woven -Server https://gw.example.test:7443 -CaSha256 <fingerprint>
+
+.NOTES
+Author: Gameweaver contributors
+Source: packaging/windows/install.ps1
+Env: GW_ENROLL_TOKEN (server mode; the token is never a parameter).
+#>
+[CmdletBinding()]
+param(
+	[Parameter(Mandatory = $true)]
+	[ValidateSet("server", "woven")]
+	[string]$Component,
+
+	[Parameter(Mandatory = $false)]
+	[ValidatePattern("^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")]
+	[string]$Version,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$ZipPath,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$InstallerPath,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$BundleManifest,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$Verifier,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$Minisign,
+
+	[Parameter(Mandatory = $false)]
+	[switch]$Uninstall,
+
+	[Parameter(Mandatory = $false)]
+	[switch]$Purge,
+
+	[Parameter(Mandatory = $false)]
+	[switch]$Force,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$Server,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$CaSha256,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateSet("zip", "nsis")]
+	[string]$Kind = "zip",
+
+	[Parameter(Mandatory = $false)]
+	[switch]$NoEnroll,
+
+	[Parameter(Mandatory = $false)]
+	[switch]$Yes,
+
+	[Parameter(Mandatory = $false)]
+	[switch]$OpenFirewall
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+#region Classes
+
+# Written at packaging time (scripts/ci/package-zip.ps1), one value per marked line. An
+# unstamped script (the repository copy) has no checker hashes and cannot use a registry.
+class Stamp {
+	static [string] $Version = "@VERSION@" # stamp:version
+	static [string] $Package = "@PACKAGE@" # stamp:package
+	static [string] $Registry = "@REGISTRY@" # stamp:registry
+	static [string] $KeyCurrent = "@KEY_CURRENT@" # stamp:key-current
+	static [string] $KeyNext = "@KEY_NEXT@" # stamp:key-next
+	static [string] $VerifierX64 = "@VERIFIER_X64@" # stamp:verifier-x86_64-pc-windows-msvc
+	static [string] $VerifierArm64 = "@VERIFIER_ARM64@" # stamp:verifier-aarch64-pc-windows-msvc
+
+	static [bool] IsSet([string]$value) {
+		return -not ($value -match "^@[A-Z0-9_]+@$")
+	}
+
+	# "sha256hex:size" of the checker for target, or $null when unstamped.
+	static [object] Checker([string]$target) {
+		$raw = if ($target -eq "aarch64-pc-windows-msvc") { [Stamp]::VerifierArm64 } else { [Stamp]::VerifierX64 }
+		if (-not [Stamp]::IsSet($raw) -or $raw -notmatch "^([0-9a-f]{64}):([0-9]+)$") {
+			return $null
+		}
+		return [pscustomobject]@{ Sha256 = $Matches[1]; Size = [int64]$Matches[2] }
+	}
+}
+
+class Logger {
+	static [void] Info([string]$message) {
+		Write-Host $message -ForegroundColor Cyan
+	}
+
+	static [void] Success([string]$message) {
+		Write-Host $message -ForegroundColor Green
+	}
+
+	static [void] Warn([string]$message) {
+		Write-Host "WARNING: $message" -ForegroundColor Yellow
+	}
+
+	static [void] Debug([string]$message) {
+		Write-Host $message -ForegroundColor DarkGray
+	}
+}
+
+class Platform {
+	static [bool] IsElevated() {
+		$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+		return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+	}
+
+	static [string] Target() {
+		$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+		switch ($arch) {
+			"AMD64" { return "x86_64-pc-windows-msvc" }
+			"ARM64" { return "aarch64-pc-windows-msvc" }
+		}
+		throw "unsupported processor architecture '$arch'; x64 and arm64 are supported"
+	}
+
+	static [string] ProgramFiles() {
+		$dir = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+		return Join-Path $dir "Gameweaver"
+	}
+
+	static [string] ProgramData() {
+		return Join-Path $env:ProgramData "Gameweaver"
+	}
+
+	static [string] InstallDir([string]$component) {
+		return Join-Path ([Platform]::ProgramFiles()) ([Platform]::Title($component))
+	}
+
+	static [string] Title([string]$component) {
+		return $component.Substring(0, 1).ToUpperInvariant() + $component.Substring(1)
+	}
+
+	static [string] ServiceName([string]$component) {
+		return "Gameweaver" + [Platform]::Title($component)
+	}
+
+	# S-1-5-80-<SHA-1 of the upper-cased UTF-16LE name as five little-endian uint32>.
+	static [string] ServiceSid([string]$name) {
+		$bytes = [Text.Encoding]::Unicode.GetBytes($name.ToUpperInvariant())
+		$sha1 = [Security.Cryptography.SHA1]::Create()
+		$digest = $sha1.ComputeHash($bytes)
+		$parts = 0..4 | ForEach-Object { [BitConverter]::ToUInt32($digest, 4 * $_) }
+		return "S-1-5-80-" + ($parts -join "-")
+	}
+
+	# The install dir: read and execute for the service and Users, full control for SYSTEM and
+	# Administrators only. Nothing inherited, so a service can never replace its own binaries.
+	static [string] InstallDirSddl([string]$component) {
+		$sid = [Platform]::ServiceSid([Platform]::ServiceName($component))
+		return "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICI;0x1200a9;;;$sid)"
+	}
+
+	static [void] SetAcl([string]$path, [string]$sddl) {
+		$item = Get-Item -LiteralPath $path -Force
+		$acl = if ($item.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
+		$acl.SetSecurityDescriptorSddlForm($sddl)
+		Set-Acl -LiteralPath $path -AclObject $acl
+	}
+
+	# A new directory only Administrators and SYSTEM can use; removed by the caller.
+	static [string] PrivateDir([string]$prefix) {
+		$path = Join-Path ([IO.Path]::GetTempPath()) ($prefix + "-" + [Guid]::NewGuid().ToString("N"))
+		[void][IO.Directory]::CreateDirectory($path)
+		[Platform]::SetAcl($path, "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+		return $path
+	}
+
+	static [string] Sha256([string]$path) {
+		return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+	}
+
+	static [string] Quote([string]$argument) {
+		$escaped = [regex]::Replace($argument, '(\\*)"', '$1$1\"')
+		$escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+		return '"' + $escaped + '"'
+	}
+
+	# Runs a program with an argument list (no shell). The optional text goes to its standard
+	# input, never to its command line. Returns the exit code; output is passed to the console.
+	static [int] Run([string]$file, [string[]]$arguments, [string]$stdin, [bool]$quiet) {
+		$info = New-Object Diagnostics.ProcessStartInfo
+		$info.FileName = $file
+		$info.Arguments = (($arguments | ForEach-Object { [Platform]::Quote($_) }) -join " ")
+		$info.UseShellExecute = $false
+		$info.RedirectStandardOutput = $true
+		$info.RedirectStandardError = $true
+		$info.RedirectStandardInput = $true
+		$info.CreateNoWindow = $true
+		$process = [Diagnostics.Process]::Start($info)
+		try {
+			$errors = $process.StandardError.ReadToEndAsync()
+			if ($stdin) {
+				$process.StandardInput.Write($stdin)
+			}
+			$process.StandardInput.Close()
+			$output = $process.StandardOutput.ReadToEnd()
+			$process.WaitForExit()
+			if (-not $quiet) {
+				foreach ($text in @($output, $errors.Result)) {
+					if ($text.Trim()) {
+						Write-Host $text.TrimEnd()
+					}
+				}
+			}
+			return $process.ExitCode
+		} finally {
+			$process.Dispose()
+		}
+	}
+
+	static [void] RunChecked([string]$file, [string[]]$arguments, [string]$what) {
+		$code = [Platform]::Run($file, $arguments, "", $false)
+		if ($code -ne 0) {
+			throw "$what failed (exit code $code)"
+		}
+	}
+
+	static [string] RandomSecret([int]$length) {
+		$alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+		$bytes = New-Object byte[] $length
+		$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+		$rng.GetBytes($bytes)
+		$rng.Dispose()
+		$chars = foreach ($b in $bytes) { $alphabet[$b % $alphabet.Length] }
+		return -join $chars
+	}
+
+	static [string] SemverOf([string]$text) {
+		if ($text -match "([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)\s*$") {
+			return $Matches[1]
+		}
+		throw "cannot read a version from '$text'"
+	}
+}
+
+# The compiled helpers: HTTP with the certificate authority pin, zip extraction and LSA account
+# rights. Compiled when the script starts so classes below can call them by name at run time.
+class Native {
+	static [bool] $Loaded = $false
+
+	static [void] Load() {
+		if ([Native]::Loaded) {
+			return
+		}
+		$source = @'
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+public static class GwHttp {
+	public static string LastRetryAfter = "";
+
+	public static HttpClient Plain() {
+		HttpClientHandler handler = new HttpClientHandler();
+		handler.AllowAutoRedirect = false;
+		handler.SslProtocols = SslProtocols.Tls12 | (SslProtocols)12288;
+		HttpClient client = new HttpClient(handler);
+		client.Timeout = TimeSpan.FromMinutes(15);
+		return client;
+	}
+
+	// A client that accepts only a server whose chain holds a CA with the pinned public key
+	// (SHA-256 of its SubjectPublicKeyInfo) and whose leaf matches the host name over TLS 1.3.
+	// The callback belongs to this client; nothing process-wide changes.
+	public static HttpClient Pinned(string caSha256) {
+		HttpClientHandler handler = new HttpClientHandler();
+		handler.AllowAutoRedirect = false;
+		handler.SslProtocols = (SslProtocols)12288;
+		handler.ServerCertificateCustomValidationCallback = delegate (HttpRequestMessage message, X509Certificate2 leaf, X509Chain presented, SslPolicyErrors errors) {
+			return GwPin.Accept(caSha256, leaf, presented, errors);
+		};
+		HttpClient client = new HttpClient(handler);
+		client.Timeout = TimeSpan.FromMinutes(15);
+		return client;
+	}
+
+	// Returns the HTTP status; a body larger than maxBytes is an error and a status other than
+	// 200 leaves no file.
+	public static int Download(HttpClient client, string url, string path, long maxBytes, string token) {
+		using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, url)) {
+			if (!string.IsNullOrEmpty(token)) {
+				request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+			}
+			using (HttpResponseMessage response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult()) {
+				int status = (int)response.StatusCode;
+				LastRetryAfter = "";
+				if (status != 200) {
+					if (response.Headers.RetryAfter != null && response.Headers.RetryAfter.Delta.HasValue) {
+						LastRetryAfter = ((int)response.Headers.RetryAfter.Delta.Value.TotalSeconds).ToString();
+					}
+					return status;
+				}
+				long? length = response.Content.Headers.ContentLength;
+				if (length.HasValue && length.Value > maxBytes) {
+					throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
+				}
+				using (Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+				using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) {
+					byte[] buffer = new byte[81920];
+					long total = 0;
+					int read;
+					while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+						total += read;
+						if (total > maxBytes) {
+							throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
+						}
+						file.Write(buffer, 0, read);
+					}
+				}
+				return 200;
+			}
+		}
+	}
+}
+
+public static class GwPin {
+	public static bool Accept(string pin, X509Certificate2 leaf, X509Chain presented, SslPolicyErrors errors) {
+		if (leaf == null || (errors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0 || (errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) {
+			return false;
+		}
+		X509Chain chain = new X509Chain();
+		chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+		chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+		if (presented != null) {
+			foreach (X509ChainElement element in presented.ChainElements) {
+				chain.ChainPolicy.ExtraStore.Add(element.Certificate);
+			}
+		}
+		chain.Build(leaf);
+		foreach (X509ChainStatus status in chain.ChainStatus) {
+			if (status.Status != X509ChainStatusFlags.UntrustedRoot && status.Status != X509ChainStatusFlags.NoError) {
+				return false;
+			}
+		}
+		for (int i = 1; i < chain.ChainElements.Count; i++) {
+			X509Certificate2 candidate = chain.ChainElements[i].Certificate;
+			if (IsCa(candidate) && string.Equals(SpkiSha256(candidate.RawData), pin, StringComparison.OrdinalIgnoreCase)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static bool IsCa(X509Certificate2 certificate) {
+		foreach (X509Extension extension in certificate.Extensions) {
+			X509BasicConstraintsExtension basic = extension as X509BasicConstraintsExtension;
+			if (basic != null) {
+				return basic.CertificateAuthority;
+			}
+		}
+		return false;
+	}
+
+	// SHA-256 of the DER SubjectPublicKeyInfo inside a DER certificate.
+	public static string SpkiSha256(byte[] certificate) {
+		int[] outer = Tlv(certificate, 0);
+		int[] tbs = Tlv(certificate, outer[1]);
+		int offset = tbs[1];
+		if (certificate[offset] == 0xA0) {
+			offset = Tlv(certificate, offset)[2];
+		}
+		// serial, signature algorithm, issuer, validity, subject
+		for (int i = 0; i < 5; i++) {
+			offset = Tlv(certificate, offset)[2];
+		}
+		int end = Tlv(certificate, offset)[2];
+		byte[] spki = new byte[end - offset];
+		Array.Copy(certificate, offset, spki, 0, spki.Length);
+		using (SHA256 sha = SHA256.Create()) {
+			return BitConverter.ToString(sha.ComputeHash(spki)).Replace("-", "").ToLowerInvariant();
+		}
+	}
+
+	// { tag offset, content offset, end offset } of the DER element at offset.
+	static int[] Tlv(byte[] data, int offset) {
+		int position = offset + 1;
+		int length = data[position++];
+		if ((length & 0x80) != 0) {
+			int count = length & 0x7F;
+			length = 0;
+			for (int i = 0; i < count; i++) {
+				length = (length << 8) | data[position++];
+			}
+		}
+		return new int[] { offset, position, position + length };
+	}
+}
+
+public static class GwZip {
+	// Extracts every entry below root and refuses one that would land outside it.
+	public static void Extract(string zip, string root) {
+		string full = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+		using (ZipArchive archive = ZipFile.OpenRead(zip)) {
+			foreach (ZipArchiveEntry entry in archive.Entries) {
+				string target = Path.GetFullPath(Path.Combine(root, entry.FullName));
+				if (!target.StartsWith(full, StringComparison.OrdinalIgnoreCase)) {
+					throw new InvalidOperationException("the zip holds an entry outside its folder: " + entry.FullName);
+				}
+				if (entry.FullName.EndsWith("/")) {
+					Directory.CreateDirectory(target);
+					continue;
+				}
+				Directory.CreateDirectory(Path.GetDirectoryName(target));
+				entry.ExtractToFile(target, false);
+			}
+		}
+	}
+}
+
+public static class GwLsa {
+	[StructLayout(LayoutKind.Sequential)]
+	struct LSA_OBJECT_ATTRIBUTES {
+		public int Length;
+		public IntPtr RootDirectory;
+		public IntPtr ObjectName;
+		public int Attributes;
+		public IntPtr SecurityDescriptor;
+		public IntPtr SecurityQualityOfService;
+	}
+
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+	struct LSA_UNICODE_STRING {
+		public ushort Length;
+		public ushort MaximumLength;
+		public string Buffer;
+	}
+
+	[DllImport("advapi32.dll")]
+	static extern uint LsaOpenPolicy(IntPtr system, ref LSA_OBJECT_ATTRIBUTES attributes, int access, out IntPtr handle);
+
+	[DllImport("advapi32.dll")]
+	static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, LSA_UNICODE_STRING[] rights, int count);
+
+	[DllImport("advapi32.dll")]
+	static extern uint LsaClose(IntPtr handle);
+
+	[DllImport("advapi32.dll")]
+	static extern int LsaNtStatusToWinError(uint status);
+
+	public static void Grant(string sidText, string right) {
+		System.Security.Principal.SecurityIdentifier sid = new System.Security.Principal.SecurityIdentifier(sidText);
+		byte[] bytes = new byte[sid.BinaryLength];
+		sid.GetBinaryForm(bytes, 0);
+		LSA_OBJECT_ATTRIBUTES attributes = new LSA_OBJECT_ATTRIBUTES();
+		attributes.Length = Marshal.SizeOf(typeof(LSA_OBJECT_ATTRIBUTES));
+		IntPtr policy;
+		// POLICY_CREATE_ACCOUNT | POLICY_LOOKUP_NAMES
+		uint status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x810, out policy);
+		if (status != 0) {
+			throw new InvalidOperationException("cannot open the local security policy (error " + LsaNtStatusToWinError(status) + ")");
+		}
+		try {
+			LSA_UNICODE_STRING name = new LSA_UNICODE_STRING();
+			name.Buffer = right;
+			name.Length = (ushort)(right.Length * 2);
+			name.MaximumLength = (ushort)(name.Length + 2);
+			status = LsaAddAccountRights(policy, bytes, new LSA_UNICODE_STRING[] { name }, 1);
+			if (status != 0) {
+				throw new InvalidOperationException("cannot grant " + right + " (error " + LsaNtStatusToWinError(status) + ")");
+			}
+		} finally {
+			LsaClose(policy);
+		}
+	}
+}
+'@
+		Add-Type -TypeDefinition $source -ReferencedAssemblies "System.Net.Http", "System.Security", "System.IO.Compression", "System.IO.Compression.FileSystem"
+		[Native]::Loaded = $true
+	}
+
+	static [object] Lookup([string]$name) {
+		[Native]::Load()
+		return ($name -as [type])
+	}
+
+	static [object] PlainClient() {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::Plain()
+	}
+
+	static [object] PinnedClient([string]$pin) {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::Pinned($pin.ToLowerInvariant())
+	}
+
+	static [int] Download([object]$client, [string]$url, [string]$path, [int64]$maxBytes, [string]$token) {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::Download($client, $url, $path, $maxBytes, $token)
+	}
+
+	static [string] RetryAfter() {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::LastRetryAfter
+	}
+
+	static [void] Extract([string]$zip, [string]$root) {
+		$type = [Native]::Lookup("GwZip")
+		$type::Extract($zip, $root)
+	}
+
+	static [void] Grant([string]$sid, [string]$right) {
+		$type = [Native]::Lookup("GwLsa")
+		$type::Grant($sid, $right)
+	}
+
+	static [string] SpkiSha256([byte[]]$certificate) {
+		$type = [Native]::Lookup("GwPin")
+		return $type::SpkiSha256($certificate)
+	}
+}
+
+# Fetches the files a Gameweaver server offers to a host installing Woven, sending the token
+# only on the pinned client.
+class ServerSession {
+	[object] $Client
+	[string] $Base
+	[string] $Token
+
+	ServerSession([string]$server, [string]$pin, [string]$token) {
+		$this.Client = [Native]::PinnedClient($pin)
+		$this.Base = "$server/woven/v1/install/files"
+		$this.Token = $token
+	}
+
+	[void] Fetch([string]$name, [string]$path, [int64]$limit) {
+		$status = [Native]::Download($this.Client, "$($this.Base)/$name", $path, $limit, $this.Token)
+		if ($status -eq 401) {
+			throw "the token is invalid, used, expired or over its download limit"
+		}
+		if ($status -eq 429 -or $status -eq 503) {
+			throw "the server is busy; retry in $([Native]::RetryAfter()) seconds"
+		}
+		if ($status -ne 200) {
+			throw "the server answered HTTP $status for $name"
+		}
+	}
+}
+
+# A signature checker: the release's gw-verify.exe, or minisign 2.0 or newer.
+class Checker {
+	[string] $Kind
+	[string] $Path
+
+	Checker([string]$kind, [string]$path) {
+		$this.Kind = $kind
+		$this.Path = $path
+	}
+
+	# True only when the signature on file is by a release key.
+	[bool] Verify([string]$file, [string]$signature) {
+		if ($this.Kind -eq "gw-verify") {
+			return ([Platform]::Run($this.Path, @("verify", $file, $signature), "", $true) -eq 0)
+		}
+		foreach ($key in @([Stamp]::KeyCurrent, [Stamp]::KeyNext)) {
+			if (-not [Stamp]::IsSet($key)) {
+				continue
+			}
+			if ([Platform]::Run($this.Path, @("-V", "-m", $file, "-x", $signature, "-P", $key), "", $true) -eq 0) {
+				return $true
+			}
+		}
+		return $false
+	}
+
+	static [bool] MinisignIsRecent([string]$path) {
+		try {
+			$text = & $path -v 2>&1 | Out-String
+			if ($text -match "([0-9]+)\.([0-9]+)") {
+				return [int]$Matches[1] -ge 2
+			}
+		} catch {
+			return $false
+		}
+		return $false
+	}
+}
+
+# Finds a checker whose hash matches the stamped value. A candidate is copied into the private
+# directory, hashed there and run from there, so what was hashed is what runs.
+class CheckerResolver {
+	[string] $Target
+	[string] $Work
+	[string] $ScriptDir
+	[string] $Explicit
+	[string] $MinisignPath
+	[object] $Session
+
+	CheckerResolver([string]$work, [string]$scriptDir, [string]$explicit, [string]$minisign) {
+		$this.Target = [Platform]::Target()
+		$this.Work = $work
+		$this.ScriptDir = $scriptDir
+		$this.Explicit = $explicit
+		$this.MinisignPath = $minisign
+		$this.Session = $null
+	}
+
+	[object] Pinned() {
+		return [Stamp]::Checker($this.Target)
+	}
+
+	[object] TryCopy([string]$source) {
+		$pin = $this.Pinned()
+		if ($null -eq $pin -or -not $source -or -not (Test-Path -LiteralPath $source -PathType Leaf)) {
+			return $null
+		}
+		if ((Get-Item -LiteralPath $source).Length -ne $pin.Size) {
+			return $null
+		}
+		$copy = Join-Path $this.Work ("gw-verify-" + [Guid]::NewGuid().ToString("N") + ".exe")
+		Copy-Item -LiteralPath $source -Destination $copy
+		if ([Platform]::Sha256($copy) -ne $pin.Sha256) {
+			Remove-Item -LiteralPath $copy -Force
+			return $null
+		}
+		return [Checker]::new("gw-verify", $copy)
+	}
+
+	[object] Resolve([bool]$allowRegistry) {
+		if ($this.Explicit) {
+			$found = $this.TryCopy($this.Explicit)
+			if ($null -eq $found) {
+				throw "-Verifier does not match the checker stamped into this script (version $([Stamp]::Version))"
+			}
+			return $found
+		}
+		$found = $this.TryCopy((Join-Path $this.ScriptDir "gw-verify.exe"))
+		if ($found) {
+			return $found
+		}
+		if ($this.Session -and $this.Pinned()) {
+			$fetched = Join-Path $this.Work "server-verify.exe"
+			try {
+				$this.Session.Fetch("verifier-$($this.Target)", $fetched, $this.Pinned().Size)
+				$found = $this.TryCopy($fetched)
+				if ($found) {
+					return $found
+				}
+				[Logger]::Warn("the server's checker is from another release than this script ($([Stamp]::Version))")
+			} catch {
+				[Logger]::Debug("the server's checker is not available: $($_.Exception.Message)")
+			}
+		}
+		if ($allowRegistry -and [Stamp]::IsSet([Stamp]::Registry) -and $this.Pinned()) {
+			$name = "gameweaver-verify-$([Stamp]::Version)-$($this.Target).exe"
+			$url = "$([Stamp]::Registry)/$([Stamp]::Package)/$([Stamp]::Version)/$name"
+			$download = Join-Path $this.Work "registry-verify.exe"
+			try {
+				$client = [Native]::PlainClient()
+				if ([Native]::Download($client, $url, $download, $this.Pinned().Size, "") -eq 200) {
+					$found = $this.TryCopy($download)
+					if ($found) {
+						return $found
+					}
+				}
+			} catch {
+				[Logger]::Debug("registry checker not available: $($_.Exception.Message)")
+			}
+		}
+		$minisign = $this.MinisignPath
+		if (-not $minisign) {
+			$command = Get-Command minisign.exe -ErrorAction SilentlyContinue
+			if ($command) {
+				$minisign = $command.Source
+			}
+		}
+		if ($minisign -and [Checker]::MinisignIsRecent($minisign) -and [Stamp]::IsSet([Stamp]::KeyCurrent)) {
+			return [Checker]::new("minisign", $minisign)
+		}
+		throw ("no signature checker matches this script (version $([Stamp]::Version)). Fixes: download install.ps1 from the " +
+			"server's Add host dialog (it always matches that server), pass -Verifier with the gw-verify.exe of this release, " +
+			"or install minisign 2.0 or newer.")
+	}
+}
+
+class Manifest {
+	# Verifies the signature on manifest, then parses it; the scope must be woven-bundle.
+	static [object] LoadVerified([object]$checker, [string]$manifestPath, [string]$signaturePath) {
+		if (-not $checker.Verify($manifestPath, $signaturePath)) {
+			throw "the signature of $(Split-Path -Leaf $manifestPath) is not valid"
+		}
+		$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+		if ($manifest.scope -ne "woven-bundle") {
+			throw "the manifest scope is '$($manifest.scope)', not woven-bundle"
+		}
+		return $manifest
+	}
+
+	static [object] Entry([object]$manifest, [string]$key) {
+		$property = $manifest.artifacts.PSObject.Properties[$key]
+		if ($null -eq $property) {
+			throw "the bundle lists no $key"
+		}
+		$entry = $property.Value
+		if ($entry.url -notmatch "^[A-Za-z0-9._+-]+$" -or $entry.sha256 -notmatch "^[0-9a-f]{64}$" -or [int64]$entry.size -le 0) {
+			throw "the bundle entry for $key is malformed"
+		}
+		return $entry
+	}
+
+	# The file must match the listed size and SHA-256.
+	static [void] CheckFile([object]$entry, [string]$path) {
+		if ((Get-Item -LiteralPath $path).Length -ne [int64]$entry.size -or [Platform]::Sha256($path) -ne $entry.sha256) {
+			throw "$(Split-Path -Leaf $path) does not match the size and SHA-256 listed in the signed manifest"
+		}
+	}
+}
+
+class Accounts {
+	static [string] $Game = "gameweaver-game"
+	static [string] $Steam = "gameweaver-steam"
+
+	# Creates the local account, or resets its password when it exists. The password is only
+	# returned; it is never printed or written down by this script.
+	static [string] Ensure([string]$name, [string]$description) {
+		$password = [Platform]::RandomSecret(40)
+		$secure = ConvertTo-SecureString $password -AsPlainText -Force
+		if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) {
+			Set-LocalUser -Name $name -Password $secure
+		} else {
+			New-LocalUser -Name $name -Password $secure -Description $description -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires | Out-Null
+		}
+		return $password
+	}
+
+	static [void] Remove([string]$name) {
+		if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) {
+			Remove-LocalUser -Name $name
+		}
+	}
+}
+
+class Deployer {
+	[string] $Component
+	[string] $InstallDir
+	[string] $ServiceName
+	[string] $Exe
+	[string] $Work
+
+	Deployer([string]$component, [string]$work) {
+		$this.Component = $component
+		$this.InstallDir = [Platform]::InstallDir($component)
+		$this.ServiceName = [Platform]::ServiceName($component)
+		$this.Exe = Join-Path $this.InstallDir "gw-$component.exe"
+		$this.Work = $work
+	}
+
+	[bool] Exists() {
+		return [bool](Get-Service -Name $this.ServiceName -ErrorAction SilentlyContinue)
+	}
+
+	[void] EnsureInstallDir() {
+		if (-not (Test-Path -LiteralPath $this.InstallDir)) {
+			[void][IO.Directory]::CreateDirectory($this.InstallDir)
+		}
+		[Platform]::SetAcl($this.InstallDir, [Platform]::InstallDirSddl($this.Component))
+	}
+
+	[void] StopService() {
+		$service = Get-Service -Name $this.ServiceName -ErrorAction SilentlyContinue
+		if ($service -and $service.Status -ne "Stopped") {
+			[Logger]::Info("Stopping $($this.ServiceName)")
+			[Platform]::RunChecked($this.Exe, @("service", "stop"), "stopping $($this.ServiceName)")
+		}
+	}
+
+	# Files below the zip root that go next to the executable; the helper has its own folder.
+	[void] CopyRelease([string]$stage) {
+		$names = @("gw-$($this.Component).exe", "LICENSE", "README.txt", "$($this.Component).example.toml")
+		if ($this.Component -eq "woven") {
+			$names += "gw-shim.exe"
+		}
+		foreach ($name in $names) {
+			$source = Join-Path $stage $name
+			if (Test-Path -LiteralPath $source -PathType Leaf) {
+				Copy-Item -LiteralPath $source -Destination (Join-Path $this.InstallDir $name) -Force
+			} elseif ($name -like "gw-*") {
+				throw "the zip does not hold $name"
+			}
+		}
+	}
+
+	# Adds UpdateHelper\bin\<version>\gw-update-helper.exe; a running helper is never overwritten.
+	[string] InstallHelper([string]$stage, [string]$version) {
+		$source = Join-Path $stage "gw-update-helper.exe"
+		if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+			throw "the zip does not hold gw-update-helper.exe"
+		}
+		$dir = Join-Path $this.InstallDir "UpdateHelper\bin\$version"
+		$target = Join-Path $dir "gw-update-helper.exe"
+		if (Test-Path -LiteralPath $target) {
+			if ([Platform]::Sha256($target) -ne [Platform]::Sha256($source)) {
+				throw "a different gw-update-helper.exe already exists for version $version"
+			}
+			return $target
+		}
+		[void][IO.Directory]::CreateDirectory($dir)
+		Copy-Item -LiteralPath $source -Destination $target
+		return $target
+	}
+
+	# The server's bundle: staged beside the live directory and swapped by rename.
+	[void] ReplaceBundle([string]$stage) {
+		$source = Join-Path $stage "woven-bundle"
+		if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+			throw "the server zip does not hold woven-bundle"
+		}
+		$live = Join-Path $this.InstallDir "woven-bundle"
+		$id = [Guid]::NewGuid().ToString("N")
+		$incoming = "$live.new-$id"
+		$aside = "$live.old-$id"
+		Copy-Item -LiteralPath $source -Destination $incoming -Recurse
+		if (Test-Path -LiteralPath $live) {
+			Move-Item -LiteralPath $live -Destination $aside
+		}
+		Move-Item -LiteralPath $incoming -Destination $live
+		if (Test-Path -LiteralPath $aside) {
+			Remove-Item -LiteralPath $aside -Recurse -Force
+		}
+	}
+
+	[void] RegisterHelper([string]$helper) {
+		[Platform]::RunChecked($helper, @("service", "install", "--component", $this.Component), "registering the update helper service")
+	}
+}
+
+#endregion Classes
+
+#region Script Execution
+
+function Confirm-Action {
+	param([string]$Question)
+	if ($Yes) {
+		return $true
+	}
+	$answer = Read-Host "$Question [y/N]"
+	return $answer -match "^(y|yes)$"
+}
+
+function Read-ZipVersion {
+	param([string]$Stage, [string]$Name)
+	$exe = Join-Path $Stage $Name
+	$text = & $exe version 2>&1 | Out-String
+	return [Platform]::SemverOf($text.Trim())
+}
+
+function Get-ListenPort {
+	$config = Join-Path ([Platform]::ProgramData()) "server.toml"
+	$port = 7443
+	if (Test-Path -LiteralPath $config) {
+		$section = ""
+		foreach ($line in Get-Content -LiteralPath $config) {
+			if ($line -match "^\s*\[([^\]]+)\]") {
+				$section = $Matches[1]
+			} elseif ($section -eq "woven" -and $line -match '^\s*bind\s*=\s*"[^"]*:([0-9]{1,5})"') {
+				$port = [int]$Matches[1]
+			}
+		}
+	}
+	return $port
+}
+
+function Install-Server {
+	param([object]$Deployer, [string]$Stage, [string]$Version)
+	$upgrade = $Deployer.Exists()
+	[Logger]::Info($(if ($upgrade) { "Upgrading the server to $Version" } else { "Installing the server $Version" }))
+	$Deployer.EnsureInstallDir()
+	if ($upgrade) {
+		$Deployer.StopService()
+	}
+	$Deployer.CopyRelease($Stage)
+	$helper = $Deployer.InstallHelper($Stage, $Version)
+	$Deployer.ReplaceBundle($Stage)
+	$data = [Platform]::ProgramData()
+	if (-not $upgrade) {
+		[void][IO.Directory]::CreateDirectory($data)
+		$config = Join-Path $data "server.toml"
+		if (-not (Test-Path -LiteralPath $config)) {
+			$logs = Join-Path $data "logs"
+			Set-Content -LiteralPath $config -Encoding UTF8 -Value @("[log]", "dir = '$logs'")
+		}
+		[Platform]::RunChecked($Deployer.Exe, @("service", "install", "--helper", $helper), "registering the service")
+		$port = Get-ListenPort
+		$open = $OpenFirewall -or (-not $Yes -and (Confirm-Action "Allow Woven hosts to reach this server on TCP $port through Windows Firewall?"))
+		if ($open) {
+			[Platform]::RunChecked("$env:SystemRoot\System32\netsh.exe", @("advfirewall", "firewall", "add", "rule", "name=Gameweaver Woven listener", "dir=in", "action=allow", "protocol=TCP", "localport=$port", "program=$($Deployer.Exe)"), "adding the firewall rule")
+		}
+	} else {
+		$Deployer.RegisterHelper($helper)
+	}
+	[Platform]::RunChecked($Deployer.Exe, @("service", "start"), "starting the service")
+	[Logger]::Success("The server $Version is running as NT SERVICE\$($Deployer.ServiceName)")
+	if (-not $upgrade) {
+		[Logger]::Info("Open http://127.0.0.1:8080 on this machine; the first-run setup token is in $data\data\setup-token")
+	}
+}
+
+function Install-Woven {
+	param([object]$Deployer, [string]$Stage, [string]$Version)
+	$upgrade = $Deployer.Exists()
+	[Logger]::Info($(if ($upgrade) { "Upgrading Woven to $Version (running game servers keep running)" } else { "Installing Woven $Version" }))
+	$gamePassword = ""
+	$steamPassword = ""
+	if (-not $upgrade) {
+		[Native]::Load()
+		$gamePassword = [Accounts]::Ensure([Accounts]::Game, "Gameweaver game servers")
+		$steamPassword = [Accounts]::Ensure([Accounts]::Steam, "Gameweaver SteamCMD")
+		foreach ($account in @([Accounts]::Game, [Accounts]::Steam)) {
+			$sid = (New-Object Security.Principal.NTAccount $account).Translate([Security.Principal.SecurityIdentifier]).Value
+			[Native]::Grant($sid, "SeBatchLogonRight")
+		}
+		$serviceSid = [Platform]::ServiceSid($Deployer.ServiceName)
+		foreach ($right in @("SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege")) {
+			[Native]::Grant($serviceSid, $right)
+		}
+	}
+	$Deployer.EnsureInstallDir()
+	if ($upgrade) {
+		$Deployer.StopService()
+	}
+	$Deployer.CopyRelease($Stage)
+	$helper = $Deployer.InstallHelper($Stage, $Version)
+	if (-not $upgrade) {
+		[Platform]::RunChecked($Deployer.Exe, @("service", "install"), "registering the service")
+		$code = [Platform]::Run($Deployer.Exe, @("service", "prepare"), "$gamePassword`n$steamPassword`n", $false)
+		$gamePassword = ""
+		$steamPassword = ""
+		if ($code -ne 0) {
+			throw "preparing the game account directories failed (exit code $code)"
+		}
+	}
+	$Deployer.RegisterHelper($helper)
+	[Platform]::RunChecked($Deployer.Exe, @("service", "start"), "starting the service")
+	[Logger]::Success("Woven $Version is running as NT SERVICE\$($Deployer.ServiceName)")
+}
+
+function Resolve-ReleaseZip {
+	param([object]$Resolver, [string]$Work, [string]$Target)
+	if ($ZipPath) {
+		if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) {
+			throw "-ZipPath does not exist: $ZipPath"
+		}
+		$copy = Join-Path $Work "release.zip"
+		Copy-Item -LiteralPath $ZipPath -Destination $copy
+		if ($BundleManifest) {
+			Confirm-OfflineFile -Resolver $Resolver -Work $Work -Path $copy -Key "woven-zip-$Target"
+		} else {
+			[Logger]::Warn("no signature was checked for $ZipPath; it is installed as given")
+		}
+		return $copy
+	}
+	if (-not [Stamp]::IsSet([Stamp]::Registry) -or -not [Stamp]::IsSet([Stamp]::Version)) {
+		throw "this copy of install.ps1 is not stamped for a release; use -ZipPath, or the script from a release"
+	}
+	$release = if ($Version) { $Version } else { [Stamp]::Version }
+	$name = "gameweaver-$Component-$release-$Target.zip"
+	$base = "$([Stamp]::Registry)/$([Stamp]::Package)/$release"
+	$client = [Native]::PlainClient()
+	$zip = Join-Path $Work $name
+	$sums = Join-Path $Work "SHA256SUMS"
+	$signature = Join-Path $Work "SHA256SUMS.minisig2"
+	foreach ($item in @(@($name, $zip, 2GB), @("SHA256SUMS", $sums, 1MB), @("SHA256SUMS.minisig2", $signature, 64KB))) {
+		[Logger]::Info("Downloading $($item[0])")
+		if ([Native]::Download($client, "$base/$($item[0])", $item[1], [int64]$item[2], "") -ne 200) {
+			throw "cannot download $($item[0]) from the release registry"
+		}
+	}
+	$checker = $Resolver.Resolve($true)
+	if (-not $checker.Verify($sums, $signature)) {
+		throw "the signature of SHA256SUMS is not valid; nothing was installed"
+	}
+	$line = Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64}) [ *](.+)$" -and $Matches[2] -eq $name } | Select-Object -First 1
+	if (-not $line) {
+		throw "SHA256SUMS does not list $name"
+	}
+	$expected = ($line -split " ")[0]
+	if ([Platform]::Sha256($zip) -ne $expected) {
+		throw "the SHA-256 of $name does not match SHA256SUMS; nothing was installed"
+	}
+	[Logger]::Success("Signature and SHA-256 verified")
+	return $zip
+}
+
+function Confirm-OfflineFile {
+	param([object]$Resolver, [string]$Work, [string]$Path, [string]$Key)
+	$checker = $Resolver.Resolve($false)
+	$manifestCopy = Join-Path $Work "woven-bundle.json"
+	$signatureCopy = Join-Path $Work "woven-bundle.json.minisig2"
+	Copy-Item -LiteralPath $BundleManifest -Destination $manifestCopy
+	$signatureSource = "$BundleManifest.minisig2"
+	if (-not (Test-Path -LiteralPath $signatureSource)) {
+		throw "the signature $signatureSource is missing"
+	}
+	Copy-Item -LiteralPath $signatureSource -Destination $signatureCopy
+	$manifest = [Manifest]::LoadVerified($checker, $manifestCopy, $signatureCopy)
+	[Manifest]::CheckFile([Manifest]::Entry($manifest, $Key), $Path)
+	[Logger]::Success("The manifest signature, size and SHA-256 match")
+}
+
+function Assert-ServerArguments {
+	if ($Server -notmatch "^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):([0-9]{1,5})$" -or [int]$Matches[2] -lt 1 -or [int]$Matches[2] -gt 65535) {
+		throw "-Server must look like https://host:port, with no credentials, path or query"
+	}
+	if ($CaSha256 -notmatch "^[0-9A-Fa-f]{64}$") {
+		throw "-CaSha256 must be 64 hexadecimal characters"
+	}
+}
+
+function Read-EnrollToken {
+	$text = $env:GW_ENROLL_TOKEN
+	if ($text) {
+		Remove-Item Env:\GW_ENROLL_TOKEN
+	} else {
+		$secure = Read-Host "Enrollment token" -AsSecureString
+		$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+		try {
+			$text = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+		} finally {
+			[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+		}
+	}
+	if ($text -notmatch "^[0-9A-Fa-f]{64}$") {
+		throw "the enrollment token is not 64 hexadecimal characters"
+	}
+	return $text
+}
+
+# Installs Woven from a Gameweaver server: pin, verify, download, install, enroll.
+function Install-WovenFromServer {
+	param([object]$Resolver, [string]$Work, [string]$Target)
+	Assert-ServerArguments
+	$token = Read-EnrollToken
+	$session = [ServerSession]::new($Server, $CaSha256, $token)
+	$Resolver.Session = $session
+	$manifestPath = Join-Path $Work "woven-bundle.json"
+	$signaturePath = Join-Path $Work "woven-bundle.json.minisig2"
+	[Logger]::Info("Checking the server certificate authority and downloading the signed manifest")
+	$session.Fetch("woven-bundle.json", $manifestPath, 1MB)
+	$session.Fetch("woven-bundle.json.minisig2", $signaturePath, 64KB)
+	$checker = $Resolver.Resolve($true)
+	$manifest = [Manifest]::LoadVerified($checker, $manifestPath, $signaturePath)
+	[Logger]::Info("Server $Server offers Woven $($manifest.version)")
+	if ([Stamp]::IsSet([Stamp]::Version) -and $manifest.version -ne [Stamp]::Version) {
+		[Logger]::Warn("this script is from release $([Stamp]::Version) but the server's bundle is $($manifest.version)")
+	}
+	if (-not (Confirm-Action "Install Woven $($manifest.version) from this server?")) {
+		throw "cancelled"
+	}
+	$key = "woven-$Kind-$Target"
+	$entry = [Manifest]::Entry($manifest, $key)
+	$file = Join-Path $Work $entry.url
+	[Logger]::Info("Downloading $key")
+	$session.Fetch($key, $file, [int64]$entry.size)
+	[Manifest]::CheckFile($entry, $file)
+	Unblock-File -LiteralPath $file
+	[Logger]::Success("Size and SHA-256 match the signed manifest")
+	return [pscustomobject]@{ File = $file; Token = $token }
+}
+
+function Install-NsisSetup {
+	param([string]$Path)
+	[Logger]::Info("Running the Woven setup")
+	$process = Start-Process -FilePath $Path -ArgumentList "/S" -Wait -PassThru
+	if ($process.ExitCode -ne 0) {
+		throw "the Woven setup failed (exit code $($process.ExitCode))"
+	}
+}
+
+function Invoke-Enroll {
+	param([string]$Token)
+	$exe = Join-Path ([Platform]::InstallDir("woven")) "gw-woven.exe"
+	[Logger]::Info("Enrolling this host")
+	$code = [Platform]::Run($exe, @("enroll", "--server", $Server, "--ca-sha256", $CaSha256.ToLowerInvariant(), "--token-file", "-"), $Token, $false)
+	if ($code -ne 0) {
+		throw "enrollment failed (exit code $code)"
+	}
+}
+
+function Invoke-Main {
+	$start = Get-Date
+	if (-not [Platform]::IsElevated()) {
+		throw "run this script from an elevated PowerShell (Run as administrator)"
+	}
+	if ($Uninstall) {
+		$script = Join-Path $PSScriptRoot "uninstall.ps1"
+		if (-not (Test-Path -LiteralPath $script)) {
+			throw "uninstall.ps1 was not found next to install.ps1"
+		}
+		& $script -Component $Component -Purge:$Purge -Force:$Force
+		return
+	}
+	if ($Server -and $Component -ne "woven") {
+		throw "-Server applies to -Component woven only"
+	}
+	if ($Server) {
+		Assert-ServerArguments
+	}
+	$target = [Platform]::Target()
+	$work = [Platform]::PrivateDir("gw-install")
+	$token = ""
+	try {
+		$resolver = [CheckerResolver]::new($work, $PSScriptRoot, $Verifier, $Minisign)
+		if ($Verifier) {
+			[void]$resolver.Resolve($false)
+		}
+		if ($Minisign -and -not [Checker]::MinisignIsRecent($Minisign)) {
+			throw "-Minisign must be minisign 2.0 or newer"
+		}
+		$zip = ""
+		$setup = ""
+		if ($Server) {
+			if ($InstallerPath -or $ZipPath) {
+				throw "-Server downloads the installer; use -ZipPath or -InstallerPath with -BundleManifest for an offline install"
+			}
+			$got = Install-WovenFromServer -Resolver $resolver -Work $work -Target $target
+			$token = $got.Token
+			if ($Kind -eq "zip") { $zip = $got.File } else { $setup = $got.File }
+		} elseif ($InstallerPath) {
+			if (-not $BundleManifest) {
+				[Logger]::Warn("no signature was checked for $InstallerPath; it is installed as given")
+			}
+			$setup = Join-Path $work "setup.exe"
+			Copy-Item -LiteralPath $InstallerPath -Destination $setup
+			if ($BundleManifest) {
+				Confirm-OfflineFile -Resolver $resolver -Work $work -Path $setup -Key "woven-nsis-$target"
+			}
+			Unblock-File -LiteralPath $setup
+		} else {
+			$zip = Resolve-ReleaseZip -Resolver $resolver -Work $work -Target $target
+			Unblock-File -LiteralPath $zip
+		}
+		if ($setup) {
+			Install-NsisSetup -Path $setup
+		} else {
+			$stage = Join-Path $work "stage"
+			[Native]::Extract($zip, $stage)
+			$deployer = [Deployer]::new($Component, $work)
+			$version = Read-ZipVersion -Stage $stage -Name "gw-$Component.exe"
+			if ($Component -eq "server") {
+				Install-Server -Deployer $deployer -Stage $stage -Version $version
+			} else {
+				Install-Woven -Deployer $deployer -Stage $stage -Version $version
+			}
+		}
+		if ($Component -eq "woven") {
+			if ($Server -and -not $NoEnroll) {
+				Invoke-Enroll -Token $token
+			} else {
+				$exe = Join-Path ([Platform]::InstallDir("woven")) "gw-woven.exe"
+				[Logger]::Info("Next step, with the command the server shows when you add a host:")
+				[Logger]::Info("& `"$exe`" enroll --server <server> --token <token> --ca-sha256 <fingerprint>")
+			}
+		}
+		[Logger]::Debug("Finished in $([int]((Get-Date) - $start).TotalSeconds) s")
+	} finally {
+		$token = ""
+		if (Test-Path -LiteralPath $work) {
+			Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+		}
+	}
+}
+
+# Dot-sourcing loads the classes and functions only, for tests.
+if ($MyInvocation.InvocationName -ne ".") {
+	try {
+		Invoke-Main
+	} catch {
+		Write-Host "FAILURE: $($_.Exception.Message)" -ForegroundColor Red
+		exit 1
+	}
+}
+
+#endregion Script Execution

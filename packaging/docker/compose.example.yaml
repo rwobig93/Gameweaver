@@ -1,0 +1,81 @@
+# Gameweaver server. Copy next to ./config/server.toml and ./secrets/, then: docker compose up -d
+# Setup steps and the reasoning behind every option are in docs/user/install-server-docker.md.
+
+services:
+  gameweaver:
+    # Replace the registry with the one that hosts your release. Pin by digest for production:
+    # <registry>/gameweaver/server:0.1.0@sha256:<digest>
+    image: registry.example.com/gameweaver/server:latest-v0
+    restart: unless-stopped
+    # The image already runs as uid 65532; keep it explicit so a changed image cannot run as root.
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # Web UI and API: publish on loopback and put a TLS reverse proxy in front.
+      - "127.0.0.1:8080:8080"
+      # Woven hosts connect here.
+      - "7443:7443"
+    volumes:
+      # Database, backups and state. Must be writable by uid 65532.
+      - ./data:/data
+      # server.toml. Read-only; the server never writes here.
+      - ./config:/config:ro
+    secrets:
+      # Found by the server at /run/secrets/gw_kek without any setting.
+      - gw_kek
+    # Uncomment to use PostgreSQL (and start the postgres profile below).
+    # environment:
+    #   GW__DATABASE__URL_FILE: /run/secrets/gw_db_url
+    # depends_on:
+    #   postgres:
+    #     condition: service_healthy
+    # The setup token is printed to the container log on the first start: docker compose logs gameweaver
+
+  # Optional. Start with: docker compose --profile postgres up -d
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: gameweaver
+      POSTGRES_DB: gameweaver
+      POSTGRES_PASSWORD_FILE: /run/secrets/gw_db_password
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    secrets:
+      - gw_db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gameweaver -d gameweaver"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  # 64 hex characters, written once with `gw-server secrets init-kek`; mode 0400, owner uid 65532.
+  gw_kek:
+    file: ./secrets/kek
+  # Postgres password and the full connection URL that embeds it; only needed with PostgreSQL.
+  gw_db_password:
+    file: ./secrets/db_password
+  gw_db_url:
+    file: ./secrets/db_url

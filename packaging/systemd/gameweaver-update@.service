@@ -1,0 +1,31 @@
+# Gameweaver privileged update helper for component %i (server or woven).
+#
+# A root oneshot started over D-Bus by the component's own account under the polkit rule
+# 60-gameweaver-update-<component>.rules, which allows only "start" of exactly this unit's
+# instance for exactly that account. Nothing is passed in: the helper reads the request from
+# the component's spool dir (never following links, never writing there), re-verifies the
+# signed manifest and artifact with its embedded keys against its own state in
+# /var/lib/gameweaver-update/%i, applies the update, waits for health and rolls back on
+# failure. Instances other than server and woven exit with an error.
+#
+# systemd never starts it on its own, so there is no install section. The helper enforces
+# its own health timeouts and waits out long database restores, so the start timeout is off.
+# Tarball installs keep the helper in /opt/gameweaver/libexec; the deb and rpm packages install
+# this unit with ExecStart= pointing at /usr/libexec/gameweaver/gw-update-helper.
+
+[Unit]
+Description=Gameweaver update helper (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gameweaver/libexec/gw-update-helper run --component %i
+TimeoutStartSec=infinity
+SyslogIdentifier=gw-update-helper
+
+# Root: it replaces binaries, runs the package manager and stops and starts the component.
+# It must not reach home directories or keep new privileges from what it runs.
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077

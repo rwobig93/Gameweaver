@@ -1,0 +1,70 @@
+# Gameweaver server.
+#
+# Listens on 127.0.0.1:8080 for the web UI and API and on :7443 for Woven hosts (see
+# /etc/gameweaver/server.toml). Put a TLS proxy in front of the web port or enable the built-in
+# TLS.
+#
+# Updates are applied by the root helper (gameweaver-update@server.service), which stops and
+# starts this unit; the server never restarts itself.
+
+[Unit]
+Description=Gameweaver server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/opt/gameweaver/bin/gw-server run --config /etc/gameweaver/server.toml
+Restart=on-failure
+RestartSec=5s
+# Readiness comes after boot work such as a database restore after a rolled back update, which
+# can take long on a large database.
+TimeoutStartSec=30min
+TimeoutStopSec=30s
+# The server pings while its runtime answers; a hung process is restarted.
+WatchdogSec=90s
+
+User=gameweaver
+Group=gameweaver
+StateDirectory=gameweaver
+StateDirectoryMode=0700
+LogsDirectory=gameweaver
+LogsDirectoryMode=0750
+# No ConfigurationDirectory=: it would make /etc/gameweaver writable by the service. The
+# installer owns the directory (root:gameweaver, 0750), server.toml (root:gameweaver, 0640) and
+# the key-encryption key (gameweaver, 0400); ProtectSystem=strict keeps them read-only here.
+ReadWritePaths=/var/lib/gameweaver /var/log/gameweaver
+UMask=0077
+LimitCORE=0
+
+# Hardening. Not used: ProtectProc=invisible and ProcSubset=pid (the self-update pre-checks and
+# the helper start talk to systemd, and diagnostics read /proc), and PrivateUsers= (it breaks the
+# system D-Bus credentials `systemctl start gameweaver-update@server` needs).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

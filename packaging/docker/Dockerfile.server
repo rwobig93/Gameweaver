@@ -1,0 +1,48 @@
+# Gameweaver server image: the prebuilt static musl binary and the signed Woven bundle on a
+# distroless base. Nothing is compiled here.
+#
+# Build context (the repository root layout, or the staged directory docker-build.sh prepares):
+#   dist/amd64/gw-server, dist/arm64/gw-server   static musl release binaries
+#   woven-bundle/                                woven-bundle.json, its signature and every Woven artifact,
+#                                                directories 0755 and files 0644, identical for both platforms
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 -f packaging/docker/Dockerfile.server .
+
+# static-debian12:nonroot, pinned by digest (index digest, resolved 2026-12-20). Runs as uid 65532 and has no shell.
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+
+ARG TARGETARCH
+ARG VERSION=0.0.0-dev
+ARG REVISION=unknown
+ARG SOURCE_URL=
+
+LABEL org.opencontainers.image.title="Gameweaver server" \
+      org.opencontainers.image.description="Self-hosted game server manager: web UI, API and the Woven listener" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.source="${SOURCE_URL}"
+
+# The bundle is data the server serves to hosts. It is root-owned and read-only for the service user,
+# in its own layer ahead of the binary so both platforms share it.
+COPY --chown=0:0 woven-bundle/ /usr/share/gameweaver/woven-bundle/
+
+COPY --chown=0:0 --chmod=0755 dist/${TARGETARCH}/gw-server /usr/local/bin/gw-server
+
+# /data is the only path the service user writes; creating it here keeps named volumes writable.
+COPY --chown=65532:65532 --chmod=0700 <<EOT /data/.keep
+EOT
+
+ENV GW_INSTALL_KIND=docker \
+    GW__HTTP__BIND=0.0.0.0:8080 \
+    GW__PATHS__DATA_DIR=/data
+
+USER 65532:65532
+VOLUME ["/data"]
+EXPOSE 8080 7443
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/usr/local/bin/gw-server", "healthcheck", "--url", "http://127.0.0.1:8080/healthz"]
+
+# /config/server.toml is read when present; settings can also come from GW__SECTION__KEY variables.
+ENTRYPOINT ["/usr/local/bin/gw-server", "run"]

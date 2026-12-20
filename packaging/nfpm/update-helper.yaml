@@ -1,0 +1,56 @@
+# nfpm config of the update helper package, shared by the server and Woven packages: the root
+# helper, its template unit and the install-kind marker both components read.
+# Built by scripts/ci/package-nfpm.sh, which exports every GW_* value and prepares GW_STAGE.
+name: gameweaver-update-helper
+arch: ${GW_ARCH}
+platform: linux
+version_schema: none
+version: ${GW_VERSION}
+release: ${GW_RELEASE}
+section: admin
+priority: optional
+maintainer: ${GW_MAINTAINER}
+homepage: ${GW_HOMEPAGE}
+license: MIT
+changelog: ${GW_STAGE}/changelog.yaml
+description: |
+  Gameweaver privileged update helper
+  Installs verified server and Woven packages when an administrator
+  updates from the web app, and rolls back on a failed health
+  check. Shared by gameweaver-server and gameweaver-woven.
+depends:
+  - ${GW_DEP_SYSTEMD}
+contents:
+  - dst: /usr/libexec/gameweaver
+    type: dir
+    file_info:
+      mode: 0755
+  - dst: /usr/lib/gameweaver
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${GW_BIN_DIR}/gw-update-helper
+    dst: /usr/libexec/gameweaver/gw-update-helper
+    file_info:
+      mode: 0755
+  - src: ${GW_STAGE}/units/gameweaver-update@.service
+    dst: /usr/lib/systemd/system/gameweaver-update@.service
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/install-kind
+    dst: /usr/lib/gameweaver/install-kind
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/license
+    dst: /usr/share/doc/gameweaver-update-helper/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/license
+    dst: /usr/share/licenses/gameweaver-update-helper/LICENSE
+    type: license
+    packager: rpm
+    file_info:
+      mode: 0644
+scripts:
+  postremove: ${GW_STAGE}/scripts/postrm.sh

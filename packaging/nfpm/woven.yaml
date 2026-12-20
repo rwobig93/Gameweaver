@@ -1,0 +1,88 @@
+# nfpm config of the Woven package. Built by scripts/ci/package-nfpm.sh, which exports every
+# GW_* value and prepares GW_STAGE (transformed units, assembled scripts).
+name: gameweaver-woven
+arch: ${GW_ARCH}
+platform: linux
+version_schema: none
+version: ${GW_VERSION}
+release: ${GW_RELEASE}
+section: admin
+priority: optional
+maintainer: ${GW_MAINTAINER}
+homepage: ${GW_HOMEPAGE}
+license: MIT
+changelog: ${GW_STAGE}/changelog.yaml
+description: |
+  Gameweaver Woven host service
+  Installs, runs, backs up and monitors the game servers of this
+  machine. Game servers run in their own systemd units, so upgrading
+  or restarting Woven never stops them.
+depends:
+  - ${GW_DEP_HELPER}
+  - ${GW_DEP_SYSTEMD}
+  - ${GW_DEP_SHADOW}
+  - ${GW_DEP_POLKIT}
+recommends:
+  - ${GW_REC_32BIT_A}
+  - ${GW_REC_32BIT_B}
+contents:
+  - dst: /usr/libexec/gameweaver
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${GW_BIN_DIR}/gw-woven
+    dst: /usr/bin/gw-woven
+    file_info:
+      mode: 0755
+  - src: ${GW_BIN_DIR}/gw-shim
+    dst: /usr/libexec/gameweaver/gw-shim
+    file_info:
+      mode: 0755
+  - src: ${GW_STAGE}/units/gameweaver-woven.service
+    dst: /usr/lib/systemd/system/gameweaver-woven.service
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/units/gw-game@.service
+    dst: /usr/lib/systemd/system/gw-game@.service
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/units/gw-steam.socket
+    dst: /usr/lib/systemd/system/gw-steam.socket
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/units/gw-steam@.service
+    dst: /usr/lib/systemd/system/gw-steam@.service
+    file_info:
+      mode: 0644
+  - src: packaging/linux/polkit/50-gameweaver-woven.rules
+    dst: /usr/share/polkit-1/rules.d/50-gameweaver-woven.rules
+    file_info:
+      mode: 0644
+  - src: packaging/linux/polkit/60-gameweaver-update-woven.rules
+    dst: /usr/share/polkit-1/rules.d/60-gameweaver-update-woven.rules
+    file_info:
+      mode: 0644
+  - src: packaging/linux/tmpfiles.d/gameweaver-steam.conf
+    dst: /usr/lib/tmpfiles.d/gameweaver-steam.conf
+    file_info:
+      mode: 0644
+  - src: crates/gw-woven/config/woven.example.toml
+    dst: /etc/gameweaver-woven/woven.toml
+    type: config|noreplace
+    file_info:
+      mode: 0640
+  - src: ${GW_STAGE}/license
+    dst: /usr/share/doc/gameweaver-woven/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/license
+    dst: /usr/share/licenses/gameweaver-woven/LICENSE
+    type: license
+    packager: rpm
+    file_info:
+      mode: 0644
+scripts:
+  postinstall: ${GW_STAGE}/scripts/woven-postinst.sh
+  preremove: ${GW_STAGE}/scripts/woven-prerm.sh
+  postremove: ${GW_STAGE}/scripts/postrm.sh
