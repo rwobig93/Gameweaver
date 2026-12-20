@@ -100,6 +100,62 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/admin/notification-channels": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The channels with their delivery status. */
+		get: operations["notification_channels_list"];
+		put?: never;
+		/**
+		 * Create a channel. A webhook needs a signing secret of 16 to 256 characters; the URL must
+		 *     pass the outbound policy.
+		 */
+		post: operations["notification_channels_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/admin/notification-channels/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete a channel with its queued deliveries. */
+		delete: operations["notification_channels_delete"];
+		options?: never;
+		head?: never;
+		/** Change a channel; absent fields stay. */
+		patch: operations["notification_channels_update"];
+		trace?: never;
+	};
+	"/api/v1/admin/notification-channels/{id}/test": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Send a fixed test message to the channel now and record the outcome on it. */
+		post: operations["notification_channels_test"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/admin/smtp/outbox": {
 		parameters: {
 			query?: never;
@@ -787,6 +843,123 @@ export interface paths {
 		patch: operations["games_patch"];
 		trace?: never;
 	};
+	"/api/v1/games/{id}/currency-cost": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The cost of one server of a game. Needs `game.view`. */
+		get: operations["games_currency_cost"];
+		/**
+		 * Set what one server of a game costs. Needs `game.manage`; audited. Applies to servers
+		 *     created afterwards; a refund returns what was charged.
+		 */
+		put: operations["games_set_currency_cost"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/discovery": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Discovery reports and suggestions of a game, newest report first. Needs `game.manage`. */
+		get: operations["game_discovery"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/discovery/scan": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Scan an installed server's directory for executables and configuration files. The scan
+		 *     reads names, sizes and the first bytes of small configuration files and runs nothing; the
+		 *     result appears as a pending report. Needs `game.manage` and `server.view` on the server.
+		 */
+		post: operations["game_discovery_scan"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/discovery/{report_id}/accept": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Add the chosen suggestions to the game's default profile and mark the report accepted.
+		 *     Send the profile's version as `expected_version`; a stale version gets 412
+		 *     `version_conflict`. Needs `game.manage`.
+		 */
+		post: operations["game_discovery_accept"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/discovery/{report_id}/dismiss": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Dismiss a pending report; nothing changes in the default profile. Needs `game.manage`. */
+		post: operations["game_discovery_dismiss"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/discovery/{report_id}/preview": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Show what accepting the chosen suggestions would add to the default profile, without
+		 *     changing anything. Needs `game.manage`.
+		 */
+		post: operations["game_discovery_preview"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/games/{id}/export": {
 		parameters: {
 			query?: never;
@@ -985,6 +1158,65 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/hosts/woven-installers": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The bundle state and its files with sizes and SHA-256 values. */
+		get: operations["hosts_woven_installers"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/woven-installers/{name}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Download `woven-bundle.json`, its signature or a listed file as an attachment. 409
+		 *     `bundle_unavailable` when the bundle is not verified, 503 `install_busy` with
+		 *     `Retry-After` when too many downloads run.
+		 */
+		get: operations["hosts_woven_installer_download"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/woven-update": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Push the target Woven version to several hosts. Hosts whose target is not `version`, that
+		 *     already failed it or that have an update running are skipped with the reason. Needs
+		 *     `host.manage` on every host; nothing is queued otherwise.
+		 */
+		post: operations["hosts_woven_update_bulk"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/hosts/{id}": {
 		parameters: {
 			query?: never;
@@ -1011,6 +1243,31 @@ export interface paths {
 		 *     host; transferring ownership also needs to be its owner or an Admin.
 		 */
 		patch: operations["hosts_patch"];
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}/allotment": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * A host's visibility, server limits, resource reserves and current usage. Needs
+		 *     `host.view` on the host.
+		 */
+		get: operations["hosts_allotment_get"];
+		/**
+		 * Replace a host's visibility, server limits and resource reserves. Needs `host.manage`
+		 *     on the host. Making a private host public needs `confirm_public: true`; the change is
+		 *     audited.
+		 */
+		put: operations["hosts_allotment_put"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
 		trace?: never;
 	};
 	"/api/v1/hosts/{id}/disable": {
@@ -1047,6 +1304,65 @@ export interface paths {
 		get: operations["hosts_metrics"];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}/permissions": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The verbs the caller holds on one host, so the UI offers only what will work. Needs
+		 *     `host.view`.
+		 */
+		get: operations["hosts_permissions"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}/watch": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Whether the caller watches the host. Needs `host.view`. */
+		get: operations["hosts_get_watch"];
+		/** Watch the host: the caller is told when it goes offline. Needs `host.view`. */
+		put: operations["hosts_watch"];
+		post?: never;
+		/** Stop watching the host. Owners are still told. Needs `host.view`. */
+		delete: operations["hosts_unwatch"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/hosts/{id}/woven-update": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Push the host's target Woven version. Running game servers stay up; Woven waits for
+		 *     running commands first. Needs `host.manage` on the host.
+		 */
+		post: operations["hosts_woven_update"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1181,6 +1497,54 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/ip-rules": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The rules, the caller's own address and whether allowlist mode is on. Needs
+		 *     `settings.manage`.
+		 */
+		get: operations["ip_rules_list"];
+		put?: never;
+		/**
+		 * Add a manual rule. Needs `settings.manage`; audited. An automatic block of the same
+		 *     range is replaced. 409 `ip_rule_exists` when the range already has a manual rule with
+		 *     this action, 409 `ip_rule_limit` past 1,000 manual rules, and 409
+		 *     `ip_rule_locks_out_caller` when the rule would refuse the caller and `confirm_lockout`
+		 *     is not set. Needs a fresh second factor like the other account-admission changes.
+		 */
+		post: operations["ip_rules_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ip-rules/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/**
+		 * Remove a rule, manual or automatic. Needs `settings.manage`; audited. 409
+		 *     `ip_rule_locks_out_caller` when removing it would refuse the caller (an allow rule
+		 *     covering the caller while other allow rules remain) and `confirm_lockout` is not set.
+		 */
+		delete: operations["ip_rules_delete"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/jobs": {
 		parameters: {
 			query?: never;
@@ -1226,6 +1590,49 @@ export interface paths {
 		put?: never;
 		/** Start a job now. */
 		post: operations["jobs_run"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/avatar": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		/**
+		 * Replace the caller's avatar as `multipart/form-data` with one `file` field. The image is
+		 *     decoded and stored again as a PNG of at most 256x256 pixels without metadata. Larger than
+		 *     `users.avatar_max_bytes` is 413 `avatar_too_large`; anything but PNG, JPEG or WebP (SVG
+		 *     included) is 400.
+		 */
+		put: operations["me_avatar_put"];
+		post?: never;
+		/** Remove the caller's avatar. */
+		delete: operations["me_avatar_delete"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/currency": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The caller's balance and ledger. Needs a signed-in account; empty while the currency is
+		 *     off.
+		 */
+		get: operations["me_currency"];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1403,6 +1810,80 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/me/notification-channels": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The caller's own channels with their delivery status. */
+		get: operations["me_notification_channels_list"];
+		put?: never;
+		/**
+		 * Create a personal channel that receives events about the servers and hosts the caller
+		 *     owns. The caller needs to own a server or a host and may keep 10 channels.
+		 */
+		post: operations["me_notification_channels_create"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/notification-channels/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** Delete one of the caller's channels; another account's channel is a 404. */
+		delete: operations["me_notification_channels_delete"];
+		options?: never;
+		head?: never;
+		/** Change one of the caller's channels; another account's channel is a 404. */
+		patch: operations["me_notification_channels_update"];
+		trace?: never;
+	};
+	"/api/v1/me/notification-channels/{id}/test": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Send a fixed test message to one of the caller's channels now. */
+		post: operations["me_notification_channels_test"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/notification-preferences": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The caller's notification preferences. */
+		get: operations["me_notification_preferences_get"];
+		/** Replace the event types the caller also wants by email. */
+		put: operations["me_notification_preferences_put"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/me/password": {
 		parameters: {
 			query?: never;
@@ -1415,6 +1896,75 @@ export interface paths {
 		/** Change the signed-in account's password; other sessions end and this one is renewed. */
 		post: operations["auth_change_password"];
 		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/preferences": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The caller's preferences; defaults until something is saved. */
+		get: operations["me_preferences_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change the fields that are present; colours must be `#RRGGBB`. */
+		patch: operations["me_preferences_patch"];
+		trace?: never;
+	};
+	"/api/v1/me/profile": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		/** Change the caller's display name. */
+		patch: operations["me_profile_patch"];
+		trace?: never;
+	};
+	"/api/v1/me/sessions": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The caller's sessions, newest first. */
+		get: operations["me_sessions_list"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/me/sessions/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post?: never;
+		/** End one of the caller's other sessions; the current one ends through sign-out. */
+		delete: operations["me_sessions_revoke"];
 		options?: never;
 		head?: never;
 		patch?: never;
@@ -2258,6 +2808,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/servers/{id}/permissions": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The verbs the caller holds on one server, so the UI offers only what will work. Needs
+		 *     `server.view`.
+		 */
+		get: operations["servers_permissions"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/servers/{id}/ports": {
 		parameters: {
 			query?: never;
@@ -2566,6 +3136,25 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/servers/{id}/watch": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** Whether the caller watches the server. Needs `server.view`. */
+		get: operations["servers_get_watch"];
+		/** Watch the server: its crashes and failed backups notify the caller. Needs `server.view`. */
+		put: operations["servers_watch"];
+		post?: never;
+		/** Stop watching the server. Owners are still told. Needs `server.view`. */
+		delete: operations["servers_unwatch"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/service-accounts": {
 		parameters: {
 			query?: never;
@@ -2748,6 +3337,316 @@ export interface paths {
 		patch: operations["steam_accounts_update"];
 		trace?: never;
 	};
+	"/api/v1/updates/apply": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Start an update. Every refusal (`docker_install`, `self_update_unavailable`,
+		 *     `no_update_available`, `version_previously_failed`, `pg_tools_missing`,
+		 *     `pg_restore_not_permitted`, `insufficient_disk_space`, `update_in_progress`) comes before
+		 *     anything is downloaded or stopped; follow the progress on `GET /api/v1/updates/status`.
+		 */
+		post: operations["updates_apply"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/check": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Run the update check now (fetches the signed manifest when the check is on). */
+		post: operations["updates_check"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/restores/{id}/dismiss": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Hide a database-restore notice. */
+		post: operations["updates_dismiss_restore"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/rollback": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Roll back the last confirmed update to the previous version: with the database snapshot
+		 *     within 7 days of the update, binary only afterwards when the update ran no migrations.
+		 */
+		post: operations["updates_rollback"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/status": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Version, install kind, the last check, the pre-check, the current or last attempt with
+		 *     its log, the rollback on offer and open database-restore notices.
+		 */
+		get: operations["updates_status"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/woven-auto-rollout": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The automatic Woven rollout, its hosts and which hosts a rollout would push now. */
+		get: operations["updates_woven_auto_rollout"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/woven-auto-rollout/cancel": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Cancel the open rollout: queued hosts are skipped, running updates finish; 409
+		 *     `no_rollout` when none is open.
+		 */
+		post: operations["updates_woven_auto_rollout_cancel"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/woven-auto-rollout/resume": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Resume a paused rollout; 409 `not_paused` when none is paused. */
+		post: operations["updates_woven_auto_rollout_resume"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/updates/woven-bundle": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The bundle status, the source and fallback settings, and the hosts on a fallback target. */
+		get: operations["updates_woven_bundle"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Accounts of people and service accounts.
+		 * @description Filters: `filter[role]` (a role id), `filter[status]` (`active`, `disabled` or
+		 *     `pending`) and `filter[kind]` (`user` or `service`). `q` matches the username, display
+		 *     name and email. Sort by `username` (default), `display_name`, `email` or `created_at`.
+		 */
+		get: operations["users_list"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users/lookup": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * Find accounts by display name, for the dialogs that share a server, host or profile or
+		 *     hand one over.
+		 * @description Open to callers who hold a permissions verb (`server.permissions`, `host.permissions`,
+		 *     `profile.permissions`), `user.manage` or `role.manage`, on anything. Returns only the id
+		 *     and display name of active, non-service accounts, at most ten, and nothing for a query
+		 *     under two characters.
+		 */
+		get: operations["users_lookup"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** One account. */
+		get: operations["users_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users/{id}/avatar": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The avatar of an account as a PNG, for any signed-in caller. Served with
+		 *     `X-Content-Type-Options: nosniff`, a long private cache and an `ETag`; 304 on a matching
+		 *     `If-None-Match`; 404 without an avatar.
+		 */
+		get: operations["users_avatar_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users/{id}/currency/adjust": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Add tokens to or take tokens from an account. Needs `user.manage`; audited. A debit
+		 *     beyond the balance gets 402 `insufficient_currency`; 409 `currency_disabled` while the
+		 *     currency is off.
+		 */
+		post: operations["users_currency_adjust"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users/{id}/disable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Disable an account: it is signed out everywhere, its API tokens are revoked and its open
+		 *     `WebSockets` close. Refused with 409 `last_admin` for the only enabled Admin and with 409
+		 *     for the caller's own account. Asks for a fresh second factor (`auth.stepup.users_roles`).
+		 */
+		post: operations["users_disable"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/users/{id}/enable": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/** Enable a disabled account. Revoked API tokens do not come back. */
+		post: operations["users_enable"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/users/{id}/mfa": {
 		parameters: {
 			query?: never;
@@ -2913,6 +3812,11 @@ export interface components {
 			/** @description The new account; it signs in with the password it just chose. */
 			user: components["schemas"]["UserView"];
 		};
+		/** @description The caller's profile after a change. */
+		AccountProfileView: {
+			/** @description The display name now stored. */
+			display_name: string;
+		};
 		/** @description A queued action. */
 		ActionAccepted: {
 			/** @description The activity that carries it out. */
@@ -2971,6 +3875,41 @@ export interface components {
 			/** @description Last change. */
 			updated_at: string;
 		};
+		/** @description A host's allotment and what is in use. */
+		AllotmentView: {
+			/**
+			 * Format: int64
+			 * @description Most servers on the host; null for no limit.
+			 */
+			max_servers: number | null;
+			/**
+			 * Format: int64
+			 * @description Most servers of one account on the host; null for no limit.
+			 */
+			max_servers_per_user: number | null;
+			/**
+			 * Format: int64
+			 * @description Percent of CPU kept free, 0 to 100.
+			 */
+			reserve_cpu_pct: number;
+			/**
+			 * Format: int64
+			 * @description Disk space kept free, in GB.
+			 */
+			reserve_disk_gb: number;
+			/**
+			 * Format: int64
+			 * @description Memory kept free, in MB.
+			 */
+			reserve_ram_mb: number;
+			/** @description Servers and owners now. */
+			usage: components["schemas"]["Usage"];
+			/**
+			 * @description `public` (every signed-in account may create servers here) or `private` (only
+			 *     accounts with a grant on the host).
+			 */
+			visibility: string;
+		};
 		/** @description The JSON body of every error response. */
 		ApiErrorBody: {
 			/**
@@ -3000,6 +3939,14 @@ export interface components {
 			reason: string;
 			/** @description The state to show as a badge, such as `crashed`, `offline` or `failed`. */
 			status: string;
+		};
+		/** @description An avatar upload: one `file` field. */
+		AvatarUpload: {
+			/**
+			 * Format: binary
+			 * @description A PNG, JPEG or WebP image.
+			 */
+			file: string;
 		};
 		/** @description A list of backups, newest first. */
 		BackupList: {
@@ -3053,6 +4000,20 @@ export interface components {
 			source_server_id: string;
 			/** @description `pending`, `ready`, `failed` or `deleting`. */
 			status: string;
+		};
+		/** @description A configured banner. */
+		Banner: {
+			/** @description The banner is shown. */
+			enabled: boolean;
+			/** @description How prominent it is: `info`, `warning` or `error`. */
+			level: string;
+			/** @description Markdown for the client to sanitise and render. */
+			markdown: string;
+		};
+		/** @description Both banners as shown to a signed-in account; a banner that is off or empty is absent. */
+		Banners: {
+			bottom?: components["schemas"]["Banner"] | null;
+			top?: components["schemas"]["Banner"] | null;
 		};
 		/** @description Body of the enrollment start. */
 		BeginRequest: {
@@ -3186,6 +4147,13 @@ export interface components {
 			/** Format: password */
 			new_password: string;
 		};
+		/** @description The outcome of a test message. */
+		ChannelTestResult: {
+			/** @description What happened, in words for people; never the URL. */
+			message: string;
+			/** @description The destination accepted the message. */
+			ok: boolean;
+		};
 		/** @description What a check found. */
 		CheckReport: {
 			/** @description The selected download URL. */
@@ -3227,6 +4195,17 @@ export interface components {
 			/** @description Last change of the setup. */
 			updated_at: string;
 		};
+		/** @description The suggestions to take from a report. */
+		ChoicesBody: {
+			/** @description The configuration resources to add. */
+			configs?: components["schemas"]["ConfigBody"][];
+			/**
+			 * Format: int64
+			 * @description The default profile's version you read; required to accept.
+			 */
+			expected_version?: number | null;
+			launch?: components["schemas"]["LaunchBody"] | null;
+		};
 		/** @description Options of a clone. */
 		CloneProfile: {
 			/** @description Name of the copy; defaults to the original's name followed by ` (copy)`. */
@@ -3239,6 +4218,36 @@ export interface components {
 			 * @description Six digits from the authenticator app.
 			 */
 			code: string;
+		};
+		/** @description A configuration resource to add. */
+		ConfigBody: {
+			/** @description `raw`, `ini`, `json` or `xml`; the suggestion's type when absent. */
+			content?: string | null;
+			/** @description The resource's key. */
+			key: string;
+			/** @description A suggested configuration file of the report. */
+			path: string;
+		};
+		/** @description A suggested configuration file. */
+		ConfigView: {
+			/**
+			 * Format: int32
+			 * @description 1 to 100.
+			 */
+			confidence: number;
+			/** @description The content type the resource would get: `raw`, `ini`, `json` or `xml`. */
+			content: string;
+			/** @description The format the host detected: `ini`, `json`, `xml`, `properties` or `text`. */
+			format: string;
+			/** @description Path relative to the server directory. */
+			path: string;
+			/**
+			 * Format: int64
+			 * @description Size in bytes.
+			 */
+			size_bytes: number;
+			/** @description A resource key to start from. */
+			suggested_key: string;
 		};
 		/** @description What a confirmation link did. */
 		Confirmation: {
@@ -3359,6 +4368,7 @@ export interface components {
 		CreateOptions: {
 			/** @description Acceptances the game requires. */
 			acceptances: components["schemas"]["AcceptanceOption"][];
+			currency: components["schemas"]["CurrencyOption"] | null;
 			/** @description Every host the caller can see, with eligibility. */
 			hosts: components["schemas"]["HostOption"][];
 			ports: components["schemas"]["PortPreview"] | null;
@@ -3434,6 +4444,80 @@ export interface components {
 			/** @description Header value. */
 			value: string;
 		};
+		/** @description A balance change. */
+		CurrencyAdjust: {
+			/**
+			 * Format: int64
+			 * @description The change, -1,000,000 to 1,000,000 and not 0; negative takes tokens away.
+			 */
+			amount: number;
+			/** @description Why, up to 256 characters. */
+			note?: string;
+		};
+		/** @description The balance after a change. */
+		CurrencyBalance: {
+			/**
+			 * Format: int64
+			 * @description The new balance.
+			 */
+			balance: number;
+		};
+		/** @description The currency, present while it is enabled. */
+		CurrencyOption: {
+			/**
+			 * Format: int64
+			 * @description What the caller can spend.
+			 */
+			balance: number;
+			/** @description What the currency is called. */
+			name: string;
+		};
+		/** @description The caller's currency statement. */
+		CurrencyStatement: {
+			/**
+			 * Format: int64
+			 * @description The caller's balance.
+			 */
+			balance: number;
+			/** @description Whether the currency is in use; false hides the currency UI. */
+			enabled: boolean;
+			/** @description The requested page, newest first. */
+			entries: components["schemas"]["LedgerEntry"][];
+			/** @description What the currency is called. */
+			name: string;
+			/**
+			 * Format: int64
+			 * @description How many ledger rows the caller has.
+			 */
+			total: number;
+		};
+		/** @description One custom theme; every colour is `#RRGGBB`. */
+		CustomTheme: {
+			/** @description Page background. */
+			background: string;
+			/** @description Error status colour. */
+			error: string;
+			/** @description Information status colour. */
+			info: string;
+			/** @description Label shown in the theme list, 1 to 40 characters. */
+			name: string;
+			/** @description Navigation drawer background. */
+			nav_bar: string;
+			/** @description Main accent colour. */
+			primary: string;
+			/** @description Second accent colour. */
+			secondary: string;
+			/** @description Success status colour. */
+			success: string;
+			/** @description Card and panel background. */
+			surface: string;
+			/** @description Third accent colour. */
+			tertiary: string;
+			/** @description Top bar background. */
+			title_bar: string;
+			/** @description Warning status colour. */
+			warning: string;
+		};
 		/** @description The dashboard figures. */
 		DashboardSummary: {
 			/** @description Things that need action, most urgent first, at most 50. */
@@ -3453,6 +4537,36 @@ export interface components {
 			/** @description Servers by state. */
 			servers: components["schemas"]["ServerCounts"];
 		};
+		/** @description A database restore whose notice is open. */
+		DbRestoreNotice: {
+			/**
+			 * Format: int64
+			 * @description Audit rows carried over.
+			 */
+			carried_over: number;
+			/** @description Version the database was restored away from. */
+			from_version: string | null;
+			/** @description Id, for dismissing. */
+			id: string;
+			/** @description When, RFC 3339. */
+			restored_at: string;
+			/**
+			 * Format: int64
+			 * @description Sessions signed out.
+			 */
+			sessions_revoked: number;
+			/** @description `rollback` or `cli`. */
+			source: string;
+			/** @description Version the database belongs to again. */
+			to_version: string | null;
+			/**
+			 * Format: int64
+			 * @description API tokens revoked again.
+			 */
+			tokens_revoked: number;
+			/** @description Auth-state changes the restore undid. */
+			undone: components["schemas"]["UndoneChange"][];
+		};
 		/** @description One change between the stored default profile and the imported one. */
 		DiffEntry: {
 			/** @description `added`, `removed` or `changed`. */
@@ -3467,6 +4581,36 @@ export interface components {
 		 * @enum {string}
 		 */
 		Direction: "download" | "upload";
+		/** @description What accepting would add to the default profile. */
+		DiscoveryDiff: {
+			launch: components["schemas"]["LaunchDiff"] | null;
+			/**
+			 * Format: int64
+			 * @description The default profile's current version.
+			 */
+			profile_version: number;
+			/** @description The resources to add. */
+			resources: components["schemas"]["ResourceDiff"][];
+		};
+		/** @description What discovery knows about a game. */
+		DiscoveryOverview: {
+			/** @description The default profile that accepting changes; null when the game has none. */
+			default_profile_id: string | null;
+			/**
+			 * Format: int64
+			 * @description Its version; send it back when accepting.
+			 */
+			default_profile_version: number | null;
+			/** @description The game. */
+			game_id: string;
+			/**
+			 * @description The operating systems the game supports and its default profile has no launch step
+			 *     for: servers on them need setup before they can start.
+			 */
+			launch_missing_for: string[];
+			/** @description Reports, newest first. */
+			reports: components["schemas"]["ReportView"][];
+		};
 		/** @description Capacity of one disk. */
 		DiskView: {
 			/** Format: int64 */
@@ -3537,6 +4681,22 @@ export interface components {
 			summary: string;
 			target_id: string | null;
 			target_type: string | null;
+		};
+		/** @description A suggested launch executable. */
+		ExecutableView: {
+			/**
+			 * Format: int32
+			 * @description 1 to 100.
+			 */
+			confidence: number;
+			/** @description The interpreter the launch step needs (`bash`) for a script; null for a program. */
+			interpreter: string | null;
+			/** @description Path relative to the server directory. */
+			path: string;
+			/** @description Why it ranks where it does. */
+			reasons: string[];
+			/** @description A launch step key to start from. */
+			suggested_key: string;
 		};
 		/** @description A Steam app the sync could not import. */
 		FailureView: {
@@ -3614,6 +4774,24 @@ export interface components {
 			 *     the selected version, for example `$.versions[?@.id=='{version}'].url`.
 			 */
 			url_selector: string;
+		};
+		/** @description The cost of one server of a game. */
+		GameCost: {
+			/**
+			 * Format: int64
+			 * @description What a server costs, 0 to 1,000,000.
+			 */
+			cost: number;
+			/** @description The game. */
+			game_id: string;
+		};
+		/** @description A new cost. */
+		GameCostBody: {
+			/**
+			 * Format: int64
+			 * @description What a server costs, 0 to 1,000,000.
+			 */
+			cost: number;
 		};
 		/** @description A game and its default profile as a portable document. */
 		GameExport: {
@@ -3765,6 +4943,11 @@ export interface components {
 		};
 		/** @description One host in full. */
 		HostDetail: components["schemas"]["HostSummary"] & {
+			/**
+			 * @description End of validity of the host's current client certificate; null when it has none.
+			 *     Woven renews it well before then while it is connected.
+			 */
+			certificate_expires_at: string | null;
 			/** @description When the live session started; null while offline. */
 			connected_at: string | null;
 			/** @description Versions the host's updater rolled back or failed to apply. */
@@ -3785,6 +4968,11 @@ export interface components {
 			 * @description Protocol version of the live session; null while offline.
 			 */
 			protocol: number | null;
+			/**
+			 * @description Standing warnings the host reported with its inventory, such as weakened game
+			 *     isolation or ownership drift in the game folders.
+			 */
+			warnings: components["schemas"]["HostWarningView"][];
 		};
 		/** @description A new enrollment token. The token is in this response only and works once. */
 		HostEnrollmentView: {
@@ -3808,6 +4996,14 @@ export interface components {
 		};
 		/** @description A host and whether the game can be created on it. */
 		HostOption: {
+			/** @description Whether the caller's balance covers `cost`; true when the currency is off. */
+			affordable: boolean;
+			/**
+			 * Format: int64
+			 * @description What a server costs the caller here in currency; 0 when the currency is off or the
+			 *     host is exempt.
+			 */
+			cost: number;
 			/** @description Whether a server can be created here now. */
 			eligible: boolean;
 			/** @description Host id. */
@@ -3817,8 +5013,9 @@ export interface components {
 			/** @description Operating system family reported by the host; empty before it first connected. */
 			os: string;
 			/**
-			 * @description Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline` or
-			 *     `no_free_ports`.
+			 * @description Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline`,
+			 *     `no_free_ports`, `server_limit`, `user_limit`, `not_enough_ram`, `not_enough_disk` or
+			 *     `not_enough_cpu`.
 			 */
 			reason: string | null;
 			/** @description `online`, `offline` or `disabled`. */
@@ -3858,6 +5055,11 @@ export interface components {
 			update: components["schemas"]["UpdateStatus"];
 			/** @description Whether a Woven update is available; the same as `update.state` being `available`. */
 			update_available: boolean;
+			/**
+			 * @description `public` (every signed-in account may create servers here) or `private` (only accounts
+			 *     with a grant on the host).
+			 */
+			visibility: string;
 			/** @description Woven version last reported. */
 			woven_version: string;
 		};
@@ -3881,6 +5083,13 @@ export interface components {
 			owner_id: string | null;
 			/** @description Woven version last reported. */
 			woven_version: string;
+		};
+		/** @description A standing warning about a host. */
+		HostWarningView: {
+			/** @description `isolation_none`, `ownership_drift` or a kind a newer Woven added. */
+			kind: string;
+			/** @description The warning as text. */
+			message: string;
 		};
 		/** @description An identity linked to the signed-in account. */
 		IdentityView: {
@@ -3952,8 +5161,10 @@ export interface components {
 		};
 		/** @description Commands that enroll a host with the token, ready to copy. */
 		InstallCommands: {
-			/** @description For a Linux shell. */
+			/** @description For a Linux shell, after a tarball or `install.sh` install (`/opt/gameweaver`). */
 			linux: string;
+			/** @description For a Linux shell, after a deb or rpm package install (`/usr/bin`). */
+			linux_package: string;
 			/** @description For PowerShell on Windows. */
 			windows: string;
 		};
@@ -3980,6 +5191,66 @@ export interface components {
 			invited_by: string;
 			/** @description Ids of the global roles the new account receives. */
 			roles: string[];
+		};
+		/**
+		 * @description What a rule does.
+		 * @enum {string}
+		 */
+		IpRuleAction: "allow" | "deny";
+		/** @description The rules and how they treat the caller. */
+		IpRuleListing: {
+			/** @description Whether an active allow rule exists, so only allowed addresses get in. */
+			allowlist_mode: boolean;
+			/** @description Whether `security.ip_rules.enabled` is on; when off no rule applies. */
+			enabled: boolean;
+			/**
+			 * Format: int64
+			 * @description Requests from local clients in the last hour that the rules did not apply to. A
+			 *     high count means a proxy on this host hides the visitors' addresses.
+			 */
+			local_bypassed_last_hour: number;
+			/** @description The matching rules, oldest first. */
+			rules: components["schemas"]["IpRuleView"][];
+			/** @description The caller's address as the server resolves it. */
+			your_ip: string;
+			/** @description Whether the caller is a local client, which no rule refuses. */
+			your_ip_local: boolean;
+		};
+		/**
+		 * @description Who added a rule.
+		 * @enum {string}
+		 */
+		IpRuleSource: "manual" | "auto";
+		/** @description One rule. */
+		IpRuleView: {
+			/** @description `allow` or `deny`. */
+			action: string;
+			/** @description Whether the rule applies now; false once it expired. */
+			active: boolean;
+			/** @description The normalised address or range, such as `192.0.2.0/24`. */
+			cidr: string;
+			/** @description When the rule was added; for an automatic rule, when its current block started. */
+			created_at: string;
+			/**
+			 * @description The account that added the rule; null for automatic rules, the recovery CLI and
+			 *     deleted accounts.
+			 */
+			created_by: string | null;
+			/** @description Username of `created_by`. */
+			created_by_name: string | null;
+			/** @description The rule stops applying at this time, RFC 3339 UTC; null never expires. */
+			expires_at: string | null;
+			/**
+			 * Format: int64
+			 * @description Requests the rule decided; updated every few seconds.
+			 */
+			hits: number;
+			/** @description Rule id. */
+			id: string;
+			/** @description Why the rule exists. */
+			reason: string;
+			/** @description `manual` or `auto`. */
+			source: string;
 		};
 		/** @description One problem found in the resolved configuration. */
 		IssueView: {
@@ -4067,7 +5338,69 @@ export interface components {
 					max_items: number;
 					/** @enum {string} */
 					type: "list";
+			  }
+			| {
+					/** @description Longest value in bytes of its JSON text. */
+					max_len: number;
+					/** @enum {string} */
+					type: "json";
 			  };
+		/** @description The latest release a verified manifest describes. */
+		LatestRelease: {
+			/** @description Release notes. */
+			notes_url: string | null;
+			/** @description Release time, RFC 3339; informational only. */
+			released_at: string;
+			/** @description Version. */
+			version: string;
+		};
+		/** @description A launch step to add. */
+		LaunchBody: {
+			/** @description Launch arguments, one per argv element; templates such as `{{gw.game_port}}`. */
+			args?: string[];
+			/** @description The launch step's key. */
+			key: string;
+			/** @description A suggested executable of the report. */
+			path: string;
+		};
+		/** @description A launch step the choices add. */
+		LaunchDiff: {
+			/** @description The arguments. */
+			args: string[];
+			/** @description The executable. */
+			executable: string;
+			/** @description `bash` for a script; null for a program. */
+			interpreter: string | null;
+			/** @description Step key. */
+			key: string;
+			/** @description The OS the step is for. */
+			os: string;
+		};
+		/** @description One ledger row. */
+		LedgerEntry: {
+			/**
+			 * Format: int64
+			 * @description The signed change; a debit is negative.
+			 */
+			amount: number;
+			/** @description When it happened, RFC 3339 UTC. */
+			at: string;
+			/** @description The entity's id; empty when nothing. */
+			entity_id: string;
+			/** @description What it is about, such as `server`; empty when nothing. */
+			entity_type: string;
+			/** @description Row id. */
+			id: string;
+			/**
+			 * @description `grant`, `create`, `delete_refund`, `ownership_transfer_out`,
+			 *     `ownership_transfer_in` or `admin_adjust`.
+			 */
+			kind: string;
+			/** @description Free text. */
+			note: string;
+			/** @description The charge this row refunds or moves. */
+			refund_of: string | null;
+		};
 		/**
 		 * @description A share level on one entity, standing for a set of verbs on it.
 		 * @enum {string}
@@ -4308,6 +5641,11 @@ export interface components {
 				update: components["schemas"]["UpdateStatus"];
 				/** @description Whether a Woven update is available; the same as `update.state` being `available`. */
 				update_available: boolean;
+				/**
+				 * @description `public` (every signed-in account may create servers here) or `private` (only accounts
+				 *     with a grant on the host).
+				 */
+				visibility: string;
 				/** @description Woven version last reported. */
 				woven_version: string;
 			}[];
@@ -4403,6 +5741,11 @@ export interface components {
 				config_revision: number;
 				/** @description Creation time. */
 				created_at: string;
+				/**
+				 * @description Launch steps that are down while the primary step runs, in start order. Filled in by
+				 *     the answers about one server; empty in lists.
+				 */
+				degraded_steps: string[];
 				/** @description The server is being deleted. */
 				deleting: boolean;
 				/**
@@ -4464,6 +5807,51 @@ export interface components {
 				 * @description Version for `If-Match`; also the `ETag` of the server.
 				 */
 				version: number;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
+		/** @description One page of a list endpoint. */
+		ListPage_UserSummary: {
+			/** @description The items of this page. */
+			items: {
+				/** @description The account holds the Admin role. */
+				admin: boolean;
+				/** @description Creation time. */
+				created_at: string;
+				/** @description The account cannot sign in or use tokens. */
+				disabled: boolean;
+				/** @description Name shown in the UI. */
+				display_name: string;
+				/** @description Email address, when the account has one. */
+				email: string | null;
+				/** @description The address is confirmed. */
+				email_verified: boolean;
+				/** @description Account id. */
+				id: string;
+				/** @description `user` or `service`. */
+				kind: string;
+				/** @description An authenticator is confirmed. */
+				mfa_enabled: boolean;
+				/** @description A self-registered account that has not confirmed its address. */
+				pending: boolean;
+				/** @description Ids of the global roles the account holds. */
+				roles: string[];
+				/** @description Login name. */
+				username: string;
 			}[];
 			/**
 			 * Format: int32
@@ -4700,6 +6088,40 @@ export interface components {
 			/** @description `global`, `host`, `server` or `profile`. */
 			scope_type: string;
 		};
+		/** @description A new manual rule. */
+		NewIpRule: {
+			/** @description `allow` or `deny`. */
+			action: components["schemas"]["IpRuleAction"];
+			/**
+			 * @description An IPv4 or IPv6 address, or a CIDR range such as `192.0.2.0/24`. Host bits are
+			 *     cleared and IPv4-mapped IPv6 is stored as IPv4.
+			 */
+			cidr: string;
+			/** @description Add the rule even though it refuses the caller's own address. */
+			confirm_lockout?: boolean;
+			/**
+			 * Format: int64
+			 * @description Seconds until the rule expires, 60 to 31,536,000; omitted or null never expires.
+			 */
+			expires_in_secs?: number | null;
+			/** @description Why, up to 256 characters. */
+			reason?: string;
+		};
+		/** @description What a channel accepted when it is created. */
+		NewNotificationChannel: {
+			/** @description Defaults to enabled. */
+			enabled?: boolean | null;
+			/** @description Event type ids the channel receives. */
+			events: string[];
+			/** @description Webhook or Discord. */
+			kind: components["schemas"]["NotificationChannelKind"];
+			/** @description Unique name, 1 to 64 characters. */
+			name: string;
+			/** @description Webhook only: the secret that signs each request, 16 to 256 characters. */
+			secret?: string | null;
+			/** @description The destination URL. */
+			url: string;
+		};
 		/** @description The new owner. */
 		NewOwner: {
 			/** @description A user account. */
@@ -4754,6 +6176,73 @@ export interface components {
 			scopes: string[];
 		};
 		/**
+		 * @description The kind of destination.
+		 * @enum {string}
+		 */
+		NotificationChannelKind: "webhook" | "discord";
+		/** @description The fields of a channel to change; absent fields stay as they are. */
+		NotificationChannelPatch: {
+			/** @description Enable or disable. */
+			enabled?: boolean | null;
+			/** @description New event types. */
+			events?: string[] | null;
+			/** @description New name. */
+			name?: string | null;
+			/** @description New signing secret, webhooks only. */
+			secret?: string | null;
+			/** @description New destination URL; the signing secret stays unless `secret` is sent too. */
+			url?: string | null;
+		};
+		/** @description How deliveries to a channel are going. */
+		NotificationChannelStatus: {
+			/**
+			 * Format: int64
+			 * @description Deliveries given up on and still kept.
+			 */
+			failed: number;
+			/** @description Time of the latest attempt. */
+			last_attempt_at?: string | null;
+			/** @description A short reason for the latest failure; never the URL. */
+			last_error?: string | null;
+			/** @description `ok` or `failed` after the latest attempt; absent before the first. */
+			last_status?: string | null;
+			/** @description Time of the latest success. */
+			last_success_at?: string | null;
+			/**
+			 * Format: int64
+			 * @description Deliveries waiting for an attempt or a retry.
+			 */
+			queued: number;
+		};
+		/** @description A channel as administrators see it; the URL and secret are never returned. */
+		NotificationChannelView: {
+			/** @description Creation time. */
+			created_at: string;
+			/** @description Whether the channel receives anything. */
+			enabled: boolean;
+			/** @description Event type ids the channel receives. */
+			events: string[];
+			/** @description Host name of the destination. */
+			host: string;
+			/** @description The channel id. */
+			id: string;
+			/** @description Webhook or Discord. */
+			kind: components["schemas"]["NotificationChannelKind"];
+			/** @description Name. */
+			name: string;
+			/** @description The account that owns the channel; absent for an instance-wide channel. */
+			owner_id?: string | null;
+			/** @description Delivery status. */
+			status: components["schemas"]["NotificationChannelStatus"];
+		};
+		/** @description One event type and whether the caller also wants it by email. */
+		NotificationEventPreference: {
+			/** @description Also send this event by email. */
+			email: boolean;
+			id: string;
+			label: string;
+		};
+		/**
 		 * @description Severity of a notification.
 		 * @enum {string}
 		 */
@@ -4769,6 +6258,20 @@ export interface components {
 			 * @description Unread notifications of the user in total.
 			 */
 			unread: number;
+		};
+		/** @description Body of `PUT /api/v1/me/notification-preferences`. */
+		NotificationPreferencesBody: {
+			/** @description Event type ids to also send by email; the list replaces the stored one. */
+			email: string[];
+		};
+		/** @description The caller's notification preferences. */
+		NotificationPreferencesView: {
+			/** @description The account has a verified email address. */
+			address_verified: boolean;
+			/** @description The server can send email: the SMTP settings are verified. */
+			email_ready: boolean;
+			/** @description Every event type; in-app delivery is always on. */
+			events: components["schemas"]["NotificationEventPreference"][];
 		};
 		/** @description One in-app notification. */
 		NotificationView: {
@@ -4952,6 +6455,35 @@ export interface components {
 			/** @description The activity. */
 			activity_id: string;
 		};
+		/** @description What the caller may do on one entity. */
+		PermissionSummary: {
+			/** @description The caller holds the Admin role. */
+			admin: boolean;
+			/** @description The caller owns the entity. */
+			owner: boolean;
+			/**
+			 * @description The verbs of this kind of entity that the caller holds on it, from every source:
+			 *     roles, grants on the entity, grants on its host and ownership.
+			 */
+			verbs: string[];
+		};
+		/** @description A client tool that is missing, untrusted or too old. */
+		PgToolProblem: {
+			/**
+			 * Format: int32
+			 * @description The major version found, when the tool ran.
+			 */
+			found_major: number | null;
+			/** @description What is wrong. */
+			reason: string;
+			/**
+			 * Format: int32
+			 * @description The major version needed (the server's).
+			 */
+			required_major: number | null;
+			/** @description `pg_dump` or `pg_restore`. */
+			tool: string;
+		};
 		/** @description One port a new server would get. */
 		PortOption: {
 			/**
@@ -5071,6 +6603,74 @@ export interface components {
 			 */
 			rcon: number | null;
 		};
+		/** @description The preferences of an account. */
+		Preferences: {
+			/**
+			 * @description The three custom theme slots; an empty slot is `null`.
+			 * @default [
+			 *       null,
+			 *       null,
+			 *       null
+			 *     ]
+			 */
+			custom_themes: (components["schemas"]["CustomTheme"] | null)[];
+			/**
+			 * @description `comfortable` or `compact`.
+			 * @default comfortable
+			 */
+			density: string;
+			/**
+			 * @description The navigation drawer is open.
+			 * @default false
+			 */
+			drawer_open: boolean;
+			/**
+			 * @description Extra visual effects of the dark themes.
+			 * @default false
+			 */
+			gamer_mode: boolean;
+			/**
+			 * @description `system`, `reduced` or `full`.
+			 * @default system
+			 */
+			motion: string;
+			/**
+			 * @description `dark`, `darker`, `hackerman`, `bright` or `custom-1` to `custom-3`; absent follows
+			 *     the operating system.
+			 * @default null
+			 */
+			theme: string | null;
+			/**
+			 * @description IANA time zone name used to show times; absent uses the browser's.
+			 * @default null
+			 */
+			timezone: string | null;
+		};
+		/** @description Body of `PATCH /api/v1/me/preferences`: only the fields present change. */
+		PreferencesPatch: {
+			/** @description All three custom slots, replacing the stored ones. */
+			custom_themes?: (components["schemas"]["CustomTheme"] | null)[] | null;
+			/** @description `comfortable` or `compact`. */
+			density?: string | null;
+			/** @description The navigation drawer is open. */
+			drawer_open?: boolean | null;
+			/** @description Extra visual effects of the dark themes. */
+			gamer_mode?: boolean | null;
+			/** @description `system`, `reduced` or `full`. */
+			motion?: string | null;
+			/** @description A theme id, or `null` to follow the operating system. */
+			theme?: string | null;
+			/** @description An IANA time zone name, or `null` to use the browser's. */
+			timezone?: string | null;
+		};
+		/** @description The preferences with the avatar's validator. */
+		PreferencesView: components["schemas"]["Preferences"] & {
+			/**
+			 * @description Validator of the account's avatar; absent when there is none. Pass it as `v` to
+			 *     `GET /api/v1/users/{id}/avatar` so a new upload is not served from cache.
+			 */
+			avatar_etag: string | null;
+		};
 		/** @description The next runs of a cadence. */
 		Preview: {
 			/** @description The next five runs, as UTC timestamps. */
@@ -5153,6 +6753,11 @@ export interface components {
 			kind: string;
 			/** @description Profile name, 1 to 128 characters. */
 			name: string;
+		};
+		/** @description The profile fields the caller may change. */
+		ProfilePatch: {
+			/** @description New display name: 1 to 64 characters without control characters. */
+			display_name: string;
 		};
 		/** @description A profile in the list, without its document. */
 		ProfileSummary: {
@@ -5344,6 +6949,41 @@ export interface components {
 			/** @description URL name, for `/api/v1/auth/oidc/{slug}/start`. */
 			slug: string;
 		};
+		/** @description The whole allotment; every field replaces the stored value. */
+		PutAllotment: {
+			/**
+			 * @description Required as `true` when the host changes from private to public: the caller
+			 *     acknowledges that other accounts' servers then share the host owner's trust boundary.
+			 */
+			confirm_public?: boolean;
+			/**
+			 * Format: int64
+			 * @description Most servers on the host, 1 to 100000; null or absent for no limit.
+			 */
+			max_servers?: number | null;
+			/**
+			 * Format: int64
+			 * @description Most servers of one account on the host, 1 to 100000; null or absent for no limit.
+			 */
+			max_servers_per_user?: number | null;
+			/**
+			 * Format: int64
+			 * @description Percent of CPU kept free, 0 to 100.
+			 */
+			reserve_cpu_pct?: number;
+			/**
+			 * Format: int64
+			 * @description Disk space kept free, 0 to 1048576 GB.
+			 */
+			reserve_disk_gb?: number;
+			/**
+			 * Format: int64
+			 * @description Memory kept free, 0 to 16777216 MB.
+			 */
+			reserve_ram_mb?: number;
+			/** @description `public` or `private`. */
+			visibility: string;
+		};
 		/** @description New backup settings. */
 		PutSettings: {
 			/** @description Five-field cron expression (`0 4 * * *`); null or empty turns scheduled backups off. */
@@ -5460,6 +7100,34 @@ export interface components {
 			 */
 			fixed: number;
 		};
+		/** @description One discovery report. */
+		ReportView: {
+			/** @description Configuration suggestions, best first; empty for a decided report. */
+			configs: components["schemas"]["ConfigView"][];
+			/** @description When the report was stored. */
+			created_at: string;
+			/** @description Executable suggestions, best first; empty for a decided report. */
+			executables: components["schemas"]["ExecutableView"][];
+			/** @description Candidate files in the scan. */
+			file_count: number;
+			/** @description `linux` or `windows`: the host the scan ran on. */
+			host_os: string;
+			/** @description Report id. */
+			id: string;
+			/** @description When it was decided. */
+			resolved_at: string | null;
+			/** @description The scanned server; null once it was deleted. */
+			server_id: string | null;
+			/**
+			 * Format: int64
+			 * @description Files the host left out (untrusted owner, unreadable, invalid name).
+			 */
+			skipped: number;
+			/** @description `pending`, `accepted` or `dismissed`. */
+			state: string;
+			/** @description The scan had more candidates than one report carries. */
+			truncated: boolean;
+		};
 		/** @description A password reset link, shown once. */
 		ResetLinkView: {
 			/** @description The token is refused from this time. */
@@ -5468,6 +7136,15 @@ export interface components {
 			token: string;
 			/** @description Full link when `http.public_url` is set. */
 			url: string | null;
+		};
+		/** @description A resource the choices add. */
+		ResourceDiff: {
+			/** @description Its content type. */
+			content: string;
+			/** @description Resource key. */
+			key: string;
+			/** @description The file. */
+			path: string;
 		};
 		/** @description The queued restore. */
 		RestoreAccepted: {
@@ -5563,6 +7240,16 @@ export interface components {
 		SaveBody: {
 			/** @description The whole file, at most 5 MiB as UTF-8. */
 			content: string;
+		};
+		/** @description A queued scan. */
+		ScanQueued: {
+			/** @description The command; its result becomes a pending report. */
+			command_id: string;
+		};
+		/** @description Which server to scan. */
+		ScanRequest: {
+			/** @description An installed server of the game. */
+			server_id: string;
 		};
 		/** @description A schedule to store. */
 		ScheduleBody: {
@@ -5697,6 +7384,15 @@ export interface components {
 			 */
 			value?: string | null;
 		};
+		/** @description Whether this server can update itself. */
+		SelfUpdateView: {
+			/** @description Whether the Apply button can work. */
+			available: boolean;
+			/** @description Refusal code: `docker_install` or `self_update_unavailable`. */
+			code: string | null;
+			/** @description What to do instead, such as the Docker pull instructions. */
+			message: string | null;
+		};
 		/** @description Body of the 412 `version_conflict` answer. */
 		ServerConflict: {
 			/** @description `version_conflict`. */
@@ -5804,6 +7500,11 @@ export interface components {
 			config_revision: number;
 			/** @description Creation time. */
 			created_at: string;
+			/**
+			 * @description Launch steps that are down while the primary step runs, in start order. Filled in by
+			 *     the answers about one server; empty in lists.
+			 */
+			degraded_steps: string[];
 			/** @description The server is being deleted. */
 			deleting: boolean;
 			/**
@@ -5879,6 +7580,18 @@ export interface components {
 			/** @description Case-folded name, unique among all accounts. */
 			username: string;
 		};
+		/** @description One browser session of the caller. */
+		SessionEntry: {
+			absolute_expiry: string;
+			created_at: string;
+			/** @description The session making this request. */
+			current: boolean;
+			/** @description Opaque id for revoking the session. */
+			id: string;
+			ip: string | null;
+			last_seen_at: string;
+			user_agent: string | null;
+		};
 		/** @description The current session. */
 		SessionInfo: {
 			absolute_expiry: string;
@@ -5901,6 +7614,8 @@ export interface components {
 		};
 		/** @description The signed-in account, its permissions and the session. */
 		SessionResponse: {
+			/** @description The banners to show above and below the page content. */
+			banners: components["schemas"]["Banners"];
 			csrf: components["schemas"]["CsrfHeader"];
 			/** @description The session cookie is sent over plain HTTP. */
 			insecure_cookie: boolean;
@@ -5988,6 +7703,11 @@ export interface components {
 		};
 		/** @description Setup the signed-in account still has to finish; only Admins see anything outstanding. */
 		SetupHints: {
+			/**
+			 * @description Forwarding headers arrived from a peer outside `trusted_proxies`, so client addresses
+			 *     are probably wrong; the reverse proxy needs adding to `trusted_proxies`.
+			 */
+			proxy_misconfigured: boolean;
 			/** @description The SMTP settings are not verified yet, so invitations and registration stay off. */
 			smtp_required: boolean;
 		};
@@ -6262,6 +7982,21 @@ export interface components {
 			/** @description Pass as `token` to the download or upload; valid for 60 seconds and one use. */
 			token: string;
 		};
+		/** @description One auth-state change made after the snapshot that the restore undid. */
+		UndoneChange: {
+			/** @description The audit action, such as `role.assign`. */
+			action: string;
+			/** @description Who made it. */
+			actor: string;
+			/** @description When it was made, RFC 3339 UTC. */
+			at: string;
+			/** @description The audit summary. */
+			summary: string;
+			/** @description Id of what it changed. */
+			target_id: string | null;
+			/** @description What it changed. */
+			target_type: string | null;
+		};
 		/** @description A queued mod removal. */
 		UninstallAccepted: {
 			/** @description The activity that removes it. */
@@ -6272,12 +8007,123 @@ export interface components {
 			/** @description One activity per mod with a newer version; empty when every mod is current. */
 			activity_ids: string[];
 		};
+		/** @description An admin's acknowledgement that the attempt has no automatic database rollback. */
+		UpdateAck: {
+			/** @description When, RFC 3339 UTC. */
+			at: string;
+			/** @description Username of the admin. */
+			by: string;
+		};
+		/** @description Body of `POST /api/v1/updates/apply`. */
+		UpdateApplyBody: {
+			/**
+			 * @description Accept that a rollback of this update will not restore the database (PostgreSQL
+			 *     without usable client tools or privileges).
+			 */
+			ack_no_db_rollback?: boolean;
+			/** @description Try a version that failed on this server before. */
+			confirm_failed_version?: boolean;
+			/** @description The version the last check offered. */
+			version: string;
+		};
+		/** @description The current or last attempt. */
+		UpdateAttemptView: {
+			ack_no_db_rollback: components["schemas"]["UpdateAck"] | null;
+			/** @description `apply` or `rollback`. */
+			action: string;
+			/** @description Who started it, when the server knows. */
+			actor: string | null;
+			/** @description Whether a rollback restored the database: false when it went back without one. */
+			db_restored: boolean | null;
+			/** @description Whether a database snapshot was taken. */
+			db_snapshot: boolean;
+			/** @description Version before. */
+			from: string;
+			/** @description Log lines, oldest first. */
+			log: components["schemas"]["UpdateLogLine"][];
+			/** @description `succeeded`, `rolled_back`, `failed` or `interrupted` once it ended. */
+			outcome: string | null;
+			/**
+			 * @description `precheck`, `download`, `maintenance`, `snapshot`, `handover`, then the helper's
+			 *     `staged`, `applied`, `restoring`, `confirmed`, `rolled_back`, `failed` or
+			 *     `interrupted`.
+			 */
+			phase: string;
+			/** @description Why it failed or rolled back. */
+			reason: string | null;
+			/** @description `service` before the hand-over, `helper` after. */
+			source: string;
+			/** @description When it started, RFC 3339. */
+			started_at: string;
+			/** @description Whether it ended. */
+			terminal: boolean;
+			/** @description Version after. */
+			to: string;
+		};
+		/**
+		 * @description What the last check found.
+		 * @enum {string}
+		 */
+		UpdateCheckResult: "disabled" | "not_configured" | "up_to_date" | "available" | "refused" | "failed";
+		/** @description The last update check. */
+		UpdateCheckView: {
+			/** @description When it ran, RFC 3339. */
+			checked_at: string | null;
+			/** @description Whether `updates.check_enabled` is on. */
+			enabled: boolean;
+			/** @description Why it failed or was refused. */
+			error: string | null;
+			latest: components["schemas"]["LatestRelease"] | null;
+			/** @description Whether that release failed on this server before. */
+			previously_failed: boolean;
+			result: components["schemas"]["UpdateCheckResult"] | null;
+			/** @description Whether that release is newer than this server. */
+			update_available: boolean;
+		};
+		/** @description One log line. */
+		UpdateLogLine: {
+			/** @description When, RFC 3339 UTC. */
+			at: string;
+			/** @description What happened. */
+			message: string;
+		};
+		/** @description The pre-check shown before Apply. */
+		UpdatePrecheckView: {
+			/** @description Whether Apply needs the no-database-rollback acknowledgement (PostgreSQL only). */
+			ack_required: boolean;
+			/** @description `pg_tools_missing` or `pg_restore_not_permitted`. */
+			code: string | null;
+			/** @description `sqlite` or `postgres`. */
+			db_kind: string;
+			problem: components["schemas"]["PgToolProblem"] | null;
+		};
 		/** @description Body of `PATCH /api/v1/jobs/{name}`. */
 		UpdateRequest: {
 			/** @description Turn the schedule on or off. */
 			enabled?: boolean | null;
 			/** @description Absent leaves the schedule alone, `null` restores the default, text replaces it. */
 			schedule?: string | null;
+		};
+		/** @description Body of `POST /api/v1/updates/rollback`. */
+		UpdateRollbackBody: {
+			/** @description Accept that the database is not restored (binary-only rollback). */
+			ack_no_db_rollback?: boolean;
+		};
+		/**
+		 * @description How a rollback would run.
+		 * @enum {string}
+		 */
+		UpdateRollbackMode: "with_database" | "binary_only" | "none";
+		/** @description The rollback the page offers. */
+		UpdateRollbackView: {
+			/** @description When the database snapshot stops being offered, RFC 3339. */
+			db_window_ends_at: string | null;
+			/** @description How a rollback would run. */
+			mode: components["schemas"]["UpdateRollbackMode"];
+			/** @description Why it is limited or unavailable. */
+			reason: string | null;
+			/** @description The version a rollback returns to. */
+			to_version: string | null;
 		};
 		/**
 		 * @description Where a host stands against its update target.
@@ -6301,6 +8147,30 @@ export interface components {
 			/** @description The target version, when there is one. */
 			version: string | null;
 		};
+		/** @description `GET /api/v1/updates/status`. */
+		UpdateStatusView: {
+			attempt: components["schemas"]["UpdateAttemptView"] | null;
+			/** @description The last update check. */
+			check: components["schemas"]["UpdateCheckView"];
+			/** @description This server's version. */
+			current_version: string;
+			/** @description Versions that failed on this server. */
+			failed_versions: string[];
+			/** @description `tarball`, `deb`, `rpm`, `zip`, `nsis`, `docker`, `unmanaged` or `untrusted`. */
+			install_kind: string;
+			/** @description Whether maintenance mode is on. */
+			maintenance: boolean;
+			/** @description Why. */
+			maintenance_reason: string | null;
+			/** @description The pre-check. */
+			precheck: components["schemas"]["UpdatePrecheckView"];
+			/** @description Database restores whose notice is open. */
+			restores: components["schemas"]["DbRestoreNotice"][];
+			/** @description The rollback on offer. */
+			rollback: components["schemas"]["UpdateRollbackView"];
+			/** @description Whether this install can update itself. */
+			self_update: components["schemas"]["SelfUpdateView"];
+		};
 		/** @description Body of an upload, for the API document. */
 		UploadBody: {
 			/**
@@ -6316,6 +8186,62 @@ export interface components {
 			notes?: string | null;
 			/** @description Version of the file; send before `file`. */
 			version: string;
+		};
+		/** @description What the host holds now. */
+		Usage: {
+			/**
+			 * Format: int64
+			 * @description Servers on the host.
+			 */
+			servers: number;
+			/**
+			 * Format: int64
+			 * @description Accounts that own those servers.
+			 */
+			users: number;
+		};
+		/** @description One account with what the caller may do to it. */
+		UserDetail: {
+			/**
+			 * @description The caller passes the grant ceiling for this account, so it can reset its password
+			 *     or second factor, change its roles and disable it.
+			 */
+			manageable: boolean;
+			user: components["schemas"]["UserSummary"];
+		};
+		/** @description An account found by a lookup. */
+		UserMatch: {
+			/** @description Name shown in the UI. */
+			display_name: string;
+			/** @description Account id. */
+			id: string;
+		};
+		/** @description An account in the list. */
+		UserSummary: {
+			/** @description The account holds the Admin role. */
+			admin: boolean;
+			/** @description Creation time. */
+			created_at: string;
+			/** @description The account cannot sign in or use tokens. */
+			disabled: boolean;
+			/** @description Name shown in the UI. */
+			display_name: string;
+			/** @description Email address, when the account has one. */
+			email: string | null;
+			/** @description The address is confirmed. */
+			email_verified: boolean;
+			/** @description Account id. */
+			id: string;
+			/** @description `user` or `service`. */
+			kind: string;
+			/** @description An authenticator is confirmed. */
+			mfa_enabled: boolean;
+			/** @description A self-registered account that has not confirmed its address. */
+			pending: boolean;
+			/** @description Ids of the global roles the account holds. */
+			roles: string[];
+			/** @description Login name. */
+			username: string;
 		};
 		/** @description An account as shown to its owner and to admins. */
 		UserView: {
@@ -6389,6 +8315,237 @@ export interface components {
 			/** @description `steam`, `manual_url`, `manual_upload` or `manual`. */
 			source: string;
 			/** @description Version text. */
+			version: string;
+		};
+		/** @description Whether the caller is told about an entity's events. */
+		WatchView: {
+			/** @description The caller owns the entity and is always told; the watch cannot be changed. */
+			owner: boolean;
+			/** @description The caller watches the entity. An owner is told regardless. */
+			watching: boolean;
+		};
+		/** @description One host of a rollout. */
+		WovenAutoRolloutHostView: {
+			/**
+			 * Format: int64
+			 * @description Pushes so far.
+			 */
+			attempts: number;
+			/**
+			 * Format: int64
+			 * @description The batch it was pushed in, 1 for the canary.
+			 */
+			batch: number | null;
+			/** @description The latest `woven_update` command. */
+			command_id: string | null;
+			/** @description The host. */
+			host_id: string;
+			/** @description Its name; empty when the host was removed. */
+			name: string;
+			/** @description Why it was skipped, failed or queued again. */
+			reason: string | null;
+			/** @description `queued`, `pushed`, `succeeded`, `failed` or `skipped`. */
+			state: string;
+		};
+		/** @description A host as a rollout of this server's version would treat it now. */
+		WovenAutoRolloutPreviewHost: {
+			/** @description Whether it would be pushed (an offline host once it connects). */
+			eligible: boolean;
+			/** @description The host. */
+			host_id: string;
+			/** @description Its name. */
+			name: string;
+			/** @description Whether it is connected now. */
+			online: boolean;
+			/**
+			 * @description Why not, such as `up_to_date`, `newer_than_target`, `previously_failed`, `fallback`,
+			 *     `release_target` or an update-target reason.
+			 */
+			reason: string | null;
+		};
+		/** @description A rollout. */
+		WovenAutoRolloutRunView: {
+			/** @description Creation time. */
+			created_at: string;
+			/** @description When it completed or was cancelled. */
+			ended_at: string | null;
+			/** @description Its hosts in queue order. */
+			hosts: components["schemas"]["WovenAutoRolloutHostView"][];
+			/** @description Row id. */
+			id: string;
+			/** @description Why it paused or was cancelled. */
+			pause_reason: string | null;
+			/** @description Nothing is pushed before this time. */
+			settle_until: string;
+			/** @description `waiting`, `running`, `paused`, `completed` or `cancelled`. */
+			state: string;
+			/** @description Last change. */
+			updated_at: string;
+			/** @description The Woven version pushed: the server's. */
+			version: string;
+		};
+		/** @description The automatic Woven rollout. */
+		WovenAutoRolloutView: {
+			/** @description Hosts per batch after the canary of one. */
+			batch_size: number;
+			/** @description `updates.woven_auto_update`. */
+			enabled: boolean;
+			/** @description Every host as a rollout would treat it now. */
+			preview: components["schemas"]["WovenAutoRolloutPreviewHost"][];
+			rollout: components["schemas"]["WovenAutoRolloutRunView"] | null;
+			/**
+			 * Format: int64
+			 * @description Settle delay after the server's start on a new version, in seconds.
+			 */
+			settle_delay_secs: number;
+			/** @description `updates.woven_source`; automatic updates act only with `server`. */
+			source: string;
+			/** @description The version a rollout pushes: this server's. */
+			version: string;
+		};
+		/** @description One file listed in the verified bundle. */
+		WovenBundleArtifactView: {
+			/** @description File name in the bundle dir. */
+			file_name: string;
+			/**
+			 * @description Artifact key, such as `woven-deb-x86_64-unknown-linux-musl`, `install-sh` or
+			 *     `verifier-x86_64-pc-windows-msvc`.
+			 */
+			key: string;
+			/** @description Lower-case hex SHA-256. */
+			sha256: string;
+			/**
+			 * Format: int64
+			 * @description Size in bytes.
+			 */
+			size: number;
+		};
+		/** @description Where the bundle was looked for. */
+		WovenBundleLocationView: {
+			/** @description The server's install kind, such as `tarball` or `unmanaged`. */
+			install_kind: string;
+			/** @description The bundle dir; null when the install has none. */
+			path: string | null;
+			/** @description `install_kind`, `boot_config` (`updates.woven_bundle_dir`) or `none`. */
+			source: string;
+		};
+		/** @description The Woven bundle and the Woven update source. */
+		WovenBundleView: {
+			/** @description Listed files of the verified bundle. */
+			artifacts: components["schemas"]["WovenBundleArtifactView"][];
+			/** @description The version the bundle must have: this server's. */
+			expected_version: string;
+			/**
+			 * Format: int64
+			 * @description Hosts whose update target comes from the release fallback.
+			 */
+			fallback_hosts: number;
+			/** @description Why the fallback is in use, when it is. */
+			fallback_reason: string | null;
+			location: components["schemas"]["WovenBundleLocationView"] | null;
+			/** @description Why the bundle is missing or invalid. */
+			reason: string | null;
+			/** @description `updates.woven_release_fallback`; only used with source `server`. */
+			release_fallback: boolean;
+			/** @description `updates.woven_source`: `server` or `release`. */
+			source: string;
+			/** @description `verifying`, `verified`, `missing` or `invalid`. */
+			status: string;
+			/** @description When the bundle was verified, RFC 3339. */
+			verified_at: string | null;
+			/** @description The verified bundle's version. */
+			version: string | null;
+			/** @description Warnings, such as bundle files the service account may be able to change. */
+			warnings: string[];
+		};
+		/** @description One downloadable file of the bundle. */
+		WovenInstallerFile: {
+			/** @description File name it is saved as. */
+			file_name: string;
+			/** @description Artifact key; the name to download it by. */
+			key: string;
+			/** @description Install kind (`tarball`, `deb`, `rpm`, `zip`, `nsis`); null for scripts and checkers. */
+			kind: string | null;
+			/** @description `linux` or `windows`. */
+			os: string;
+			/** @description `woven`, `update_helper`, `install_script` or `verifier`. */
+			role: string;
+			/** @description Lower-case hex SHA-256. */
+			sha256: string;
+			/**
+			 * Format: int64
+			 * @description Size in bytes.
+			 */
+			size: number;
+			/** @description Target triple; null for the scripts. */
+			target: string | null;
+		};
+		/** @description The installers this server can hand out. */
+		WovenInstallersView: {
+			/** @description Every listed file; empty unless verified. */
+			files: components["schemas"]["WovenInstallerFile"][];
+			/** @description File name of the signed bundle manifest. */
+			manifest_file: string;
+			/** @description Why the bundle cannot be used. */
+			reason: string | null;
+			/** @description File name of its signature. */
+			signature_file: string;
+			/** @description `verifying`, `verified`, `missing` or `invalid`. */
+			status: string;
+			/** @description The bundle's Woven version; null unless verified. */
+			version: string | null;
+		};
+		/** @description Push the host's target Woven version. */
+		WovenUpdateBody: {
+			/** @description Push even though the host already failed or rolled back this version. */
+			confirm_previously_failed?: boolean;
+			/**
+			 * @description The target version the page showed; refused with 409 `update_target_changed` when the
+			 *     host's target is another one by now.
+			 */
+			version: string;
+		};
+		/** @description Push each host's target Woven version where it is `version`. */
+		WovenUpdateBulkBody: {
+			/** @description Hosts to update, at most 500. */
+			host_ids: string[];
+			/** @description The target version; hosts whose target is another one are skipped. */
+			version: string;
+		};
+		/** @description What happened to one host of a bulk push. */
+		WovenUpdateBulkItem: {
+			/**
+			 * @description Why it was skipped: `update_target_changed`, `update_unavailable`,
+			 *     `update_previously_failed` or `woven_update_in_progress`.
+			 */
+			code: string | null;
+			/** @description The command, when queued. */
+			command_id: string | null;
+			/** @description The host. */
+			host_id: string;
+			/** @description Why it was skipped, for people. */
+			message: string | null;
+			/** @description `queued` or `skipped`. */
+			outcome: string;
+			/** @description The update-target reason, such as `bundle_missing` or `newer_than_target`. */
+			reason: string | null;
+			/** @description Where the artifact comes from, when queued. */
+			source: string | null;
+		};
+		/** @description The outcome of a bulk push, in the order the hosts were named. */
+		WovenUpdateBulkResult: {
+			/** @description One entry per distinct host. */
+			hosts: components["schemas"]["WovenUpdateBulkItem"][];
+		};
+		/** @description A queued Woven update. */
+		WovenUpdateQueued: {
+			/** @description The `woven_update` command, followed under `/api/v1/activity/{id}`. */
+			command_id: string;
+			/** @description The host. */
+			host_id: string;
+			/** @description Where the server gets the artifact: `server`, `release` or `release_fallback`. */
+			source: string;
+			/** @description The target version. */
 			version: string;
 		};
 		/** @description A finished write. */
@@ -6667,6 +8824,283 @@ export interface operations {
 			};
 		};
 	};
+	notification_channels_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The channels */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationChannelView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	notification_channels_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewNotificationChannel"];
+			};
+		};
+		responses: {
+			/** @description The channel */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationChannelView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	notification_channels_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Channel id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The channel was deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	notification_channels_update: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Channel id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NotificationChannelPatch"];
+			};
+		};
+		responses: {
+			/** @description The channel */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationChannelView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	notification_channels_test: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Channel id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Whether the destination accepted the message */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ChannelTestResult"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	smtp_outbox: {
 		parameters: {
 			query?: {
@@ -6885,6 +9319,10 @@ export interface operations {
 				action?: string;
 				target_type?: string;
 				target_id?: string;
+				/** @description Request id from an error message or the `x-request-id` header. */
+				request_id?: string;
+				/** @description `success`, `denied` or `error`. */
+				outcome?: string;
 				/** @description Inclusive start, RFC 3339 UTC (`2026-12-18T10:00:00Z`). */
 				from?: string;
 				/** @description Exclusive end, RFC 3339 UTC. */
@@ -8548,6 +10986,457 @@ export interface operations {
 			};
 		};
 	};
+	games_currency_cost: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The cost */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameCost"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_set_currency_cost: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["GameCostBody"];
+			};
+		};
+		responses: {
+			/** @description The cost */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameCost"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_discovery: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The reports and what the game still needs */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["DiscoveryOverview"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_discovery_scan: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ScanRequest"];
+			};
+		};
+		responses: {
+			/** @description The scan is queued */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ScanQueued"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_discovery_accept: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description Report id */
+				report_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ChoicesBody"];
+			};
+		};
+		responses: {
+			/** @description The default profile was changed */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["Accepted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The default profile changed since the given version (`version_conflict`) */
+			412: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_discovery_dismiss: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description Report id */
+				report_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The report is dismissed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	game_discovery_preview: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description Report id */
+				report_id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ChoicesBody"];
+			};
+		};
+		responses: {
+			/** @description The additions */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["DiscoveryDiff"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	games_export: {
 		parameters: {
 			query?: never;
@@ -9377,6 +12266,172 @@ export interface operations {
 			};
 		};
 	};
+	hosts_woven_installers: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The bundled installers */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WovenInstallersView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_woven_installer_download: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description `woven-bundle.json`, `woven-bundle.json.minisig2` or an artifact key */
+				name: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The file */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/octet-stream": number[];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many downloads are running (`install_busy`) */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_woven_update_bulk: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["WovenUpdateBulkBody"];
+			};
+		};
+		responses: {
+			/** @description What happened to each host */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WovenUpdateBulkResult"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	hosts_get: {
 		parameters: {
 			query?: never;
@@ -9529,6 +12584,110 @@ export interface operations {
 			};
 		};
 	};
+	hosts_allotment_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The allotment */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AllotmentView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_allotment_put: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PutAllotment"];
+			};
+		};
+		responses: {
+			/** @description The allotment after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AllotmentView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	hosts_disable: {
 		parameters: {
 			query?: never;
@@ -9629,6 +12788,267 @@ export interface operations {
 				content: {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
+			};
+		};
+	};
+	hosts_permissions: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The caller's permissions on the host */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PermissionSummary"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_get_watch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The watch state */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WatchView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_watch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Watching */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WatchView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_unwatch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Not watching */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WatchView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	hosts_woven_update: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Host id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["WovenUpdateBody"];
+			};
+		};
+		responses: {
+			/** @description The update is queued */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WovenUpdateQueued"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description `update_target_changed`, `update_unavailable`, `update_previously_failed` or `woven_update_in_progress` */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 		};
 	};
@@ -10165,6 +13585,178 @@ export interface operations {
 			};
 		};
 	};
+	ip_rules_list: {
+		parameters: {
+			query?: {
+				/** @description Only rules with this action. */
+				action?: components["schemas"]["IpRuleAction"];
+				/** @description Only rules from this source. */
+				source?: components["schemas"]["IpRuleSource"];
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The rules */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["IpRuleListing"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	ip_rules_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewIpRule"];
+			};
+		};
+		responses: {
+			/** @description The new rule */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["IpRuleView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	ip_rules_delete: {
+		parameters: {
+			query?: {
+				/** @description Remove the rule even though the caller's own address is refused afterwards. */
+				confirm_lockout?: boolean;
+			};
+			header?: never;
+			path: {
+				/** @description Rule id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Removed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	jobs_list: {
 		parameters: {
 			query?: never;
@@ -10316,6 +13908,127 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_avatar_put: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"multipart/form-data": components["schemas"]["AvatarUpload"];
+			};
+		};
+		responses: {
+			/** @description The preferences with the new avatar validator */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PreferencesView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Larger than users.avatar_max_bytes */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_avatar_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description No avatar is set */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_currency: {
+		parameters: {
+			query?: {
+				/** @description Rows to return, 1 to 200; 50 by default. */
+				limit?: number;
+				/** @description Rows to skip, newest first; 0 by default. */
+				offset?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The statement */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CurrencyStatement"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -10845,6 +14558,318 @@ export interface operations {
 			};
 		};
 	};
+	me_notification_channels_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The caller's channels */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationChannelView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_notification_channels_create: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NewNotificationChannel"];
+			};
+		};
+		responses: {
+			/** @description The channel */
+			201: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationChannelView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_notification_channels_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Channel id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The channel was deleted */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_notification_channels_update: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Channel id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NotificationChannelPatch"];
+			};
+		};
+		responses: {
+			/** @description The channel */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationChannelView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_notification_channels_test: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Channel id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Whether the destination accepted the message */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ChannelTestResult"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
+			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_notification_preferences_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The preferences */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationPreferencesView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_notification_preferences_put: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["NotificationPreferencesBody"];
+			};
+		};
+		responses: {
+			/** @description The preferences after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["NotificationPreferencesView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	auth_change_password: {
 		parameters: {
 			query?: never;
@@ -10896,6 +14921,196 @@ export interface operations {
 			};
 			/** @description Too many requests (`rate_limited`); see the `Retry-After` header */
 			429: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_preferences_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The preferences */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PreferencesView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_preferences_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["PreferencesPatch"];
+			};
+		};
+		responses: {
+			/** @description The preferences after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PreferencesView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_profile_patch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["ProfilePatch"];
+			};
+		};
+		responses: {
+			/** @description The profile after the change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AccountProfileView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_sessions_list: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The sessions */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["SessionEntry"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	me_sessions_revoke: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Session id from the list */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The session ended */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -14620,6 +18835,56 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_permissions: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The caller's permissions on the server */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["PermissionSummary"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
 		};
 	};
 	servers_patch_ports: {
@@ -15807,6 +20072,156 @@ export interface operations {
 			};
 		};
 	};
+	servers_get_watch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The watch state */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WatchView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_watch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Watching */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WatchView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_unwatch: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Not watching */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WatchView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	service_accounts_list: {
 		parameters: {
 			query?: never;
@@ -16541,6 +20956,807 @@ export interface operations {
 				content: {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_apply: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["UpdateApplyBody"];
+			};
+		};
+		responses: {
+			/** @description The update started */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_check: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The update status after the check */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["UpdateStatusView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_dismiss_restore: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Restore id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Dismissed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_rollback: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["UpdateRollbackBody"];
+			};
+		};
+		responses: {
+			/** @description The rollback started */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_status: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The update status */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["UpdateStatusView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_woven_auto_rollout: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The rollout */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WovenAutoRolloutView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_woven_auto_rollout_cancel: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Cancelled */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_woven_auto_rollout_resume: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Resumed */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	updates_woven_bundle: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The Woven bundle */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["WovenBundleView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_list: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of accounts */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_UserSummary"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_lookup: {
+		parameters: {
+			query: {
+				/** @description Part of the display name, at least two characters. */
+				q: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Matching accounts */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["UserMatch"][];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The account */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["UserDetail"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_avatar_get: {
+		parameters: {
+			query?: {
+				/** @description The validator from the preferences, so a new upload replaces cached copies. */
+				v?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The image */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"image/png": number[];
+				};
+			};
+			/** @description Unchanged */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_currency_adjust: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description User id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CurrencyAdjust"];
+			};
+		};
+		responses: {
+			/** @description The new balance */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CurrencyBalance"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_disable: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The account is disabled */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	users_enable: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Account id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The account is enabled */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description Authentication is required (`unauthorized`) */
 			401: {

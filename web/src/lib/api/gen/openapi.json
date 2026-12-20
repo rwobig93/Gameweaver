@@ -380,6 +380,366 @@
 				]
 			}
 		},
+		"/api/v1/admin/notification-channels": {
+			"get": {
+				"tags": ["notifications"],
+				"summary": "The channels with their delivery status.",
+				"operationId": "notification_channels_list",
+				"responses": {
+					"200": {
+						"description": "The channels",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/NotificationChannelView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["notifications"],
+				"summary": "Create a channel. A webhook needs a signing secret of 16 to 256 characters; the URL must\npass the outbound policy.",
+				"operationId": "notification_channels_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewNotificationChannel"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The channel",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationChannelView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/admin/notification-channels/{id}": {
+			"delete": {
+				"tags": ["notifications"],
+				"summary": "Delete a channel with its queued deliveries.",
+				"operationId": "notification_channels_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Channel id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The channel was deleted"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["notifications"],
+				"summary": "Change a channel; absent fields stay.",
+				"operationId": "notification_channels_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Channel id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NotificationChannelPatch"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The channel",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationChannelView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/admin/notification-channels/{id}/test": {
+			"post": {
+				"tags": ["notifications"],
+				"summary": "Send a fixed test message to the channel now and record the outcome on it.",
+				"operationId": "notification_channels_test",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Channel id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Whether the destination accepted the message",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ChannelTestResult"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/admin/smtp/outbox": {
 			"get": {
 				"tags": ["email"],
@@ -697,6 +1057,24 @@
 					{
 						"name": "target_id",
 						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "request_id",
+						"in": "query",
+						"description": "Request id from an error message or the `x-request-id` header.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "outcome",
+						"in": "query",
+						"description": "`success`, `denied` or `error`.",
 						"required": false,
 						"schema": {
 							"type": "string"
@@ -2925,6 +3303,630 @@
 				]
 			}
 		},
+		"/api/v1/games/{id}/currency-cost": {
+			"get": {
+				"tags": ["currency"],
+				"summary": "The cost of one server of a game. Needs `game.view`.",
+				"operationId": "games_currency_cost",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The cost",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameCost"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["currency"],
+				"summary": "Set what one server of a game costs. Needs `game.manage`; audited. Applies to servers\ncreated afterwards; a refund returns what was charged.",
+				"operationId": "games_set_currency_cost",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/GameCostBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The cost",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameCost"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/discovery": {
+			"get": {
+				"tags": ["games"],
+				"summary": "Discovery reports and suggestions of a game, newest report first. Needs `game.manage`.",
+				"operationId": "game_discovery",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The reports and what the game still needs",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/DiscoveryOverview"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/discovery/scan": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Scan an installed server's directory for executables and configuration files. The scan\nreads names, sizes and the first bytes of small configuration files and runs nothing; the\nresult appears as a pending report. Needs `game.manage` and `server.view` on the server.",
+				"operationId": "game_discovery_scan",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ScanRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The scan is queued",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ScanQueued"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/discovery/{report_id}/accept": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Add the chosen suggestions to the game's default profile and mark the report accepted.\nSend the profile's version as `expected_version`; a stale version gets 412\n`version_conflict`. Needs `game.manage`.",
+				"operationId": "game_discovery_accept",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "report_id",
+						"in": "path",
+						"description": "Report id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ChoicesBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The default profile was changed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Accepted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"412": {
+						"description": "The default profile changed since the given version (`version_conflict`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/discovery/{report_id}/dismiss": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Dismiss a pending report; nothing changes in the default profile. Needs `game.manage`.",
+				"operationId": "game_discovery_dismiss",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "report_id",
+						"in": "path",
+						"description": "Report id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The report is dismissed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/discovery/{report_id}/preview": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Show what accepting the chosen suggestions would add to the default profile, without\nchanging anything. Needs `game.manage`.",
+				"operationId": "game_discovery_preview",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "report_id",
+						"in": "path",
+						"description": "Report id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ChoicesBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The additions",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/DiscoveryDiff"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/games/{id}/export": {
 			"get": {
 				"tags": ["games"],
@@ -4092,6 +5094,223 @@
 				]
 			}
 		},
+		"/api/v1/hosts/woven-installers": {
+			"get": {
+				"tags": ["hosts"],
+				"summary": "The bundle state and its files with sizes and SHA-256 values.",
+				"operationId": "hosts_woven_installers",
+				"responses": {
+					"200": {
+						"description": "The bundled installers",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WovenInstallersView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/woven-installers/{name}": {
+			"get": {
+				"tags": ["hosts"],
+				"summary": "Download `woven-bundle.json`, its signature or a listed file as an attachment. 409\n`bundle_unavailable` when the bundle is not verified, 503 `install_busy` with\n`Retry-After` when too many downloads run.",
+				"operationId": "hosts_woven_installer_download",
+				"parameters": [
+					{
+						"name": "name",
+						"in": "path",
+						"description": "`woven-bundle.json`, `woven-bundle.json.minisig2` or an artifact key",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The file",
+						"content": {
+							"application/octet-stream": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"type": "integer",
+										"format": "int32",
+										"minimum": 0
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"503": {
+						"description": "Too many downloads are running (`install_busy`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/woven-update": {
+			"post": {
+				"tags": ["hosts"],
+				"summary": "Push the target Woven version to several hosts. Hosts whose target is not `version`, that\nalready failed it or that have an update running are skipped with the reason. Needs\n`host.manage` on every host; nothing is queued otherwise.",
+				"operationId": "hosts_woven_update_bulk",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/WovenUpdateBulkBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "What happened to each host",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WovenUpdateBulkResult"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/hosts/{id}": {
 			"get": {
 				"tags": ["hosts"],
@@ -4295,6 +5514,150 @@
 				]
 			}
 		},
+		"/api/v1/hosts/{id}/allotment": {
+			"get": {
+				"tags": ["hosts"],
+				"summary": "A host's visibility, server limits, resource reserves and current usage. Needs\n`host.view` on the host.",
+				"operationId": "hosts_allotment_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The allotment",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AllotmentView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["hosts"],
+				"summary": "Replace a host's visibility, server limits and resource reserves. Needs `host.manage`\non the host. Making a private host public needs `confirm_public: true`; the change is\naudited.",
+				"operationId": "hosts_allotment_put",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PutAllotment"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The allotment after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AllotmentView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/hosts/{id}/disable": {
 			"post": {
 				"tags": ["hosts"],
@@ -4428,6 +5791,355 @@
 								}
 							}
 						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/{id}/permissions": {
+			"get": {
+				"tags": ["hosts"],
+				"summary": "The verbs the caller holds on one host, so the UI offers only what will work. Needs\n`host.view`.",
+				"operationId": "hosts_permissions",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The caller's permissions on the host",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PermissionSummary"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/{id}/watch": {
+			"get": {
+				"tags": ["hosts"],
+				"summary": "Whether the caller watches the host. Needs `host.view`.",
+				"operationId": "hosts_get_watch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The watch state",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["hosts"],
+				"summary": "Watch the host: the caller is told when it goes offline. Needs `host.view`.",
+				"operationId": "hosts_watch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Watching",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["hosts"],
+				"summary": "Stop watching the host. Owners are still told. Needs `host.view`.",
+				"operationId": "hosts_unwatch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Not watching",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/hosts/{id}/woven-update": {
+			"post": {
+				"tags": ["hosts"],
+				"summary": "Push the host's target Woven version. Running game servers stay up; Woven waits for\nrunning commands first. Needs `host.manage` on the host.",
+				"operationId": "hosts_woven_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Host id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/WovenUpdateBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The update is queued",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WovenUpdateQueued"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "`update_target_changed`, `update_unavailable`, `update_previously_failed` or `woven_update_in_progress`"
 					}
 				},
 				"security": [
@@ -5124,6 +6836,238 @@
 				]
 			}
 		},
+		"/api/v1/ip-rules": {
+			"get": {
+				"tags": ["ip-rules"],
+				"summary": "The rules, the caller's own address and whether allowlist mode is on. Needs\n`settings.manage`.",
+				"operationId": "ip_rules_list",
+				"parameters": [
+					{
+						"name": "action",
+						"in": "query",
+						"description": "Only rules with this action.",
+						"required": false,
+						"schema": {
+							"$ref": "#/components/schemas/IpRuleAction"
+						}
+					},
+					{
+						"name": "source",
+						"in": "query",
+						"description": "Only rules from this source.",
+						"required": false,
+						"schema": {
+							"$ref": "#/components/schemas/IpRuleSource"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The rules",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/IpRuleListing"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["ip-rules"],
+				"summary": "Add a manual rule. Needs `settings.manage`; audited. An automatic block of the same\nrange is replaced. 409 `ip_rule_exists` when the range already has a manual rule with\nthis action, 409 `ip_rule_limit` past 1,000 manual rules, and 409\n`ip_rule_locks_out_caller` when the rule would refuse the caller and `confirm_lockout`\nis not set. Needs a fresh second factor like the other account-admission changes.",
+				"operationId": "ip_rules_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewIpRule"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The new rule",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/IpRuleView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/ip-rules/{id}": {
+			"delete": {
+				"tags": ["ip-rules"],
+				"summary": "Remove a rule, manual or automatic. Needs `settings.manage`; audited. 409\n`ip_rule_locks_out_caller` when removing it would refuse the caller (an allow rule\ncovering the caller while other allow rules remain) and `confirm_lockout` is not set.",
+				"operationId": "ip_rules_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Rule id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "confirm_lockout",
+						"in": "query",
+						"description": "Remove the rule even though the caller's own address is refused afterwards.",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Removed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/jobs": {
 			"get": {
 				"tags": ["jobs"],
@@ -5321,6 +7265,170 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/avatar": {
+			"put": {
+				"tags": ["me"],
+				"summary": "Replace the caller's avatar as `multipart/form-data` with one `file` field. The image is\ndecoded and stored again as a PNG of at most 256x256 pixels without metadata. Larger than\n`users.avatar_max_bytes` is 413 `avatar_too_large`; anything but PNG, JPEG or WebP (SVG\nincluded) is 400.",
+				"operationId": "me_avatar_put",
+				"requestBody": {
+					"content": {
+						"multipart/form-data": {
+							"schema": {
+								"$ref": "#/components/schemas/AvatarUpload"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The preferences with the new avatar validator",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PreferencesView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "Larger than users.avatar_max_bytes",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["me"],
+				"summary": "Remove the caller's avatar.",
+				"operationId": "me_avatar_delete",
+				"responses": {
+					"204": {
+						"description": "No avatar is set"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/currency": {
+			"get": {
+				"tags": ["currency"],
+				"summary": "The caller's balance and ledger. Needs a signed-in account; empty while the currency is\noff.",
+				"operationId": "me_currency",
+				"parameters": [
+					{
+						"name": "limit",
+						"in": "query",
+						"description": "Rows to return, 1 to 200; 50 by default.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int64"
+						}
+					},
+					{
+						"name": "offset",
+						"in": "query",
+						"description": "Rows to skip, newest first; 0 by default.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int64"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The statement",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CurrencyStatement"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -5977,6 +8085,418 @@
 				]
 			}
 		},
+		"/api/v1/me/notification-channels": {
+			"get": {
+				"tags": ["notifications"],
+				"summary": "The caller's own channels with their delivery status.",
+				"operationId": "me_notification_channels_list",
+				"responses": {
+					"200": {
+						"description": "The caller's channels",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/NotificationChannelView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"post": {
+				"tags": ["notifications"],
+				"summary": "Create a personal channel that receives events about the servers and hosts the caller\nowns. The caller needs to own a server or a host and may keep 10 channels.",
+				"operationId": "me_notification_channels_create",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NewNotificationChannel"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"201": {
+						"description": "The channel",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationChannelView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/notification-channels/{id}": {
+			"delete": {
+				"tags": ["notifications"],
+				"summary": "Delete one of the caller's channels; another account's channel is a 404.",
+				"operationId": "me_notification_channels_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Channel id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The channel was deleted"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["notifications"],
+				"summary": "Change one of the caller's channels; another account's channel is a 404.",
+				"operationId": "me_notification_channels_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Channel id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NotificationChannelPatch"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The channel",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationChannelView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/notification-channels/{id}/test": {
+			"post": {
+				"tags": ["notifications"],
+				"summary": "Send a fixed test message to one of the caller's channels now.",
+				"operationId": "me_notification_channels_test",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Channel id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Whether the destination accepted the message",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ChannelTestResult"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"429": {
+						"description": "Too many requests (`rate_limited`); see the `Retry-After` header",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/notification-preferences": {
+			"get": {
+				"tags": ["notifications"],
+				"summary": "The caller's notification preferences.",
+				"operationId": "me_notification_preferences_get",
+				"responses": {
+					"200": {
+						"description": "The preferences",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationPreferencesView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["notifications"],
+				"summary": "Replace the event types the caller also wants by email.",
+				"operationId": "me_notification_preferences_put",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NotificationPreferencesBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The preferences after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NotificationPreferencesView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/me/password": {
 			"post": {
 				"tags": ["auth"],
@@ -6047,6 +8567,256 @@
 				"security": [
 					{
 						"session_cookie": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/preferences": {
+			"get": {
+				"tags": ["me"],
+				"summary": "The caller's preferences; defaults until something is saved.",
+				"operationId": "me_preferences_get",
+				"responses": {
+					"200": {
+						"description": "The preferences",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PreferencesView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"patch": {
+				"tags": ["me"],
+				"summary": "Change the fields that are present; colours must be `#RRGGBB`.",
+				"operationId": "me_preferences_patch",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PreferencesPatch"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The preferences after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PreferencesView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/profile": {
+			"patch": {
+				"tags": ["me"],
+				"summary": "Change the caller's display name.",
+				"operationId": "me_profile_patch",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ProfilePatch"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The profile after the change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AccountProfileView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/sessions": {
+			"get": {
+				"tags": ["me"],
+				"summary": "The caller's sessions, newest first.",
+				"operationId": "me_sessions_list",
+				"responses": {
+					"200": {
+						"description": "The sessions",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/SessionEntry"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/me/sessions/{id}": {
+			"delete": {
+				"tags": ["me"],
+				"summary": "End one of the caller's other sessions; the current one ends through sign-out.",
+				"operationId": "me_sessions_revoke",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Session id from the list",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The session ended"
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
 					}
 				]
 			}
@@ -11077,6 +13847,74 @@
 								}
 							}
 						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/permissions": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "The verbs the caller holds on one server, so the UI offers only what will work. Needs\n`server.view`.",
+				"operationId": "servers_permissions",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The caller's permissions on the server",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PermissionSummary"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
 					}
 				},
 				"security": [
@@ -12705,6 +15543,206 @@
 				]
 			}
 		},
+		"/api/v1/servers/{id}/watch": {
+			"get": {
+				"tags": ["servers"],
+				"summary": "Whether the caller watches the server. Needs `server.view`.",
+				"operationId": "servers_get_watch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The watch state",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"put": {
+				"tags": ["servers"],
+				"summary": "Watch the server: its crashes and failed backups notify the caller. Needs `server.view`.",
+				"operationId": "servers_watch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Watching",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["servers"],
+				"summary": "Stop watching the server. Owners are still told. Needs `server.view`.",
+				"operationId": "servers_unwatch",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Not watching",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/service-accounts": {
 			"get": {
 				"tags": ["tokens"],
@@ -13672,6 +16710,1059 @@
 				]
 			}
 		},
+		"/api/v1/updates/apply": {
+			"post": {
+				"tags": ["updates"],
+				"summary": "Start an update. Every refusal (`docker_install`, `self_update_unavailable`,\n`no_update_available`, `version_previously_failed`, `pg_tools_missing`,\n`pg_restore_not_permitted`, `insufficient_disk_space`, `update_in_progress`) comes before\nanything is downloaded or stopped; follow the progress on `GET /api/v1/updates/status`.",
+				"operationId": "updates_apply",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateApplyBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The update started"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/check": {
+			"post": {
+				"tags": ["updates"],
+				"summary": "Run the update check now (fetches the signed manifest when the check is on).",
+				"operationId": "updates_check",
+				"responses": {
+					"200": {
+						"description": "The update status after the check",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UpdateStatusView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/restores/{id}/dismiss": {
+			"post": {
+				"tags": ["updates"],
+				"summary": "Hide a database-restore notice.",
+				"operationId": "updates_dismiss_restore",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Restore id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "Dismissed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/rollback": {
+			"post": {
+				"tags": ["updates"],
+				"summary": "Roll back the last confirmed update to the previous version: with the database snapshot\nwithin 7 days of the update, binary only afterwards when the update ran no migrations.",
+				"operationId": "updates_rollback",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateRollbackBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The rollback started"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/status": {
+			"get": {
+				"tags": ["updates"],
+				"summary": "Version, install kind, the last check, the pre-check, the current or last attempt with\nits log, the rollback on offer and open database-restore notices.",
+				"operationId": "updates_status",
+				"responses": {
+					"200": {
+						"description": "The update status",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UpdateStatusView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/woven-auto-rollout": {
+			"get": {
+				"tags": ["updates"],
+				"summary": "The automatic Woven rollout, its hosts and which hosts a rollout would push now.",
+				"operationId": "updates_woven_auto_rollout",
+				"responses": {
+					"200": {
+						"description": "The rollout",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WovenAutoRolloutView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/woven-auto-rollout/cancel": {
+			"post": {
+				"tags": ["updates"],
+				"summary": "Cancel the open rollout: queued hosts are skipped, running updates finish; 409\n`no_rollout` when none is open.",
+				"operationId": "updates_woven_auto_rollout_cancel",
+				"responses": {
+					"204": {
+						"description": "Cancelled"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/woven-auto-rollout/resume": {
+			"post": {
+				"tags": ["updates"],
+				"summary": "Resume a paused rollout; 409 `not_paused` when none is paused.",
+				"operationId": "updates_woven_auto_rollout_resume",
+				"responses": {
+					"204": {
+						"description": "Resumed"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/updates/woven-bundle": {
+			"get": {
+				"tags": ["updates"],
+				"summary": "The bundle status, the source and fallback settings, and the hosts on a fallback target.",
+				"operationId": "updates_woven_bundle",
+				"responses": {
+					"200": {
+						"description": "The Woven bundle",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WovenBundleView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users": {
+			"get": {
+				"tags": ["users"],
+				"summary": "Accounts of people and service accounts.",
+				"description": "Filters: `filter[role]` (a role id), `filter[status]` (`active`, `disabled` or\n`pending`) and `filter[kind]` (`user` or `service`). `q` matches the username, display\nname and email. Sort by `username` (default), `display_name`, `email` or `created_at`.",
+				"operationId": "users_list",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of accounts",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_UserSummary"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/lookup": {
+			"get": {
+				"tags": ["users"],
+				"summary": "Find accounts by display name, for the dialogs that share a server, host or profile or\nhand one over.",
+				"description": "Open to callers who hold a permissions verb (`server.permissions`, `host.permissions`,\n`profile.permissions`), `user.manage` or `role.manage`, on anything. Returns only the id\nand display name of active, non-service accounts, at most ten, and nothing for a query\nunder two characters.",
+				"operationId": "users_lookup",
+				"parameters": [
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Part of the display name, at least two characters.",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Matching accounts",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/UserMatch"
+									}
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}": {
+			"get": {
+				"tags": ["users"],
+				"summary": "One account.",
+				"operationId": "users_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The account",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/UserDetail"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}/avatar": {
+			"get": {
+				"tags": ["me"],
+				"summary": "The avatar of an account as a PNG, for any signed-in caller. Served with\n`X-Content-Type-Options: nosniff`, a long private cache and an `ETag`; 304 on a matching\n`If-None-Match`; 404 without an avatar.",
+				"operationId": "users_avatar_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "v",
+						"in": "query",
+						"description": "The validator from the preferences, so a new upload replaces cached copies.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The image",
+						"content": {
+							"image/png": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"type": "integer",
+										"format": "int32",
+										"minimum": 0
+									}
+								}
+							}
+						}
+					},
+					"304": {
+						"description": "Unchanged"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}/currency/adjust": {
+			"post": {
+				"tags": ["currency"],
+				"summary": "Add tokens to or take tokens from an account. Needs `user.manage`; audited. A debit\nbeyond the balance gets 402 `insufficient_currency`; 409 `currency_disabled` while the\ncurrency is off.",
+				"operationId": "users_currency_adjust",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "User id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CurrencyAdjust"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The new balance",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CurrencyBalance"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}/disable": {
+			"post": {
+				"tags": ["users"],
+				"summary": "Disable an account: it is signed out everywhere, its API tokens are revoked and its open\n`WebSockets` close. Refused with 409 `last_admin` for the only enabled Admin and with 409\nfor the caller's own account. Asks for a fresh second factor (`auth.stepup.users_roles`).",
+				"operationId": "users_disable",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The account is disabled"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/users/{id}/enable": {
+			"post": {
+				"tags": ["users"],
+				"summary": "Enable a disabled account. Revoked API tokens do not come back.",
+				"operationId": "users_enable",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Account id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The account is enabled"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/users/{id}/mfa": {
 			"delete": {
 				"tags": ["mfa"],
@@ -14177,6 +18268,17 @@
 					}
 				}
 			},
+			"AccountProfileView": {
+				"type": "object",
+				"description": "The caller's profile after a change.",
+				"required": ["display_name"],
+				"properties": {
+					"display_name": {
+						"type": "string",
+						"description": "The display name now stored."
+					}
+				}
+			},
 			"ActionAccepted": {
 				"type": "object",
 				"description": "A queued action.",
@@ -14294,6 +18396,46 @@
 					}
 				}
 			},
+			"AllotmentView": {
+				"type": "object",
+				"description": "A host's allotment and what is in use.",
+				"required": ["visibility", "max_servers", "max_servers_per_user", "reserve_cpu_pct", "reserve_ram_mb", "reserve_disk_gb", "usage"],
+				"properties": {
+					"max_servers": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Most servers on the host; null for no limit."
+					},
+					"max_servers_per_user": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Most servers of one account on the host; null for no limit."
+					},
+					"reserve_cpu_pct": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Percent of CPU kept free, 0 to 100."
+					},
+					"reserve_disk_gb": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Disk space kept free, in GB."
+					},
+					"reserve_ram_mb": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Memory kept free, in MB."
+					},
+					"usage": {
+						"$ref": "#/components/schemas/Usage",
+						"description": "Servers and owners now."
+					},
+					"visibility": {
+						"type": "string",
+						"description": "`public` (every signed-in account may create servers here) or `private` (only\naccounts with a grant on the host)."
+					}
+				}
+			},
 			"ApiErrorBody": {
 				"type": "object",
 				"description": "The JSON body of every error response.",
@@ -14345,6 +18487,18 @@
 					"status": {
 						"type": "string",
 						"description": "The state to show as a badge, such as `crashed`, `offline` or `failed`."
+					}
+				}
+			},
+			"AvatarUpload": {
+				"type": "object",
+				"description": "An avatar upload: one `file` field.",
+				"required": ["file"],
+				"properties": {
+					"file": {
+						"type": "string",
+						"format": "binary",
+						"description": "A PNG, JPEG or WebP image."
 					}
 				}
 			},
@@ -14466,6 +18620,53 @@
 					"status": {
 						"type": "string",
 						"description": "`pending`, `ready`, `failed` or `deleting`."
+					}
+				}
+			},
+			"Banner": {
+				"type": "object",
+				"description": "A configured banner.",
+				"required": ["enabled", "level", "markdown"],
+				"properties": {
+					"enabled": {
+						"type": "boolean",
+						"description": "The banner is shown."
+					},
+					"level": {
+						"type": "string",
+						"description": "How prominent it is: `info`, `warning` or `error`."
+					},
+					"markdown": {
+						"type": "string",
+						"description": "Markdown for the client to sanitise and render."
+					}
+				}
+			},
+			"Banners": {
+				"type": "object",
+				"description": "Both banners as shown to a signed-in account; a banner that is off or empty is absent.",
+				"properties": {
+					"bottom": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/Banner",
+								"description": "Below the page content."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"top": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/Banner",
+								"description": "Above the page content."
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				}
 			},
@@ -14748,6 +18949,21 @@
 				},
 				"additionalProperties": false
 			},
+			"ChannelTestResult": {
+				"type": "object",
+				"description": "The outcome of a test message.",
+				"required": ["ok", "message"],
+				"properties": {
+					"message": {
+						"type": "string",
+						"description": "What happened, in words for people; never the URL."
+					},
+					"ok": {
+						"type": "boolean",
+						"description": "The destination accepted the message."
+					}
+				}
+			},
 			"CheckReport": {
 				"type": "object",
 				"description": "What a check found.",
@@ -14843,6 +19059,36 @@
 					}
 				}
 			},
+			"ChoicesBody": {
+				"type": "object",
+				"description": "The suggestions to take from a report.",
+				"properties": {
+					"configs": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ConfigBody"
+						},
+						"description": "The configuration resources to add."
+					},
+					"expected_version": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "The default profile's version you read; required to accept."
+					},
+					"launch": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/LaunchBody",
+								"description": "The launch step to add."
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"additionalProperties": false
+			},
 			"CloneProfile": {
 				"type": "object",
 				"description": "Options of a clone.",
@@ -14866,6 +19112,61 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"ConfigBody": {
+				"type": "object",
+				"description": "A configuration resource to add.",
+				"required": ["path", "key"],
+				"properties": {
+					"content": {
+						"type": ["string", "null"],
+						"description": "`raw`, `ini`, `json` or `xml`; the suggestion's type when absent."
+					},
+					"key": {
+						"type": "string",
+						"description": "The resource's key."
+					},
+					"path": {
+						"type": "string",
+						"description": "A suggested configuration file of the report."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ConfigView": {
+				"type": "object",
+				"description": "A suggested configuration file.",
+				"required": ["path", "size_bytes", "format", "content", "confidence", "suggested_key"],
+				"properties": {
+					"confidence": {
+						"type": "integer",
+						"format": "int32",
+						"description": "1 to 100.",
+						"minimum": 0
+					},
+					"content": {
+						"type": "string",
+						"description": "The content type the resource would get: `raw`, `ini`, `json` or `xml`."
+					},
+					"format": {
+						"type": "string",
+						"description": "The format the host detected: `ini`, `json`, `xml`, `properties` or `text`."
+					},
+					"path": {
+						"type": "string",
+						"description": "Path relative to the server directory."
+					},
+					"size_bytes": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes.",
+						"minimum": 0
+					},
+					"suggested_key": {
+						"type": "string",
+						"description": "A resource key to start from."
+					}
+				}
 			},
 			"Confirmation": {
 				"type": "object",
@@ -15091,7 +19392,7 @@
 			"CreateOptions": {
 				"type": "object",
 				"description": "What the wizard needs for one game and host.",
-				"required": ["hosts", "ports", "acceptances", "settings"],
+				"required": ["hosts", "ports", "acceptances", "settings", "currency"],
 				"properties": {
 					"acceptances": {
 						"type": "array",
@@ -15099,6 +19400,17 @@
 							"$ref": "#/components/schemas/AcceptanceOption"
 						},
 						"description": "Acceptances the game requires."
+					},
+					"currency": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/CurrencyOption",
+								"description": "The currency and the caller's balance; absent while the currency is off."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"hosts": {
 						"type": "array",
@@ -15252,6 +19564,152 @@
 					}
 				}
 			},
+			"CurrencyAdjust": {
+				"type": "object",
+				"description": "A balance change.",
+				"required": ["amount"],
+				"properties": {
+					"amount": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The change, -1,000,000 to 1,000,000 and not 0; negative takes tokens away."
+					},
+					"note": {
+						"type": "string",
+						"description": "Why, up to 256 characters."
+					}
+				},
+				"additionalProperties": false
+			},
+			"CurrencyBalance": {
+				"type": "object",
+				"description": "The balance after a change.",
+				"required": ["balance"],
+				"properties": {
+					"balance": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The new balance."
+					}
+				}
+			},
+			"CurrencyOption": {
+				"type": "object",
+				"description": "The currency, present while it is enabled.",
+				"required": ["name", "balance"],
+				"properties": {
+					"balance": {
+						"type": "integer",
+						"format": "int64",
+						"description": "What the caller can spend."
+					},
+					"name": {
+						"type": "string",
+						"description": "What the currency is called."
+					}
+				}
+			},
+			"CurrencyStatement": {
+				"type": "object",
+				"description": "The caller's currency statement.",
+				"required": ["enabled", "name", "balance", "total", "entries"],
+				"properties": {
+					"balance": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The caller's balance."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether the currency is in use; false hides the currency UI."
+					},
+					"entries": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/LedgerEntry"
+						},
+						"description": "The requested page, newest first."
+					},
+					"name": {
+						"type": "string",
+						"description": "What the currency is called."
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "How many ledger rows the caller has."
+					}
+				}
+			},
+			"CustomTheme": {
+				"type": "object",
+				"description": "One custom theme; every colour is `#RRGGBB`.",
+				"required": [
+					"name",
+					"primary",
+					"secondary",
+					"tertiary",
+					"surface",
+					"background",
+					"title_bar",
+					"nav_bar",
+					"success",
+					"error",
+					"info",
+					"warning"
+				],
+				"properties": {
+					"background": {
+						"type": "string",
+						"description": "Page background."
+					},
+					"error": {
+						"type": "string",
+						"description": "Error status colour."
+					},
+					"info": {
+						"type": "string",
+						"description": "Information status colour."
+					},
+					"name": {
+						"type": "string",
+						"description": "Label shown in the theme list, 1 to 40 characters."
+					},
+					"nav_bar": {
+						"type": "string",
+						"description": "Navigation drawer background."
+					},
+					"primary": {
+						"type": "string",
+						"description": "Main accent colour."
+					},
+					"secondary": {
+						"type": "string",
+						"description": "Second accent colour."
+					},
+					"success": {
+						"type": "string",
+						"description": "Success status colour."
+					},
+					"surface": {
+						"type": "string",
+						"description": "Card and panel background."
+					},
+					"tertiary": {
+						"type": "string",
+						"description": "Third accent colour."
+					},
+					"title_bar": {
+						"type": "string",
+						"description": "Top bar background."
+					},
+					"warning": {
+						"type": "string",
+						"description": "Warning status colour."
+					}
+				},
+				"additionalProperties": false
+			},
 			"DashboardSummary": {
 				"type": "object",
 				"description": "The dashboard figures.",
@@ -15286,6 +19744,55 @@
 					}
 				}
 			},
+			"DbRestoreNotice": {
+				"type": "object",
+				"description": "A database restore whose notice is open.",
+				"required": ["id", "restored_at", "source", "from_version", "to_version", "carried_over", "sessions_revoked", "tokens_revoked", "undone"],
+				"properties": {
+					"carried_over": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Audit rows carried over."
+					},
+					"from_version": {
+						"type": ["string", "null"],
+						"description": "Version the database was restored away from."
+					},
+					"id": {
+						"type": "string",
+						"description": "Id, for dismissing."
+					},
+					"restored_at": {
+						"type": "string",
+						"description": "When, RFC 3339."
+					},
+					"sessions_revoked": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Sessions signed out."
+					},
+					"source": {
+						"type": "string",
+						"description": "`rollback` or `cli`."
+					},
+					"to_version": {
+						"type": ["string", "null"],
+						"description": "Version the database belongs to again."
+					},
+					"tokens_revoked": {
+						"type": "integer",
+						"format": "int64",
+						"description": "API tokens revoked again."
+					},
+					"undone": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/UndoneChange"
+						},
+						"description": "Auth-state changes the restore undid."
+					}
+				}
+			},
 			"DiffEntry": {
 				"type": "object",
 				"description": "One change between the stored default profile and the imported one.",
@@ -15309,6 +19816,70 @@
 				"type": "string",
 				"description": "Which way a token lets content move.",
 				"enum": ["download", "upload"]
+			},
+			"DiscoveryDiff": {
+				"type": "object",
+				"description": "What accepting would add to the default profile.",
+				"required": ["profile_version", "launch", "resources"],
+				"properties": {
+					"launch": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/LaunchDiff",
+								"description": "The launch step to add."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"profile_version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The default profile's current version."
+					},
+					"resources": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ResourceDiff"
+						},
+						"description": "The resources to add."
+					}
+				}
+			},
+			"DiscoveryOverview": {
+				"type": "object",
+				"description": "What discovery knows about a game.",
+				"required": ["game_id", "default_profile_id", "default_profile_version", "launch_missing_for", "reports"],
+				"properties": {
+					"default_profile_id": {
+						"type": ["string", "null"],
+						"description": "The default profile that accepting changes; null when the game has none."
+					},
+					"default_profile_version": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Its version; send it back when accepting."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game."
+					},
+					"launch_missing_for": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The operating systems the game supports and its default profile has no launch step\nfor: servers on them need setup before they can start."
+					},
+					"reports": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ReportView"
+						},
+						"description": "Reports, newest first."
+					}
+				}
 			},
 			"DiskView": {
 				"type": "object",
@@ -15483,6 +20054,38 @@
 					}
 				}
 			},
+			"ExecutableView": {
+				"type": "object",
+				"description": "A suggested launch executable.",
+				"required": ["path", "confidence", "reasons", "interpreter", "suggested_key"],
+				"properties": {
+					"confidence": {
+						"type": "integer",
+						"format": "int32",
+						"description": "1 to 100.",
+						"minimum": 0
+					},
+					"interpreter": {
+						"type": ["string", "null"],
+						"description": "The interpreter the launch step needs (`bash`) for a script; null for a program."
+					},
+					"path": {
+						"type": "string",
+						"description": "Path relative to the server directory."
+					},
+					"reasons": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Why it ranks where it does."
+					},
+					"suggested_key": {
+						"type": "string",
+						"description": "A launch step key to start from."
+					}
+				}
+			},
 			"FailureView": {
 				"type": "object",
 				"description": "A Steam app the sync could not import.",
@@ -15607,6 +20210,35 @@
 					"url_selector": {
 						"type": "string",
 						"description": "Selector on the first response giving the URL of the second. `{version}` stands for\nthe selected version, for example `$.versions[?@.id=='{version}'].url`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"GameCost": {
+				"type": "object",
+				"description": "The cost of one server of a game.",
+				"required": ["game_id", "cost"],
+				"properties": {
+					"cost": {
+						"type": "integer",
+						"format": "int64",
+						"description": "What a server costs, 0 to 1,000,000."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game."
+					}
+				}
+			},
+			"GameCostBody": {
+				"type": "object",
+				"description": "A new cost.",
+				"required": ["cost"],
+				"properties": {
+					"cost": {
+						"type": "integer",
+						"format": "int64",
+						"description": "What a server costs, 0 to 1,000,000."
 					}
 				},
 				"additionalProperties": false
@@ -15910,9 +20542,15 @@
 							"inventory",
 							"inventory_at",
 							"metrics",
-							"last_connection_error"
+							"last_connection_error",
+							"warnings",
+							"certificate_expires_at"
 						],
 						"properties": {
+							"certificate_expires_at": {
+								"type": ["string", "null"],
+								"description": "End of validity of the host's current client certificate; null when it has none.\nWoven renews it well before then while it is connected."
+							},
 							"connected_at": {
 								"type": ["string", "null"],
 								"description": "When the live session started; null while offline."
@@ -15963,6 +20601,13 @@
 								"format": "int32",
 								"description": "Protocol version of the live session; null while offline.",
 								"minimum": 0
+							},
+							"warnings": {
+								"type": "array",
+								"items": {
+									"$ref": "#/components/schemas/HostWarningView"
+								},
+								"description": "Standing warnings the host reported with its inventory, such as weakened game\nisolation or ownership drift in the game folders."
 							}
 						}
 					}
@@ -16007,8 +20652,17 @@
 			"HostOption": {
 				"type": "object",
 				"description": "A host and whether the game can be created on it.",
-				"required": ["id", "name", "os", "status", "eligible", "reason"],
+				"required": ["id", "name", "os", "status", "eligible", "reason", "cost", "affordable"],
 				"properties": {
+					"affordable": {
+						"type": "boolean",
+						"description": "Whether the caller's balance covers `cost`; true when the currency is off."
+					},
+					"cost": {
+						"type": "integer",
+						"format": "int64",
+						"description": "What a server costs the caller here in currency; 0 when the currency is off or the\nhost is exempt."
+					},
 					"eligible": {
 						"type": "boolean",
 						"description": "Whether a server can be created here now."
@@ -16027,7 +20681,7 @@
 					},
 					"reason": {
 						"type": ["string", "null"],
-						"description": "Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline` or\n`no_free_ports`."
+						"description": "Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline`,\n`no_free_ports`, `server_limit`, `user_limit`, `not_enough_ram`, `not_enough_disk` or\n`not_enough_cpu`."
 					},
 					"status": {
 						"type": "string",
@@ -16043,6 +20697,7 @@
 					"name",
 					"owner_id",
 					"enabled",
+					"visibility",
 					"status",
 					"os",
 					"arch",
@@ -16107,6 +20762,10 @@
 						"type": "boolean",
 						"description": "Whether a Woven update is available; the same as `update.state` being `available`."
 					},
+					"visibility": {
+						"type": "string",
+						"description": "`public` (every signed-in account may create servers here) or `private` (only accounts\nwith a grant on the host)."
+					},
 					"woven_version": {
 						"type": "string",
 						"description": "Woven version last reported."
@@ -16153,6 +20812,21 @@
 					"woven_version": {
 						"type": "string",
 						"description": "Woven version last reported."
+					}
+				}
+			},
+			"HostWarningView": {
+				"type": "object",
+				"description": "A standing warning about a host.",
+				"required": ["kind", "message"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"description": "`isolation_none`, `ownership_drift` or a kind a newer Woven added."
+					},
+					"message": {
+						"type": "string",
+						"description": "The warning as text."
 					}
 				}
 			},
@@ -16322,11 +20996,15 @@
 			"InstallCommands": {
 				"type": "object",
 				"description": "Commands that enroll a host with the token, ready to copy.",
-				"required": ["linux", "windows"],
+				"required": ["linux", "linux_package", "windows"],
 				"properties": {
 					"linux": {
 						"type": "string",
-						"description": "For a Linux shell."
+						"description": "For a Linux shell, after a tarball or `install.sh` install (`/opt/gameweaver`)."
+					},
+					"linux_package": {
+						"type": "string",
+						"description": "For a Linux shell, after a deb or rpm package install (`/usr/bin`)."
 					},
 					"windows": {
 						"type": "string",
@@ -16384,6 +21062,104 @@
 							"type": "string"
 						},
 						"description": "Ids of the global roles the new account receives."
+					}
+				}
+			},
+			"IpRuleAction": {
+				"type": "string",
+				"description": "What a rule does.",
+				"enum": ["allow", "deny"]
+			},
+			"IpRuleListing": {
+				"type": "object",
+				"description": "The rules and how they treat the caller.",
+				"required": ["rules", "enabled", "allowlist_mode", "your_ip", "your_ip_local", "local_bypassed_last_hour"],
+				"properties": {
+					"allowlist_mode": {
+						"type": "boolean",
+						"description": "Whether an active allow rule exists, so only allowed addresses get in."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether `security.ip_rules.enabled` is on; when off no rule applies."
+					},
+					"local_bypassed_last_hour": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Requests from local clients in the last hour that the rules did not apply to. A\nhigh count means a proxy on this host hides the visitors' addresses.",
+						"minimum": 0
+					},
+					"rules": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/IpRuleView"
+						},
+						"description": "The matching rules, oldest first."
+					},
+					"your_ip": {
+						"type": "string",
+						"description": "The caller's address as the server resolves it."
+					},
+					"your_ip_local": {
+						"type": "boolean",
+						"description": "Whether the caller is a local client, which no rule refuses."
+					}
+				}
+			},
+			"IpRuleSource": {
+				"type": "string",
+				"description": "Who added a rule.",
+				"enum": ["manual", "auto"]
+			},
+			"IpRuleView": {
+				"type": "object",
+				"description": "One rule.",
+				"required": ["id", "cidr", "action", "source", "reason", "expires_at", "created_by", "created_by_name", "created_at", "hits", "active"],
+				"properties": {
+					"action": {
+						"type": "string",
+						"description": "`allow` or `deny`."
+					},
+					"active": {
+						"type": "boolean",
+						"description": "Whether the rule applies now; false once it expired."
+					},
+					"cidr": {
+						"type": "string",
+						"description": "The normalised address or range, such as `192.0.2.0/24`."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "When the rule was added; for an automatic rule, when its current block started."
+					},
+					"created_by": {
+						"type": ["string", "null"],
+						"description": "The account that added the rule; null for automatic rules, the recovery CLI and\ndeleted accounts."
+					},
+					"created_by_name": {
+						"type": ["string", "null"],
+						"description": "Username of `created_by`."
+					},
+					"expires_at": {
+						"type": ["string", "null"],
+						"description": "The rule stops applying at this time, RFC 3339 UTC; null never expires."
+					},
+					"hits": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Requests the rule decided; updated every few seconds."
+					},
+					"id": {
+						"type": "string",
+						"description": "Rule id."
+					},
+					"reason": {
+						"type": "string",
+						"description": "Why the rule exists."
+					},
+					"source": {
+						"type": "string",
+						"description": "`manual` or `auto`."
 					}
 				}
 			},
@@ -16578,9 +21354,137 @@
 								"enum": ["list"]
 							}
 						}
+					},
+					{
+						"type": "object",
+						"description": "A structured JSON value.",
+						"required": ["max_len", "type"],
+						"properties": {
+							"max_len": {
+								"type": "integer",
+								"description": "Longest value in bytes of its JSON text.",
+								"minimum": 0
+							},
+							"type": {
+								"type": "string",
+								"enum": ["json"]
+							}
+						}
 					}
 				],
 				"description": "The wire description of a [`SettingKind`]."
+			},
+			"LatestRelease": {
+				"type": "object",
+				"description": "The latest release a verified manifest describes.",
+				"required": ["version", "released_at", "notes_url"],
+				"properties": {
+					"notes_url": {
+						"type": ["string", "null"],
+						"description": "Release notes."
+					},
+					"released_at": {
+						"type": "string",
+						"description": "Release time, RFC 3339; informational only."
+					},
+					"version": {
+						"type": "string",
+						"description": "Version."
+					}
+				}
+			},
+			"LaunchBody": {
+				"type": "object",
+				"description": "A launch step to add.",
+				"required": ["path", "key"],
+				"properties": {
+					"args": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Launch arguments, one per argv element; templates such as `{{gw.game_port}}`."
+					},
+					"key": {
+						"type": "string",
+						"description": "The launch step's key."
+					},
+					"path": {
+						"type": "string",
+						"description": "A suggested executable of the report."
+					}
+				},
+				"additionalProperties": false
+			},
+			"LaunchDiff": {
+				"type": "object",
+				"description": "A launch step the choices add.",
+				"required": ["key", "os", "executable", "interpreter", "args"],
+				"properties": {
+					"args": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The arguments."
+					},
+					"executable": {
+						"type": "string",
+						"description": "The executable."
+					},
+					"interpreter": {
+						"type": ["string", "null"],
+						"description": "`bash` for a script; null for a program."
+					},
+					"key": {
+						"type": "string",
+						"description": "Step key."
+					},
+					"os": {
+						"type": "string",
+						"description": "The OS the step is for."
+					}
+				}
+			},
+			"LedgerEntry": {
+				"type": "object",
+				"description": "One ledger row.",
+				"required": ["id", "at", "kind", "entity_type", "entity_id", "amount", "refund_of", "note"],
+				"properties": {
+					"amount": {
+						"type": "integer",
+						"format": "int64",
+						"description": "The signed change; a debit is negative."
+					},
+					"at": {
+						"type": "string",
+						"description": "When it happened, RFC 3339 UTC."
+					},
+					"entity_id": {
+						"type": "string",
+						"description": "The entity's id; empty when nothing."
+					},
+					"entity_type": {
+						"type": "string",
+						"description": "What it is about, such as `server`; empty when nothing."
+					},
+					"id": {
+						"type": "string",
+						"description": "Row id."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`grant`, `create`, `delete_refund`, `ownership_transfer_out`,\n`ownership_transfer_in` or `admin_adjust`."
+					},
+					"note": {
+						"type": "string",
+						"description": "Free text."
+					},
+					"refund_of": {
+						"type": ["string", "null"],
+						"description": "The charge this row refunds or moves."
+					}
+				}
 			},
 			"Level": {
 				"type": "string",
@@ -16977,6 +21881,7 @@
 								"name",
 								"owner_id",
 								"enabled",
+								"visibility",
 								"status",
 								"os",
 								"arch",
@@ -17040,6 +21945,10 @@
 								"update_available": {
 									"type": "boolean",
 									"description": "Whether a Woven update is available; the same as `update.state` being `available`."
+								},
+								"visibility": {
+									"type": "string",
+									"description": "`public` (every signed-in account may create servers here) or `private` (only accounts\nwith a grant on the host)."
 								},
 								"woven_version": {
 									"type": "string",
@@ -17202,6 +22111,7 @@
 								"password_set",
 								"admin_password_set",
 								"rcon_password_set",
+								"degraded_steps",
 								"is_private",
 								"eula_accepted_at",
 								"eula_accepted_by",
@@ -17235,6 +22145,13 @@
 								"created_at": {
 									"type": "string",
 									"description": "Creation time."
+								},
+								"degraded_steps": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "Launch steps that are down while the primary step runs, in start order. Filled in by\nthe answers about one server; empty in lists."
 								},
 								"deleting": {
 									"type": "boolean",
@@ -17331,6 +22248,106 @@
 									"type": "integer",
 									"format": "int64",
 									"description": "Version for `If-Match`; also the `ETag` of the server."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
+			"ListPage_UserSummary": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "An account in the list.",
+							"required": [
+								"id",
+								"username",
+								"display_name",
+								"email",
+								"email_verified",
+								"kind",
+								"disabled",
+								"pending",
+								"mfa_enabled",
+								"admin",
+								"roles",
+								"created_at"
+							],
+							"properties": {
+								"admin": {
+									"type": "boolean",
+									"description": "The account holds the Admin role."
+								},
+								"created_at": {
+									"type": "string",
+									"description": "Creation time."
+								},
+								"disabled": {
+									"type": "boolean",
+									"description": "The account cannot sign in or use tokens."
+								},
+								"display_name": {
+									"type": "string",
+									"description": "Name shown in the UI."
+								},
+								"email": {
+									"type": ["string", "null"],
+									"description": "Email address, when the account has one."
+								},
+								"email_verified": {
+									"type": "boolean",
+									"description": "The address is confirmed."
+								},
+								"id": {
+									"type": "string",
+									"description": "Account id."
+								},
+								"kind": {
+									"type": "string",
+									"description": "`user` or `service`."
+								},
+								"mfa_enabled": {
+									"type": "boolean",
+									"description": "An authenticator is confirmed."
+								},
+								"pending": {
+									"type": "boolean",
+									"description": "A self-registered account that has not confirmed its address."
+								},
+								"roles": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "Ids of the global roles the account holds."
+								},
+								"username": {
+									"type": "string",
+									"description": "Login name."
 								}
 							}
 						},
@@ -17758,6 +22775,71 @@
 				},
 				"additionalProperties": false
 			},
+			"NewIpRule": {
+				"type": "object",
+				"description": "A new manual rule.",
+				"required": ["cidr", "action"],
+				"properties": {
+					"action": {
+						"$ref": "#/components/schemas/IpRuleAction",
+						"description": "`allow` or `deny`."
+					},
+					"cidr": {
+						"type": "string",
+						"description": "An IPv4 or IPv6 address, or a CIDR range such as `192.0.2.0/24`. Host bits are\ncleared and IPv4-mapped IPv6 is stored as IPv4."
+					},
+					"confirm_lockout": {
+						"type": "boolean",
+						"description": "Add the rule even though it refuses the caller's own address."
+					},
+					"expires_in_secs": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Seconds until the rule expires, 60 to 31,536,000; omitted or null never expires.",
+						"minimum": 0
+					},
+					"reason": {
+						"type": "string",
+						"description": "Why, up to 256 characters."
+					}
+				},
+				"additionalProperties": false
+			},
+			"NewNotificationChannel": {
+				"type": "object",
+				"description": "What a channel accepted when it is created.",
+				"required": ["kind", "name", "url", "events"],
+				"properties": {
+					"enabled": {
+						"type": ["boolean", "null"],
+						"description": "Defaults to enabled."
+					},
+					"events": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Event type ids the channel receives."
+					},
+					"kind": {
+						"$ref": "#/components/schemas/NotificationChannelKind",
+						"description": "Webhook or Discord."
+					},
+					"name": {
+						"type": "string",
+						"description": "Unique name, 1 to 64 characters."
+					},
+					"secret": {
+						"type": ["string", "null"],
+						"description": "Webhook only: the secret that signs each request, 16 to 256 characters."
+					},
+					"url": {
+						"type": "string",
+						"description": "The destination URL."
+					}
+				},
+				"additionalProperties": false
+			},
 			"NewOwner": {
 				"type": "object",
 				"description": "The new owner.",
@@ -17885,6 +22967,139 @@
 				},
 				"additionalProperties": false
 			},
+			"NotificationChannelKind": {
+				"type": "string",
+				"description": "The kind of destination.",
+				"enum": ["webhook", "discord"]
+			},
+			"NotificationChannelPatch": {
+				"type": "object",
+				"description": "The fields of a channel to change; absent fields stay as they are.",
+				"properties": {
+					"enabled": {
+						"type": ["boolean", "null"],
+						"description": "Enable or disable."
+					},
+					"events": {
+						"type": ["array", "null"],
+						"items": {
+							"type": "string"
+						},
+						"description": "New event types."
+					},
+					"name": {
+						"type": ["string", "null"],
+						"description": "New name."
+					},
+					"secret": {
+						"type": ["string", "null"],
+						"description": "New signing secret, webhooks only."
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "New destination URL; the signing secret stays unless `secret` is sent too."
+					}
+				},
+				"additionalProperties": false
+			},
+			"NotificationChannelStatus": {
+				"type": "object",
+				"description": "How deliveries to a channel are going.",
+				"required": ["queued", "failed"],
+				"properties": {
+					"failed": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Deliveries given up on and still kept.",
+						"minimum": 0
+					},
+					"last_attempt_at": {
+						"type": ["string", "null"],
+						"description": "Time of the latest attempt."
+					},
+					"last_error": {
+						"type": ["string", "null"],
+						"description": "A short reason for the latest failure; never the URL."
+					},
+					"last_status": {
+						"type": ["string", "null"],
+						"description": "`ok` or `failed` after the latest attempt; absent before the first."
+					},
+					"last_success_at": {
+						"type": ["string", "null"],
+						"description": "Time of the latest success."
+					},
+					"queued": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Deliveries waiting for an attempt or a retry.",
+						"minimum": 0
+					}
+				}
+			},
+			"NotificationChannelView": {
+				"type": "object",
+				"description": "A channel as administrators see it; the URL and secret are never returned.",
+				"required": ["id", "kind", "name", "host", "events", "enabled", "created_at", "status"],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether the channel receives anything."
+					},
+					"events": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Event type ids the channel receives."
+					},
+					"host": {
+						"type": "string",
+						"description": "Host name of the destination."
+					},
+					"id": {
+						"type": "string",
+						"description": "The channel id."
+					},
+					"kind": {
+						"$ref": "#/components/schemas/NotificationChannelKind",
+						"description": "Webhook or Discord."
+					},
+					"name": {
+						"type": "string",
+						"description": "Name."
+					},
+					"owner_id": {
+						"type": ["string", "null"],
+						"description": "The account that owns the channel; absent for an instance-wide channel."
+					},
+					"status": {
+						"$ref": "#/components/schemas/NotificationChannelStatus",
+						"description": "Delivery status."
+					}
+				}
+			},
+			"NotificationEventPreference": {
+				"type": "object",
+				"description": "One event type and whether the caller also wants it by email.",
+				"required": ["id", "label", "email"],
+				"properties": {
+					"email": {
+						"type": "boolean",
+						"description": "Also send this event by email."
+					},
+					"id": {
+						"type": "string"
+					},
+					"label": {
+						"type": "string"
+					}
+				}
+			},
 			"NotificationLevel": {
 				"type": "string",
 				"description": "Severity of a notification.",
@@ -17911,6 +23126,43 @@
 						"format": "int64",
 						"description": "Unread notifications of the user in total.",
 						"minimum": 0
+					}
+				}
+			},
+			"NotificationPreferencesBody": {
+				"type": "object",
+				"description": "Body of `PUT /api/v1/me/notification-preferences`.",
+				"required": ["email"],
+				"properties": {
+					"email": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Event type ids to also send by email; the list replaces the stored one."
+					}
+				},
+				"additionalProperties": false
+			},
+			"NotificationPreferencesView": {
+				"type": "object",
+				"description": "The caller's notification preferences.",
+				"required": ["events", "address_verified", "email_ready"],
+				"properties": {
+					"address_verified": {
+						"type": "boolean",
+						"description": "The account has a verified email address."
+					},
+					"email_ready": {
+						"type": "boolean",
+						"description": "The server can send email: the SMTP settings are verified."
+					},
+					"events": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/NotificationEventPreference"
+						},
+						"description": "Every event type; in-app delivery is always on."
 					}
 				}
 			},
@@ -18250,6 +23502,55 @@
 					}
 				}
 			},
+			"PermissionSummary": {
+				"type": "object",
+				"description": "What the caller may do on one entity.",
+				"required": ["owner", "admin", "verbs"],
+				"properties": {
+					"admin": {
+						"type": "boolean",
+						"description": "The caller holds the Admin role."
+					},
+					"owner": {
+						"type": "boolean",
+						"description": "The caller owns the entity."
+					},
+					"verbs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The verbs of this kind of entity that the caller holds on it, from every source:\nroles, grants on the entity, grants on its host and ownership."
+					}
+				}
+			},
+			"PgToolProblem": {
+				"type": "object",
+				"description": "A client tool that is missing, untrusted or too old.",
+				"required": ["tool", "reason", "found_major", "required_major"],
+				"properties": {
+					"found_major": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "The major version found, when the tool ran.",
+						"minimum": 0
+					},
+					"reason": {
+						"type": "string",
+						"description": "What is wrong."
+					},
+					"required_major": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "The major version needed (the server's).",
+						"minimum": 0
+					},
+					"tool": {
+						"type": "string",
+						"description": "`pg_dump` or `pg_restore`."
+					}
+				}
+			},
 			"PortOption": {
 				"type": "object",
 				"description": "One port a new server would get.",
@@ -18457,6 +23758,121 @@
 					}
 				}
 			},
+			"Preferences": {
+				"type": "object",
+				"description": "The preferences of an account.",
+				"required": ["theme", "timezone"],
+				"properties": {
+					"custom_themes": {
+						"type": "array",
+						"items": {
+							"oneOf": [
+								{
+									"$ref": "#/components/schemas/CustomTheme"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"description": "The three custom theme slots; an empty slot is `null`.",
+						"default": [null, null, null]
+					},
+					"density": {
+						"type": "string",
+						"description": "`comfortable` or `compact`.",
+						"default": "comfortable"
+					},
+					"drawer_open": {
+						"type": "boolean",
+						"description": "The navigation drawer is open.",
+						"default": false
+					},
+					"gamer_mode": {
+						"type": "boolean",
+						"description": "Extra visual effects of the dark themes.",
+						"default": false
+					},
+					"motion": {
+						"type": "string",
+						"description": "`system`, `reduced` or `full`.",
+						"default": "system"
+					},
+					"theme": {
+						"type": ["string", "null"],
+						"description": "`dark`, `darker`, `hackerman`, `bright` or `custom-1` to `custom-3`; absent follows\nthe operating system.",
+						"default": null
+					},
+					"timezone": {
+						"type": ["string", "null"],
+						"description": "IANA time zone name used to show times; absent uses the browser's.",
+						"default": null
+					}
+				}
+			},
+			"PreferencesPatch": {
+				"type": "object",
+				"description": "Body of `PATCH /api/v1/me/preferences`: only the fields present change.",
+				"properties": {
+					"custom_themes": {
+						"type": ["array", "null"],
+						"items": {
+							"oneOf": [
+								{
+									"$ref": "#/components/schemas/CustomTheme"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"description": "All three custom slots, replacing the stored ones."
+					},
+					"density": {
+						"type": ["string", "null"],
+						"description": "`comfortable` or `compact`."
+					},
+					"drawer_open": {
+						"type": ["boolean", "null"],
+						"description": "The navigation drawer is open."
+					},
+					"gamer_mode": {
+						"type": ["boolean", "null"],
+						"description": "Extra visual effects of the dark themes."
+					},
+					"motion": {
+						"type": ["string", "null"],
+						"description": "`system`, `reduced` or `full`."
+					},
+					"theme": {
+						"type": ["string", "null"],
+						"description": "A theme id, or `null` to follow the operating system."
+					},
+					"timezone": {
+						"type": ["string", "null"],
+						"description": "An IANA time zone name, or `null` to use the browser's."
+					}
+				},
+				"additionalProperties": false
+			},
+			"PreferencesView": {
+				"allOf": [
+					{
+						"$ref": "#/components/schemas/Preferences"
+					},
+					{
+						"type": "object",
+						"required": ["avatar_etag"],
+						"properties": {
+							"avatar_etag": {
+								"type": ["string", "null"],
+								"description": "Validator of the account's avatar; absent when there is none. Pass it as `v` to\n`GET /api/v1/users/{id}/avatar` so a new upload is not served from cache."
+							}
+						}
+					}
+				],
+				"description": "The preferences with the avatar's validator."
+			},
 			"Preview": {
 				"type": "object",
 				"description": "The next runs of a cadence.",
@@ -18616,6 +24032,18 @@
 					"name": {
 						"type": "string",
 						"description": "Profile name, 1 to 128 characters."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ProfilePatch": {
+				"type": "object",
+				"description": "The profile fields the caller may change.",
+				"required": ["display_name"],
+				"properties": {
+					"display_name": {
+						"type": "string",
+						"description": "New display name: 1 to 64 characters without control characters."
 					}
 				},
 				"additionalProperties": false
@@ -19056,6 +24484,47 @@
 					}
 				}
 			},
+			"PutAllotment": {
+				"type": "object",
+				"description": "The whole allotment; every field replaces the stored value.",
+				"required": ["visibility"],
+				"properties": {
+					"confirm_public": {
+						"type": "boolean",
+						"description": "Required as `true` when the host changes from private to public: the caller\nacknowledges that other accounts' servers then share the host owner's trust boundary."
+					},
+					"max_servers": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Most servers on the host, 1 to 100000; null or absent for no limit."
+					},
+					"max_servers_per_user": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Most servers of one account on the host, 1 to 100000; null or absent for no limit."
+					},
+					"reserve_cpu_pct": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Percent of CPU kept free, 0 to 100."
+					},
+					"reserve_disk_gb": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Disk space kept free, 0 to 1048576 GB."
+					},
+					"reserve_ram_mb": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Memory kept free, 0 to 16777216 MB."
+					},
+					"visibility": {
+						"type": "string",
+						"description": "`public` or `private`."
+					}
+				},
+				"additionalProperties": false
+			},
 			"PutSettings": {
 				"type": "object",
 				"description": "New backup settings.",
@@ -19288,6 +24757,77 @@
 					}
 				}
 			},
+			"ReportView": {
+				"type": "object",
+				"description": "One discovery report.",
+				"required": [
+					"id",
+					"server_id",
+					"host_os",
+					"state",
+					"created_at",
+					"resolved_at",
+					"truncated",
+					"skipped",
+					"file_count",
+					"executables",
+					"configs"
+				],
+				"properties": {
+					"configs": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ConfigView"
+						},
+						"description": "Configuration suggestions, best first; empty for a decided report."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "When the report was stored."
+					},
+					"executables": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ExecutableView"
+						},
+						"description": "Executable suggestions, best first; empty for a decided report."
+					},
+					"file_count": {
+						"type": "integer",
+						"description": "Candidate files in the scan.",
+						"minimum": 0
+					},
+					"host_os": {
+						"type": "string",
+						"description": "`linux` or `windows`: the host the scan ran on."
+					},
+					"id": {
+						"type": "string",
+						"description": "Report id."
+					},
+					"resolved_at": {
+						"type": ["string", "null"],
+						"description": "When it was decided."
+					},
+					"server_id": {
+						"type": ["string", "null"],
+						"description": "The scanned server; null once it was deleted."
+					},
+					"skipped": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Files the host left out (untrusted owner, unreadable, invalid name)."
+					},
+					"state": {
+						"type": "string",
+						"description": "`pending`, `accepted` or `dismissed`."
+					},
+					"truncated": {
+						"type": "boolean",
+						"description": "The scan had more candidates than one report carries."
+					}
+				}
+			},
 			"ResetLinkView": {
 				"type": "object",
 				"description": "A password reset link, shown once.",
@@ -19304,6 +24844,25 @@
 					"url": {
 						"type": ["string", "null"],
 						"description": "Full link when `http.public_url` is set."
+					}
+				}
+			},
+			"ResourceDiff": {
+				"type": "object",
+				"description": "A resource the choices add.",
+				"required": ["key", "path", "content"],
+				"properties": {
+					"content": {
+						"type": "string",
+						"description": "Its content type."
+					},
+					"key": {
+						"type": "string",
+						"description": "Resource key."
+					},
+					"path": {
+						"type": "string",
+						"description": "The file."
 					}
 				}
 			},
@@ -19493,6 +25052,29 @@
 					"content": {
 						"type": "string",
 						"description": "The whole file, at most 5 MiB as UTF-8."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ScanQueued": {
+				"type": "object",
+				"description": "A queued scan.",
+				"required": ["command_id"],
+				"properties": {
+					"command_id": {
+						"type": "string",
+						"description": "The command; its result becomes a pending report."
+					}
+				}
+			},
+			"ScanRequest": {
+				"type": "object",
+				"description": "Which server to scan.",
+				"required": ["server_id"],
+				"properties": {
+					"server_id": {
+						"type": "string",
+						"description": "An installed server of the game."
 					}
 				},
 				"additionalProperties": false
@@ -19740,6 +25322,25 @@
 				},
 				"additionalProperties": false
 			},
+			"SelfUpdateView": {
+				"type": "object",
+				"description": "Whether this server can update itself.",
+				"required": ["available", "code", "message"],
+				"properties": {
+					"available": {
+						"type": "boolean",
+						"description": "Whether the Apply button can work."
+					},
+					"code": {
+						"type": ["string", "null"],
+						"description": "Refusal code: `docker_install` or `self_update_unavailable`."
+					},
+					"message": {
+						"type": ["string", "null"],
+						"description": "What to do instead, such as the Docker pull instructions."
+					}
+				}
+			},
 			"ServerConflict": {
 				"type": "object",
 				"description": "Body of the 412 `version_conflict` answer.",
@@ -19892,6 +25493,7 @@
 					"password_set",
 					"admin_password_set",
 					"rcon_password_set",
+					"degraded_steps",
 					"is_private",
 					"eula_accepted_at",
 					"eula_accepted_by",
@@ -19925,6 +25527,13 @@
 					"created_at": {
 						"type": "string",
 						"description": "Creation time."
+					},
+					"degraded_steps": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Launch steps that are down while the primary step runs, in start order. Filled in by\nthe answers about one server; empty in lists."
 					},
 					"deleting": {
 						"type": "boolean",
@@ -20051,6 +25660,36 @@
 					}
 				}
 			},
+			"SessionEntry": {
+				"type": "object",
+				"description": "One browser session of the caller.",
+				"required": ["id", "created_at", "last_seen_at", "absolute_expiry", "ip", "user_agent", "current"],
+				"properties": {
+					"absolute_expiry": {
+						"type": "string"
+					},
+					"created_at": {
+						"type": "string"
+					},
+					"current": {
+						"type": "boolean",
+						"description": "The session making this request."
+					},
+					"id": {
+						"type": "string",
+						"description": "Opaque id for revoking the session."
+					},
+					"ip": {
+						"type": ["string", "null"]
+					},
+					"last_seen_at": {
+						"type": "string"
+					},
+					"user_agent": {
+						"type": ["string", "null"]
+					}
+				}
+			},
 			"SessionInfo": {
 				"type": "object",
 				"description": "The current session.",
@@ -20104,8 +25743,12 @@
 			"SessionResponse": {
 				"type": "object",
 				"description": "The signed-in account, its permissions and the session.",
-				"required": ["user", "permissions", "session", "csrf", "setup", "insecure_cookie"],
+				"required": ["user", "permissions", "session", "csrf", "setup", "banners", "insecure_cookie"],
 				"properties": {
+					"banners": {
+						"$ref": "#/components/schemas/Banners",
+						"description": "The banners to show above and below the page content."
+					},
 					"csrf": {
 						"$ref": "#/components/schemas/CsrfHeader"
 					},
@@ -20255,8 +25898,12 @@
 			"SetupHints": {
 				"type": "object",
 				"description": "Setup the signed-in account still has to finish; only Admins see anything outstanding.",
-				"required": ["smtp_required"],
+				"required": ["smtp_required", "proxy_misconfigured"],
 				"properties": {
+					"proxy_misconfigured": {
+						"type": "boolean",
+						"description": "Forwarding headers arrived from a peer outside `trusted_proxies`, so client addresses\nare probably wrong; the reverse proxy needs adding to `trusted_proxies`."
+					},
 					"smtp_required": {
 						"type": "boolean",
 						"description": "The SMTP settings are not verified yet, so invitations and registration stay off."
@@ -20766,6 +26413,37 @@
 					}
 				}
 			},
+			"UndoneChange": {
+				"type": "object",
+				"description": "One auth-state change made after the snapshot that the restore undid.",
+				"required": ["at", "actor", "action", "target_type", "target_id", "summary"],
+				"properties": {
+					"action": {
+						"type": "string",
+						"description": "The audit action, such as `role.assign`."
+					},
+					"actor": {
+						"type": "string",
+						"description": "Who made it."
+					},
+					"at": {
+						"type": "string",
+						"description": "When it was made, RFC 3339 UTC."
+					},
+					"summary": {
+						"type": "string",
+						"description": "The audit summary."
+					},
+					"target_id": {
+						"type": ["string", "null"],
+						"description": "Id of what it changed."
+					},
+					"target_type": {
+						"type": ["string", "null"],
+						"description": "What it changed."
+					}
+				}
+			},
 			"UninstallAccepted": {
 				"type": "object",
 				"description": "A queued mod removal.",
@@ -20791,6 +26469,228 @@
 					}
 				}
 			},
+			"UpdateAck": {
+				"type": "object",
+				"description": "An admin's acknowledgement that the attempt has no automatic database rollback.",
+				"required": ["by", "at"],
+				"properties": {
+					"at": {
+						"type": "string",
+						"description": "When, RFC 3339 UTC."
+					},
+					"by": {
+						"type": "string",
+						"description": "Username of the admin."
+					}
+				}
+			},
+			"UpdateApplyBody": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/updates/apply`.",
+				"required": ["version"],
+				"properties": {
+					"ack_no_db_rollback": {
+						"type": "boolean",
+						"description": "Accept that a rollback of this update will not restore the database (PostgreSQL\nwithout usable client tools or privileges)."
+					},
+					"confirm_failed_version": {
+						"type": "boolean",
+						"description": "Try a version that failed on this server before."
+					},
+					"version": {
+						"type": "string",
+						"description": "The version the last check offered."
+					}
+				},
+				"additionalProperties": false
+			},
+			"UpdateAttemptView": {
+				"type": "object",
+				"description": "The current or last attempt.",
+				"required": [
+					"action",
+					"from",
+					"to",
+					"phase",
+					"terminal",
+					"outcome",
+					"reason",
+					"started_at",
+					"actor",
+					"db_snapshot",
+					"db_restored",
+					"ack_no_db_rollback",
+					"log",
+					"source"
+				],
+				"properties": {
+					"ack_no_db_rollback": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/UpdateAck",
+								"description": "The acknowledgement that the database is not restored, if given."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"action": {
+						"type": "string",
+						"description": "`apply` or `rollback`."
+					},
+					"actor": {
+						"type": ["string", "null"],
+						"description": "Who started it, when the server knows."
+					},
+					"db_restored": {
+						"type": ["boolean", "null"],
+						"description": "Whether a rollback restored the database: false when it went back without one."
+					},
+					"db_snapshot": {
+						"type": "boolean",
+						"description": "Whether a database snapshot was taken."
+					},
+					"from": {
+						"type": "string",
+						"description": "Version before."
+					},
+					"log": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/UpdateLogLine"
+						},
+						"description": "Log lines, oldest first."
+					},
+					"outcome": {
+						"type": ["string", "null"],
+						"description": "`succeeded`, `rolled_back`, `failed` or `interrupted` once it ended."
+					},
+					"phase": {
+						"type": "string",
+						"description": "`precheck`, `download`, `maintenance`, `snapshot`, `handover`, then the helper's\n`staged`, `applied`, `restoring`, `confirmed`, `rolled_back`, `failed` or\n`interrupted`."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why it failed or rolled back."
+					},
+					"source": {
+						"type": "string",
+						"description": "`service` before the hand-over, `helper` after."
+					},
+					"started_at": {
+						"type": "string",
+						"description": "When it started, RFC 3339."
+					},
+					"terminal": {
+						"type": "boolean",
+						"description": "Whether it ended."
+					},
+					"to": {
+						"type": "string",
+						"description": "Version after."
+					}
+				}
+			},
+			"UpdateCheckResult": {
+				"type": "string",
+				"description": "What the last check found.",
+				"enum": ["disabled", "not_configured", "up_to_date", "available", "refused", "failed"]
+			},
+			"UpdateCheckView": {
+				"type": "object",
+				"description": "The last update check.",
+				"required": ["enabled", "result", "checked_at", "error", "latest", "update_available", "previously_failed"],
+				"properties": {
+					"checked_at": {
+						"type": ["string", "null"],
+						"description": "When it ran, RFC 3339."
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "Whether `updates.check_enabled` is on."
+					},
+					"error": {
+						"type": ["string", "null"],
+						"description": "Why it failed or was refused."
+					},
+					"latest": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/LatestRelease",
+								"description": "The latest release seen in a verified manifest."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"previously_failed": {
+						"type": "boolean",
+						"description": "Whether that release failed on this server before."
+					},
+					"result": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/UpdateCheckResult",
+								"description": "What the last check found."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"update_available": {
+						"type": "boolean",
+						"description": "Whether that release is newer than this server."
+					}
+				}
+			},
+			"UpdateLogLine": {
+				"type": "object",
+				"description": "One log line.",
+				"required": ["at", "message"],
+				"properties": {
+					"at": {
+						"type": "string",
+						"description": "When, RFC 3339 UTC."
+					},
+					"message": {
+						"type": "string",
+						"description": "What happened."
+					}
+				}
+			},
+			"UpdatePrecheckView": {
+				"type": "object",
+				"description": "The pre-check shown before Apply.",
+				"required": ["db_kind", "ack_required", "code", "problem"],
+				"properties": {
+					"ack_required": {
+						"type": "boolean",
+						"description": "Whether Apply needs the no-database-rollback acknowledgement (PostgreSQL only)."
+					},
+					"code": {
+						"type": ["string", "null"],
+						"description": "`pg_tools_missing` or `pg_restore_not_permitted`."
+					},
+					"db_kind": {
+						"type": "string",
+						"description": "`sqlite` or `postgres`."
+					},
+					"problem": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/PgToolProblem",
+								"description": "The tool or privilege that is missing, with found and required versions."
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				}
+			},
 			"UpdateRequest": {
 				"type": "object",
 				"description": "Body of `PATCH /api/v1/jobs/{name}`.",
@@ -20805,6 +26705,45 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"UpdateRollbackBody": {
+				"type": "object",
+				"description": "Body of `POST /api/v1/updates/rollback`.",
+				"properties": {
+					"ack_no_db_rollback": {
+						"type": "boolean",
+						"description": "Accept that the database is not restored (binary-only rollback)."
+					}
+				},
+				"additionalProperties": false
+			},
+			"UpdateRollbackMode": {
+				"type": "string",
+				"description": "How a rollback would run.",
+				"enum": ["with_database", "binary_only", "none"]
+			},
+			"UpdateRollbackView": {
+				"type": "object",
+				"description": "The rollback the page offers.",
+				"required": ["mode", "reason", "to_version", "db_window_ends_at"],
+				"properties": {
+					"db_window_ends_at": {
+						"type": ["string", "null"],
+						"description": "When the database snapshot stops being offered, RFC 3339."
+					},
+					"mode": {
+						"$ref": "#/components/schemas/UpdateRollbackMode",
+						"description": "How a rollback would run."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why it is limited or unavailable."
+					},
+					"to_version": {
+						"type": ["string", "null"],
+						"description": "The version a rollback returns to."
+					}
+				}
 			},
 			"UpdateState": {
 				"type": "string",
@@ -20846,6 +26785,82 @@
 					}
 				}
 			},
+			"UpdateStatusView": {
+				"type": "object",
+				"description": "`GET /api/v1/updates/status`.",
+				"required": [
+					"current_version",
+					"install_kind",
+					"self_update",
+					"check",
+					"precheck",
+					"maintenance",
+					"maintenance_reason",
+					"attempt",
+					"rollback",
+					"restores",
+					"failed_versions"
+				],
+				"properties": {
+					"attempt": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/UpdateAttemptView",
+								"description": "The current or last attempt."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"check": {
+						"$ref": "#/components/schemas/UpdateCheckView",
+						"description": "The last update check."
+					},
+					"current_version": {
+						"type": "string",
+						"description": "This server's version."
+					},
+					"failed_versions": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Versions that failed on this server."
+					},
+					"install_kind": {
+						"type": "string",
+						"description": "`tarball`, `deb`, `rpm`, `zip`, `nsis`, `docker`, `unmanaged` or `untrusted`."
+					},
+					"maintenance": {
+						"type": "boolean",
+						"description": "Whether maintenance mode is on."
+					},
+					"maintenance_reason": {
+						"type": ["string", "null"],
+						"description": "Why."
+					},
+					"precheck": {
+						"$ref": "#/components/schemas/UpdatePrecheckView",
+						"description": "The pre-check."
+					},
+					"restores": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/DbRestoreNotice"
+						},
+						"description": "Database restores whose notice is open."
+					},
+					"rollback": {
+						"$ref": "#/components/schemas/UpdateRollbackView",
+						"description": "The rollback on offer."
+					},
+					"self_update": {
+						"$ref": "#/components/schemas/SelfUpdateView",
+						"description": "Whether this install can update itself."
+					}
+				}
+			},
 			"UploadBody": {
 				"type": "object",
 				"description": "Body of an upload, for the API document.",
@@ -20871,6 +26886,123 @@
 					"version": {
 						"type": "string",
 						"description": "Version of the file; send before `file`."
+					}
+				}
+			},
+			"Usage": {
+				"type": "object",
+				"description": "What the host holds now.",
+				"required": ["servers", "users"],
+				"properties": {
+					"servers": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Servers on the host."
+					},
+					"users": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Accounts that own those servers."
+					}
+				}
+			},
+			"UserDetail": {
+				"type": "object",
+				"description": "One account with what the caller may do to it.",
+				"required": ["user", "manageable"],
+				"properties": {
+					"manageable": {
+						"type": "boolean",
+						"description": "The caller passes the grant ceiling for this account, so it can reset its password\nor second factor, change its roles and disable it."
+					},
+					"user": {
+						"$ref": "#/components/schemas/UserSummary"
+					}
+				}
+			},
+			"UserMatch": {
+				"type": "object",
+				"description": "An account found by a lookup.",
+				"required": ["id", "display_name"],
+				"properties": {
+					"display_name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"id": {
+						"type": "string",
+						"description": "Account id."
+					}
+				}
+			},
+			"UserSummary": {
+				"type": "object",
+				"description": "An account in the list.",
+				"required": [
+					"id",
+					"username",
+					"display_name",
+					"email",
+					"email_verified",
+					"kind",
+					"disabled",
+					"pending",
+					"mfa_enabled",
+					"admin",
+					"roles",
+					"created_at"
+				],
+				"properties": {
+					"admin": {
+						"type": "boolean",
+						"description": "The account holds the Admin role."
+					},
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"disabled": {
+						"type": "boolean",
+						"description": "The account cannot sign in or use tokens."
+					},
+					"display_name": {
+						"type": "string",
+						"description": "Name shown in the UI."
+					},
+					"email": {
+						"type": ["string", "null"],
+						"description": "Email address, when the account has one."
+					},
+					"email_verified": {
+						"type": "boolean",
+						"description": "The address is confirmed."
+					},
+					"id": {
+						"type": "string",
+						"description": "Account id."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`user` or `service`."
+					},
+					"mfa_enabled": {
+						"type": "boolean",
+						"description": "An authenticator is confirmed."
+					},
+					"pending": {
+						"type": "boolean",
+						"description": "A self-registered account that has not confirmed its address."
+					},
+					"roles": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Ids of the global roles the account holds."
+					},
+					"username": {
+						"type": "string",
+						"description": "Login name."
 					}
 				}
 			},
@@ -21050,6 +27182,488 @@
 					}
 				}
 			},
+			"WatchView": {
+				"type": "object",
+				"description": "Whether the caller is told about an entity's events.",
+				"required": ["watching", "owner"],
+				"properties": {
+					"owner": {
+						"type": "boolean",
+						"description": "The caller owns the entity and is always told; the watch cannot be changed."
+					},
+					"watching": {
+						"type": "boolean",
+						"description": "The caller watches the entity. An owner is told regardless."
+					}
+				}
+			},
+			"WovenAutoRolloutHostView": {
+				"type": "object",
+				"description": "One host of a rollout.",
+				"required": ["host_id", "name", "state", "batch", "reason", "command_id", "attempts"],
+				"properties": {
+					"attempts": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Pushes so far."
+					},
+					"batch": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "The batch it was pushed in, 1 for the canary."
+					},
+					"command_id": {
+						"type": ["string", "null"],
+						"description": "The latest `woven_update` command."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host."
+					},
+					"name": {
+						"type": "string",
+						"description": "Its name; empty when the host was removed."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why it was skipped, failed or queued again."
+					},
+					"state": {
+						"type": "string",
+						"description": "`queued`, `pushed`, `succeeded`, `failed` or `skipped`."
+					}
+				}
+			},
+			"WovenAutoRolloutPreviewHost": {
+				"type": "object",
+				"description": "A host as a rollout of this server's version would treat it now.",
+				"required": ["host_id", "name", "eligible", "reason", "online"],
+				"properties": {
+					"eligible": {
+						"type": "boolean",
+						"description": "Whether it would be pushed (an offline host once it connects)."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host."
+					},
+					"name": {
+						"type": "string",
+						"description": "Its name."
+					},
+					"online": {
+						"type": "boolean",
+						"description": "Whether it is connected now."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why not, such as `up_to_date`, `newer_than_target`, `previously_failed`, `fallback`,\n`release_target` or an update-target reason."
+					}
+				}
+			},
+			"WovenAutoRolloutRunView": {
+				"type": "object",
+				"description": "A rollout.",
+				"required": ["id", "version", "state", "settle_until", "pause_reason", "created_at", "updated_at", "ended_at", "hosts"],
+				"properties": {
+					"created_at": {
+						"type": "string",
+						"description": "Creation time."
+					},
+					"ended_at": {
+						"type": ["string", "null"],
+						"description": "When it completed or was cancelled."
+					},
+					"hosts": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/WovenAutoRolloutHostView"
+						},
+						"description": "Its hosts in queue order."
+					},
+					"id": {
+						"type": "string",
+						"description": "Row id."
+					},
+					"pause_reason": {
+						"type": ["string", "null"],
+						"description": "Why it paused or was cancelled."
+					},
+					"settle_until": {
+						"type": "string",
+						"description": "Nothing is pushed before this time."
+					},
+					"state": {
+						"type": "string",
+						"description": "`waiting`, `running`, `paused`, `completed` or `cancelled`."
+					},
+					"updated_at": {
+						"type": "string",
+						"description": "Last change."
+					},
+					"version": {
+						"type": "string",
+						"description": "The Woven version pushed: the server's."
+					}
+				}
+			},
+			"WovenAutoRolloutView": {
+				"type": "object",
+				"description": "The automatic Woven rollout.",
+				"required": ["enabled", "source", "version", "settle_delay_secs", "batch_size", "rollout", "preview"],
+				"properties": {
+					"batch_size": {
+						"type": "integer",
+						"description": "Hosts per batch after the canary of one.",
+						"minimum": 0
+					},
+					"enabled": {
+						"type": "boolean",
+						"description": "`updates.woven_auto_update`."
+					},
+					"preview": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/WovenAutoRolloutPreviewHost"
+						},
+						"description": "Every host as a rollout would treat it now."
+					},
+					"rollout": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/WovenAutoRolloutRunView",
+								"description": "The open rollout, else the newest; null when there was none."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"settle_delay_secs": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Settle delay after the server's start on a new version, in seconds.",
+						"minimum": 0
+					},
+					"source": {
+						"type": "string",
+						"description": "`updates.woven_source`; automatic updates act only with `server`."
+					},
+					"version": {
+						"type": "string",
+						"description": "The version a rollout pushes: this server's."
+					}
+				}
+			},
+			"WovenBundleArtifactView": {
+				"type": "object",
+				"description": "One file listed in the verified bundle.",
+				"required": ["key", "file_name", "size", "sha256"],
+				"properties": {
+					"file_name": {
+						"type": "string",
+						"description": "File name in the bundle dir."
+					},
+					"key": {
+						"type": "string",
+						"description": "Artifact key, such as `woven-deb-x86_64-unknown-linux-musl`, `install-sh` or\n`verifier-x86_64-pc-windows-msvc`."
+					},
+					"sha256": {
+						"type": "string",
+						"description": "Lower-case hex SHA-256."
+					},
+					"size": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes.",
+						"minimum": 0
+					}
+				}
+			},
+			"WovenBundleLocationView": {
+				"type": "object",
+				"description": "Where the bundle was looked for.",
+				"required": ["source", "install_kind", "path"],
+				"properties": {
+					"install_kind": {
+						"type": "string",
+						"description": "The server's install kind, such as `tarball` or `unmanaged`."
+					},
+					"path": {
+						"type": ["string", "null"],
+						"description": "The bundle dir; null when the install has none."
+					},
+					"source": {
+						"type": "string",
+						"description": "`install_kind`, `boot_config` (`updates.woven_bundle_dir`) or `none`."
+					}
+				}
+			},
+			"WovenBundleView": {
+				"type": "object",
+				"description": "The Woven bundle and the Woven update source.",
+				"required": [
+					"source",
+					"release_fallback",
+					"status",
+					"reason",
+					"expected_version",
+					"version",
+					"artifacts",
+					"location",
+					"verified_at",
+					"warnings",
+					"fallback_hosts",
+					"fallback_reason"
+				],
+				"properties": {
+					"artifacts": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/WovenBundleArtifactView"
+						},
+						"description": "Listed files of the verified bundle."
+					},
+					"expected_version": {
+						"type": "string",
+						"description": "The version the bundle must have: this server's."
+					},
+					"fallback_hosts": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Hosts whose update target comes from the release fallback.",
+						"minimum": 0
+					},
+					"fallback_reason": {
+						"type": ["string", "null"],
+						"description": "Why the fallback is in use, when it is."
+					},
+					"location": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/WovenBundleLocationView",
+								"description": "Where the bundle was looked for; null until the first check ran."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why the bundle is missing or invalid."
+					},
+					"release_fallback": {
+						"type": "boolean",
+						"description": "`updates.woven_release_fallback`; only used with source `server`."
+					},
+					"source": {
+						"type": "string",
+						"description": "`updates.woven_source`: `server` or `release`."
+					},
+					"status": {
+						"type": "string",
+						"description": "`verifying`, `verified`, `missing` or `invalid`."
+					},
+					"verified_at": {
+						"type": ["string", "null"],
+						"description": "When the bundle was verified, RFC 3339."
+					},
+					"version": {
+						"type": ["string", "null"],
+						"description": "The verified bundle's version."
+					},
+					"warnings": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Warnings, such as bundle files the service account may be able to change."
+					}
+				}
+			},
+			"WovenInstallerFile": {
+				"type": "object",
+				"description": "One downloadable file of the bundle.",
+				"required": ["key", "role", "os", "kind", "target", "file_name", "size", "sha256"],
+				"properties": {
+					"file_name": {
+						"type": "string",
+						"description": "File name it is saved as."
+					},
+					"key": {
+						"type": "string",
+						"description": "Artifact key; the name to download it by."
+					},
+					"kind": {
+						"type": ["string", "null"],
+						"description": "Install kind (`tarball`, `deb`, `rpm`, `zip`, `nsis`); null for scripts and checkers."
+					},
+					"os": {
+						"type": "string",
+						"description": "`linux` or `windows`."
+					},
+					"role": {
+						"type": "string",
+						"description": "`woven`, `update_helper`, `install_script` or `verifier`."
+					},
+					"sha256": {
+						"type": "string",
+						"description": "Lower-case hex SHA-256."
+					},
+					"size": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Size in bytes.",
+						"minimum": 0
+					},
+					"target": {
+						"type": ["string", "null"],
+						"description": "Target triple; null for the scripts."
+					}
+				}
+			},
+			"WovenInstallersView": {
+				"type": "object",
+				"description": "The installers this server can hand out.",
+				"required": ["status", "reason", "version", "manifest_file", "signature_file", "files"],
+				"properties": {
+					"files": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/WovenInstallerFile"
+						},
+						"description": "Every listed file; empty unless verified."
+					},
+					"manifest_file": {
+						"type": "string",
+						"description": "File name of the signed bundle manifest."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "Why the bundle cannot be used."
+					},
+					"signature_file": {
+						"type": "string",
+						"description": "File name of its signature."
+					},
+					"status": {
+						"type": "string",
+						"description": "`verifying`, `verified`, `missing` or `invalid`."
+					},
+					"version": {
+						"type": ["string", "null"],
+						"description": "The bundle's Woven version; null unless verified."
+					}
+				}
+			},
+			"WovenUpdateBody": {
+				"type": "object",
+				"description": "Push the host's target Woven version.",
+				"required": ["version"],
+				"properties": {
+					"confirm_previously_failed": {
+						"type": "boolean",
+						"description": "Push even though the host already failed or rolled back this version."
+					},
+					"version": {
+						"type": "string",
+						"description": "The target version the page showed; refused with 409 `update_target_changed` when the\nhost's target is another one by now."
+					}
+				},
+				"additionalProperties": false
+			},
+			"WovenUpdateBulkBody": {
+				"type": "object",
+				"description": "Push each host's target Woven version where it is `version`.",
+				"required": ["host_ids", "version"],
+				"properties": {
+					"host_ids": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Hosts to update, at most 500."
+					},
+					"version": {
+						"type": "string",
+						"description": "The target version; hosts whose target is another one are skipped."
+					}
+				},
+				"additionalProperties": false
+			},
+			"WovenUpdateBulkItem": {
+				"type": "object",
+				"description": "What happened to one host of a bulk push.",
+				"required": ["host_id", "outcome", "command_id", "source", "code", "reason", "message"],
+				"properties": {
+					"code": {
+						"type": ["string", "null"],
+						"description": "Why it was skipped: `update_target_changed`, `update_unavailable`,\n`update_previously_failed` or `woven_update_in_progress`."
+					},
+					"command_id": {
+						"type": ["string", "null"],
+						"description": "The command, when queued."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host."
+					},
+					"message": {
+						"type": ["string", "null"],
+						"description": "Why it was skipped, for people."
+					},
+					"outcome": {
+						"type": "string",
+						"description": "`queued` or `skipped`."
+					},
+					"reason": {
+						"type": ["string", "null"],
+						"description": "The update-target reason, such as `bundle_missing` or `newer_than_target`."
+					},
+					"source": {
+						"type": ["string", "null"],
+						"description": "Where the artifact comes from, when queued."
+					}
+				}
+			},
+			"WovenUpdateBulkResult": {
+				"type": "object",
+				"description": "The outcome of a bulk push, in the order the hosts were named.",
+				"required": ["hosts"],
+				"properties": {
+					"hosts": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/WovenUpdateBulkItem"
+						},
+						"description": "One entry per distinct host."
+					}
+				}
+			},
+			"WovenUpdateQueued": {
+				"type": "object",
+				"description": "A queued Woven update.",
+				"required": ["host_id", "command_id", "version", "source"],
+				"properties": {
+					"command_id": {
+						"type": "string",
+						"description": "The `woven_update` command, followed under `/api/v1/activity/{id}`."
+					},
+					"host_id": {
+						"type": "string",
+						"description": "The host."
+					},
+					"source": {
+						"type": "string",
+						"description": "Where the server gets the artifact: `server`, `release` or `release_fallback`."
+					},
+					"version": {
+						"type": "string",
+						"description": "The target version."
+					}
+				}
+			},
 			"WrittenView": {
 				"type": "object",
 				"description": "A finished write.",
@@ -21138,6 +27752,10 @@
 			"description": "Invitations to create an account"
 		},
 		{
+			"name": "users",
+			"description": "Account list, detail and disabling"
+		},
+		{
 			"name": "realtime",
 			"description": "Live updates"
 		},
@@ -21148,6 +27766,10 @@
 		{
 			"name": "hosts",
 			"description": "Woven hosts: enrollment, disabling and removal"
+		},
+		{
+			"name": "updates",
+			"description": "Update check, self-update and rollback"
 		}
 	]
 }

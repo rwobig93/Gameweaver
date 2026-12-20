@@ -139,4 +139,8 @@ net_rx_bytes_per_sec?: number,
 /**
  * Network send rate in bytes per second, where the host accounts it.
  */
-net_tx_bytes_per_sec?: number, };
+net_tx_bytes_per_sec?: number, } | { "type": "update_status_changed", 
+/**
+ * The phase, such as `download`, `applied`, `confirmed` or `rolled_back`.
+ */
+phase: string, };

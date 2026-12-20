@@ -22,8 +22,28 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedSplatRouteImport } from './routes/_authed/$'
+import { Route as AuthedAdminRouteImport } from './routes/_authed/admin'
+import { Route as AuthedNotificationsRouteImport } from './routes/_authed/notifications'
 import { Route as AccountMfaRouteImport } from './routes/account.mfa'
 import { Route as LoginSsoRouteImport } from './routes/login_.sso'
+import { Route as AuthedAccountIndexRouteImport } from './routes/_authed/account/index'
+import { Route as AuthedAccountCurrencyRouteImport } from './routes/_authed/account/currency'
+import { Route as AuthedAccountNotificationChannelsRouteImport } from './routes/_authed/account/notification-channels'
+import { Route as AuthedAccountNotificationsRouteImport } from './routes/_authed/account/notifications'
+import { Route as AuthedAccountPreferencesRouteImport } from './routes/_authed/account/preferences'
+import { Route as AuthedAccountSecurityRouteImport } from './routes/_authed/account/security'
+import { Route as AuthedAccountThemesRouteImport } from './routes/_authed/account/themes'
+import { Route as AuthedAdminIndexRouteImport } from './routes/_authed/admin/index'
+import { Route as AuthedAdminAuditRouteImport } from './routes/_authed/admin/audit'
+import { Route as AuthedAdminAuthProvidersRouteImport } from './routes/_authed/admin/auth-providers'
+import { Route as AuthedAdminEmailRouteImport } from './routes/_authed/admin/email'
+import { Route as AuthedAdminIpRulesRouteImport } from './routes/_authed/admin/ip-rules'
+import { Route as AuthedAdminJobsRouteImport } from './routes/_authed/admin/jobs'
+import { Route as AuthedAdminNotificationChannelsRouteImport } from './routes/_authed/admin/notification-channels'
+import { Route as AuthedAdminSecurityRouteImport } from './routes/_authed/admin/security'
+import { Route as AuthedAdminSettingsRouteImport } from './routes/_authed/admin/settings'
+import { Route as AuthedAdminTroubleshootRouteImport } from './routes/_authed/admin/troubleshoot'
+import { Route as AuthedAdminUpdatesRouteImport } from './routes/_authed/admin/updates'
 import { Route as AuthedGamesIndexRouteImport } from './routes/_authed/games/index'
 import { Route as AuthedGamesGameIdRouteImport } from './routes/_authed/games/$gameId'
 import { Route as AuthedHostsIndexRouteImport } from './routes/_authed/hosts/index'
@@ -33,6 +53,10 @@ import { Route as AuthedProfilesProfileIdRouteImport } from './routes/_authed/pr
 import { Route as AuthedServersIndexRouteImport } from './routes/_authed/servers/index'
 import { Route as AuthedServersServerIdRouteImport } from './routes/_authed/servers/$serverId'
 import { Route as AuthedServersNewRouteImport } from './routes/_authed/servers/new'
+import { Route as AuthedAdminRolesIndexRouteImport } from './routes/_authed/admin/roles/index'
+import { Route as AuthedAdminRolesRoleIdRouteImport } from './routes/_authed/admin/roles/$roleId'
+import { Route as AuthedAdminUsersIndexRouteImport } from './routes/_authed/admin/users/index'
+import { Route as AuthedAdminUsersUserIdRouteImport } from './routes/_authed/admin/users/$userId'
 
 const _listRoute = _listRouteImport.update({
   id: '/__list',
@@ -98,6 +122,16 @@ const AuthedSplatRoute = AuthedSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedAdminRoute = AuthedAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedNotificationsRoute = AuthedNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => AuthedRoute,
+} as any)
 const AccountMfaRoute = AccountMfaRouteImport.update({
   id: '/account/mfa',
   path: '/account/mfa',
@@ -107,6 +141,101 @@ const LoginSsoRoute = LoginSsoRouteImport.update({
   id: '/login_/sso',
   path: '/login/sso',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AuthedAccountIndexRoute = AuthedAccountIndexRouteImport.update({
+  id: '/account/',
+  path: '/account/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedAccountCurrencyRoute = AuthedAccountCurrencyRouteImport.update({
+  id: '/account/currency',
+  path: '/account/currency',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedAccountNotificationChannelsRoute =
+  AuthedAccountNotificationChannelsRouteImport.update({
+    id: '/account/notification-channels',
+    path: '/account/notification-channels',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedAccountNotificationsRoute =
+  AuthedAccountNotificationsRouteImport.update({
+    id: '/account/notifications',
+    path: '/account/notifications',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedAccountPreferencesRoute =
+  AuthedAccountPreferencesRouteImport.update({
+    id: '/account/preferences',
+    path: '/account/preferences',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedAccountSecurityRoute = AuthedAccountSecurityRouteImport.update({
+  id: '/account/security',
+  path: '/account/security',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedAccountThemesRoute = AuthedAccountThemesRouteImport.update({
+  id: '/account/themes',
+  path: '/account/themes',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedAdminIndexRoute = AuthedAdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminAuditRoute = AuthedAdminAuditRouteImport.update({
+  id: '/audit',
+  path: '/audit',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminAuthProvidersRoute =
+  AuthedAdminAuthProvidersRouteImport.update({
+    id: '/auth-providers',
+    path: '/auth-providers',
+    getParentRoute: () => AuthedAdminRoute,
+  } as any)
+const AuthedAdminEmailRoute = AuthedAdminEmailRouteImport.update({
+  id: '/email',
+  path: '/email',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminIpRulesRoute = AuthedAdminIpRulesRouteImport.update({
+  id: '/ip-rules',
+  path: '/ip-rules',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminJobsRoute = AuthedAdminJobsRouteImport.update({
+  id: '/jobs',
+  path: '/jobs',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminNotificationChannelsRoute =
+  AuthedAdminNotificationChannelsRouteImport.update({
+    id: '/notification-channels',
+    path: '/notification-channels',
+    getParentRoute: () => AuthedAdminRoute,
+  } as any)
+const AuthedAdminSecurityRoute = AuthedAdminSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminSettingsRoute = AuthedAdminSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminTroubleshootRoute = AuthedAdminTroubleshootRouteImport.update({
+  id: '/troubleshoot',
+  path: '/troubleshoot',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminUpdatesRoute = AuthedAdminUpdatesRouteImport.update({
+  id: '/updates',
+  path: '/updates',
+  getParentRoute: () => AuthedAdminRoute,
 } as any)
 const AuthedGamesIndexRoute = AuthedGamesIndexRouteImport.update({
   id: '/games/',
@@ -153,6 +282,26 @@ const AuthedServersNewRoute = AuthedServersNewRouteImport.update({
   path: '/servers/new',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedAdminRolesIndexRoute = AuthedAdminRolesIndexRouteImport.update({
+  id: '/roles/',
+  path: '/roles/',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminRolesRoleIdRoute = AuthedAdminRolesRoleIdRouteImport.update({
+  id: '/roles/$roleId',
+  path: '/roles/$roleId',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminUsersIndexRoute = AuthedAdminUsersIndexRouteImport.update({
+  id: '/users/',
+  path: '/users/',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
+const AuthedAdminUsersUserIdRoute = AuthedAdminUsersUserIdRouteImport.update({
+  id: '/users/$userId',
+  path: '/users/$userId',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/__list': typeof _listRoute
@@ -167,17 +316,41 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/$': typeof AuthedSplatRoute
+  '/admin': typeof AuthedAdminRouteWithChildren
+  '/notifications': typeof AuthedNotificationsRoute
   '/account/mfa': typeof AccountMfaRoute
   '/login/sso': typeof LoginSsoRoute
+  '/account/currency': typeof AuthedAccountCurrencyRoute
+  '/account/notification-channels': typeof AuthedAccountNotificationChannelsRoute
+  '/account/notifications': typeof AuthedAccountNotificationsRoute
+  '/account/preferences': typeof AuthedAccountPreferencesRoute
+  '/account/security': typeof AuthedAccountSecurityRoute
+  '/account/themes': typeof AuthedAccountThemesRoute
+  '/admin/audit': typeof AuthedAdminAuditRoute
+  '/admin/auth-providers': typeof AuthedAdminAuthProvidersRoute
+  '/admin/email': typeof AuthedAdminEmailRoute
+  '/admin/ip-rules': typeof AuthedAdminIpRulesRoute
+  '/admin/jobs': typeof AuthedAdminJobsRoute
+  '/admin/notification-channels': typeof AuthedAdminNotificationChannelsRoute
+  '/admin/security': typeof AuthedAdminSecurityRoute
+  '/admin/settings': typeof AuthedAdminSettingsRoute
+  '/admin/troubleshoot': typeof AuthedAdminTroubleshootRoute
+  '/admin/updates': typeof AuthedAdminUpdatesRoute
   '/games/$gameId': typeof AuthedGamesGameIdRoute
   '/hosts/$hostId': typeof AuthedHostsHostIdRoute
   '/profiles/$profileId': typeof AuthedProfilesProfileIdRoute
   '/servers/$serverId': typeof AuthedServersServerIdRoute
   '/servers/new': typeof AuthedServersNewRoute
+  '/account/': typeof AuthedAccountIndexRoute
+  '/admin/': typeof AuthedAdminIndexRoute
   '/games/': typeof AuthedGamesIndexRoute
   '/hosts/': typeof AuthedHostsIndexRoute
   '/profiles/': typeof AuthedProfilesIndexRoute
   '/servers/': typeof AuthedServersIndexRoute
+  '/admin/roles/$roleId': typeof AuthedAdminRolesRoleIdRoute
+  '/admin/users/$userId': typeof AuthedAdminUsersUserIdRoute
+  '/admin/roles/': typeof AuthedAdminRolesIndexRoute
+  '/admin/users/': typeof AuthedAdminUsersIndexRoute
 }
 export interface FileRoutesByTo {
   '/__list': typeof _listRoute
@@ -191,18 +364,41 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/$': typeof AuthedSplatRoute
+  '/notifications': typeof AuthedNotificationsRoute
   '/account/mfa': typeof AccountMfaRoute
   '/login/sso': typeof LoginSsoRoute
   '/': typeof AuthedIndexRoute
+  '/account/currency': typeof AuthedAccountCurrencyRoute
+  '/account/notification-channels': typeof AuthedAccountNotificationChannelsRoute
+  '/account/notifications': typeof AuthedAccountNotificationsRoute
+  '/account/preferences': typeof AuthedAccountPreferencesRoute
+  '/account/security': typeof AuthedAccountSecurityRoute
+  '/account/themes': typeof AuthedAccountThemesRoute
+  '/admin/audit': typeof AuthedAdminAuditRoute
+  '/admin/auth-providers': typeof AuthedAdminAuthProvidersRoute
+  '/admin/email': typeof AuthedAdminEmailRoute
+  '/admin/ip-rules': typeof AuthedAdminIpRulesRoute
+  '/admin/jobs': typeof AuthedAdminJobsRoute
+  '/admin/notification-channels': typeof AuthedAdminNotificationChannelsRoute
+  '/admin/security': typeof AuthedAdminSecurityRoute
+  '/admin/settings': typeof AuthedAdminSettingsRoute
+  '/admin/troubleshoot': typeof AuthedAdminTroubleshootRoute
+  '/admin/updates': typeof AuthedAdminUpdatesRoute
   '/games/$gameId': typeof AuthedGamesGameIdRoute
   '/hosts/$hostId': typeof AuthedHostsHostIdRoute
   '/profiles/$profileId': typeof AuthedProfilesProfileIdRoute
   '/servers/$serverId': typeof AuthedServersServerIdRoute
   '/servers/new': typeof AuthedServersNewRoute
+  '/account': typeof AuthedAccountIndexRoute
+  '/admin': typeof AuthedAdminIndexRoute
   '/games': typeof AuthedGamesIndexRoute
   '/hosts': typeof AuthedHostsIndexRoute
   '/profiles': typeof AuthedProfilesIndexRoute
   '/servers': typeof AuthedServersIndexRoute
+  '/admin/roles/$roleId': typeof AuthedAdminRolesRoleIdRoute
+  '/admin/users/$userId': typeof AuthedAdminUsersUserIdRoute
+  '/admin/roles': typeof AuthedAdminRolesIndexRoute
+  '/admin/users': typeof AuthedAdminUsersIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -218,18 +414,42 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/_authed/$': typeof AuthedSplatRoute
+  '/_authed/admin': typeof AuthedAdminRouteWithChildren
+  '/_authed/notifications': typeof AuthedNotificationsRoute
   '/account/mfa': typeof AccountMfaRoute
   '/login_/sso': typeof LoginSsoRoute
   '/_authed/': typeof AuthedIndexRoute
+  '/_authed/account/currency': typeof AuthedAccountCurrencyRoute
+  '/_authed/account/notification-channels': typeof AuthedAccountNotificationChannelsRoute
+  '/_authed/account/notifications': typeof AuthedAccountNotificationsRoute
+  '/_authed/account/preferences': typeof AuthedAccountPreferencesRoute
+  '/_authed/account/security': typeof AuthedAccountSecurityRoute
+  '/_authed/account/themes': typeof AuthedAccountThemesRoute
+  '/_authed/admin/audit': typeof AuthedAdminAuditRoute
+  '/_authed/admin/auth-providers': typeof AuthedAdminAuthProvidersRoute
+  '/_authed/admin/email': typeof AuthedAdminEmailRoute
+  '/_authed/admin/ip-rules': typeof AuthedAdminIpRulesRoute
+  '/_authed/admin/jobs': typeof AuthedAdminJobsRoute
+  '/_authed/admin/notification-channels': typeof AuthedAdminNotificationChannelsRoute
+  '/_authed/admin/security': typeof AuthedAdminSecurityRoute
+  '/_authed/admin/settings': typeof AuthedAdminSettingsRoute
+  '/_authed/admin/troubleshoot': typeof AuthedAdminTroubleshootRoute
+  '/_authed/admin/updates': typeof AuthedAdminUpdatesRoute
   '/_authed/games/$gameId': typeof AuthedGamesGameIdRoute
   '/_authed/hosts/$hostId': typeof AuthedHostsHostIdRoute
   '/_authed/profiles/$profileId': typeof AuthedProfilesProfileIdRoute
   '/_authed/servers/$serverId': typeof AuthedServersServerIdRoute
   '/_authed/servers/new': typeof AuthedServersNewRoute
+  '/_authed/account/': typeof AuthedAccountIndexRoute
+  '/_authed/admin/': typeof AuthedAdminIndexRoute
   '/_authed/games/': typeof AuthedGamesIndexRoute
   '/_authed/hosts/': typeof AuthedHostsIndexRoute
   '/_authed/profiles/': typeof AuthedProfilesIndexRoute
   '/_authed/servers/': typeof AuthedServersIndexRoute
+  '/_authed/admin/roles/$roleId': typeof AuthedAdminRolesRoleIdRoute
+  '/_authed/admin/users/$userId': typeof AuthedAdminUsersUserIdRoute
+  '/_authed/admin/roles/': typeof AuthedAdminRolesIndexRoute
+  '/_authed/admin/users/': typeof AuthedAdminUsersIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -246,17 +466,41 @@ export interface FileRouteTypes {
     | '/setup'
     | '/verify-email'
     | '/$'
+    | '/admin'
+    | '/notifications'
     | '/account/mfa'
     | '/login/sso'
+    | '/account/currency'
+    | '/account/notification-channels'
+    | '/account/notifications'
+    | '/account/preferences'
+    | '/account/security'
+    | '/account/themes'
+    | '/admin/audit'
+    | '/admin/auth-providers'
+    | '/admin/email'
+    | '/admin/ip-rules'
+    | '/admin/jobs'
+    | '/admin/notification-channels'
+    | '/admin/security'
+    | '/admin/settings'
+    | '/admin/troubleshoot'
+    | '/admin/updates'
     | '/games/$gameId'
     | '/hosts/$hostId'
     | '/profiles/$profileId'
     | '/servers/$serverId'
     | '/servers/new'
+    | '/account/'
+    | '/admin/'
     | '/games/'
     | '/hosts/'
     | '/profiles/'
     | '/servers/'
+    | '/admin/roles/$roleId'
+    | '/admin/users/$userId'
+    | '/admin/roles/'
+    | '/admin/users/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/__list'
@@ -270,18 +514,41 @@ export interface FileRouteTypes {
     | '/setup'
     | '/verify-email'
     | '/$'
+    | '/notifications'
     | '/account/mfa'
     | '/login/sso'
     | '/'
+    | '/account/currency'
+    | '/account/notification-channels'
+    | '/account/notifications'
+    | '/account/preferences'
+    | '/account/security'
+    | '/account/themes'
+    | '/admin/audit'
+    | '/admin/auth-providers'
+    | '/admin/email'
+    | '/admin/ip-rules'
+    | '/admin/jobs'
+    | '/admin/notification-channels'
+    | '/admin/security'
+    | '/admin/settings'
+    | '/admin/troubleshoot'
+    | '/admin/updates'
     | '/games/$gameId'
     | '/hosts/$hostId'
     | '/profiles/$profileId'
     | '/servers/$serverId'
     | '/servers/new'
+    | '/account'
+    | '/admin'
     | '/games'
     | '/hosts'
     | '/profiles'
     | '/servers'
+    | '/admin/roles/$roleId'
+    | '/admin/users/$userId'
+    | '/admin/roles'
+    | '/admin/users'
   id:
     | '__root__'
     | '/__list'
@@ -296,18 +563,42 @@ export interface FileRouteTypes {
     | '/setup'
     | '/verify-email'
     | '/_authed/$'
+    | '/_authed/admin'
+    | '/_authed/notifications'
     | '/account/mfa'
     | '/login_/sso'
     | '/_authed/'
+    | '/_authed/account/currency'
+    | '/_authed/account/notification-channels'
+    | '/_authed/account/notifications'
+    | '/_authed/account/preferences'
+    | '/_authed/account/security'
+    | '/_authed/account/themes'
+    | '/_authed/admin/audit'
+    | '/_authed/admin/auth-providers'
+    | '/_authed/admin/email'
+    | '/_authed/admin/ip-rules'
+    | '/_authed/admin/jobs'
+    | '/_authed/admin/notification-channels'
+    | '/_authed/admin/security'
+    | '/_authed/admin/settings'
+    | '/_authed/admin/troubleshoot'
+    | '/_authed/admin/updates'
     | '/_authed/games/$gameId'
     | '/_authed/hosts/$hostId'
     | '/_authed/profiles/$profileId'
     | '/_authed/servers/$serverId'
     | '/_authed/servers/new'
+    | '/_authed/account/'
+    | '/_authed/admin/'
     | '/_authed/games/'
     | '/_authed/hosts/'
     | '/_authed/profiles/'
     | '/_authed/servers/'
+    | '/_authed/admin/roles/$roleId'
+    | '/_authed/admin/users/$userId'
+    | '/_authed/admin/roles/'
+    | '/_authed/admin/users/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -419,6 +710,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedSplatRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/admin': {
+      id: '/_authed/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AuthedAdminRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/notifications': {
+      id: '/_authed/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof AuthedNotificationsRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/account/mfa': {
       id: '/account/mfa'
       path: '/account/mfa'
@@ -432,6 +737,132 @@ declare module '@tanstack/react-router' {
       fullPath: '/login/sso'
       preLoaderRoute: typeof LoginSsoRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_authed/account/': {
+      id: '/_authed/account/'
+      path: '/account'
+      fullPath: '/account/'
+      preLoaderRoute: typeof AuthedAccountIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/account/currency': {
+      id: '/_authed/account/currency'
+      path: '/account/currency'
+      fullPath: '/account/currency'
+      preLoaderRoute: typeof AuthedAccountCurrencyRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/account/notification-channels': {
+      id: '/_authed/account/notification-channels'
+      path: '/account/notification-channels'
+      fullPath: '/account/notification-channels'
+      preLoaderRoute: typeof AuthedAccountNotificationChannelsRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/account/notifications': {
+      id: '/_authed/account/notifications'
+      path: '/account/notifications'
+      fullPath: '/account/notifications'
+      preLoaderRoute: typeof AuthedAccountNotificationsRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/account/preferences': {
+      id: '/_authed/account/preferences'
+      path: '/account/preferences'
+      fullPath: '/account/preferences'
+      preLoaderRoute: typeof AuthedAccountPreferencesRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/account/security': {
+      id: '/_authed/account/security'
+      path: '/account/security'
+      fullPath: '/account/security'
+      preLoaderRoute: typeof AuthedAccountSecurityRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/account/themes': {
+      id: '/_authed/account/themes'
+      path: '/account/themes'
+      fullPath: '/account/themes'
+      preLoaderRoute: typeof AuthedAccountThemesRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/admin/': {
+      id: '/_authed/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AuthedAdminIndexRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/audit': {
+      id: '/_authed/admin/audit'
+      path: '/audit'
+      fullPath: '/admin/audit'
+      preLoaderRoute: typeof AuthedAdminAuditRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/auth-providers': {
+      id: '/_authed/admin/auth-providers'
+      path: '/auth-providers'
+      fullPath: '/admin/auth-providers'
+      preLoaderRoute: typeof AuthedAdminAuthProvidersRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/email': {
+      id: '/_authed/admin/email'
+      path: '/email'
+      fullPath: '/admin/email'
+      preLoaderRoute: typeof AuthedAdminEmailRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/ip-rules': {
+      id: '/_authed/admin/ip-rules'
+      path: '/ip-rules'
+      fullPath: '/admin/ip-rules'
+      preLoaderRoute: typeof AuthedAdminIpRulesRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/jobs': {
+      id: '/_authed/admin/jobs'
+      path: '/jobs'
+      fullPath: '/admin/jobs'
+      preLoaderRoute: typeof AuthedAdminJobsRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/notification-channels': {
+      id: '/_authed/admin/notification-channels'
+      path: '/notification-channels'
+      fullPath: '/admin/notification-channels'
+      preLoaderRoute: typeof AuthedAdminNotificationChannelsRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/security': {
+      id: '/_authed/admin/security'
+      path: '/security'
+      fullPath: '/admin/security'
+      preLoaderRoute: typeof AuthedAdminSecurityRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/settings': {
+      id: '/_authed/admin/settings'
+      path: '/settings'
+      fullPath: '/admin/settings'
+      preLoaderRoute: typeof AuthedAdminSettingsRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/troubleshoot': {
+      id: '/_authed/admin/troubleshoot'
+      path: '/troubleshoot'
+      fullPath: '/admin/troubleshoot'
+      preLoaderRoute: typeof AuthedAdminTroubleshootRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/updates': {
+      id: '/_authed/admin/updates'
+      path: '/updates'
+      fullPath: '/admin/updates'
+      preLoaderRoute: typeof AuthedAdminUpdatesRouteImport
+      parentRoute: typeof AuthedAdminRoute
     }
     '/_authed/games/': {
       id: '/_authed/games/'
@@ -496,17 +927,94 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedServersNewRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/admin/roles/': {
+      id: '/_authed/admin/roles/'
+      path: '/roles'
+      fullPath: '/admin/roles/'
+      preLoaderRoute: typeof AuthedAdminRolesIndexRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/roles/$roleId': {
+      id: '/_authed/admin/roles/$roleId'
+      path: '/roles/$roleId'
+      fullPath: '/admin/roles/$roleId'
+      preLoaderRoute: typeof AuthedAdminRolesRoleIdRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/users/': {
+      id: '/_authed/admin/users/'
+      path: '/users'
+      fullPath: '/admin/users/'
+      preLoaderRoute: typeof AuthedAdminUsersIndexRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
+    '/_authed/admin/users/$userId': {
+      id: '/_authed/admin/users/$userId'
+      path: '/users/$userId'
+      fullPath: '/admin/users/$userId'
+      preLoaderRoute: typeof AuthedAdminUsersUserIdRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
   }
 }
 
+interface AuthedAdminRouteChildren {
+  AuthedAdminAuditRoute: typeof AuthedAdminAuditRoute
+  AuthedAdminAuthProvidersRoute: typeof AuthedAdminAuthProvidersRoute
+  AuthedAdminEmailRoute: typeof AuthedAdminEmailRoute
+  AuthedAdminIpRulesRoute: typeof AuthedAdminIpRulesRoute
+  AuthedAdminJobsRoute: typeof AuthedAdminJobsRoute
+  AuthedAdminNotificationChannelsRoute: typeof AuthedAdminNotificationChannelsRoute
+  AuthedAdminSecurityRoute: typeof AuthedAdminSecurityRoute
+  AuthedAdminSettingsRoute: typeof AuthedAdminSettingsRoute
+  AuthedAdminTroubleshootRoute: typeof AuthedAdminTroubleshootRoute
+  AuthedAdminUpdatesRoute: typeof AuthedAdminUpdatesRoute
+  AuthedAdminIndexRoute: typeof AuthedAdminIndexRoute
+  AuthedAdminRolesRoleIdRoute: typeof AuthedAdminRolesRoleIdRoute
+  AuthedAdminUsersUserIdRoute: typeof AuthedAdminUsersUserIdRoute
+  AuthedAdminRolesIndexRoute: typeof AuthedAdminRolesIndexRoute
+  AuthedAdminUsersIndexRoute: typeof AuthedAdminUsersIndexRoute
+}
+
+const AuthedAdminRouteChildren: AuthedAdminRouteChildren = {
+  AuthedAdminAuditRoute: AuthedAdminAuditRoute,
+  AuthedAdminAuthProvidersRoute: AuthedAdminAuthProvidersRoute,
+  AuthedAdminEmailRoute: AuthedAdminEmailRoute,
+  AuthedAdminIpRulesRoute: AuthedAdminIpRulesRoute,
+  AuthedAdminJobsRoute: AuthedAdminJobsRoute,
+  AuthedAdminNotificationChannelsRoute: AuthedAdminNotificationChannelsRoute,
+  AuthedAdminSecurityRoute: AuthedAdminSecurityRoute,
+  AuthedAdminSettingsRoute: AuthedAdminSettingsRoute,
+  AuthedAdminTroubleshootRoute: AuthedAdminTroubleshootRoute,
+  AuthedAdminUpdatesRoute: AuthedAdminUpdatesRoute,
+  AuthedAdminIndexRoute: AuthedAdminIndexRoute,
+  AuthedAdminRolesRoleIdRoute: AuthedAdminRolesRoleIdRoute,
+  AuthedAdminUsersUserIdRoute: AuthedAdminUsersUserIdRoute,
+  AuthedAdminRolesIndexRoute: AuthedAdminRolesIndexRoute,
+  AuthedAdminUsersIndexRoute: AuthedAdminUsersIndexRoute,
+}
+
+const AuthedAdminRouteWithChildren = AuthedAdminRoute._addFileChildren(
+  AuthedAdminRouteChildren,
+)
+
 interface AuthedRouteChildren {
   AuthedSplatRoute: typeof AuthedSplatRoute
+  AuthedAdminRoute: typeof AuthedAdminRouteWithChildren
+  AuthedNotificationsRoute: typeof AuthedNotificationsRoute
   AuthedIndexRoute: typeof AuthedIndexRoute
+  AuthedAccountCurrencyRoute: typeof AuthedAccountCurrencyRoute
+  AuthedAccountNotificationChannelsRoute: typeof AuthedAccountNotificationChannelsRoute
+  AuthedAccountNotificationsRoute: typeof AuthedAccountNotificationsRoute
+  AuthedAccountPreferencesRoute: typeof AuthedAccountPreferencesRoute
+  AuthedAccountSecurityRoute: typeof AuthedAccountSecurityRoute
+  AuthedAccountThemesRoute: typeof AuthedAccountThemesRoute
   AuthedGamesGameIdRoute: typeof AuthedGamesGameIdRoute
   AuthedHostsHostIdRoute: typeof AuthedHostsHostIdRoute
   AuthedProfilesProfileIdRoute: typeof AuthedProfilesProfileIdRoute
   AuthedServersServerIdRoute: typeof AuthedServersServerIdRoute
   AuthedServersNewRoute: typeof AuthedServersNewRoute
+  AuthedAccountIndexRoute: typeof AuthedAccountIndexRoute
   AuthedGamesIndexRoute: typeof AuthedGamesIndexRoute
   AuthedHostsIndexRoute: typeof AuthedHostsIndexRoute
   AuthedProfilesIndexRoute: typeof AuthedProfilesIndexRoute
@@ -515,12 +1023,22 @@ interface AuthedRouteChildren {
 
 const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedSplatRoute: AuthedSplatRoute,
+  AuthedAdminRoute: AuthedAdminRouteWithChildren,
+  AuthedNotificationsRoute: AuthedNotificationsRoute,
   AuthedIndexRoute: AuthedIndexRoute,
+  AuthedAccountCurrencyRoute: AuthedAccountCurrencyRoute,
+  AuthedAccountNotificationChannelsRoute:
+    AuthedAccountNotificationChannelsRoute,
+  AuthedAccountNotificationsRoute: AuthedAccountNotificationsRoute,
+  AuthedAccountPreferencesRoute: AuthedAccountPreferencesRoute,
+  AuthedAccountSecurityRoute: AuthedAccountSecurityRoute,
+  AuthedAccountThemesRoute: AuthedAccountThemesRoute,
   AuthedGamesGameIdRoute: AuthedGamesGameIdRoute,
   AuthedHostsHostIdRoute: AuthedHostsHostIdRoute,
   AuthedProfilesProfileIdRoute: AuthedProfilesProfileIdRoute,
   AuthedServersServerIdRoute: AuthedServersServerIdRoute,
   AuthedServersNewRoute: AuthedServersNewRoute,
+  AuthedAccountIndexRoute: AuthedAccountIndexRoute,
   AuthedGamesIndexRoute: AuthedGamesIndexRoute,
   AuthedHostsIndexRoute: AuthedHostsIndexRoute,
   AuthedProfilesIndexRoute: AuthedProfilesIndexRoute,
