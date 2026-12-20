@@ -22,7 +22,7 @@ use gw_protocol::envelope::Body;
 use gw_protocol::event::Event;
 use gw_protocol::limits::Validate;
 use gw_protocol::metrics::ServerMetrics;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -143,6 +143,9 @@ impl ProcessTable {
         system
             .processes()
             .iter()
+            // Linux lists every thread as a process of its own, each reporting the memory of
+            // the whole process; only the thread group leaders are processes.
+            .filter(|(_, process)| process.thread_kind() != Some(ThreadKind::Userland))
             .map(|(pid, process)| ProcEntry {
                 pid: pid.as_u32(),
                 parent: process.parent().map(Pid::as_u32),
