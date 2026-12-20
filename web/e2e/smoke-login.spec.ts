@@ -1,21 +1,12 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { ADMIN_EMAIL, ADMIN_USERNAME, adminPassword, setupToken } from "./fixtures/smoke";
 
-const DATA_DIR = process.env.GW_SMOKE_DATA_DIR;
-const USERNAME = "smoke-admin";
-const EMAIL = "smoke-admin@example.test";
+const USERNAME = ADMIN_USERNAME;
+const EMAIL = ADMIN_EMAIL;
 const DEEP_LINK = "/smoke/deep-link?tab=files";
 
-// Generated per run so no credential-shaped literal lives in the repository
-const PASSWORD = `${crypto.randomUUID()}-${crypto.randomUUID()}`;
-
-function setupToken(): string {
-	if (!DATA_DIR) {
-		throw new Error("GW_SMOKE_DATA_DIR must point at the server data directory; run `just e2e-smoke`");
-	}
-	return readFileSync(join(DATA_DIR, "setup-token"), "utf8").trim();
-}
+// Generated per run and shared with the other smoke specs through the fixture, so no credential-shaped literal lives in the repository
+const PASSWORD = adminPassword();
 
 async function signIn(page: Page, password: string): Promise<void> {
 	await page.getByLabel("Username").fill(USERNAME);

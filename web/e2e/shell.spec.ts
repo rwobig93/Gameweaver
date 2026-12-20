@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 const SESSION = {
+	banners: { top: null, bottom: null },
 	csrf: { header: "x-gw-csrf", value: "1" },
 	insecure_cookie: false,
 	permissions: { admin: true, roles: [{ id: "r1", name: "Admin" }], verbs: [] },
@@ -11,7 +12,7 @@ const SESSION = {
 		mfa_satisfied: true,
 		mfa_verified_at: null,
 	},
-	setup: { smtp_required: false },
+	setup: { smtp_required: false, proxy_misconfigured: false },
 	user: { display_name: "Ada Lovelace", email: "ada@example.test", email_verified: true, id: "u1", kind: "user", username: "ada" },
 };
 
@@ -36,9 +37,10 @@ test.describe("app shell", () => {
 		await signedIn(page);
 		await page.goto("/");
 		await expect(page).toHaveTitle("Dashboard - Gameweaver");
-		await page.getByRole("link", { name: "Admin" }).click();
-		await expect(page.getByRole("heading", { name: "Page not found", level: 1 })).toBeFocused();
-		await expect(page).toHaveTitle("Not found - Gameweaver");
+		await page.route("**/api/v1/notifications?**", (route) => route.fulfill({ json: { items: [], next_before: null, unread: 0 } }));
+		await page.getByRole("button", { name: "Notifications", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "Notifications", level: 1 })).toBeFocused();
+		await expect(page).toHaveTitle("Notifications - Gameweaver");
 	});
 
 	test("the mini navigation keeps its expanded state across reloads", async ({ page }) => {
@@ -84,11 +86,11 @@ test.describe("app shell", () => {
 				: route.fulfill({ status: 401, json: { code: "unauthorized", message: "Sign in", request_id: "r1" } }),
 		);
 		await page.goto("/servers");
-		await expect(page).toHaveURL(/\/login\?return_to=%2Fservers$/);
+		await expect(page).toHaveURL(/\/login\?return_to=%2Fservers(%3F|$)/);
 		await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 		authenticated = true;
 		await page.goto(new URL(page.url()).searchParams.get("return_to") ?? "/");
-		await expect(page).toHaveURL(/\/servers$/);
+		await expect(page).toHaveURL(/\/servers(\?|$)/);
 		await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
 	});
 

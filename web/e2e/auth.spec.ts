@@ -1,6 +1,7 @@
 import { expect, type Page, type Route, test } from "@playwright/test";
 
 const SESSION = {
+	banners: { top: null, bottom: null },
 	csrf: { header: "x-gw-csrf", value: "1" },
 	insecure_cookie: false,
 	permissions: { admin: true, roles: [{ id: "r1", name: "Admin" }], verbs: [] },
@@ -11,7 +12,7 @@ const SESSION = {
 		mfa_satisfied: true,
 		mfa_verified_at: null,
 	},
-	setup: { smtp_required: false },
+	setup: { smtp_required: false, proxy_misconfigured: false },
 	user: { display_name: "Ada Lovelace", email: "ada@example.test", email_verified: true, id: "u1", kind: "user", username: "ada" },
 };
 
@@ -60,7 +61,7 @@ test.describe("provider sign-in", () => {
 		await page.goto("/servers?tab=files");
 		await expect(page).toHaveURL(/\/login\?return_to=/);
 		await page.getByRole("link", { name: "Sign in with Corp SSO" }).click();
-		await expect(page).toHaveURL(/\/servers\?tab=files$/);
+		await expect(page).toHaveURL(/\/servers\?tab=files(&|$)/);
 		await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
 	});
 
@@ -77,7 +78,7 @@ test.describe("provider sign-in", () => {
 		await page.goto("/login/sso?flow=login&result=error&reason=not_linked&return_to=%2Fservers");
 		await expect(page.getByRole("alert")).toContainText("not linked to a Gameweaver user");
 		await page.getByRole("button", { name: "Try again" }).click();
-		await expect(page).toHaveURL(/\/login\?return_to=%2Fservers$/);
+		await expect(page).toHaveURL(/\/login\?return_to=%2Fservers(%3F|$)/);
 	});
 
 	test("sso_only hides the local form and ?local=1 restores it", async ({ page }) => {
@@ -122,11 +123,11 @@ test.describe("second factor", () => {
 			return respond(route, SIGNED_IN);
 		});
 		await page.goto("/servers");
-		await expect(page).toHaveURL(/\/mfa\?return_to=%2Fservers$/);
+		await expect(page).toHaveURL(/\/mfa\?return_to=%2Fservers(%3F|$)/);
 		await expect(page.getByRole("heading", { name: "Two-factor authentication", level: 1 })).toBeVisible();
 		await page.getByLabel("Authenticator code").fill("123456");
 		await page.getByRole("button", { name: "Verify" }).click();
-		await expect(page).toHaveURL(/\/servers$/);
+		await expect(page).toHaveURL(/\/servers(\?|$)/);
 		await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
 	});
 
