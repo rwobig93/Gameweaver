@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use gw_db::Db;
+use gw_db::repo::notification_channels::SqlNotificationChannelRepo;
 use gw_db::repo::notifications::{NotificationRepo, SqlNotificationRepo};
 
 use super::RETENTION_DAYS;
@@ -49,6 +50,15 @@ impl Job for NotificationRetention {
             let removed = SqlNotificationRepo::new(self.db.clone())
                 .delete_created_before(&stamp(cutoff))
                 .await?;
+            let now = ctx.clock.now();
+            let day = jiff::SignedDuration::from_hours(24);
+            let finished = SqlNotificationChannelRepo::new(self.db.clone())
+                .delete_finished_before(
+                    &stamp(now.checked_sub(day * 7)?),
+                    &stamp(now.checked_sub(day * 30)?),
+                )
+                .await?;
+            tracing::debug!(finished, "channel deliveries removed");
             Ok(JobReport::new(format!("{removed} notifications removed")))
         })
     }

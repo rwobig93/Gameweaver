@@ -4,7 +4,16 @@
 //! Features notify through [`Notifier`] (`state.notifier()`); only the recipient can list or
 //! mark their notifications, through the REST API in [`crate::api::notifications`].
 
+pub mod audience;
+pub mod channels;
+pub mod delivery;
+pub mod dispatch;
+pub mod email_channel;
+pub mod event;
+pub mod preferences;
 pub mod retention;
+pub mod templates;
+pub mod webhook;
 
 use std::sync::Arc;
 
