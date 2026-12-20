@@ -23,17 +23,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use auth_support::Call;
+use auth_support::{Call, TestApp};
 use authz::{Who, World};
 use axum::http::{Method, StatusCode};
-use gw_db::repo::commands::{self as states};
+use gw_db::repo::commands::{self as states, CommandRepo};
 use gw_db::repo::hosts::{HostInventory, HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::notifications::{NotificationRepo, SqlNotificationRepo};
 use gw_db::repo::woven_auto_rollouts::{SqlWovenAutoRolloutRepo, WovenAutoRolloutRepo};
 use gw_protocol::event::Outcome;
 use gw_server::auth::{now, timestamp};
+use gw_server::settings::{Settings, SettingsRegistry};
 use gw_server::woven::auto_rollout::AutoRollout;
 use gw_server::woven::hub::HubConfig;
+use gw_server::woven::updates::KIND;
 use gw_update::Scope;
 use gw_update::manifest::{Artifact, ArtifactKey};
 use gw_update::records::{Attempt, HealthReport, PublishedStatus, RECORD_SCHEMA, UpdateAction};
@@ -43,7 +45,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use woven_session::{FakeWoven, Identity, WAIT, hello, serve};
-use woven_support::rig;
+use woven_support::{PUBLIC_HOST, rig, store_for};
 
 const LINUX: &str = "x86_64-unknown-linux-musl";
 const BUNDLED: &str = "0.0.0";
@@ -98,6 +100,8 @@ struct Rig {
     admin: String,
     clock: Arc<Mutex<OffsetDateTime>>,
     booted_at: OffsetDateTime,
+    /// Directories of replaced app states, kept until the test ends.
+    kept: Vec<tempfile::TempDir>,
 }
 
 impl Rig {
@@ -117,7 +121,67 @@ impl Rig {
             admin,
             clock: Arc::new(Mutex::new(booted_at)),
             booted_at,
+            kept: Vec::new(),
         }
+    }
+
+    /// A server restart: the listener and the whole app state are dropped and rebuilt over the
+    /// same database and secret key; hosts must reconnect.
+    async fn restart(self) -> Self {
+        let Self {
+            mut world,
+            handle,
+            scratch,
+            admin,
+            clock,
+            booted_at,
+            mut kept,
+            ..
+        } = self;
+        woven_session::stop(&world, handle).await;
+        let db = world.app.db.clone();
+        let fresh = TestApp::with_config(db.clone(), |config| {
+            config.woven.public_host = Some(PUBLIC_HOST.into());
+        });
+        let store = store_for(&db, world.app.dir.path()).await;
+        let settings = Settings::load(
+            db,
+            Arc::new(store.clone()),
+            Arc::clone(&fresh.state.events),
+            SettingsRegistry::production().build().unwrap(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        let state = fresh.state.with_secrets(store).with_settings(settings);
+        world.app.state = gw_server::woven::start(state).await.unwrap();
+        world.app.audit = fresh.audit;
+        kept.push(fresh.dir);
+        let (port, handle) = serve(&world).await;
+        accept_prereleases(&world);
+        load_bundle(&world, scratch.path()).await;
+        Self {
+            world,
+            port,
+            handle,
+            scratch,
+            admin,
+            clock,
+            booted_at,
+            kept,
+        }
+    }
+
+    /// The host connects again to the current listener.
+    async fn reconnect(&self, host: &mut Host, version: &str) {
+        drop(host.woven.take());
+        host.woven = Some(self.connect(&host.identity, version, &[]).await);
+    }
+
+    async fn rollout_hosts(&self) -> Vec<gw_db::repo::woven_auto_rollouts::RolloutHostRow> {
+        let repo = SqlWovenAutoRolloutRepo::new(self.world.db().clone());
+        let open = repo.open().await.unwrap().expect("an open rollout");
+        repo.hosts(&open.id).await.unwrap()
     }
 
     fn status_file(&self) -> PathBuf {
@@ -421,6 +485,123 @@ async fn a_rollout_waits_runs_a_canary_then_batches_and_pauses_on_failure() {
         drop(late);
         drop(failed_before);
         drop(ahead);
+        rig.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::large_futures)]
+async fn a_restarted_server_continues_the_rollout_without_pushing_twice() {
+    with_each_backend(|db, _| async move {
+        let mut rig = Rig::new(db.clone()).await;
+        let mut hosts = Vec::new();
+        for ip in 70..74 {
+            hosts.push(rig.host(ip, OLDER, &[]).await);
+        }
+        rig.settings(json!({ "updates.woven_auto_update": true }))
+            .await;
+        rig.tick().await;
+        rig.advance(31);
+        let canary = rig.tick().await;
+        assert_eq!(canary.len(), 1);
+        let canary_index = hosts
+            .iter()
+            .position(|h| h.identity.host_id == canary[0])
+            .unwrap();
+        let canary_command = hosts[canary_index].woven.as_mut().unwrap().command().await;
+
+        rig = rig.restart().await;
+        for host in &mut hosts {
+            rig.reconnect(host, OLDER).await;
+        }
+
+        // The pushed canary is still the current batch: nothing else moves, nothing is pushed
+        // again.
+        assert_eq!(rig.tick().await, Vec::<String>::new());
+        let rows = rig.rollout_hosts().await;
+        let row = rows.iter().find(|r| r.host_id == canary[0]).unwrap();
+        assert_eq!((row.state.as_str(), row.attempts), ("pushed", 1));
+        assert_eq!(
+            row.command_id.as_deref(),
+            Some(canary_command.command_id.to_string().as_str())
+        );
+
+        // The canary succeeds on the new server; the queued hosts go out once each.
+        rig.updated(&mut hosts[canary_index]).await;
+        let commands = Arc::clone(rig.world.app.state.woven().unwrap().commands());
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let state = commands
+                .get(&canary_command.command_id.to_string())
+                .await
+                .unwrap()
+                .unwrap()
+                .state;
+            if state == states::SUCCEEDED {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "{state}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let batch = rig.tick().await;
+        assert_eq!(batch.len(), 3, "{batch:?}");
+        assert!(!batch.contains(&canary[0]));
+        assert_eq!(rig.tick().await, Vec::<String>::new());
+
+        let rows = rig.rollout_hosts().await;
+        let mut ids: Vec<_> = rows.iter().filter_map(|r| r.command_id.clone()).collect();
+        assert_eq!(ids.len(), 4);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4, "every host has its own single command");
+        assert!(rows.iter().all(|r| r.attempts == 1), "{rows:?}");
+        for host in &hosts {
+            let id = &host.identity.host_id;
+            let all = commands.repo().open_of_kind(id, KIND).await.unwrap();
+            assert!(all.len() <= 1, "{id}: {all:?}");
+        }
+        rig.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::large_futures)]
+async fn a_setting_turned_off_before_a_restart_cancels_the_queued_hosts() {
+    with_each_backend(|db, _| async move {
+        let mut rig = Rig::new(db.clone()).await;
+        let mut hosts = Vec::new();
+        for ip in 80..83 {
+            hosts.push(rig.host(ip, OLDER, &[]).await);
+        }
+        rig.settings(json!({ "updates.woven_auto_update": true }))
+            .await;
+        rig.tick().await;
+        rig.advance(31);
+        let canary = rig.tick().await;
+        assert_eq!(canary.len(), 1);
+        rig.settings(json!({ "updates.woven_auto_update": false }))
+            .await;
+
+        rig = rig.restart().await;
+        for host in &mut hosts {
+            rig.reconnect(host, OLDER).await;
+        }
+        assert_eq!(rig.tick().await, Vec::<String>::new());
+
+        let repo = SqlWovenAutoRolloutRepo::new(db.clone());
+        assert!(repo.open().await.unwrap().is_none());
+        let commands = Arc::clone(rig.world.app.state.woven().unwrap().commands());
+        for host in &hosts {
+            let id = &host.identity.host_id;
+            let open = commands.repo().open_of_kind(id, KIND).await.unwrap();
+            if *id == canary[0] {
+                assert_eq!(open.len(), 1, "the running update is left alone");
+            } else {
+                assert!(open.is_empty(), "{id} was not pushed: {open:?}");
+            }
+        }
         rig.stop().await;
     })
     .await;

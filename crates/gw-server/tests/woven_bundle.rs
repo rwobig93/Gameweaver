@@ -149,9 +149,17 @@ fn sha(bytes: &[u8]) -> String {
 
 /// A verified bundle at 1.3.0 listing only the Linux tarball Woven and the install script.
 async fn tarball_bundle() -> (tempfile::TempDir, Arc<BundledWoven>) {
+    tarball_bundle_with(None).await
+}
+
+/// The same bundle with `manifest` (a fixture name) as its `woven-bundle.json`.
+async fn tarball_bundle_with(manifest: Option<&str>) -> (tempfile::TempDir, Arc<BundledWoven>) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("woven-bundle");
     std::fs::create_dir(&dir).unwrap();
+    if let Some(name) = manifest {
+        std::fs::write(dir.join(MANIFEST_FILE), fixture(name)).unwrap();
+    }
     let mut entries = Vec::new();
     for (key, name, bytes) in [
         (
@@ -354,6 +362,16 @@ async fn update_targets_per_source() {
             summary(&ask(&release, "1.2.0", InstallKind::Deb, &[])),
             (Available, Some("1.3.0"), Some("release"), None, false)
         );
+        assert_eq!(
+            ask(&release, "1.2.0", InstallKind::Deb, &[])
+                .notes_url
+                .as_deref(),
+            Some("https://example.invalid/gameweaver/releases/1.3.0")
+        );
+        assert_eq!(
+            ask(&server, "1.2.0", InstallKind::Tarball, &[]).notes_url,
+            None
+        );
         assert!(ask(&release, "1.2.0", InstallKind::Deb, &failed).previously_failed);
         assert_eq!(
             ask(&release, "1.3.0", InstallKind::Deb, &[]).state,
@@ -405,6 +423,32 @@ async fn update_targets_per_source() {
                 .reason
                 .as_deref(),
             Some(reasons::CHECK_DISABLED)
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bundle_manifest_notes_link_reaches_the_target() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = woven_support::rig(db).await;
+        let scratch = tempfile::tempdir().unwrap();
+        let (_dir, bundle) = tarball_bundle_with(Some("woven-bundle-1.3.0.json")).await;
+        let server = targets(
+            bundle,
+            settings(&world, &[]).await,
+            scratch.path().join("absent.json"),
+        )
+        .await;
+        let status = ask(&server, "1.2.0", InstallKind::Tarball, &[]);
+        assert_eq!(
+            status.notes_url.as_deref(),
+            Some("https://example.invalid/gameweaver/releases/1.3.0")
+        );
+        assert_eq!(
+            ask(&server, "1.2.0", InstallKind::Unmanaged, &[]).notes_url,
+            None,
+            "an unavailable target carries no link"
         );
     })
     .await;
