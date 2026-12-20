@@ -7,6 +7,7 @@ import { Badge, Button, EmptyState, ErrorState, Skeleton, Switch } from "@/compo
 import { ImportExportDialog } from "@/features/profiles/ImportExportDialog";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { type Game, gamesApi } from "./api";
 import { CreateGameDialog } from "./CreateGameDialog";
 import { GameGrid } from "./GameGrid";
@@ -85,7 +86,7 @@ const COLUMNS: DataColumn<Game>[] = [
 	},
 	{ id: "os", header: "Systems", cell: (game) => <OsBadges game={game} /> },
 	{ id: "version", header: "Latest version", cell: (game) => game.latest_version || "-" },
-	{ id: "updated", header: "Updated", sortField: "updated_at", cell: (game) => new Date(game.updated_at).toLocaleString() },
+	{ id: "updated", header: "Updated", sortField: "updated_at", cell: (game) => formatDateTime(game.updated_at) },
 ];
 
 /** The games catalogue as a poster grid or a table, with filters kept in the URL. */

@@ -30,6 +30,7 @@ function summary(over: Partial<HostSummary> = {}): HostSummary {
 		status: "online",
 		os: "linux",
 		arch: "x86_64",
+		visibility: "private",
 		enabled: true,
 		woven_version: "1.2.0",
 		last_seen_at: null,
@@ -48,6 +49,8 @@ function detail(over: Partial<HostDetail> = {}): HostDetail {
 		inventory: null,
 		inventory_at: null,
 		last_connection_error: null,
+		warnings: [],
+		certificate_expires_at: null,
 		metrics: {
 			at: "2026-12-19T10:00:00Z",
 			cpu_percent: 25,
@@ -73,7 +76,11 @@ function enrollment(over: Partial<HostEnrollmentView> = {}): HostEnrollmentView 
 		expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
 		server_url: "https://gw.test:7443",
 		ca_sha256: "b".repeat(64),
-		commands: { linux: "gw-woven enroll --token TOKEN", windows: "gw-woven.exe enroll --token TOKEN" },
+		commands: {
+			linux: "gw-woven enroll --token TOKEN",
+			linux_package: "/usr/bin/gw-woven enroll --token TOKEN",
+			windows: "gw-woven.exe enroll --token TOKEN",
+		},
 		...over,
 	};
 }
@@ -160,6 +167,20 @@ describe("AddHostDialog", () => {
 		expect(screen.getByRole("button", { name: "Create token" })).toBeInTheDocument();
 	}, 15_000);
 
+	it("shows the package path of the Linux enroll command when a deb or rpm install is chosen", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(hostsApi, "all").mockResolvedValue([summary()]);
+		vi.spyOn(hostsApi, "createEnrollment").mockResolvedValue(enrollment());
+		await renderWithApp(<AddHostDialog />);
+		await user.click(screen.getByRole("button", { name: "Add host" }));
+		await user.click(screen.getByRole("button", { name: "Create token" }));
+		expect(await screen.findByText("gw-woven enroll --token TOKEN")).toBeInTheDocument();
+		await user.click(screen.getByRole("combobox", { name: "Installed from" }));
+		await user.click(await screen.findByRole("option", { name: "deb or rpm package" }));
+		expect(await screen.findByText("/usr/bin/gw-woven enroll --token TOKEN")).toBeInTheDocument();
+		expect(screen.queryByText("gw-woven enroll --token TOKEN")).not.toBeInTheDocument();
+	});
+
 	it("rejects an out of range lifetime", async () => {
 		const user = userEvent.setup();
 		const create = vi.spyOn(hostsApi, "createEnrollment");
@@ -200,6 +221,8 @@ describe("HostDetailPage", () => {
 		vi.spyOn(hostsApi, "get").mockResolvedValue(detail(over));
 		vi.spyOn(hostsApi, "history").mockResolvedValue({ range: "1h", step_secs: 60, points: [] });
 		vi.spyOn(hostsApi, "servers").mockResolvedValue([]);
+		vi.spyOn(hostsApi, "permissions").mockResolvedValue({ owner: false, admin: true, verbs: [] });
+		vi.spyOn(hostsApi, "grants").mockResolvedValue([]);
 	}
 
 	it("shows the version, protocol and uptime and requires confirmation to disable", async () => {
@@ -230,6 +253,69 @@ describe("HostDetailPage", () => {
 		await renderWithApp(<HostDetailPage hostId="h1" />);
 		await user.click(await screen.findByRole("tab", { name: "Diagnostics" }));
 		expect(await screen.findByText("certificate expired")).toBeInTheDocument();
+	});
+
+	it("shows the host's standing warnings and an expiring certificate", async () => {
+		stubDetail({
+			warnings: [
+				{ kind: "isolation_none", message: "Game isolation is off: game servers run as the Woven account" },
+				{ kind: "ownership_drift", message: "isolation drift: backups readable by the game account" },
+			],
+			certificate_expires_at: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+		});
+		await renderWithApp(<HostDetailPage hostId="h1" />);
+		const warnings = await screen.findByRole("region", { name: "Host warnings" });
+		expect(within(warnings).getByText("Game isolation is off")).toBeInTheDocument();
+		expect(within(warnings).getByText("Ownership drift in the game folders")).toBeInTheDocument();
+		expect(within(warnings).getByText("Client certificate expires soon")).toBeInTheDocument();
+	});
+
+	it("renders no warnings section for a healthy host", async () => {
+		stubDetail({ certificate_expires_at: new Date(Date.now() + 60 * 86_400_000).toISOString() });
+		await renderWithApp(<HostDetailPage hostId="h1" />);
+		await screen.findByRole("heading", { name: "Box" });
+		expect(screen.queryByRole("region", { name: "Host warnings" })).not.toBeInTheDocument();
+	});
+
+	it("renames the host with the new name", async () => {
+		const user = userEvent.setup();
+		stubDetail();
+		const rename = vi.spyOn(hostsApi, "rename").mockResolvedValue(detail({ name: "Big box" }));
+		await renderWithApp(<HostDetailPage hostId="h1" />);
+		await user.click(await screen.findByRole("button", { name: "Rename" }));
+		const dialog = await screen.findByRole("dialog", { name: "Rename host" });
+		expect(within(dialog).getByRole("button", { name: "Rename" })).toBeDisabled();
+		const name = within(dialog).getByLabelText("Name");
+		await user.clear(name);
+		await user.type(name, "Big box");
+		await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+		await waitFor(() => expect(rename).toHaveBeenCalledWith("h1", "Big box"));
+	});
+
+	it("hides management controls from a viewer without host.manage", async () => {
+		stubDetail();
+		vi.spyOn(hostsApi, "permissions").mockResolvedValue({ owner: false, admin: false, verbs: ["host.view"] });
+		await renderWithApp(<HostDetailPage hostId="h1" />);
+		await screen.findByRole("heading", { name: "Box" });
+		await waitFor(() => expect(hostsApi.permissions).toHaveBeenCalled());
+		expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Disable" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+	});
+
+	it("adds and removes grants for a holder of host.permissions", async () => {
+		const user = userEvent.setup();
+		stubDetail();
+		vi.spyOn(hostsApi, "grants").mockResolvedValue([
+			{ id: "gr1", principal_type: "role", principal_id: "r1", permission: "level:view", owner: false, created_at: "2026-12-01T00:00:00Z" } as never,
+		]);
+		const remove = vi.spyOn(hostsApi, "removeGrant").mockResolvedValue();
+		await renderWithApp(<HostDetailPage hostId="h1" />);
+		await user.click(await screen.findByRole("tab", { name: "Permissions" }));
+		expect(await screen.findByRole("form", { name: "Add a grant" })).toBeInTheDocument();
+		await user.click(await screen.findByRole("button", { name: "Remove grant of role r1" }));
+		await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(remove).toHaveBeenCalledWith("gr1"));
 	});
 
 	it("explains a missing host", async () => {

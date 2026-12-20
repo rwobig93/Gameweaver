@@ -9,6 +9,7 @@ import { queryKeys } from "@/lib/api/keys";
 import { downloadJson } from "@/lib/download";
 import { type Profile, profilesApi } from "./api";
 import { ConfigEditor } from "./ConfigEditor";
+import { DiscoveryReview } from "./DiscoveryReview";
 import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type Overlay, parseIssue, type Resolved } from "./definition";
 import { ImportExportDialog } from "./ImportExportDialog";
 import classes from "./ProfileDetail.module.css";
@@ -328,6 +329,7 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 					) : null}
 				</div>
 			) : null}
+			{isDefault ? <DiscoveryReview gameId={profile.game_id} disabled={dirty} /> : null}
 			<Tabs
 				label="Profile sections"
 				value={tab}

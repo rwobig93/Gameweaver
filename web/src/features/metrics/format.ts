@@ -1,3 +1,5 @@
+import { dateTimeFormat } from "@/lib/format/dateTime";
+
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
 
 export function formatBytes(bytes: number): string {
@@ -24,10 +26,9 @@ export function formatCount(value: number): string {
 
 /** Clock time for short ranges, date and time for longer ones. */
 export function formatTime(ms: number, withDate: boolean): string {
-	const date = new Date(ms);
 	return withDate
-		? date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
-		: date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+		? dateTimeFormat.custom(ms, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+		: dateTimeFormat.time(ms, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 /** Rounds a maximum up to a tidy axis bound (1, 2, 5 times a power of ten). */

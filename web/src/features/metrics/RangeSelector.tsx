@@ -17,10 +17,10 @@ export function RangeSelector({ value, onChange }: RangeSelectorProps) {
 					key={range.value}
 					variant={range.value === value ? "filled" : "outlined"}
 					aria-pressed={range.value === value}
-					aria-label={range.label}
 					onClick={() => onChange(range.value)}
 				>
-					{range.value}
+					<span aria-hidden="true">{range.value}</span>
+					<span className="gw-sr-only">{range.label}</span>
 				</Button>
 			))}
 		</fieldset>

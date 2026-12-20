@@ -19,6 +19,7 @@ import {
 import { formatBytes } from "@/features/metrics/format";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { type Backup, type BackupSettings, backupsApi, type Server } from "../api";
 import { isStopped } from "../connect";
 import { useFailureToast } from "../notify";
@@ -124,8 +125,8 @@ function ScheduleForm({ serverId, settings }: { serverId: string; settings: Back
 			</div>
 			<Switch label="Back up before every update" checked={preUpdate} onCheckedChange={setPreUpdate} />
 			<p className={classes.muted}>
-				Next scheduled backup: {settings.next_run_at ? new Date(settings.next_run_at).toLocaleString() : "none"}. Last:{" "}
-				{settings.last_run_at ? new Date(settings.last_run_at).toLocaleString() : "never"}.
+				Next scheduled backup: {settings.next_run_at ? formatDateTime(settings.next_run_at) : "none"}. Last:{" "}
+				{settings.last_run_at ? formatDateTime(settings.last_run_at) : "never"}.
 			</p>
 			<div className={classes.row}>
 				<Button type="submit" pending={save.isPending} disabled={!keepValid}>
@@ -192,7 +193,7 @@ export function BackupsTab({ server, canWrite }: { server: Server; canWrite: boo
 						</thead>
 						<tbody>
 							{query.data.map((backup) => {
-								const when = new Date(backup.created_at).toLocaleString();
+								const when = formatDateTime(backup.created_at);
 								return (
 									<tr key={backup.id}>
 										<th scope="row">{when}</th>

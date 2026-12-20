@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/api/errors";
 import { renderWithApp } from "@/test/renderApp";
 import { type Profile, profilesApi } from "./api";
 import type { Definition } from "./definition";
+import { discoveryApi } from "./discoveryApi";
 import { ProfileDetail } from "./ProfileDetail";
 
 const DEFINITION: Definition = {
@@ -50,6 +51,7 @@ async function renderDetail(tab: "config" | "startup" = "config") {
 describe("ProfileDetail", () => {
 	beforeEach(() => {
 		vi.spyOn(gamesApi, "get").mockResolvedValue({ id: "g1", name: "Minecraft" } as never);
+		vi.spyOn(discoveryApi, "overview").mockRejectedValue(new ApiError(403, "forbidden", "no", ""));
 	});
 	afterEach(() => vi.restoreAllMocks());
 

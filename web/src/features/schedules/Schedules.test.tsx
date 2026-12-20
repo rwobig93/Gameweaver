@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError } from "@/lib/api/errors";
 import { axeViolations } from "@/test/axe";
@@ -50,7 +50,7 @@ describe("SchedulesPanel", () => {
 		expect(await screen.findByRole("rowheader", { name: /Nightly restart/ })).toBeInTheDocument();
 		expect(screen.getByText("Every day at 04:00 (UTC)")).toBeInTheDocument();
 		expect(screen.getByText("Cron 0 3 * * 1 (UTC)")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Run Nightly restart now" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Run now for Nightly restart" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Runs of Log cleanup" })).toBeInTheDocument();
 		expect(await axeViolations(container)).toEqual([]);
 	});
@@ -93,7 +93,7 @@ describe("SchedulesPanel", () => {
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		const run = vi.spyOn(schedulesApi, "run").mockRejectedValue(new ApiError(409, "schedule_busy", "The schedule is already running", "r1"));
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
-		await user.click(await screen.findByRole("button", { name: "Run Nightly restart now" }));
+		await user.click(await screen.findByRole("button", { name: "Run now for Nightly restart" }));
 		await waitFor(() => expect(run).toHaveBeenCalledWith("s1", "sch1"));
 		expect(await screen.findByText("Could not run the schedule")).toBeInTheDocument();
 		expect(screen.getByText("The schedule is already running")).toBeInTheDocument();
@@ -113,7 +113,7 @@ describe("SchedulesPanel", () => {
 			activity_id: "a1",
 		});
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
-		await user.click(await screen.findByRole("button", { name: "Run Nightly restart now" }));
+		await user.click(await screen.findByRole("button", { name: "Run now for Nightly restart" }));
 		expect(await screen.findByText("Run started")).toBeInTheDocument();
 	});
 
@@ -122,7 +122,7 @@ describe("SchedulesPanel", () => {
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit={false} />);
 		expect(await screen.findByRole("rowheader", { name: /Nightly restart/ })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "New schedule" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Run Nightly restart now" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Run now for Nightly restart" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Edit Nightly restart" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Delete Nightly restart" })).toBeNull();
 		expect(screen.queryByRole("switch", { name: "Enable Nightly restart" })).toBeNull();
@@ -133,7 +133,97 @@ describe("SchedulesPanel", () => {
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule({ params: null, warn_command_template: null })]));
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
 		expect(await screen.findByRole("rowheader", { name: /Nightly restart/ })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Run Nightly restart now" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Run now for Nightly restart" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Edit Nightly restart" })).toBeNull();
+	});
+
+	it("turns a schedule off and on with the whole schedule sent back", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
+		const replace = vi.spyOn(schedulesApi, "replace").mockResolvedValue(schedule({ enabled: false }));
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		await user.click(await screen.findByRole("switch", { name: "Enable Nightly restart" }));
+		await waitFor(() => expect(replace).toHaveBeenCalledWith("s1", "sch1", expect.objectContaining({ name: "Nightly restart", enabled: false })));
+	});
+
+	it("edits a schedule from its current values", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
+		vi.spyOn(schedulesApi, "preview").mockResolvedValue({ tz: "UTC", next_runs: ["2030-01-02T04:00:00Z"] });
+		const replace = vi.spyOn(schedulesApi, "replace").mockResolvedValue(schedule({ name: "Early restart" }));
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		await user.click(await screen.findByRole("button", { name: "Edit Nightly restart" }));
+		const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+		const name = within(dialog).getByRole("textbox", { name: "Name" });
+		expect(name).toHaveValue("Nightly restart");
+		expect(await within(dialog).findByRole("list", { name: "Next runs" })).toBeInTheDocument();
+		await user.clear(name);
+		await user.type(name, "Early restart");
+		await user.click(within(dialog).getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(replace).toHaveBeenCalledWith("s1", "sch1", expect.objectContaining({ name: "Early restart", schedule: "04:00" })));
+	});
+
+	it("shows why the next runs cannot be worked out", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
+		vi.spyOn(schedulesApi, "preview").mockRejectedValue(new ApiError(400, "validation", "That is not a time zone", "r1"));
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		await user.click(await screen.findByRole("button", { name: "Edit Nightly restart" }));
+		expect(await screen.findByText("That is not a time zone")).toBeInTheDocument();
+	});
+
+	it("asks before it deletes a schedule", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
+		const remove = vi.spyOn(schedulesApi, "remove").mockResolvedValue();
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		await user.click(await screen.findByRole("button", { name: "Delete Nightly restart" }));
+		expect(remove).not.toHaveBeenCalled();
+		const dialog = await screen.findByRole("alertdialog");
+		await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+		await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", "sch1"));
+	});
+
+	it("lists the runs of a schedule and says when there are none", async () => {
+		const user = userEvent.setup();
+		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule(), schedule({ id: "sch2", name: "Log cleanup" })]));
+		vi.spyOn(schedulesApi, "runs").mockImplementation(async (_server, id) =>
+			id === "sch1"
+				? [
+						{
+							id: "r1",
+							schedule_id: "sch1",
+							scheduled_for: "2030-01-01T04:00:00Z",
+							started_at: "2030-01-01T04:00:01Z",
+							finished_at: "2030-01-01T04:00:05Z",
+							outcome: "failed",
+							message: "The server was not running",
+							activity_id: null,
+						},
+					]
+				: [],
+		);
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		await user.click(await screen.findByRole("button", { name: "Runs of Nightly restart" }));
+		let dialog = await screen.findByRole("dialog", { name: "Runs of Nightly restart" });
+		expect(await within(dialog).findByText("The server was not running")).toBeInTheDocument();
+		expect(within(dialog).getByText("failed")).toBeInTheDocument();
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("button", { name: "Runs of Log cleanup" }));
+		dialog = await screen.findByRole("dialog", { name: "Runs of Log cleanup" });
+		expect(await within(dialog).findByText("No runs yet")).toBeInTheDocument();
+	});
+
+	it("blocks a new schedule once the limit is reached", async () => {
+		vi.spyOn(schedulesApi, "list").mockResolvedValue({ items: [schedule()], limit: 1, default_tz: "UTC" });
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		await screen.findByRole("rowheader", { name: /Nightly restart/ });
+		expect(screen.getByRole("button", { name: "New schedule" })).toBeDisabled();
+	});
+
+	it("explains a list that failed to load", async () => {
+		vi.spyOn(schedulesApi, "list").mockRejectedValue(new ApiError(500, "internal", "Something broke", "r9"));
+		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
+		expect(await screen.findByText("Something broke")).toBeInTheDocument();
 	});
 });

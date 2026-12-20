@@ -92,6 +92,7 @@ export function HostStep({ values, errors, change, options }: HostStepProps) {
 			) : (
 				<HostPicker
 					hosts={options?.hosts ?? []}
+					currencyName={options?.currency?.name}
 					value={values.hostId}
 					errorId={errorId}
 					error={errors.hostId}

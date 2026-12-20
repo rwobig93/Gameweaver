@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { SafeRichText } from "@/components/safe";
 import { Badge, Button, ConfirmDestructive, ErrorState, SectionHeader, Skeleton, useToast } from "@/components/ui";
+import { GameCostField } from "@/features/currency";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { downloadJson } from "@/lib/download";
 import { gamesApi } from "./api";
+import { EditGameDialog } from "./EditGameDialog";
 import classes from "./Games.module.css";
 import { OsBadges } from "./GamesPage";
 import { VersionCheckForm } from "./VersionCheckForm";
@@ -110,10 +112,12 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 								</div>
 							))}
 					</dl>
+					<GameCostField gameId={gameId} />
 					<div className={classes.controls}>
 						<Link to="/profiles" search={{ game_id: data.id }}>
 							Profiles of this game
 						</Link>
+						<EditGameDialog game={data} trigger={<Button>Edit game</Button>} />
 						<Button
 							onClick={async () => {
 								const exported = await gamesApi.exportGame(gameId);

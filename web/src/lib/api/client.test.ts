@@ -170,3 +170,116 @@ describe("shouldRetry", () => {
 		expect(shouldRetry(0, new ApiError(503, "internal", "m", "r"))).toBe(false);
 	});
 });
+
+interface Scripted {
+	status: number;
+	body: unknown;
+	headers?: Record<string, string>;
+}
+
+/** An `XMLHttpRequest` that answers from a script and records what was sent. */
+function stubXhr(script: Scripted[]) {
+	const sent: { method: string; path: string; headers: Record<string, string>; form: unknown }[] = [];
+	class FakeXhr {
+		public static instances = sent;
+		public withCredentials = false;
+		public status = 0;
+		public responseText = "";
+		public readonly upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+		public onload: (() => void) | null = null;
+		public onerror: (() => void) | null = null;
+		#answer: Scripted | undefined;
+		readonly #headers: Record<string, string> = {};
+		#method = "";
+		#path = "";
+		public open(method: string, path: string): void {
+			this.#method = method;
+			this.#path = path;
+		}
+		public setRequestHeader(name: string, value: string): void {
+			this.#headers[name] = value;
+		}
+		public getResponseHeader(name: string): string | null {
+			return this.#answer?.headers?.[name] ?? null;
+		}
+		public send(form: unknown): void {
+			sent.push({ method: this.#method, path: this.#path, headers: this.#headers, form });
+			this.#answer = script.shift();
+			if (!this.#answer) {
+				this.onerror?.();
+				return;
+			}
+			this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 });
+			this.status = this.#answer.status;
+			this.responseText = JSON.stringify(this.#answer.body);
+			this.onload?.();
+		}
+	}
+	vi.stubGlobal("XMLHttpRequest", FakeXhr);
+	return sent;
+}
+
+describe("ApiTransport.upload", () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	const form = () => {
+		const data = new FormData();
+		data.append("version", "1.0");
+		return data;
+	};
+
+	it("stamps the CSRF and request id headers and reports progress", async () => {
+		const sent = stubXhr([{ status: 201, body: { id: "f1" } }]);
+		const transport = new ApiTransport(new BuildWatcher("build-a"));
+		const progress: number[] = [];
+		const response = await transport.upload("/api/v1/games/g1/files", form, (fraction) => progress.push(fraction));
+		expect(response.status).toBe(201);
+		expect(await response.json()).toEqual({ id: "f1" });
+		expect(sent[0]?.headers["x-gw-csrf"]).toBe("1");
+		expect(sent[0]?.headers["x-request-id"]).toBeTruthy();
+		expect(progress).toEqual([0.5]);
+	});
+
+	it("asks for a sign-in on 401 and sends the form again once", async () => {
+		const sent = stubXhr([
+			{ status: 401, body: { code: "unauthorized", message: "no" } },
+			{ status: 201, body: { id: "f1" } },
+		]);
+		const transport = new ApiTransport(new BuildWatcher("build-a"));
+		const reauth = vi.fn(async () => true);
+		transport.configure({ reauth });
+		const response = await transport.upload("/api/v1/games/g1/files", form);
+		expect(reauth).toHaveBeenCalledWith("/api/v1/games/g1/files");
+		expect(response.status).toBe(201);
+		expect(sent).toHaveLength(2);
+		expect(sent[1]?.headers["x-request-id"]).not.toBe(sent[0]?.headers["x-request-id"]);
+	});
+
+	it("reports an expired session when the sign-in is refused", async () => {
+		stubXhr([{ status: 401, body: { code: "unauthorized", message: "no" } }]);
+		const transport = new ApiTransport(new BuildWatcher("build-a"));
+		const unauthorized = vi.fn();
+		transport.configure({ reauth: async () => false, unauthorized });
+		expect((await transport.upload("/api/v1/games/g1/files", form)).status).toBe(401);
+		expect(unauthorized).toHaveBeenCalledWith("/api/v1/games/g1/files");
+	});
+
+	it("prompts for a step-up on mfa_stepup_required and retries once", async () => {
+		const sent = stubXhr([
+			{ status: 403, body: { code: "mfa_stepup_required", message: "m" } },
+			{ status: 201, body: { id: "f1" } },
+		]);
+		const transport = new ApiTransport(new BuildWatcher("build-a"));
+		const stepUp = vi.fn(async () => true);
+		transport.configure({ stepUp });
+		expect((await transport.upload("/api/v1/games/g1/files", form)).status).toBe(201);
+		expect(stepUp).toHaveBeenCalledTimes(1);
+		expect(sent).toHaveLength(2);
+	});
+
+	it("rejects with a network error when the request cannot be sent", async () => {
+		stubXhr([]);
+		const transport = new ApiTransport(new BuildWatcher("build-a"));
+		await expect(transport.upload("/api/v1/games/g1/files", form)).rejects.toMatchObject({ status: 0, code: "network" });
+	});
+});

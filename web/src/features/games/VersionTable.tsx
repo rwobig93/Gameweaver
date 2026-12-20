@@ -1,4 +1,5 @@
 import { Badge, EmptyState } from "@/components/ui";
+import { formatDateTime } from "@/lib/format/dateTime";
 import type { GameVersion } from "./api";
 import classes from "./Games.module.css";
 
@@ -32,7 +33,7 @@ export function VersionTable({ versions }: VersionTableProps) {
 								{version.version} {version.is_current ? <Badge tone="success">Current</Badge> : null}
 							</th>
 							<td>{SOURCES[version.source] ?? version.source}</td>
-							<td>{new Date(version.detected_at).toLocaleString()}</td>
+							<td>{formatDateTime(version.detected_at)}</td>
 							<td>{version.notes}</td>
 						</tr>
 					))}

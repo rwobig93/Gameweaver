@@ -12,11 +12,12 @@ vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push }
 const GAME = { id: "g1", name: "Minecraft", supports_linux: true, supports_windows: true, store_url: "" } as GameView;
 const OPTIONS: CreateOptions = {
 	hosts: [
-		{ id: "h1", name: "Alpha", os: "linux", status: "online", eligible: true, reason: null },
-		{ id: "h2", name: "Beta", os: "linux", status: "offline", eligible: false, reason: "offline" },
+		{ id: "h1", name: "Alpha", os: "linux", status: "online", eligible: true, reason: null, cost: 0, affordable: true },
+		{ id: "h2", name: "Beta", os: "linux", status: "offline", eligible: false, reason: "offline", cost: 0, affordable: true },
 	],
 	ports: { state: "ports", ports: [{ role: "game", port: 25565, transports: ["tcp"] }] },
 	acceptances: [{ kind: "eula", required: true }],
+	currency: null,
 	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, required: true, advanced: false }],
 };
 const CREATED = { server: { id: "s1", version: 1 }, activity_id: "a1" } as unknown as CreateAccepted;

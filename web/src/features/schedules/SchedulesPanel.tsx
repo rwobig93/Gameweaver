@@ -3,6 +3,7 @@ import { MdAdd } from "react-icons/md";
 import { Badge, Button, ConfirmDestructive, EmptyState, ErrorState, SectionHeader, Skeleton, Switch, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { type Schedule, schedulesApi } from "./api";
 import { ACTIONS, bodyOf, cadenceText, formOf } from "./form";
 import { OUTCOME_TONE, RunsDialog } from "./RunsDialog";
@@ -14,7 +15,7 @@ function actionLabel(schedule: Schedule): string {
 }
 
 function when(stamp: string | null): string {
-	return stamp ? new Date(stamp).toLocaleString() : "none";
+	return stamp ? formatDateTime(stamp) : "none";
 }
 
 export interface SchedulesPanelProps {
@@ -140,7 +141,7 @@ export function SchedulesPanel({ serverId, canEdit = true }: SchedulesPanelProps
 														intent="secondary"
 														pending={run.isPending && run.variables?.id === schedule.id}
 														onClick={() => run.mutate(schedule)}
-														aria-label={`Run ${schedule.name} now`}
+														aria-label={`Run now for ${schedule.name}`}
 													>
 														Run now
 													</Button>

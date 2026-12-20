@@ -1,3 +1,5 @@
+import { formatDateTime as formatInZone } from "@/lib/format/dateTime";
+
 /** "3 d 4 h", "5 h 12 min" or "under a minute" for a span in seconds. */
 export function formatUptime(seconds: number): string {
 	const minutes = Math.floor(Math.max(0, seconds) / 60);
@@ -31,7 +33,7 @@ export function formatDateTime(value: string | null | undefined): string {
 		return "Never";
 	}
 	const ms = Date.parse(value);
-	return Number.isFinite(ms) ? new Date(ms).toLocaleString() : "Unknown";
+	return Number.isFinite(ms) ? formatInZone(ms) : "Unknown";
 }
 
 const MIN_PORT = 1024;
@@ -69,4 +71,19 @@ export function portInRanges(ranges: string, port: number): boolean {
 		const high = second === undefined ? low : Number(second);
 		return port >= low && port <= high;
 	});
+}
+
+/** How close the host's client certificate is to its end: `none` without a certificate, `soon` within `soonDays`. */
+export function certificateState(expiresAt: string | null | undefined, now: number, soonDays = 7): "none" | "ok" | "soon" | "expired" {
+	if (!expiresAt) {
+		return "none";
+	}
+	const end = Date.parse(expiresAt);
+	if (!Number.isFinite(end)) {
+		return "none";
+	}
+	if (end <= now) {
+		return "expired";
+	}
+	return end - now < soonDays * 86_400_000 ? "soon" : "ok";
 }

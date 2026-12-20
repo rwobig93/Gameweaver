@@ -8,13 +8,22 @@ export interface Viewer {
 	verbs: readonly string[];
 }
 
+/** What the server says the viewer may do on one server: `GET /api/v1/servers/{id}/permissions`. */
+export interface PermissionSummary {
+	owner: boolean;
+	admin: boolean;
+	verbs: readonly string[];
+}
+
 export interface ServerAccess {
 	/**
-	 * Whether the control should be offered. Admins, the owner and holders of a global verb are known to be allowed; for
-	 * everyone else the session cannot tell (grants on this one server are not part of it), so the control stays available
-	 * until the server answers 403 for that verb.
+	 * Whether the control should be offered. With the server's permission summary this is exact. Without it (the summary
+	 * could not be read), admins, the owner and holders of a global verb are known to be allowed, and for everyone else
+	 * the control stays available until the server answers 403 for that verb.
 	 */
 	can: (verb: string) => boolean;
+	/** The control is known to be refused, so it is not rendered at all; false while only a 403 told so. */
+	hidden: (verb: string) => boolean;
 	/** Why a control is off. */
 	reason: (verb: string) => string;
 	/** Reports an action error; a 403 switches the verb off. */
@@ -38,12 +47,23 @@ export function viewerOf(session: { user: { id: string }; permissions: { admin: 
 	return { userId: session.user.id, admin: session.permissions.admin, verbs: session.permissions.verbs };
 }
 
-/** Permission-aware controls for one server; see `ServerAccess.can`. */
-export function useServerAccess(viewer: Viewer, ownerId: string | null | undefined): ServerAccess {
+/**
+ * Permission-aware controls for one server; see `ServerAccess.can`. `summary` is the server's answer: `undefined` while it
+ * is loading (only what the session already proves is offered), `null` when it could not be read.
+ */
+export function useServerAccess(viewer: Viewer, ownerId: string | null | undefined, summary?: PermissionSummary | null): ServerAccess {
 	const [denied, setDenied] = useState<ReadonlySet<string>>(new Set());
 	const privileged = viewer.admin || (ownerId !== null && ownerId !== undefined && ownerId === viewer.userId);
+	const proven = (verb: string): boolean => privileged || viewer.verbs.includes(verb);
+	const can = (verb: string): boolean => {
+		if (summary) {
+			return summary.admin || summary.verbs.includes(verb);
+		}
+		return summary === undefined ? proven(verb) : proven(verb) || !denied.has(verb);
+	};
 	return {
-		can: (verb) => privileged || viewer.verbs.includes(verb) || !denied.has(verb),
+		can,
+		hidden: (verb) => summary !== null && !can(verb),
 		reason: (verb) => `You do not have the ${verb} permission on this server`,
 		report: (verb, error) => {
 			if (error instanceof ApiError && error.status === 403 && !privileged) {

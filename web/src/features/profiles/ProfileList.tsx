@@ -7,6 +7,7 @@ import { Badge, Button, Dialog, DialogClose, EmptyState, Select, TextField, useT
 import { gamesApi } from "@/features/games/api";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { type ProfileSummary, profilesApi } from "./api";
 import { ImportExportDialog } from "./ImportExportDialog";
 import classes from "./shared.module.css";
@@ -130,7 +131,7 @@ export function ProfileList() {
 				</>
 			),
 		},
-		{ id: "updated", header: "Updated", sortField: "updated_at", cell: (row) => new Date(row.updated_at).toLocaleString() },
+		{ id: "updated", header: "Updated", sortField: "updated_at", cell: (row) => formatDateTime(row.updated_at) },
 	];
 
 	const filters: FilterGroup[] = [{ key: "kind", label: "Kind", value: typeof search.kind === "string" ? search.kind : undefined, options: KIND_FILTERS }];

@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Button, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
@@ -57,6 +57,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 		queryFn: () => wizardApi.sharedProfiles(values.gameId),
 		enabled: Boolean(values.gameId),
 	});
+	const client = useQueryClient();
 	const options = useQuery({
 		queryKey: queryKeys.wizard.options(values.gameId, values.hostId || null),
 		queryFn: () => wizardApi.options(values.gameId, values.hostId || null),
@@ -69,7 +70,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 			settings: options.data?.settings ?? [],
 			portRoles: options.data?.ports?.ports.map((port) => port.role) ?? [],
 			eulaRequired: options.data?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false,
-			eligibleHosts: new Set(options.data?.hosts.filter((host) => host.eligible).map((host) => host.id)),
+			eligibleHosts: new Set(options.data?.hosts.filter((host) => host.eligible && host.affordable).map((host) => host.id)),
 		}),
 		[options.data],
 	);
@@ -139,6 +140,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 		},
 		onSuccess: ({ created, notes }) => {
 			draft.clear();
+			void client.invalidateQueries({ queryKey: queryKeys.currency.all() });
 			for (const note of notes) {
 				toast({ title: "Server created", description: note, tone: "warning" });
 			}

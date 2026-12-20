@@ -4,6 +4,7 @@ import { useState } from "react";
 import { StatusBadge } from "@/components/status";
 import { ProgressBar } from "@/components/ui";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { useTopic } from "@/lib/ws/useTopic";
 import { dashboardApi, type HostItem, type HostLoad } from "./api";
 import classes from "./Dashboard.module.css";
@@ -71,7 +72,7 @@ export function HostCard({ host, now = Date.now }: HostCardProps) {
 						<p className={classes.offline} role="status">
 							{Number.isNaN(lastSeen)
 								? "Never connected"
-								: `Went offline at ${new Date(lastSeen).toLocaleString()} (down for ${formatDuration(now() - lastSeen)})`}
+								: `Went offline at ${formatDateTime(lastSeen)} (down for ${formatDuration(now() - lastSeen)})`}
 						</p>
 					)}
 				</div>

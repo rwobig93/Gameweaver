@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Badge, type BadgeTone, Button, Dialog, DialogClose, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { schedulesApi } from "./api";
 import classes from "./Schedules.module.css";
 
@@ -34,7 +35,7 @@ function Runs({ serverId, scheduleId }: { serverId: string; scheduleId: string }
 				<tbody>
 					{query.data.map((run) => (
 						<tr key={run.id}>
-							<th scope="row">{new Date(run.scheduled_for).toLocaleString()}</th>
+							<th scope="row">{formatDateTime(run.scheduled_for)}</th>
 							<td>
 								<Badge tone={OUTCOME_TONE[run.outcome] ?? "neutral"}>{run.outcome}</Badge>
 							</td>

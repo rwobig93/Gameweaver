@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Button, Dialog, DialogClose, Select, Switch, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { type Schedule, type ScheduleKind, schedulesApi, type TaskAction } from "./api";
 import { ACTIONS, bodyOf, emptyForm, type FormState, formOf, PRESETS, problems } from "./form";
 import classes from "./Schedules.module.css";
@@ -39,7 +40,7 @@ function Preview({ serverId, form }: { serverId: string; form: FormState }) {
 			<p className={classes.muted}>Next runs, shown in your time zone:</p>
 			<ol className={classes.preview} aria-label="Next runs">
 				{query.data.next_runs.map((at) => (
-					<li key={at}>{new Date(at).toLocaleString()}</li>
+					<li key={at}>{formatDateTime(at)}</li>
 				))}
 			</ol>
 		</div>

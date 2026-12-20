@@ -20,8 +20,9 @@ export const MAX_TAIL = 256;
 
 /** Calls behind the console and the log viewer. */
 export class ConsoleApi {
-	public async snapshot(id: string, sinceSeq?: number): Promise<ConsoleSnapshot> {
-		const query = sinceSeq === undefined ? {} : { since_seq: sinceSeq };
+	/** The buffered history; `step` selects a non-primary launch step, leave it out for the primary stream. */
+	public async snapshot(id: string, sinceSeq?: number, step?: string): Promise<ConsoleSnapshot> {
+		const query = { ...(sinceSeq === undefined ? {} : { since_seq: sinceSeq }), ...(step === undefined ? {} : { step }) };
 		return unwrap(await api.GET("/api/v1/servers/{id}/console", { params: { path: { id }, query } }));
 	}
 

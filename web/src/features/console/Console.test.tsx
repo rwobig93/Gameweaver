@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import type { EventPayload } from "@/lib/protocol/gen/browser/EventPayload";
@@ -9,6 +9,7 @@ import type { ConsoleItem } from "./buffer";
 import { CommandInput } from "./CommandInput";
 import { ConsoleView } from "./ConsoleView";
 import { LogList } from "./LogList";
+import { useConsoleStream } from "./useConsoleStream";
 
 const topics = new Map<string, (payload: EventPayload, seq: number) => void>();
 
@@ -190,5 +191,20 @@ describe("ConsoleView", () => {
 		);
 		expect(await screen.findByRole("combobox", { name: "Output of" })).toBeInTheDocument();
 		expect(topics.has("console:s1")).toBe(true);
+	});
+
+	it("loads the history of a non-primary step from the REST snapshot", async () => {
+		const read = vi.spyOn(consoleApi, "snapshot").mockImplementation(async (_id, _since, step) => ({
+			...snapshot(),
+			topic: step ? `console:s1:${step}` : "console:s1",
+			lines: [{ seq: 1, at: 0, stream: "stdout" as const, text: step ? "compiled" : "booted" }],
+		}));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useConsoleStream("s1", "build"), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.items).toHaveLength(1));
+		expect(result.current.items[0]).toMatchObject({ text: "compiled" });
+		expect(read).toHaveBeenCalledWith("s1", undefined, "build");
 	});
 });

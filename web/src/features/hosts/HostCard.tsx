@@ -1,6 +1,7 @@
 import { StatusBadge } from "@/components/status";
 import { Card } from "@/components/ui";
 import { formatDuration } from "@/features/dashboard/format";
+import { formatDateTime } from "@/lib/format/dateTime";
 import type { HostSummary } from "./api";
 import { Donut } from "./Donut";
 import { HostLink, memoryPercent, memoryText, rateText, UpdateBadge } from "./HostBits";
@@ -54,7 +55,7 @@ export function HostCard({ host, serverCount, now = Date.now }: HostCardProps) {
 							? "Disabled: this host cannot connect"
 							: Number.isNaN(lastSeen)
 								? "Never connected"
-								: `Offline since ${new Date(lastSeen).toLocaleString()} (down for ${formatDuration(now() - lastSeen)})`}
+								: `Offline since ${formatDateTime(lastSeen)} (down for ${formatDuration(now() - lastSeen)})`}
 					</p>
 				)}
 				<span className={classes.muted}>{serverCount === undefined ? "Servers: -" : `${serverCount} ${serverCount === 1 ? "server" : "servers"}`}</span>

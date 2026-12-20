@@ -19,7 +19,7 @@ function allocations(servers: readonly HostServer[]): Array<{ serverId: string; 
 }
 
 /** Edits the ranges the server may allocate from and lists the ports servers hold now. */
-export function PortRangesEditor({ host }: { host: HostDetail }) {
+export function PortRangesEditor({ host, canEdit = true }: { host: HostDetail; canEdit?: boolean }) {
 	const client = useQueryClient();
 	const { toast } = useToast();
 	const [text, setText] = useState(host.port_ranges);
@@ -64,10 +64,11 @@ export function PortRangesEditor({ host }: { host: HostDetail }) {
 					value={text}
 					error={checked.ok ? null : checked.message}
 					onChange={(event) => setText(event.target.value)}
+					readOnly={!canEdit}
 					spellCheck={false}
 					autoComplete="off"
 				/>
-				<div className={classes.row}>
+				<div className={classes.row} hidden={!canEdit}>
 					<Button type="submit" intent="primary" variant="filled" pending={pending} disabled={!dirty}>
 						Save
 					</Button>

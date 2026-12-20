@@ -6,6 +6,7 @@ import { StatusBadge } from "@/components/status";
 import { Badge, Button, ConfirmDestructive, CopyButton } from "@/components/ui";
 import { serverStatus } from "@/features/dashboard/format";
 import type { HostDetail } from "@/features/hosts/api";
+import { WatchToggle } from "@/features/notifications";
 import type { Game, LifecycleAction, Server } from "./api";
 import { degradedSteps, hostAddress, hostPort, isRunning, isStopped, steamConnectUrl, TRANSITIONAL } from "./connect";
 import { type ServerAccess, VERBS } from "./permissions";
@@ -34,7 +35,7 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 	const port = server.ports.game;
 	const connect = address && port !== null ? hostPort(address, port) : null;
 	const steam = steamConnectUrl(game, address, port);
-	const degraded = degradedSteps(server.state_reason);
+	const degraded = server.degraded_steps.length > 0 ? server.degraded_steps : degradedSteps(server.state_reason);
 	const canStart = access.can(VERBS.start);
 	const canStop = access.can(VERBS.stop);
 	const killable = ["starting", "running", "stopping", "stalled"].includes(server.actual_state);
@@ -49,7 +50,8 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 				</span>
 				{server.state_reason && degraded.length === 0 ? <span className={classes.muted}>{server.state_reason}</span> : null}
 				{server.deleting ? <Badge tone="warning">Being deleted</Badge> : null}
-				{updateAvailable ? (
+				<WatchToggle kind="servers" id={server.id} name={server.name} />
+				{updateAvailable && !access.hidden(VERBS.edit) ? (
 					<Button intent="warning" startIcon={<MdCloudDownload aria-hidden="true" />} onClick={onUpdate} disabled={!access.can(VERBS.edit)}>
 						Update available
 					</Button>
@@ -95,7 +97,7 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 				</dd>
 			</dl>
 			<div className={classes.controls}>
-				{server.actual_state === "not_installed" ? (
+				{server.actual_state === "not_installed" && !access.hidden(VERBS.edit) ? (
 					<Button
 						variant="filled"
 						intent="primary"
@@ -107,7 +109,7 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 						Install
 					</Button>
 				) : null}
-				{isStopped(server) ? (
+				{isStopped(server) && !access.hidden(VERBS.start) ? (
 					<Button
 						variant="filled"
 						intent="success"
@@ -120,7 +122,8 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 						Start
 					</Button>
 				) : null}
-				{server.actual_state === "starting" || isRunning(server) || server.actual_state === "stalled" || server.actual_state === "stopping" ? (
+				{(server.actual_state === "starting" || isRunning(server) || server.actual_state === "stalled" || server.actual_state === "stopping") &&
+				!access.hidden(VERBS.stop) ? (
 					<Button
 						intent="error"
 						startIcon={<MdStop aria-hidden="true" />}
@@ -132,7 +135,7 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 						Stop
 					</Button>
 				) : null}
-				{isRunning(server) || server.actual_state === "stalled" ? (
+				{(isRunning(server) || server.actual_state === "stalled") && !access.hidden(VERBS.start) && !access.hidden(VERBS.stop) ? (
 					<Button
 						intent="warning"
 						startIcon={<MdRefresh aria-hidden="true" />}
@@ -145,7 +148,7 @@ export function ServerHeader({ server, game, host, players, access, pending, onA
 					</Button>
 				) : null}
 				{transitional ? <span className={classes.muted}>Working, this page updates by itself</span> : null}
-				{killable ? (
+				{killable && !access.hidden(VERBS.stop) ? (
 					<OverflowMenu
 						label="More server actions"
 						items={[

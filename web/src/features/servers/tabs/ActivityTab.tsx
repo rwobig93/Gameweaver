@@ -3,9 +3,11 @@ import { useState } from "react";
 import { Badge, type BadgeTone, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { type Activity, serversApi } from "../api";
 import { useFailureToast } from "../notify";
 import classes from "../Servers.module.css";
+import { STEAM_GUARD_PHASE, SteamGuardPrompt } from "./SteamGuardPrompt";
 
 const ACTIVE = ["queued", "dispatched", "acked", "running"];
 
@@ -54,7 +56,7 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 			<div className={classes.row}>
 				<strong id={titleId}>{kindLabel(activity.kind)}</strong>
 				<Badge tone={STATE_TONE[activity.state] ?? "neutral"}>{activity.state}</Badge>
-				<span className={classes.muted}>{new Date(activity.created_at).toLocaleString()}</span>
+				<span className={classes.muted}>{formatDateTime(activity.created_at)}</span>
 				{active && activity.cancellable ? (
 					<Button intent="secondary" pending={cancel.isPending} onClick={() => cancel.mutate()} aria-label={`Cancel ${kindLabel(activity.kind)}`}>
 						Cancel
@@ -79,6 +81,7 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 					</span>
 				</>
 			) : null}
+			{active && phase === STEAM_GUARD_PHASE ? <SteamGuardPrompt activityId={activity.id} serverId={activity.server_id ?? ""} /> : null}
 			{activity.message ? <p className={classes.muted}>{activity.message}</p> : null}
 			{activity.state === "failed" && activity.error_code ? <p role="alert">Failed: {activity.error_code}</p> : null}
 		</li>

@@ -22,6 +22,7 @@ export type FileListing = Schemas["ListingView"];
 export type FileContent = Schemas["ContentView"];
 export type ModItem = Schemas["ModView"];
 export type Role = Schemas["RoleView"];
+export type PermissionSummary = Schemas["PermissionSummary"];
 
 /** The generated `resolved` is an opaque object; the profile editor's `Resolved` describes it. */
 export type EffectiveConfig = Omit<Schemas["EffectiveConfigView"], "resolved"> & { resolved: Resolved };
@@ -106,6 +107,11 @@ export class ServersApi {
 		unwrap(await api.POST("/api/v1/servers/{id}/owner", { ...idPath(id), body: { user_id: userId } }));
 	}
 
+	/** What the caller may do on this server, so only working controls are rendered. */
+	public async permissions(id: string): Promise<PermissionSummary> {
+		return unwrap(await api.GET("/api/v1/servers/{id}/permissions", idPath(id)));
+	}
+
 	public async effectiveConfig(id: string): Promise<EffectiveConfig> {
 		return unwrap(await api.GET("/api/v1/servers/{id}/effective-config", idPath(id))) as EffectiveConfig;
 	}
@@ -135,6 +141,11 @@ export class ServersApi {
 	public async activity(id: string): Promise<ActivityList> {
 		const query = { "filter[server_id]": id, sort: "created_at", dir: "desc", per_page: ACTIVITY_PAGE };
 		return unwrap(await api.GET("/api/v1/activity", { params: { query: query as never } }));
+	}
+
+	/** Relays a Steam Guard code to an install or update that waits for one. */
+	public async sendSteamGuardCode(activityId: string, code: string): Promise<void> {
+		unwrap(await api.POST("/api/v1/activity/{id}/steam-guard", { ...idPath(activityId), body: { code } }));
 	}
 
 	public async cancelActivity(activityId: string): Promise<void> {

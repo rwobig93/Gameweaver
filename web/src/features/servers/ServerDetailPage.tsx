@@ -56,7 +56,13 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 	const fail = useFailureToast();
 	const narrow = useMediaQuery(CARD_QUERY);
 	const { server, query, players } = useServerLive(serverId, onGone);
-	const access = useServerAccess(viewer, server?.owner_id);
+	const summary = useQuery({
+		queryKey: queryKeys.servers.permissions(serverId),
+		queryFn: () => serversApi.permissions(serverId),
+		enabled: Boolean(server),
+		retry: false,
+	});
+	const access = useServerAccess(viewer, server?.owner_id, summary.isError ? null : summary.data);
 	const actions = useServerActions(serverId, access);
 	const draft = useServerDraft(server, access);
 	const [filesDirty, setFilesDirty] = useState(false);
@@ -196,10 +202,14 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 		...(access.can(VERBS.backup) ? [{ value: "backups", label: "Backups", content: <BackupsTab server={server} canWrite /> }] : []),
 		{ value: "mods", label: "Mods", content: <ModsTab server={server} canWrite={canWriteFiles} /> },
 		{ value: "metrics", label: "Metrics", content: <MetricsPanel serverId={serverId} /> },
-		{ value: "logs", label: "Logs", content: <LogViewer serverId={serverId} serverName={server.name} /> },
+		...(access.can(VERBS.consoleRead) || access.can(VERBS.filesRead)
+			? [{ value: "logs", label: "Logs", content: <LogViewer serverId={serverId} serverName={server.name} /> }]
+			: []),
 		{ value: "activity", label: "Activity", content: <ActivityTab serverId={serverId} /> },
 		{ value: "schedules", label: "Schedules", content: <SchedulesPanel serverId={serverId} canEdit={access.can(VERBS.edit)} /> },
-		{ value: "permissions", label: "Permissions", content: <PermissionsTab serverId={serverId} canManage={access.can(VERBS.permissions)} /> },
+		...(access.hidden(VERBS.permissions)
+			? []
+			: [{ value: "permissions", label: "Permissions", content: <PermissionsTab serverId={serverId} canManage={access.can(VERBS.permissions)} /> }]),
 	];
 	const current = tabs.some((item) => item.value === tab) ? tab : "overview";
 
@@ -269,17 +279,19 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 						<span role="status">{draft.dirty ? "Unsaved changes" : "Editing"}</span>
 					</>
 				) : (
-					<Button
-						startIcon={<MdEdit aria-hidden="true" />}
-						disabled={!access.can(VERBS.edit)}
-						title={access.can(VERBS.edit) ? undefined : access.reason(VERBS.edit)}
-						onClick={() => {
-							draft.edit();
-							goTo("config");
-						}}
-					>
-						Edit
-					</Button>
+					!access.hidden(VERBS.edit) && (
+						<Button
+							startIcon={<MdEdit aria-hidden="true" />}
+							disabled={!access.can(VERBS.edit)}
+							title={access.can(VERBS.edit) ? undefined : access.reason(VERBS.edit)}
+							onClick={() => {
+								draft.edit();
+								goTo("config");
+							}}
+						>
+							Edit
+						</Button>
+					)
 				)}
 			</FloatingToolbar>
 			<Tabs label="Server sections" value={current} onValueChange={(next) => goTo(next as ServerTab)} tabs={tabs} />

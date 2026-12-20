@@ -1,5 +1,6 @@
 import { type DataColumn, DataTable, type DataTableProps } from "@/components/data";
 import { StatusBadge } from "@/components/status";
+import { formatDateTime } from "@/lib/format/dateTime";
 import type { HostSummary } from "./api";
 import { HostLink, HostLoadCell, UpdateBadge } from "./HostBits";
 
@@ -22,7 +23,7 @@ export function hostColumns(serverCounts: ReadonlyMap<string, number> | undefine
 			id: "seen",
 			header: "Last seen",
 			sortField: "last_seen_at",
-			cell: (host) => (host.last_seen_at ? new Date(host.last_seen_at).toLocaleString() : "Never"),
+			cell: (host) => (host.last_seen_at ? formatDateTime(host.last_seen_at) : "Never"),
 		},
 		{ id: "servers", header: "Servers", align: "end", cell: (host) => serverCounts?.get(host.id) ?? (serverCounts ? 0 : "-") },
 		{ id: "load", header: "CPU and RAM", cell: (host) => <HostLoadCell host={host} /> },

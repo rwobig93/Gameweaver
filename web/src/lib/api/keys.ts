@@ -3,7 +3,13 @@ import type { QueryKey } from "@tanstack/react-query";
 /** Query key factories, one entry per feature. Append your own; do not reorder or edit neighbours. */
 export const queryKeys = {
 	session: { all: () => ["session"] as const },
-	notifications: { all: () => ["notifications"] as const },
+	notifications: {
+		all: () => ["notifications"] as const,
+		unread: () => ["notifications", "unread"] as const,
+		list: (unreadOnly: boolean) => ["notifications", "list", unreadOnly] as const,
+		preferences: () => ["notifications", "preferences"] as const,
+		ownChannels: () => ["notifications", "own-channels"] as const,
+	},
 	auth: { setup: () => ["auth", "setup"] as const },
 	providers: { all: () => ["providers"] as const },
 	mfa: { status: () => ["mfa", "status"] as const, identities: () => ["mfa", "identities"] as const },
@@ -23,6 +29,7 @@ export const queryKeys = {
 		versions: (id: string) => ["catalogue", "game", id, "versions"] as const,
 		files: (id: string) => ["catalogue", "game", id, "files"] as const,
 		versionCheck: (id: string) => ["catalogue", "game", id, "version-check"] as const,
+		discovery: (id: string) => ["catalogue", "game", id, "discovery"] as const,
 		builtins: () => ["catalogue", "builtins"] as const,
 		profiles: () => ["catalogue", "profiles"] as const,
 		profile: (id: string) => ["catalogue", "profile", id] as const,
@@ -46,6 +53,11 @@ export const queryKeys = {
 		runs: (id: string, scheduleId: string) => ["server", id, "schedules", scheduleId, "runs"] as const,
 		preview: (id: string, kind: string, schedule: string, tz: string) => ["server", id, "schedule-preview", kind, schedule, tz] as const,
 	},
+	currency: {
+		all: () => ["currency"] as const,
+		statement: (limit: number, offset: number) => ["currency", "statement", limit, offset] as const,
+		gameCost: (gameId: string) => ["currency", "game", gameId] as const,
+	},
 	servers: {
 		all: () => ["servers"] as const,
 		lists: () => ["servers", "lists"] as const,
@@ -60,7 +72,15 @@ export const queryKeys = {
 		mods: (id: string) => ["servers", "detail", id, "mods"] as const,
 		grants: (id: string) => ["servers", "detail", id, "grants"] as const,
 		roles: () => ["servers", "roles"] as const,
+		permissions: (id: string) => ["servers", "detail", id, "permissions"] as const,
 	},
+	account: {
+		preferences: () => ["account", "preferences"] as const,
+		sessions: () => ["account", "sessions"] as const,
+		tokens: () => ["account", "tokens"] as const,
+		identities: () => ["account", "identities"] as const,
+	},
+	people: { lookup: (text: string) => ["people", "lookup", text] as const },
 	hosts: {
 		all: () => ["hosts"] as const,
 		lists: () => ["hosts", "lists"] as const,
@@ -69,8 +89,30 @@ export const queryKeys = {
 		servers: (id: string) => ["hosts", "detail", id, "servers"] as const,
 		grants: (id: string) => ["hosts", "detail", id, "grants"] as const,
 		serverCounts: () => ["hosts", "server-counts"] as const,
+		allotment: (id: string) => ["hosts", "detail", id, "allotment"] as const,
 		enrollWatch: () => ["hosts", "enroll-watch"] as const,
+		permissions: (id: string) => ["hosts", "detail", id, "permissions"] as const,
 	},
+	admin: {
+		settings: () => ["admin", "settings"] as const,
+		smtpStatus: () => ["admin", "smtp-status"] as const,
+		smtpOutbox: () => ["admin", "smtp-outbox"] as const,
+		providers: () => ["admin", "providers"] as const,
+		roles: () => ["admin", "roles"] as const,
+		catalog: () => ["admin", "catalog"] as const,
+		users: () => ["admin", "users"] as const,
+		user: (id: string) => ["admin", "users", "detail", id] as const,
+		invitations: () => ["admin", "invitations"] as const,
+		serviceTokens: (id: string) => ["admin", "users", "detail", id, "tokens"] as const,
+		role: (id: string) => ["admin", "roles", "detail", id] as const,
+		audit: () => ["admin", "audit"] as const,
+		jobs: () => ["admin", "jobs"] as const,
+		notificationChannels: () => ["admin", "notification-channels"] as const,
+		ipRules: () => ["admin", "ip-rules"] as const,
+	},
+	watch: { state: (kind: string, id: string) => ["watch", kind, id] as const },
+	updates: { status: () => ["updates", "status"] as const },
+	wovenBundle: { status: () => ["updates", "woven-bundle"] as const, installers: () => ["hosts", "woven-installers"] as const },
 };
 
 /**
@@ -80,7 +122,8 @@ export const queryKeys = {
 export const topicQueries: Record<string, (id: string) => QueryKey[]> = {
 	notifications: () => [queryKeys.notifications.all()],
 	host: (id) => [queryKeys.hosts.detail(id), queryKeys.hosts.lists()],
-	server: (id) => [queryKeys.servers.detail(id), queryKeys.servers.lists()],
+	server: (id) => [queryKeys.servers.detail(id), queryKeys.servers.lists(), queryKeys.servers.permissions(id)],
+	system: () => [queryKeys.updates.status()],
 };
 
 /** The queries mapped to a topic key such as `server:abc`; empty when the family has no mapping. */

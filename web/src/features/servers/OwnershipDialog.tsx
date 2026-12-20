@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Dialog, DialogClose, TextField, useToast } from "@/components/ui";
+import { Button, Dialog, DialogClose, useToast } from "@/components/ui";
+import { type PersonMatch, UserPicker } from "@/features/people";
 import { queryKeys } from "@/lib/api/keys";
 import { type Server, serversApi } from "./api";
 import { useFailureToast } from "./notify";
@@ -17,13 +18,14 @@ export function OwnershipDialog({ server, open, onOpenChange }: OwnershipDialogP
 	const client = useQueryClient();
 	const { toast } = useToast();
 	const fail = useFailureToast();
-	const [userId, setUserId] = useState("");
+	const [person, setPerson] = useState<PersonMatch | null>(null);
 	const transfer = useMutation({
-		mutationFn: () => serversApi.transferOwner(server.id, userId.trim()),
+		mutationFn: () => serversApi.transferOwner(server.id, person?.id ?? ""),
 		onSuccess: () => {
 			toast({ title: "Ownership transferred", tone: "success" });
 			void client.invalidateQueries({ queryKey: queryKeys.servers.all() });
-			setUserId("");
+			void client.invalidateQueries({ queryKey: queryKeys.currency.all() });
+			setPerson(null);
 			onOpenChange(false);
 		},
 		onError: (error) => fail("Could not transfer ownership", error),
@@ -39,20 +41,14 @@ export function OwnershipDialog({ server, open, onOpenChange }: OwnershipDialogP
 					<DialogClose asChild>
 						<Button intent="secondary">Cancel</Button>
 					</DialogClose>
-					<Button variant="filled" pending={transfer.isPending} disabled={userId.trim() === ""} onClick={() => transfer.mutate()}>
+					<Button variant="filled" pending={transfer.isPending} disabled={person === null} onClick={() => transfer.mutate()}>
 						Transfer
 					</Button>
 				</>
 			}
 		>
 			<div className={classes.stack}>
-				<TextField
-					label="User id of the new owner"
-					value={userId}
-					onChange={(event) => setUserId(event.target.value)}
-					autoComplete="off"
-					spellCheck={false}
-				/>
+				<UserPicker label="New owner" value={person} onChange={setPerson} />
 			</div>
 		</Dialog>
 	);

@@ -74,13 +74,57 @@ export class ApiTransport {
 		}
 		request.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
 		const retry = request.clone();
-
 		const response = await globalThis.fetch(request);
+		return this.#settle(path, response, () => {
+			retry.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
+			return globalThis.fetch(retry);
+		});
+	};
+
+	/**
+	 * Sends a multipart POST with `XMLHttpRequest`, which reports upload progress where `fetch` cannot, under the same
+	 * rules as `fetch`: CSRF and request id headers, the build check, and one retry after a sign-in or step-up prompt.
+	 * `makeForm` is called again for the retry.
+	 */
+	public readonly upload = async (path: string, makeForm: () => FormData, onProgress?: (fraction: number) => void): Promise<Response> => {
+		const send = (): Promise<Response> => ApiTransport.#sendForm(path, makeForm(), onProgress);
+		return this.#settle(path, await send(), send);
+	};
+
+	static #sendForm(path: string, form: FormData, onProgress?: (fraction: number) => void): Promise<Response> {
+		return new Promise((resolve, reject) => {
+			const request = new XMLHttpRequest();
+			request.open("POST", path);
+			request.withCredentials = true;
+			request.setRequestHeader(CSRF_HEADER, "1");
+			request.setRequestHeader(REQUEST_ID_HEADER, crypto.randomUUID());
+			request.upload.onprogress = (event) => {
+				if (event.lengthComputable && event.total > 0) {
+					onProgress?.(event.loaded / event.total);
+				}
+			};
+			request.onerror = () => reject(new ApiError(0, "network", "The upload could not reach the server", ""));
+			request.onload = () => {
+				const headers = new Headers();
+				for (const name of [REQUEST_ID_HEADER, BUILD_HEADER, "content-type"]) {
+					const value = request.getResponseHeader(name);
+					if (value !== null) {
+						headers.set(name, value);
+					}
+				}
+				const bodyless = request.status === 204 || request.status === 205 || request.status === 304;
+				resolve(new Response(bodyless ? null : request.responseText, { status: request.status, headers }));
+			};
+			request.send(form);
+		});
+	}
+
+	/** The global rules for an answer; `resend` repeats the request once after a sign-in or step-up prompt. */
+	async #settle(path: string, response: Response, resend: () => Promise<Response>): Promise<Response> {
 		this.#watcher.check(response);
 		if (response.status === 401) {
 			if (this.#handlers.reauth && !isSessionFreePath(path) && (await this.#handlers.reauth(path))) {
-				retry.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
-				const second = await globalThis.fetch(retry);
+				const second = await resend();
 				this.#watcher.check(second);
 				return second;
 			}
@@ -94,8 +138,7 @@ export class ApiTransport {
 		const error = await ApiError.fromResponse(response);
 		if (error.code === ErrorCodes.mfaStepUpRequired && path !== MFA_PATH && this.#handlers.stepUp) {
 			if (await this.#handlers.stepUp()) {
-				retry.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
-				const second = await globalThis.fetch(retry);
+				const second = await resend();
 				this.#watcher.check(second);
 				return second;
 			}
@@ -105,7 +148,7 @@ export class ApiTransport {
 			this.#handlers.enrollmentRequired?.();
 		}
 		return response;
-	};
+	}
 }
 
 export const buildWatcher = new BuildWatcher(BUILD_ID);

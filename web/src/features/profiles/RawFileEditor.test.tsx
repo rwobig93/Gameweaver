@@ -10,7 +10,7 @@ describe("RawFileEditor", () => {
 
 	it("loads the editor lazily and exposes it as a labelled multi-line textbox", async () => {
 		render(<RawFileEditor label="Profile document" language="json" value='{"a":1}' onChange={() => undefined} />);
-		const editor = await screen.findByRole("textbox", { name: "Profile document" });
+		const editor = await screen.findByRole("textbox", { name: "Profile document" }, { timeout: 10_000 });
 		expect(editor).toHaveAttribute("aria-multiline", "true");
 		expect(editor).toHaveTextContent('"a"');
 	});

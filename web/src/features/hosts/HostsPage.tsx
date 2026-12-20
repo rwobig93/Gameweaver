@@ -11,6 +11,7 @@ import { hostsApi } from "./api";
 import { HostCard } from "./HostCard";
 import classes from "./Hosts.module.css";
 import { HostTable } from "./HostTable";
+import { WovenUpdateBulk } from "./WovenUpdateBulk";
 
 export const hostsSearchSchema = listSearchSchema({
 	sorts: ["name", "status", "last_seen_at", "created_at", "woven_version"],
@@ -55,6 +56,7 @@ export function HostsPage() {
 		<>
 			<div className={classes.heading}>
 				<h1>Hosts</h1>
+				<WovenUpdateBulk hosts={hosts ?? []} />
 				<AddHostDialog />
 			</div>
 			<ListToolbar

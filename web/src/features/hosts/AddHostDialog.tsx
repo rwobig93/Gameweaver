@@ -1,13 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { MdAdd } from "react-icons/md";
-import { Button, CopyButton, Dialog, DialogClose, Spinner, Tabs, TextField, useToast } from "@/components/ui";
+import { Button, CopyButton, Dialog, DialogClose, Select, Spinner, Tabs, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { PUBLIC_HOST_NOTE } from "./AllotmentPanel";
 import { type HostEnrollmentView, hostsApi } from "./api";
 import { formatCountdown } from "./format";
 import classes from "./Hosts.module.css";
 import { InstallCommand } from "./InstallCommand";
+import { WovenInstallFromServer } from "./WovenInstallFromServer";
 
 const DEFAULT_TTL = 30;
 const WATCH_INTERVAL_MS = 3000;
@@ -27,11 +29,10 @@ interface Created {
 type OsKey = "linux" | "windows";
 
 /**
- * Where install methods offered by the server itself are mounted, one slot per system. It renders nothing
- * until a method is registered.
+ * Where install methods offered by the server itself are mounted, one slot per system.
  */
-export function InstallFromServerSlot(_props: { os: OsKey }) {
-	return null;
+export function InstallFromServerSlot({ os, enrollment }: { os: OsKey; enrollment: HostEnrollmentView }) {
+	return <WovenInstallFromServer os={os} serverUrl={enrollment.server_url} caSha256={enrollment.ca_sha256} />;
 }
 
 function ttlError(value: string): string | null {
@@ -159,6 +160,10 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 		}
 	}, [connectedName, client, onConnected]);
 
+	const [linuxInstall, setLinuxInstall] = useState<"tarball" | "package">("tarball");
+	const enrollCommand = (os: OsKey) =>
+		os === "windows" ? enrollment.commands.windows : linuxInstall === "package" ? enrollment.commands.linux_package : enrollment.commands.linux;
+
 	const methods = (os: OsKey) => (
 		<div className={classes.stack}>
 			<h2>From the release package</h2>
@@ -166,8 +171,19 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 				<li>Download the Woven package for {os === "linux" ? "Linux" : "Windows"} from the release page and install it.</li>
 				<li>{os === "linux" ? "Run this as root on the host." : "Run this in an elevated PowerShell on the host."}</li>
 			</ol>
-			<InstallCommand label="Enroll command" command={enrollment.commands[os]} />
-			<InstallFromServerSlot os={os} />
+			{os === "linux" ? (
+				<Select
+					label="Installed from"
+					value={linuxInstall}
+					onValueChange={(value) => setLinuxInstall(value === "package" ? "package" : "tarball")}
+					options={[
+						{ value: "tarball", label: "Tarball or install script" },
+						{ value: "package", label: "deb or rpm package" },
+					]}
+				/>
+			) : null}
+			<InstallCommand label="Enroll command" command={enrollCommand(os)} />
+			<InstallFromServerSlot os={os} enrollment={enrollment} />
 		</div>
 	);
 
@@ -196,7 +212,12 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 				) : arrived ? (
 					<>
 						<Spinner />
-						<span>Enrolled as {arrived.name}. Waiting for it to connect...</span>
+						<span>
+							Enrolled as {arrived.name}. Waiting for it to connect...{" "}
+							<span className={classes.muted}>
+								It starts as a {arrived.visibility} host.{arrived.visibility === "public" ? ` ${PUBLIC_HOST_NOTE}` : ""}
+							</span>
+						</span>
 					</>
 				) : expired ? (
 					<span>Not connected</span>

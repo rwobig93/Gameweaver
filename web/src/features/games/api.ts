@@ -1,11 +1,12 @@
 import { type ListSearch, toListQuery } from "@/components/data";
-import { api, unwrap } from "@/lib/api/client";
+import { api, apiTransport, unwrap } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/gen/schema";
 
 export type Game = components["schemas"]["GameView"];
 export type GameList = components["schemas"]["ListPage_GameView"];
 export type CreateGame = components["schemas"]["CreateGame"];
+export type GameChanges = components["schemas"]["PatchGame"];
 export type GameVersion = components["schemas"]["VersionView"];
 export type GameFile = components["schemas"]["FileView"];
 export type VersionCheck = components["schemas"]["CheckView"];
@@ -19,8 +20,6 @@ export interface UploadInput {
 	makeCurrent: boolean;
 	file: File;
 }
-
-const CSRF_HEADER = "x-gw-csrf";
 
 /** The `filter[...]` keys `GET /api/v1/games` accepts. */
 const LIST_FILTERS = ["source", "os", "has_servers"] as const;
@@ -38,6 +37,11 @@ export class GamesApi {
 
 	public async create(body: CreateGame): Promise<Game> {
 		return unwrap(await api.POST("/api/v1/games", { body }));
+	}
+
+	/** Changes the given fields of a game; the others stay. */
+	public async patch(id: string, body: GameChanges): Promise<Game> {
+		return unwrap(await api.PATCH("/api/v1/games/{id}", { params: { path: { id } }, body }));
 	}
 
 	public async remove(id: string): Promise<void> {
@@ -76,43 +80,22 @@ export class GamesApi {
 
 	/**
 	 * Uploads a version file as multipart form data. Text fields go before the file, as the endpoint streams the body.
-	 * `fetch` cannot report upload progress, so this uses `XMLHttpRequest`.
+	 * It goes through the shared transport, so a lapsed session or a step-up prompt is handled like for any other call.
 	 */
-	public upload(id: string, input: UploadInput, onProgress: (fraction: number) => void): Promise<GameFile> {
-		return new Promise((resolve, reject) => {
+	public async upload(id: string, input: UploadInput, onProgress: (fraction: number) => void): Promise<GameFile> {
+		const makeForm = (): FormData => {
 			const form = new FormData();
 			form.append("version", input.version);
 			form.append("notes", input.notes);
 			form.append("make_current", input.makeCurrent ? "true" : "false");
 			form.append("file", input.file, input.file.name);
-			const request = new XMLHttpRequest();
-			request.open("POST", `/api/v1/games/${encodeURIComponent(id)}/files`);
-			request.withCredentials = true;
-			request.setRequestHeader(CSRF_HEADER, "1");
-			request.upload.onprogress = (event) => {
-				if (event.lengthComputable && event.total > 0) {
-					onProgress(event.loaded / event.total);
-				}
-			};
-			request.onerror = () => reject(new ApiError(0, "network", "The upload could not reach the server", ""));
-			request.onload = () => {
-				let body: unknown = null;
-				try {
-					body = JSON.parse(request.responseText);
-				} catch {
-					body = null;
-				}
-				const requestId = request.getResponseHeader("x-request-id") ?? "";
-				if (request.status >= 200 && request.status < 300) {
-					resolve(body as GameFile);
-				} else if (ApiError.isBody(body)) {
-					reject(new ApiError(request.status, body.code, body.message, body.request_id || requestId));
-				} else {
-					reject(new ApiError(request.status, "unknown", `The server answered with HTTP ${request.status}`, requestId));
-				}
-			};
-			request.send(form);
-		});
+			return form;
+		};
+		const response = await apiTransport.upload(`/api/v1/games/${encodeURIComponent(id)}/files`, makeForm, onProgress);
+		if (!response.ok) {
+			throw await ApiError.fromResponse(response);
+		}
+		return (await response.json()) as GameFile;
 	}
 	//#endregion
 

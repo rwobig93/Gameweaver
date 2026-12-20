@@ -78,6 +78,7 @@ function server(over: Partial<Server> = {}): Server {
 		memory_min_mb: null,
 		memory_max_mb: null,
 		deleting: false,
+		degraded_steps: [],
 		favorite: false,
 		version: 3,
 		created_at: "2026-12-01T00:00:00Z",
@@ -116,6 +117,7 @@ function activity(over: Partial<Activity> = {}): Activity {
 function stub(current: Server, extra: { activities?: Activity[] } = {}) {
 	vi.spyOn(serversApi, "get").mockResolvedValue(current);
 	vi.spyOn(serversApi, "game").mockResolvedValue(GAME);
+	vi.spyOn(serversApi, "permissions").mockRejectedValue(new ApiError(500, "internal", "unavailable", "r1"));
 	vi.spyOn(serversApi, "effectiveConfig").mockResolvedValue({
 		server_id: "s1",
 		game_id: "g1",
@@ -305,6 +307,33 @@ describe("ServerDetailPage", () => {
 		expect(screen.queryByRole("button", { name: "Cancel Server kill" })).not.toBeInTheDocument();
 	});
 
+	it("asks for a Steam Guard code while an install waits for one and relays it", async () => {
+		const user = userEvent.setup();
+		stub(server(), { activities: [activity({ id: "a1", phase: "awaiting_steam_guard" })] });
+		const send = vi.spyOn(serversApi, "sendSteamGuardCode").mockResolvedValue();
+		await renderWithApp(page("activity"));
+		const field = await screen.findByLabelText("Steam Guard code");
+		await user.type(field, "ab 12");
+		expect(screen.getByRole("button", { name: "Send code" })).toBeDisabled();
+		await user.clear(field);
+		await user.type(field, "AB12C");
+		await user.click(screen.getByRole("button", { name: "Send code" }));
+		await waitFor(() => expect(send).toHaveBeenCalledWith("a1", "AB12C"));
+	});
+
+	it("shows why a Steam Guard code was refused and offers no prompt for other phases", async () => {
+		const user = userEvent.setup();
+		stub(server(), { activities: [activity({ id: "a1", phase: "awaiting_steam_guard" }), activity({ id: "a2", phase: "downloading" })] });
+		vi.spyOn(serversApi, "sendSteamGuardCode").mockRejectedValue(
+			new ApiError(403, "steam_guard_forbidden", "Only the person who started this can send the code", "r1"),
+		);
+		await renderWithApp(page("activity"));
+		expect(await screen.findAllByLabelText("Steam Guard code")).toHaveLength(1);
+		await user.type(screen.getByLabelText("Steam Guard code"), "123456");
+		await user.click(screen.getByRole("button", { name: "Send code" }));
+		expect(await screen.findByText("Only the person who started this can send the code")).toBeInTheDocument();
+	});
+
 	it("warns that mods run with the game's privileges", async () => {
 		stub(server());
 		vi.spyOn(await import("./api").then((module) => module.modsApi), "list").mockResolvedValue([]);
@@ -316,6 +345,31 @@ describe("ServerDetailPage", () => {
 		vi.spyOn(serversApi, "get").mockRejectedValue(new ApiError(404, "not_found", "no such server", "r1"));
 		await renderWithApp(page());
 		expect(await screen.findByText("This server does not exist or you cannot see it.")).toBeInTheDocument();
+	});
+
+	it("renders only the controls the permission summary allows", async () => {
+		stub(server());
+		vi.spyOn(serversApi, "permissions").mockResolvedValue({ owner: false, admin: false, verbs: ["server.view", "server.start"] });
+		await renderWithApp(page("overview", () => undefined, { userId: "u9", admin: false, verbs: [] }));
+		expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("tab", { name: "Permissions" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("tab", { name: "Console" })).not.toBeInTheDocument();
+	});
+
+	it("offers nothing the session does not prove while the summary loads", async () => {
+		stub(server());
+		vi.spyOn(serversApi, "permissions").mockReturnValue(new Promise(() => undefined));
+		await renderWithApp(page("overview", () => undefined, { userId: "u9", admin: false, verbs: [] }));
+		await screen.findByRole("heading", { name: "Alpha" }).catch(() => undefined);
+		expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+	});
+
+	it("lists the degraded steps the server stored", async () => {
+		stub(server({ actual_state: "running", degraded_steps: ["db", "proxy"] }));
+		await renderWithApp(page());
+		expect(await screen.findByText(/Degraded: db, proxy is not running/)).toBeInTheDocument();
 	});
 
 	it("disables a control after the server answered 403 for it", async () => {

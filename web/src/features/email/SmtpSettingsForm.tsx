@@ -77,6 +77,7 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 	const { locked } = settings;
 
 	const edit = (patch: Partial<SmtpValues>): void => {
+		save.reset();
 		setValues((current) => ({ ...current, ...patch }));
 		setCheck(null);
 		setSent(null);
@@ -89,18 +90,30 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 		onError: () => undefined,
 	});
 
+	const changes = changedValues(base, values, password, locked);
+	const dirty = Object.keys(changes).length > 0;
+
+	const persist = async (): Promise<void> => {
+		if (!dirty) {
+			return;
+		}
+		await smtpApi.save(changes);
+		setBase(values);
+		if (changes.password !== undefined) {
+			setPasswordSet(true);
+			setPassword("");
+		}
+		void queryClient.invalidateQueries({ queryKey: queryKeys.smtp.settings() });
+	};
+
+	const save = useMutation({
+		mutationFn: persist,
+		onError: () => undefined,
+	});
+
 	const sendTest = useMutation({
 		mutationFn: async () => {
-			const changes = changedValues(base, values, password, locked);
-			if (Object.keys(changes).length > 0) {
-				await smtpApi.save(changes);
-				setBase(values);
-				if (changes.password !== undefined) {
-					setPasswordSet(true);
-					setPassword("");
-				}
-				void queryClient.invalidateQueries({ queryKey: queryKeys.smtp.settings() });
-			}
+			await persist();
 			return smtpApi.sendTest(recipient);
 		},
 		onSuccess: (result) => {
@@ -215,10 +228,23 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 			</div>
 
 			<div className={classes.actions}>
+				<Button variant="filled" pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
+					Save
+				</Button>
 				<Button pending={validate.isPending} disabled={values.host.trim() === ""} onClick={() => validate.mutate()}>
 					Validate
 				</Button>
 			</div>
+			{save.isError ? (
+				<p role="alert" className={classes.alert}>
+					{errorText(save.error)}
+				</p>
+			) : null}
+			{save.isSuccess && !dirty ? (
+				<p role="status" className={classes.success}>
+					Saved.
+				</p>
+			) : null}
 			{validate.isError ? (
 				<p role="alert" className={classes.alert}>
 					{errorText(validate.error)}

@@ -201,6 +201,11 @@
 		border: 1px solid var(--gw-color-warning);
 	}
 
+	.danger {
+		padding: var(--gw-space-3);
+		border: 1px solid var(--gw-color-error);
+	}
+
 	.formRow {
 		display: flex;
 		flex-wrap: wrap;

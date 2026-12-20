@@ -13,6 +13,9 @@ export type LiveMetrics = components["schemas"]["LiveMetricsView"];
 export type HostGrant = components["schemas"]["GrantView"];
 export type HostServer = components["schemas"]["ListPage_ServerView"]["items"][number];
 export type UpdateStatus = components["schemas"]["UpdateStatus"];
+export type PermissionSummary = components["schemas"]["PermissionSummary"];
+export type Allotment = components["schemas"]["AllotmentView"];
+export type AllotmentChange = components["schemas"]["PutAllotment"];
 
 /** The host detail with its inventory typed as the protocol's `Inventory`. */
 export type HostDetail = Omit<HostDetailView, "inventory"> & { inventory: Inventory | null };
@@ -49,6 +52,14 @@ export class HostsApi {
 		return unwrap(await api.PATCH("/api/v1/hosts/{id}", { params: { path: { id } }, body: { name } })) as HostDetail;
 	}
 
+	public async allotment(id: string): Promise<Allotment> {
+		return unwrap(await api.GET("/api/v1/hosts/{id}/allotment", { params: { path: { id } } }));
+	}
+
+	public async setAllotment(id: string, body: AllotmentChange): Promise<Allotment> {
+		return unwrap(await api.PUT("/api/v1/hosts/{id}/allotment", { params: { path: { id } }, body }));
+	}
+
 	public async disable(id: string): Promise<void> {
 		unwrap(await api.POST("/api/v1/hosts/{id}/disable", { params: { path: { id } } }));
 	}
@@ -75,6 +86,20 @@ export class HostsApi {
 			counts.set(item.host_id, (counts.get(item.host_id) ?? 0) + 1);
 		}
 		return counts;
+	}
+
+	/** What the caller may do on this host, so only working controls are rendered. */
+	public async permissions(id: string): Promise<PermissionSummary> {
+		return unwrap(await api.GET("/api/v1/hosts/{id}/permissions", { params: { path: { id } } }));
+	}
+
+	public async addGrant(id: string, principalType: "user" | "role", principalId: string, permission: string): Promise<void> {
+		const body = { scope_type: "host", scope_id: id, principal_type: principalType, principal_id: principalId, permission };
+		unwrap(await api.POST("/api/v1/grants", { body }));
+	}
+
+	public async removeGrant(grantId: string): Promise<void> {
+		unwrap(await api.DELETE("/api/v1/grants/{id}", { params: { path: { id: grantId } } }));
 	}
 
 	public async grants(id: string): Promise<HostGrant[]> {

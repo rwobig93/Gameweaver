@@ -54,8 +54,7 @@ function snapshotItems(snapshot: ConsoleSnapshot): ConsoleItem[] {
 
 /**
  * Live console of a server. Events are applied to a bounded buffer and published once per frame. The history comes from
- * the REST snapshot, which is fetched again after a `resync_required`. Other launch steps have no snapshot yet, so they
- * only show what arrives on their topic.
+ * the REST snapshot of the selected launch step, which is fetched again after a `resync_required`.
  */
 export function useConsoleStream(serverId: string, step?: string | null, options: { cap?: number; enabled?: boolean } = {}): ConsoleStream {
 	const { cap = BUFFER_CAP, enabled = true } = options;
@@ -86,15 +85,11 @@ export function useConsoleStream(serverId: string, step?: string | null, options
 	);
 
 	const loadSnapshot = useCallback(async () => {
-		if (step) {
-			publish({ loading: false });
-			return;
-		}
 		const buffer = bufferRef.current;
 		try {
 			const snapshot = await queryClient.fetchQuery({
-				queryKey: queryKeys.serverConsole.snapshot(serverId, null),
-				queryFn: () => consoleApi.snapshot(serverId),
+				queryKey: queryKeys.serverConsole.snapshot(serverId, step ?? null),
+				queryFn: () => consoleApi.snapshot(serverId, undefined, step ?? undefined),
 				staleTime: 0,
 			});
 			if (bufferRef.current !== buffer) {
