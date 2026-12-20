@@ -86,6 +86,9 @@ pub struct Identity {
     pub username: Option<String>,
     /// Display name for a new account.
     pub display_name: Option<String>,
+    /// Address of the provider's profile picture (the `picture` claim), for a new account's
+    /// avatar.
+    pub picture: Option<String>,
     /// Groups, for the role mapping.
     pub groups: Vec<String>,
     /// Authentication methods (`amr`).

@@ -690,6 +690,25 @@ async fn the_warning_goes_out_before_the_action() {
             let runs = rig.runs(&id).await;
             assert_eq!(runs.len(), 1);
             assert_eq!(runs[0].outcome, "running");
+            // The commands a schedule queues are attributed to its creator and name the schedule.
+            let repo = SqlCommandRepo::new(db.clone());
+            for kind in ["console_input", "server_restart"] {
+                let rows = repo.open_of_kind(&identity.host_id, kind).await.unwrap();
+                assert_eq!(rows.len(), 1, "{kind}");
+                assert_eq!(
+                    rows[0].actor_id.as_deref(),
+                    Some(rig.world.admin.0.id.as_str()),
+                    "{kind}"
+                );
+            }
+            let noted = rig
+                .world
+                .app
+                .audit
+                .events()
+                .into_iter()
+                .any(|e| e.action == "command.enqueue" && e.summary.contains(&id));
+            assert!(noted, "the audit entry names the schedule");
             assert_eq!(runs[0].command_id.as_deref(), Some(sent[1].0.as_str()));
             let audited = rig.world.app.audit.actions();
             assert!(audited.contains(&"server.schedule.run"), "{audited:?}");

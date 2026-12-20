@@ -1719,3 +1719,30 @@ async fn the_token_request_is_never_redirected() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_picture_that_cannot_be_fetched_safely_never_blocks_the_sign_in() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db).await;
+        rig.provider(
+            "corp",
+            "oidc",
+            rig.oidc_settings(&json!({ "allow_auto_provision": true })),
+        )
+        .await;
+        // Plain http and an internal address are both refused before any request leaves; the
+        // account is created and has no avatar.
+        for (sub, picture) in [
+            ("pic-1", "http://idp.example/me.png"),
+            ("pic-2", "https://127.0.0.1/me.png"),
+            ("pic-3", "https://169.254.169.254/latest/meta-data"),
+        ] {
+            let claims = with(claims(sub), &json!({ "picture": picture }));
+            let session = signed_in(&rig.login("corp", claims).await);
+            let preferences = rig.get("/api/v1/me/preferences", &session).await;
+            assert_eq!(preferences.status, StatusCode::OK, "{preferences:?}");
+            assert_eq!(preferences.body["avatar_etag"], Value::Null, "{sub}");
+        }
+    })
+    .await;
+}

@@ -41,7 +41,9 @@ use crate::error::ApiError;
 use crate::events::{EventBus, Topic};
 use crate::rbac::Authz;
 use crate::rbac::manage::audit_actor;
-use crate::woven::commands::{CommandActor, NewCommand};
+use crate::woven::commands::{
+    CommandActor, DispatchRefusal, HookFuture, NewCommand, PreDispatchAuthorize, stored_kind,
+};
 use crate::woven::hub::{Inbound, InboundKind};
 
 /// Console lines kept in memory per server.
@@ -918,4 +920,60 @@ mod tests {
         store.forget(id);
         assert!(store.servers().is_empty());
     }
+}
+
+/// Re-checks at dispatch that the host's live session still announces step input. A Woven
+/// that rolled back between the enqueue and the dispatch would ignore `step` and write the
+/// line to the primary, so the command fails instead of being sent.
+#[derive(Debug)]
+pub struct StepInputGate {
+    service: Arc<ServerService>,
+}
+
+impl StepInputGate {
+    /// A gate over the hosts of `service`.
+    pub fn new(service: Arc<ServerService>) -> Self {
+        Self { service }
+    }
+}
+
+impl PreDispatchAuthorize for StepInputGate {
+    fn authorize<'a>(
+        &'a self,
+        command: &'a CommandRow,
+    ) -> HookFuture<'a, Result<(), DispatchRefusal>> {
+        Box::pin(async move {
+            let Some(CommandKind::ConsoleInput { step: Some(_), .. }) = stored_kind(command) else {
+                return Ok(());
+            };
+            // A host without a session is not sent anything; the check runs again then.
+            let announced = self
+                .service
+                .woven
+                .hub()
+                .presence(&command.host_id)
+                .is_none_or(|p| {
+                    p.hello
+                        .capabilities
+                        .iter()
+                        .any(|c| c == gw_protocol::envelope::capability::CONSOLE_STEPS)
+                });
+            if announced {
+                Ok(())
+            } else {
+                Err(DispatchRefusal {
+                    code: "unsupported_on_host".to_owned(),
+                    message: "the server's host runs a Woven that cannot send input to a launch step; update it".to_owned(),
+                })
+            }
+        })
+    }
+}
+
+/// Registers the dispatch check for console input.
+pub fn register(service: &Arc<ServerService>) {
+    service.woven.commands().hooks().register_pre_dispatch(
+        "console_input",
+        Arc::new(StepInputGate::new(Arc::clone(service))),
+    );
 }

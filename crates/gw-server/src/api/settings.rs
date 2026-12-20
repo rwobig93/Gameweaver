@@ -227,6 +227,9 @@ async fn update(
     {
         stepup::require_fresh_mfa_always(&state, &authz).await?;
     }
+    if changes.keys().any(|key| key.starts_with("security.")) {
+        stepup::require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
+    }
     if changes.keys().any(|key| key.starts_with("updates.")) {
         stepup::require_fresh_mfa(&state, &authz, OperationGroup::Updates).await?;
     }

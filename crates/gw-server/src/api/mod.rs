@@ -13,22 +13,29 @@ pub mod backups;
 pub mod builtins;
 pub mod catalogue_export;
 pub mod console;
+pub mod currency;
 pub mod dashboard;
+pub mod discovery;
 pub mod files;
 pub mod game_files;
 pub mod games;
 pub mod grants;
 pub mod health;
+pub mod host_allotment;
 pub mod hosts;
 pub mod hosts_enroll;
+pub mod ipfilter;
 pub mod jobs;
 pub mod jobs_activity;
 pub mod list;
+pub mod me;
 pub mod mfa;
 pub mod mods;
+pub mod notification_channels;
 pub mod notifications;
 pub mod oidc;
 pub mod openapi;
+pub mod permission_summary;
 pub mod portable;
 pub mod ports;
 pub mod profiles;
@@ -44,6 +51,13 @@ pub mod smtp;
 pub mod steam;
 pub mod steam_accounts;
 pub mod tokens;
+pub mod updates;
+pub mod users_admin;
+pub mod watches;
+pub mod woven_auto_rollout;
+pub mod woven_bundle;
+pub mod woven_installers;
+pub mod woven_updates;
 
 /// Every route with its policy; handlers get `AppState`.
 pub fn router() -> Routes {
@@ -55,6 +69,7 @@ pub fn router() -> Routes {
         .merge(jobs::routes())
         .merge(audit::routes())
         .merge(notifications::routes())
+        .merge(notification_channels::routes())
         .merge(openapi::routes())
         .merge(settings::routes())
         .merge(smtp::routes())
@@ -65,9 +80,12 @@ pub fn router() -> Routes {
         .merge(crate::ws::routes())
         .merge(hosts_enroll::routes())
         .merge(hosts::routes())
+        .merge(host_allotment::routes())
+        .merge(watches::routes())
         .merge(jobs_activity::routes())
         .merge(games::routes())
         .merge(game_files::routes())
+        .merge(discovery::routes())
         .merge(profiles::routes())
         .merge(steam::routes())
         .merge(catalogue_export::routes())
@@ -85,6 +103,15 @@ pub fn router() -> Routes {
         .merge(mods::routes())
         .merge(files::routes())
         .merge(schedules::routes())
+        .merge(currency::routes())
+        .merge(me::routes())
+        .merge(users_admin::routes())
+        .merge(ipfilter::routes())
+        .merge(updates::routes())
+        .merge(woven_auto_rollout::routes())
+        .merge(woven_bundle::routes())
+        .merge(woven_installers::routes())
+        .merge(woven_updates::routes())
         .fallback(|| async { ApiError::not_found("not found") });
     Routes::new().merge(health::routes()).nest("/api", api)
 }

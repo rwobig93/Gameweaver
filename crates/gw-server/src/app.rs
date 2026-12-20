@@ -87,6 +87,11 @@ pub struct AppState {
     pub woven: Option<Arc<crate::woven::WovenState>>,
     /// Game servers; attached at startup, absent in router-only tests.
     pub servers: Option<Arc<crate::servers::ServerService>>,
+    /// IP allow and deny rules of this listener, with automatic blocks.
+    pub ip_filter: Arc<crate::http::ipfilter::IpFilter>,
+    /// Server self-update and maintenance mode; attached at startup, absent in router-only
+    /// tests and on installs without it.
+    pub updates: Option<Arc<crate::updates::UpdateService>>,
 }
 
 impl AppState {
@@ -113,6 +118,8 @@ impl AppState {
             oidc: Arc::default(),
             woven: None,
             servers: None,
+            ip_filter: Arc::default(),
+            updates: None,
         }
     }
 
@@ -178,6 +185,13 @@ impl AppState {
         self.servers.as_ref().ok_or_else(|| {
             ApiError::internal(anyhow::anyhow!("no game server service is attached"))
         })
+    }
+
+    /// Attach the self-update service.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Arc<crate::updates::UpdateService>) -> Self {
+        self.updates = Some(updates);
+        self
     }
 
     /// Use `bus` and `sockets` instead of the defaults.
@@ -264,7 +278,7 @@ struct RouteBodyLimit {
 
 /// Routes with a larger body limit. The handler reads the body with the default axum limit
 /// disabled, so the limit here is the only one; it never drops below the global limit.
-const ROUTE_BODY_LIMITS: [RouteBodyLimit; 5] = [
+const ROUTE_BODY_LIMITS: [RouteBodyLimit; 6] = [
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "profiles"],
@@ -294,6 +308,12 @@ const ROUTE_BODY_LIMITS: [RouteBodyLimit; 5] = [
         path: &["", "api", "v1", "portable", "import"],
         setting: crate::catalogue::export::MAX_IMPORT_SETTING,
         default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
+    },
+    RouteBodyLimit {
+        method: axum::http::Method::PUT,
+        path: &["", "api", "v1", "me", "avatar"],
+        setting: crate::users::avatar::MAX_BYTES_SETTING,
+        default: crate::users::avatar::DEFAULT_MAX_BYTES,
     },
 ];
 
@@ -366,8 +386,9 @@ async fn request_limits(
 ///
 /// Layers are listed inner to outer: the request-context layer runs after the security headers
 /// so every inner layer and handler sees the request id, and every response, including
-/// timeouts and body-limit rejections, carries the security headers. CSRF checks run before
-/// routing; the authorization guard runs after routing and before any handler.
+/// timeouts and body-limit rejections, carries the security headers. IP rules run first, before
+/// the body limit, CSRF checks and routing, so a refused address reaches no handler. CSRF
+/// checks run before routing; the authorization guard runs after routing and before any handler.
 pub fn build_router(state: AppState) -> Router {
     let http = &state.config.http;
     let timeout = Duration::from_secs(http.request_timeout_secs);
@@ -389,6 +410,10 @@ pub fn build_router(state: AppState) -> Router {
         })
         .layer(middleware::from_fn_with_state(
             state.clone(),
+            crate::updates::maintenance::enforce,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
             auth::csrf::enforce,
         ))
         .layer(middleware::from_fn_with_state(
@@ -398,6 +423,10 @@ pub fn build_router(state: AppState) -> Router {
                 settings: state.settings.clone(),
             },
             request_limits,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::http::ipfilter::enforce,
         ))
         .layer(telemetry::trace_layer())
         .layer(SetSensitiveRequestHeadersLayer::new([

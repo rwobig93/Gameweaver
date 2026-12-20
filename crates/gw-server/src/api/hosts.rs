@@ -12,6 +12,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use gw_db::repo::host_metrics::{HostMetricsRepo, HostMetricsRow, SqlHostMetricsRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, HostTelemetryRepo, HostTelemetryRow, SqlHostRepo};
+use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
 use gw_protocol::inventory::{InstallKind, Inventory};
 use gw_protocol::metrics::DiskUsage;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use super::auth::JsonBody;
 use super::list::{ListDoc, ListPage, ListParams, ListQuery, ListSpec, SortDir};
 use super::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
+use super::permission_summary::PermissionSummary;
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, parse_timestamp, timestamp};
@@ -36,7 +38,7 @@ use crate::woven::update_target::{UpdateQuery, UpdateStatus};
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
-#[openapi(paths(list, get_one, metrics, patch))]
+#[openapi(paths(list, get_one, metrics, patch, permissions))]
 pub(super) struct Doc;
 
 const VIEW: &[Verb] = &[Verb::HostView];
@@ -56,6 +58,11 @@ pub fn routes() -> Routes {
         .get("/v1/hosts/{id}", get_one, Policy::Scoped(VIEW))
         .get("/v1/hosts/{id}/metrics", metrics, Policy::Scoped(VIEW))
         .patch("/v1/hosts/{id}", patch, Policy::Scoped(MANAGE))
+        .get(
+            "/v1/hosts/{id}/permissions",
+            permissions,
+            Policy::Scoped(VIEW),
+        )
 }
 
 struct HostList;
@@ -95,6 +102,9 @@ pub struct HostSummary {
     owner_id: Option<String>,
     /// Disabled hosts cannot connect.
     enabled: bool,
+    /// `public` (every signed-in account may create servers here) or `private` (only accounts
+    /// with a grant on the host).
+    visibility: String,
     /// `online`, `offline` or `disabled`.
     pub(super) status: &'static str,
     /// Operating system family.
@@ -236,6 +246,22 @@ pub struct HostDetail {
     /// The last connection failure, kept in memory since the server started.
     #[schema(required = true)]
     last_connection_error: Option<ConnectionErrorView>,
+    /// Standing warnings the host reported with its inventory, such as weakened game
+    /// isolation or ownership drift in the game folders.
+    warnings: Vec<HostWarningView>,
+    /// End of validity of the host's current client certificate; null when it has none.
+    /// Woven renews it well before then while it is connected.
+    #[schema(required = true)]
+    certificate_expires_at: Option<String>,
+}
+
+/// A standing warning about a host.
+#[derive(Debug, Serialize, ToSchema)]
+struct HostWarningView {
+    /// `isolation_none`, `ownership_drift` or a kind a newer Woven added.
+    kind: String,
+    /// The warning as text.
+    message: String,
 }
 
 fn failed_versions(text: &str) -> Vec<String> {
@@ -264,6 +290,7 @@ pub(super) fn summarize(
         name: row.name,
         owner_id: row.owner_id,
         enabled: row.enabled,
+        visibility: extra.visibility.clone(),
         os: row.os,
         arch: row.arch,
         woven_version: row.woven_version,
@@ -285,6 +312,26 @@ async fn detail(state: &AppState, row: HostRow) -> Result<HostDetail, ApiError> 
         .as_ref()
         .and_then(|_| woven.telemetry().and_then(|t| t.live(&row.id)));
     let id = row.id.clone();
+    let certificate_expires_at = SqlWovenCertRepo::new(state.db()?.clone())
+        .certs_for_host(&id)
+        .await
+        .map_err(ApiError::internal)?
+        .into_iter()
+        .find(|cert| cert.revoked_at.is_none())
+        .map(|cert| cert.not_after);
+    let inventory = extra
+        .inventory_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<Inventory>(json).ok());
+    let warnings = inventory
+        .as_ref()
+        .into_iter()
+        .flat_map(|inventory| &inventory.warnings)
+        .map(|warning| HostWarningView {
+            kind: warning.kind.clone(),
+            message: warning.message.clone(),
+        })
+        .collect();
     let summary = summarize(state, row, &extra)?;
     Ok(HostDetail {
         summary,
@@ -292,14 +339,12 @@ async fn detail(state: &AppState, row: HostRow) -> Result<HostDetail, ApiError> 
         connected_at: presence.map(|p| p.connected_at),
         port_ranges: extra.port_ranges,
         failed_versions: failed_versions(&extra.failed_versions),
-        inventory: extra
-            .inventory_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<Inventory>(json).ok())
-            .and_then(|inventory| serde_json::to_value(inventory).ok()),
+        inventory: inventory.and_then(|inventory| serde_json::to_value(inventory).ok()),
         inventory_at: extra.inventory_at,
         metrics: live.map(Into::into),
         last_connection_error: woven.hub().last_error(&id).map(Into::into),
+        warnings,
+        certificate_expires_at,
     })
 }
 
@@ -438,6 +483,32 @@ async fn get_one(
         .authorized(&authz, &id, Verb::HostView)
         .await?;
     Ok(Json(detail(&state, row).await?))
+}
+
+/// The verbs the caller holds on one host, so the UI offers only what will work. Needs
+/// `host.view`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/hosts/{id}/permissions",
+    operation_id = "hosts_permissions",
+    tag = "hosts",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Host id")),
+    responses(
+        (status = 200, description = "The caller's permissions on the host", body = PermissionSummary),
+        Unauthorized,
+        NotFound,
+    ),
+)]
+async fn permissions(
+    State(state): State<AppState>,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Json<PermissionSummary>, ApiError> {
+    let row = Hosts::new(&state)?
+        .authorized(&authz, &id, Verb::HostView)
+        .await?;
+    Ok(Json(PermissionSummary::of(&authz, &Scope::host(row.id))))
 }
 
 /// A span of metric history.

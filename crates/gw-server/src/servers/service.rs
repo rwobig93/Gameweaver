@@ -330,6 +330,8 @@ pub struct ServerService {
     versions: VersionSources,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) notices: events::NoticeThrottle,
+    /// Outbound email for notification subscribers; attached once the email service starts.
+    pub email: std::sync::OnceLock<Arc<crate::email::EmailService>>,
     /// Recent console output of every server.
     pub console: super::console::ConsoleStore,
     /// Backups, once `servers::backups::register` attached them.
@@ -447,6 +449,7 @@ impl ServerService {
             versions,
             settings,
             notices: events::NoticeThrottle::default(),
+            email: std::sync::OnceLock::new(),
             console: super::console::ConsoleStore::default(),
             backups: std::sync::OnceLock::new(),
             schedules: std::sync::OnceLock::new(),
@@ -643,7 +646,7 @@ impl ServerService {
         idempotency_key: Option<String>,
         ip: IpAddr,
     ) -> Result<CreateOutcome, ApiError> {
-        Self::authorize_create(authz, &request.host_id)?;
+        crate::hosts::availability::authorize_create(&self.db, authz, &request.host_id).await?;
         let host = self.host(&request.host_id).await?;
         authz.authorize(Verb::GameView, None)?;
         let game = self.game(&request.game_id).await?;
@@ -1004,19 +1007,26 @@ impl ServerService {
         for verb in action.verbs() {
             authz.authorize(*verb, Some(&scope))?;
         }
-        self.run_action(Some(authz), row, action, Some(ip)).await
+        self.run_action(Some(authz), None, row, action, Some(ip))
+            .await
     }
 
     /// Queue `action` for `row` without checking verbs: the caller did. `authz` is the person
-    /// the action is attributed to; without one the system (a schedule) is the actor.
+    /// the action is attributed to; without one `origin` (a schedule) or else the system is
+    /// the actor.
     pub(super) async fn run_action(
         &self,
         authz: Option<&Authz>,
+        origin: Option<&CommandActor>,
         row: &GameServerRow,
         action: ServerAction,
         ip: Option<IpAddr>,
     ) -> Result<CommandRow, ApiError> {
-        let actor = authz.map_or(CommandActor::System("schedule"), CommandActor::of);
+        let actor = authz.map_or_else(
+            || origin.cloned().unwrap_or(CommandActor::System("schedule")),
+            CommandActor::of,
+        );
+        let audit_by = authz.map_or_else(|| actor.audit(), audit_actor);
         if row.delete_requested_at.is_some() {
             return Err(coded(
                 StatusCode::CONFLICT,
@@ -1078,7 +1088,7 @@ impl ServerService {
         if matches!(action, ServerAction::Update { .. })
             && let Some(backups) = self.backups.get()
         {
-            backups.before_update(self, authz, row, ip).await?;
+            backups.before_update(self, authz, origin, row, ip).await?;
         }
         let prepared =
             self.commands()
@@ -1123,12 +1133,9 @@ impl ServerService {
                 events::publish(&self.events, &after);
             }
         }
-        let mut event = AuditEvent::new(
-            action.audit_action(),
-            authz.map_or(AuditActor::System { name: "schedule" }, audit_actor),
-        )
-        .target("server", &row.id)
-        .summary(format!("{} server {}", action.name(), row.name));
+        let mut event = AuditEvent::new(action.audit_action(), audit_by)
+            .target("server", &row.id)
+            .summary(format!("{} server {}", action.name(), row.name));
         if let Some(ip) = ip {
             event = event.ip(ip);
         }
@@ -1268,7 +1275,9 @@ impl ServerService {
             })
             .await
             .map_err(db_error)?;
-        self.rbac.cache.invalidate(&Invalidation::All);
+        self.rbac
+            .cache
+            .invalidate(&Invalidation::Server(row.id.clone()));
         let hooks: Vec<Arc<dyn ServerRemoval>> = self
             .removals
             .read()
@@ -1782,6 +1791,7 @@ pub fn start(state: AppState) -> anyhow::Result<AppState> {
         state.shutdown.clone(),
     ));
     super::steam_accounts::register(&service);
+    super::console::register(&service);
     super::backups::register(
         &service,
         &state.config.jobs.timezone,
@@ -1789,6 +1799,7 @@ pub fn start(state: AppState) -> anyhow::Result<AppState> {
     );
     super::files::register(&service, &state);
     super::schedules::register(&service, &state.config.jobs.timezone);
+    crate::currency::register(&service, &state);
     Ok(state.with_servers(service))
 }
 

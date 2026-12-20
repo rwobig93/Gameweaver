@@ -38,6 +38,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::jobs::Doc::openapi());
     doc.merge(super::audit::Doc::openapi());
     doc.merge(super::notifications::Doc::openapi());
+    doc.merge(super::notification_channels::Doc::openapi());
     doc.merge(super::settings::Doc::openapi());
     doc.merge(super::smtp::Doc::openapi());
     doc.merge(super::oidc::Doc::openapi());
@@ -50,6 +51,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::hosts::Doc::openapi());
     doc.merge(super::jobs_activity::Doc::openapi());
     doc.merge(super::games::Doc::openapi());
+    doc.merge(super::discovery::Doc::openapi());
     doc.merge(super::game_files::Doc::openapi());
     doc.merge(super::profiles::Doc::openapi());
     doc.merge(super::steam::Doc::openapi());
@@ -68,6 +70,17 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::mods::Doc::openapi());
     doc.merge(super::files::Doc::openapi());
     doc.merge(super::schedules::Doc::openapi());
+    doc.merge(super::currency::Doc::openapi());
+    doc.merge(super::host_allotment::Doc::openapi());
+    doc.merge(super::watches::Doc::openapi());
+    doc.merge(super::me::Doc::openapi());
+    doc.merge(super::users_admin::Doc::openapi());
+    doc.merge(super::ipfilter::Doc::openapi());
+    doc.merge(super::updates::Doc::openapi());
+    doc.merge(super::woven_auto_rollout::Doc::openapi());
+    doc.merge(super::woven_bundle::Doc::openapi());
+    doc.merge(super::woven_installers::Doc::openapi());
+    doc.merge(super::woven_updates::Doc::openapi());
     doc.merge(Doc::openapi());
     doc.components.get_or_insert_default().add_security_scheme(
         SESSION_COOKIE,
@@ -181,9 +194,11 @@ pub fn pretty_json() -> serde_json::Result<String> {
         (name = "email", description = "SMTP settings checks and the outbound email queue"),
         (name = "tokens", description = "API tokens and service accounts"),
         (name = "invitations", description = "Invitations to create an account"),
+        (name = "users", description = "Account list, detail and disabling"),
         (name = "realtime", description = "Live updates"),
         (name = "system", description = "Health and API documentation"),
         (name = "hosts", description = "Woven hosts: enrollment, disabling and removal"),
+        (name = "updates", description = "Update check, self-update and rollback"),
     ),
 )]
 struct Base;

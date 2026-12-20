@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, Ports};
-use gw_db::repo::hosts::{HostTelemetryRepo, SqlHostRepo};
+use gw_db::repo::hosts::{HostTelemetryRepo, HostTelemetryRow, SqlHostRepo};
 use gw_db::repo::port_allocations::{PortAllocation, PortAllocationRepo, SqlPortAllocationRepo};
-use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
+use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::{Db, DbError, Tx};
 use gw_gamedef::{Definition, PortProtocol, PortRole, PortSpec, QueryProtocol, QuerySpec};
 use gw_protocol::command::CommandKind;
@@ -528,11 +528,24 @@ fn db_error(error: DbError) -> ApiError {
 
 /// The layout of the game `game_id`, from its default profile.
 async fn layout_of(db: &Db, game_id: &str) -> Result<Option<Layout>, ApiError> {
-    let Some(profile) = SqlProfileRepo::new(db.clone())
+    let profile = SqlProfileRepo::new(db.clone())
         .default_for_game(game_id)
         .await
-        .map_err(db_error)?
-    else {
+        .map_err(db_error)?;
+    layout_from(profile)
+}
+
+/// [`layout_of`] read inside `tx`, so a create holding a connection needs no second one.
+async fn layout_in(tx: &mut Tx, db: &Db, game_id: &str) -> Result<Option<Layout>, ApiError> {
+    let profile = SqlProfileRepo::new(db.clone())
+        .default_for_game_in(tx, game_id)
+        .await
+        .map_err(db_error)?;
+    layout_from(profile)
+}
+
+fn layout_from(profile: Option<ProfileRow>) -> Result<Option<Layout>, ApiError> {
+    let Some(profile) = profile else {
         return Ok(None);
     };
     let definition = Definition::from_json(&profile.definition_json)
@@ -545,6 +558,19 @@ async fn ranges_of(db: &Db, host_id: &str) -> Result<PortRanges, ApiError> {
         .telemetry(host_id)
         .await
         .map_err(db_error)?;
+    ranges_from(&host, host_id)
+}
+
+/// [`ranges_of`] read inside `tx`.
+async fn ranges_in(tx: &mut Tx, db: &Db, host_id: &str) -> Result<PortRanges, ApiError> {
+    let host = SqlHostRepo::new(db.clone())
+        .telemetry_in(tx, host_id)
+        .await
+        .map_err(db_error)?;
+    ranges_from(&host, host_id)
+}
+
+fn ranges_from(host: &HostTelemetryRow, host_id: &str) -> Result<PortRanges, ApiError> {
     PortRanges::parse(&host.port_ranges)
         .map_err(|e| ApiError::internal(anyhow::anyhow!("the port ranges of host {host_id}: {e}")))
 }
@@ -566,13 +592,13 @@ impl PortAllocator {
     }
 
     async fn allocate_in(&self, tx: &mut Tx, server: &GameServerRow) -> Result<(), HookError> {
-        let Some(layout) = layout_of(&self.db, &server.game_id)
+        let Some(layout) = layout_in(tx, &self.db, &server.game_id)
             .await
             .map_err(HookError::Reject)?
         else {
             return Ok(());
         };
-        let ranges = ranges_of(&self.db, &server.host_id)
+        let ranges = ranges_in(tx, &self.db, &server.host_id)
             .await
             .map_err(HookError::Reject)?;
         if ranges.is_empty() {

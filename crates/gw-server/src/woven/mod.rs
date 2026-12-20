@@ -8,6 +8,8 @@
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
+pub mod auto_rollout;
+pub mod bundle;
 pub mod ca;
 pub mod commands;
 pub mod dispatcher;
@@ -15,10 +17,13 @@ pub mod downloads;
 pub mod enroll;
 pub mod hosts;
 pub mod hub;
+pub mod install;
 pub mod listener;
 pub mod session;
 pub mod telemetry;
+pub mod update_source;
 pub mod update_target;
+pub mod updates;
 
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
@@ -101,12 +106,16 @@ pub struct WovenState {
     server: Mutex<Option<Arc<ServerIdentity>>>,
     /// Enrollment attempts per client address.
     pub enroll_limit: RateWindow,
+    /// First-install downloads per client address.
+    pub install_limit: RateWindow,
+    bundle: Arc<bundle::BundledWoven>,
     revocations: broadcast::Sender<String>,
     hub: Arc<WovenHub>,
     commands: Arc<commands::CommandService>,
     telemetry: Option<Arc<telemetry::Telemetry>>,
     update_targets: RwLock<Arc<dyn update_target::UpdateTargets>>,
     desired_states: Arc<crate::servers::desired_state::DesiredStates>,
+    update_push: updates::PushState,
 }
 
 impl WovenState {
@@ -130,12 +139,23 @@ impl WovenState {
             endpoint,
             server: Mutex::new(None),
             enroll_limit: RateWindow::new(ENROLL_LIMIT, ENROLL_WINDOW),
+            install_limit: RateWindow::new(install::INSTALL_LIMIT, install::INSTALL_WINDOW),
+            bundle: Arc::new(bundle::BundledWoven::new(
+                config.updates.woven_bundle_dir.clone(),
+                crate::updates::running_version(),
+            )),
             revocations: broadcast::channel(REVOCATION_BUFFER).0,
             hub,
             commands,
             telemetry: None,
             update_targets: RwLock::new(Arc::new(update_target::ServerVersionTargets::current())),
+            update_push: updates::PushState::default(),
         }
+    }
+
+    /// Woven update pushes: download slots and the release cache's fetches.
+    pub fn update_push(&self) -> &updates::PushState {
+        &self.update_push
     }
 
     /// The live Woven sessions: sending to hosts, inbound handlers, presence and connection
@@ -165,6 +185,11 @@ impl WovenState {
     /// Inventory and metrics of hosts, when the server runs it.
     pub fn telemetry(&self) -> Option<&Arc<telemetry::Telemetry>> {
         self.telemetry.as_ref()
+    }
+
+    /// The Woven bundle shipped with this server.
+    pub fn bundle(&self) -> &Arc<bundle::BundledWoven> {
+        &self.bundle
     }
 
     /// The provider that decides which Woven version each host should run.

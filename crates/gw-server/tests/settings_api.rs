@@ -64,11 +64,7 @@ fn registry() -> gw_server::settings::Registry {
             SettingKind::TimeOfDay,
             json!("04:00"),
             "A time",
-        ))
-        .add(
-            SettingDef::boolean("updates.check_enabled", false, "Check for updates")
-                .requires(Verb::SystemUpdate),
-        );
+        ));
     registry.build().unwrap()
 }
 
@@ -641,10 +637,10 @@ async fn updates_settings_need_system_update_as_well() {
     with_each_backend(|db, _| async move {
         let rig = rig(db).await;
         let world = &rig.world;
-        let body = json!({ "updates.check_enabled": true });
+        let body = json!({ "updates.auto_install": true });
 
         let (_, listing) = call(world, Who::Named("setmgr"), Method::GET, SETTINGS, None).await;
-        let entry = find(&listing, "updates.check_enabled");
+        let entry = find(&listing, "updates.auto_install");
         assert_eq!(entry["read_only"], true);
         assert_eq!(entry["required_verb"], "system.update");
         assert!(
@@ -658,12 +654,12 @@ async fn updates_settings_need_system_update_as_well() {
         let (status, refusal) = patch(world, Who::Named("setmgr"), body.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{refusal}");
         assert!(
-            refusal["errors"]["updates.check_enabled"]
+            refusal["errors"]["updates.auto_install"]
                 .as_str()
                 .unwrap()
                 .contains("system.update")
         );
-        assert!(!rig.settings.get::<bool>("updates.check_enabled").unwrap());
+        assert!(!rig.settings.get::<bool>("updates.auto_install").unwrap());
         let denied = world
             .app
             .audit
@@ -678,7 +674,7 @@ async fn updates_settings_need_system_update_as_well() {
         let (status, _) = patch(
             world,
             Who::Named("setmgr"),
-            json!({ "updates.check_enabled": true, "test.plain_int": 3 }),
+            json!({ "updates.auto_install": true, "test.plain_int": 3 }),
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -686,8 +682,8 @@ async fn updates_settings_need_system_update_as_well() {
 
         let (status, listing) = patch(world, Who::Named("setupd"), body).await;
         assert_eq!(status, StatusCode::OK, "{listing}");
-        assert!(rig.settings.get::<bool>("updates.check_enabled").unwrap());
-        assert_eq!(find(&listing, "updates.check_enabled")["read_only"], false);
+        assert!(rig.settings.get::<bool>("updates.auto_install").unwrap());
+        assert_eq!(find(&listing, "updates.auto_install")["read_only"], false);
         let done = world
             .app
             .audit
@@ -699,7 +695,7 @@ async fn updates_settings_need_system_update_as_well() {
             .unwrap();
         assert_eq!(
             done.target,
-            Some(("setting", "updates.check_enabled".to_owned()))
+            Some(("setting", "updates.auto_install".to_owned()))
         );
         assert_eq!(
             done.changes.unwrap(),
@@ -843,6 +839,53 @@ async fn security_settings_notify_the_admins_and_other_settings_do_not() {
             count(notifier.list(other, false, None, None).await.unwrap()),
             0
         );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn banners_are_validated_and_reach_every_signed_in_session() {
+    with_each_backend(|db, _| async move {
+        let rig = rig(db).await;
+        let world = &rig.world;
+        let banner = |level: &str, markdown: &str| {
+            json!({ "enabled": true, "level": level, "markdown": markdown })
+        };
+
+        for bad in [
+            banner("critical", "x"),
+            banner("info", &"a".repeat(2049)),
+            json!({ "enabled": true, "level": "info", "markdown": "x", "html": "<b>" }),
+        ] {
+            let (status, body) = patch(world, Who::Admin, json!({ "ui.banner_top": bad })).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(body["errors"]["ui.banner_top"].is_string(), "{body}");
+        }
+
+        let (_, session) = call(world, Who::Owner, Method::GET, "/api/v1/session", None).await;
+        assert!(session["banners"]["top"].is_null(), "{session}");
+
+        let text = "Maintenance <img src=x onerror=alert(1)>";
+        let (status, body) = patch(
+            world,
+            Who::Admin,
+            json!({ "ui.banner_top": banner("warning", text) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, session) = call(world, Who::Owner, Method::GET, "/api/v1/session", None).await;
+        assert_eq!(session["banners"]["top"]["markdown"], text);
+        assert_eq!(session["banners"]["top"]["level"], "warning");
+        assert!(session["banners"]["bottom"].is_null());
+
+        // A user without the permission cannot change a banner.
+        let (status, _) = patch(
+            world,
+            Who::Owner,
+            json!({ "ui.banner_bottom": banner("info", "x") }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     })
     .await;
 }

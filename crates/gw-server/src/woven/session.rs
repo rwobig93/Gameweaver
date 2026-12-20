@@ -459,12 +459,24 @@ pub(super) async fn run(state: AppState, socket: WebSocket, admission: Admission
         .await;
         return;
     };
+    // After a database restore Woven replays what it sent since, so nothing the restore
+    // rolled back is lost.
+    let db_restored = match state.db() {
+        Ok(db) => {
+            use gw_db::repo::updates::UpdateRepo as _;
+            gw_db::repo::updates::SqlUpdateRepo::new(db.clone())
+                .take_restore_notice(&peer.host_id)
+                .await
+                .unwrap_or(false)
+        }
+        Err(_) => false,
+    };
     let welcome = Outbound::new(Body::Welcome(Welcome {
         protocol,
         server_version: env!("CARGO_PKG_VERSION").to_owned(),
         heartbeat_secs: config.heartbeat_secs,
         host_id: host_uuid,
-        db_restored_since_last_session: false,
+        db_restored_since_last_session: db_restored,
     }))
     .reply_to(hello_id);
     let (tx, rx) = mpsc::channel(config.outbound_queue.max(1));

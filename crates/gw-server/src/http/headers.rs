@@ -196,7 +196,12 @@ impl SecurityHeaders {
             HeaderValue::from_static("same-origin"),
         );
         headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-        if api {
+        // A handler may allow the caller's own browser to keep a response (avatars); every other API
+        // response is never stored.
+        let keeps_private = headers
+            .get(header::CACHE_CONTROL)
+            .is_some_and(|value| value.as_bytes().starts_with(b"private"));
+        if api && !keeps_private {
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         }
         if https {

@@ -37,6 +37,10 @@ struct Params {
     action: Option<String>,
     target_type: Option<String>,
     target_id: Option<String>,
+    /// Request id from an error message or the `x-request-id` header.
+    request_id: Option<String>,
+    /// `success`, `denied` or `error`.
+    outcome: Option<String>,
     /// Inclusive start, RFC 3339 UTC (`2026-12-18T10:00:00Z`).
     from: Option<String>,
     /// Exclusive end, RFC 3339 UTC.
@@ -150,6 +154,8 @@ async fn list(
         action: filter("action", params.action)?,
         target_type: filter("target_type", params.target_type)?,
         target_id: filter("target_id", params.target_id)?,
+        request_id: filter("request_id", params.request_id)?,
+        outcome: filter("outcome", params.outcome)?,
         from: timestamp("from", params.from)?,
         to: timestamp("to", params.to)?,
         before_id,

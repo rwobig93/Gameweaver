@@ -277,3 +277,18 @@ fn host_failures_map_to_api_errors() {
     assert_eq!(status("file_too_large"), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(status("something_else"), StatusCode::BAD_GATEWAY);
 }
+
+#[test]
+fn removing_a_server_revokes_only_its_tokens() {
+    let t = transfers();
+    let other = "0190a000-0000-7000-8000-000000000002";
+    let removed = t.issue("u1", S, "a", Direction::Download).unwrap();
+    let kept = t.issue("u1", other, "a", Direction::Download).unwrap();
+    t.on_invalidation(&Invalidation::Server(S.to_owned()));
+    assert!(
+        t.redeem(&removed, "u1", S, "a", Direction::Download)
+            .is_err()
+    );
+    t.redeem(&kept, "u1", other, "a", Direction::Download)
+        .unwrap();
+}

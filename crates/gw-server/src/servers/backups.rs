@@ -23,11 +23,12 @@ use gw_db::repo::backups::{
     KIND_SCHEDULED, STATUS_DELETING, STATUS_FAILED, STATUS_PENDING, STATUS_READY, SqlBackupRepo,
 };
 use gw_db::repo::commands::{CANCELLED, CommandRepo, EXPIRED, FAILED, SUCCEEDED};
-use gw_db::repo::game_servers::GameServerRow;
+use gw_db::repo::game_servers::{GameServerRepo, GameServerRow};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_db::{Db, DbError};
 use gw_gamedef::backup::BackupSpec;
-use gw_protocol::backup::{BackupPlan, BackupSkipped, MAX_BACKUP_CHUNK_BYTES, Quiesce};
+use gw_protocol::backup::{BackupPlan, BackupSkipped, MAX_BACKUP_CHUNK_BYTES, Quiesce, QuiesceVia};
+use gw_protocol::browser::NotificationLevel;
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
 use jiff::Timestamp;
@@ -46,6 +47,7 @@ use crate::error::ApiError;
 use crate::jobs::clock::stamp;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::notifications::event::{EventKind, NotifyEvent};
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authz, Scope, Verb};
 use crate::woven::WovenState;
@@ -123,6 +125,7 @@ pub struct BackupService {
     woven: Arc<WovenState>,
     auth: Arc<AuthState>,
     tz: TimeZone,
+    servers: std::sync::Weak<ServerService>,
 }
 
 impl std::fmt::Debug for BackupService {
@@ -144,6 +147,7 @@ pub fn register(service: &Arc<ServerService>, tz_name: &str, shutdown: Cancellat
         woven: Arc::clone(&service.woven),
         auth: Arc::clone(&service.auth),
         tz,
+        servers: Arc::downgrade(service),
     });
     if service.backups.set(Arc::clone(&backups)).is_err() {
         return;
@@ -168,6 +172,10 @@ pub fn plan_of(definition: &gw_gamedef::Definition, os: gw_gamedef::Os) -> Backu
             before: q.before.clone(),
             after: q.after.clone(),
             wait_secs: q.wait_secs,
+            via: match q.via {
+                gw_gamedef::backup::QuiesceChannel::Console => QuiesceVia::Console,
+                gw_gamedef::backup::QuiesceChannel::Rcon => QuiesceVia::Rcon,
+            },
         }),
     }
 }
@@ -276,6 +284,22 @@ impl BackupService {
         note: &str,
         ip: Option<IpAddr>,
     ) -> Result<BackupRow, ApiError> {
+        self.create_for(servers, authz, None, row, kind, note, ip)
+            .await
+    }
+
+    /// [`Self::create`] for a request that `origin` (a schedule) makes without an account.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_for(
+        &self,
+        servers: &ServerService,
+        authz: Option<&Authz>,
+        origin: Option<&CommandActor>,
+        row: &GameServerRow,
+        kind: BackupKind,
+        note: &str,
+        ip: Option<IpAddr>,
+    ) -> Result<BackupRow, ApiError> {
         if let Some(authz) = authz.filter(|_| kind != BackupKind::PreUpdate) {
             authz.authorize(Verb::ServerBackup, Some(&scope_of(row)))?;
         }
@@ -302,7 +326,15 @@ impl BackupService {
         let plan = self.plan(servers, row).await?;
         let server_id = Uuid::parse_str(&row.id).map_err(ApiError::internal)?;
         let backup_id = Uuid::parse_str(&gw_db::new_id()).map_err(ApiError::internal)?;
-        let actor = authz.map_or(CommandActor::System(SYSTEM_ACTOR), CommandActor::of);
+        let actor = authz.map_or_else(
+            || {
+                origin
+                    .cloned()
+                    .unwrap_or(CommandActor::System(SYSTEM_ACTOR))
+            },
+            CommandActor::of,
+        );
+        let audit_by = authz.map_or_else(|| actor.audit(), audit_actor);
         let include_json = serde_json::to_string(&plan.include).map_err(ApiError::internal)?;
         let prepared = self
             .commands()
@@ -356,8 +388,7 @@ impl BackupService {
             .await
             .map_err(ApiError::internal)?;
         self.commands().enqueued(&prepared);
-        let actor = authz.map_or(AuditActor::System { name: SYSTEM_ACTOR }, audit_actor);
-        let mut event = AuditEvent::new("backup.create", actor)
+        let mut event = AuditEvent::new("backup.create", audit_by)
             .target("backup", &backup.id)
             .summary(format!("{} backup of server {}", kind.as_str(), row.name));
         if let Some(ip) = ip {
@@ -627,6 +658,7 @@ impl BackupService {
         &self,
         servers: &ServerService,
         authz: Option<&Authz>,
+        origin: Option<&CommandActor>,
         row: &GameServerRow,
         ip: Option<IpAddr>,
     ) -> Result<(), ApiError> {
@@ -635,7 +667,7 @@ impl BackupService {
             return Ok(());
         }
         match self
-            .create(servers, authz, row, BackupKind::PreUpdate, "", ip)
+            .create_for(servers, authz, origin, row, BackupKind::PreUpdate, "", ip)
             .await
         {
             Ok(_)
@@ -722,7 +754,13 @@ impl BackupService {
                     _ => return Ok(()),
                 };
                 let retain = result.status == STATUS_READY && row.kind == KIND_SCHEDULED;
-                if self.repo.finish(&row.id, &result, &at).await?
+                let failed = result.status == STATUS_FAILED;
+                let reason = result.error.clone();
+                let finished = self.repo.finish(&row.id, &result, &at).await?;
+                if finished && failed {
+                    self.announce_failure(row, reason.as_deref()).await;
+                }
+                if finished
                     && retain
                     && let Err(error) = self.apply_retention(&row.source_server_id).await
                 {
@@ -741,6 +779,28 @@ impl BackupService {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Tell the owner and the watchers that backup `row` failed.
+    async fn announce_failure(&self, row: &BackupRow, reason: Option<&str>) {
+        let Some(servers) = self.servers.upgrade() else {
+            return;
+        };
+        let server = match servers.repo.get(&row.source_server_id).await {
+            Ok(server) => server,
+            Err(error) => {
+                tracing::debug!(%error, server = %row.source_server_id, "no server to tell about a failed backup");
+                return;
+            }
+        };
+        let event = NotifyEvent {
+            kind: EventKind::BackupFailed,
+            level: NotificationLevel::Error,
+            title: format!("Backup of {} failed", server.name),
+            body: reason.map_or_else(String::new, |reason| reason.chars().take(200).collect()),
+            link: Some(format!("/servers/{}", server.id)),
+        };
+        servers.announce(&server, &event).await;
     }
 
     /// Settle rows whose command finished while no listener ran.
@@ -907,13 +967,22 @@ impl ServerRemoval for Removal {
                 .map_err(HookError::Db)?;
             for row in rows {
                 if row.status == STATUS_PENDING || row.status == STATUS_FAILED {
-                    if row.status == STATUS_FAILED {
+                    // A backup still being written has no server to belong to: stop it and
+                    // drop its row, so a result that arrives later finds nothing to settle.
+                    if row.status == STATUS_PENDING
+                        && let Some(command) = &row.command_id
+                    {
                         self.backups
-                            .repo
-                            .delete(&row.id)
+                            .commands()
+                            .cancel_unneeded(command, SYSTEM_ACTOR)
                             .await
-                            .map_err(HookError::Db)?;
+                            .map_err(HookError::Reject)?;
                     }
+                    self.backups
+                        .repo
+                        .delete(&row.id)
+                        .await
+                        .map_err(HookError::Db)?;
                     continue;
                 }
                 self.backups

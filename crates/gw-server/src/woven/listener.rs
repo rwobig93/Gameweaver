@@ -68,8 +68,9 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_PENDING_HANDSHAKES: usize = 256;
 /// Established connections at once; further connections are dropped after the handshake.
 pub const MAX_CONNECTIONS: usize = 4096;
-/// A connection that sends nothing for this long is closed. Woven sends a heartbeat every
-/// 15 seconds, so only dead or stalled clients reach it.
+/// A connection that neither sends nor receives anything for this long is closed. Woven sends
+/// a heartbeat every 15 seconds and a download in progress keeps moving, so only dead or
+/// stalled clients reach it.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Time an HTTP request may take; the WebSocket only needs it until the upgrade.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -169,6 +170,8 @@ pub fn router(state: AppState) -> Router {
         .route(WS_PATH, get(upgrade))
         .merge(enroll::routes())
         .merge(super::downloads::routes())
+        .merge(super::install::routes())
+        .merge(super::updates::routes())
         .merge(crate::servers::steam_accounts::woven_routes())
         .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .merge(
@@ -358,24 +361,63 @@ impl ClientCertVerifier for AttributingVerifier {
 
 /// One established Woven connection: the TLS stream, its idle deadline and its connection
 /// slot.
+pub type WovenIo = IdleIo<TlsStream<TcpStream>>;
+
+/// A stream that fails with `TimedOut` once it has made no progress for its idle timeout.
+/// Bytes read reset the deadline, so do bytes written: a long download to a slow reader, or a
+/// response body that produces data slowly, keeps the connection while it moves.
 #[derive(Debug)]
-pub struct WovenIo {
-    inner: TlsStream<TcpStream>,
+pub struct IdleIo<S> {
+    inner: S,
+    timeout: Duration,
     idle: Pin<Box<Sleep>>,
     _slot: OwnedSemaphorePermit,
 }
 
-impl WovenIo {
-    fn new(inner: TlsStream<TcpStream>, slot: OwnedSemaphorePermit) -> Self {
+impl<S> IdleIo<S> {
+    /// `inner` holding `slot`, closed after `timeout` without progress.
+    pub fn new(inner: S, slot: OwnedSemaphorePermit, timeout: Duration) -> Self {
         Self {
             inner,
-            idle: Box::pin(tokio::time::sleep(IDLE_TIMEOUT)),
+            timeout,
+            idle: Box::pin(tokio::time::sleep(timeout)),
             _slot: slot,
         }
     }
+
+    fn progressed(&mut self) {
+        let deadline = Instant::now() + self.timeout;
+        self.idle.as_mut().reset(deadline);
+    }
+
+    /// Written bytes count as progress; a write that cannot proceed (the peer stopped
+    /// reading) ends at the idle deadline like a read.
+    fn after_write(
+        &mut self,
+        cx: &mut Context<'_>,
+        polled: Poll<io::Result<usize>>,
+    ) -> Poll<io::Result<usize>> {
+        match polled {
+            Poll::Ready(Ok(n)) => {
+                if n > 0 {
+                    self.progressed();
+                }
+                Poll::Ready(Ok(n))
+            }
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => self.poll_idle(cx).map(Err),
+        }
+    }
+
+    fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<io::Error> {
+        self.idle
+            .as_mut()
+            .poll(cx)
+            .map(|()| io::Error::new(io::ErrorKind::TimedOut, "woven connection idle"))
+    }
 }
 
-impl AsyncRead for WovenIo {
+impl<S: AsyncRead + Unpin> AsyncRead for IdleIo<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -385,28 +427,23 @@ impl AsyncRead for WovenIo {
         match Pin::new(&mut self.inner).poll_read(cx, buf) {
             Poll::Ready(result) => {
                 if buf.filled().len() > before {
-                    self.idle.as_mut().reset(Instant::now() + IDLE_TIMEOUT);
+                    self.progressed();
                 }
                 Poll::Ready(result)
             }
-            Poll::Pending => match self.idle.as_mut().poll(cx) {
-                Poll::Ready(()) => Poll::Ready(Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "woven connection idle",
-                ))),
-                Poll::Pending => Poll::Pending,
-            },
+            Poll::Pending => self.poll_idle(cx).map(Err),
         }
     }
 }
 
-impl AsyncWrite for WovenIo {
+impl<S: AsyncWrite + Unpin> AsyncWrite for IdleIo<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        let polled = Pin::new(&mut self.inner).poll_write(cx, buf);
+        self.after_write(cx, polled)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -422,7 +459,8 @@ impl AsyncWrite for WovenIo {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+        let polled = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
+        self.after_write(cx, polled)
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -523,7 +561,7 @@ async fn accept_loop(
                 tracing::warn!(%peer, "dropping a Woven connection: connection limit reached");
                 return;
             };
-            let _ = tx.send((WovenIo::new(tls, slot), peer)).await;
+            let _ = tx.send((WovenIo::new(tls, slot, IDLE_TIMEOUT), peer)).await;
         });
     }
 }

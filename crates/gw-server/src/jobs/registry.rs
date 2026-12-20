@@ -40,6 +40,8 @@ pub struct JobDeps {
     pub events: Option<Arc<crate::events::EventBus>>,
     /// The game server service, when the server runs it; jobs that act on servers do nothing without it.
     pub servers: Option<Arc<crate::servers::ServerService>>,
+    /// The self-update service, when the server runs it; the update check does nothing without it.
+    pub updates: Option<Arc<crate::updates::UpdateService>>,
 }
 
 impl JobDeps {
@@ -57,6 +59,7 @@ impl JobDeps {
             settings: None,
             events: None,
             servers: None,
+            updates: None,
         })
     }
 
@@ -78,6 +81,13 @@ impl JobDeps {
     #[must_use]
     pub fn with_events(mut self, events: Option<Arc<crate::events::EventBus>>) -> Self {
         self.events = events;
+        self
+    }
+
+    /// The same dependencies with the self-update service attached.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Option<Arc<crate::updates::UpdateService>>) -> Self {
+        self.updates = updates;
         self
     }
 
@@ -155,6 +165,8 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(crate::servers::metrics::ServerMetricsRetention::new(deps));
     registry.add(crate::mods::update_check::ModUpdateCheck::new(deps));
     registry.add(crate::servers::schedules::ScheduleDispatch::new(deps));
+    registry.add(crate::updates::check::UpdateCheckJob::new(deps));
+    registry.add(crate::woven::auto_rollout::AutoRolloutJob::new(deps));
 }
 
 /// The registry of the server's jobs.

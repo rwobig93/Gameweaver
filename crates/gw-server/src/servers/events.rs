@@ -5,19 +5,19 @@
 //!   from another host, or for unknown servers, are ignored here; the command queue audits
 //!   them. Woven puts the reason (`user`, `reconcile`, `crash`, `boot`, `host_reboot`,
 //!   `reattached`) in `detail`, stored as the state reason.
-//! - A change into `crashed` or `failed` notifies the owner and every account granted
-//!   `server.view` on the server or its host, at most once per [`NOTICE_INTERVAL`] per server.
+//! - A change into `crashed` or `failed` announces a `server_crashed`
+//!   event to the server's owner, to the accounts watching it that can still view it and to
+//!   the owner's personal channels, at most once per [`NOTICE_INTERVAL`] per server.
 //! - When the uninstall a deletion waits for succeeds, the server is removed; when it fails,
 //!   the deletion is given up and the server stays.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gw_db::DbError;
 use gw_db::repo::commands::{self as states, CommandRepo};
 use gw_db::repo::game_servers::{ACTUAL_STATES, GameServerRepo, GameServerRow};
-use gw_db::repo::grants::{GrantPrincipal, GrantRepo, SqlGrantRepo};
 use gw_protocol::browser::{EventPayload, NotificationLevel};
 use gw_protocol::envelope::Body;
 use gw_protocol::event::Event;
@@ -29,8 +29,10 @@ use tokio_util::sync::CancellationToken;
 use super::service::ServerService;
 use crate::auth::{now, timestamp};
 use crate::events::{EventBus, Topic};
-use crate::notifications::{NewNotification, Notifier};
-use crate::rbac::{Permission, ScopeKind, Verb};
+use crate::notifications::Notifier;
+use crate::notifications::audience::Recipients;
+use crate::notifications::dispatch::Dispatcher;
+use crate::notifications::event::{EventKind, NotifyEvent};
 use crate::woven::commands::Finished;
 use crate::woven::hub::{Inbound, InboundKind};
 
@@ -122,6 +124,7 @@ pub async fn on_state(service: &ServerService, inbound: &Inbound) -> Result<(), 
         state,
         detail,
         exit_code,
+        degraded_steps,
         ..
     }) = &inbound.envelope.body
     else {
@@ -148,6 +151,10 @@ pub async fn on_state(service: &ServerService, inbound: &Inbound) -> Result<(), 
         Err(DbError::NotFound) => return Ok(()),
         Err(other) => return Err(other),
     }
+    match service.repo.set_degraded_steps(&id, degraded_steps).await {
+        Ok(()) | Err(DbError::NotFound) => {}
+        Err(other) => return Err(other),
+    }
     let after = match service.repo.get(&id).await {
         Ok(row) => row,
         Err(DbError::NotFound) => return Ok(()),
@@ -165,39 +172,31 @@ pub async fn on_state(service: &ServerService, inbound: &Inbound) -> Result<(), 
     Ok(())
 }
 
-/// The owner and every account granted `server.view` on the server or its host.
-async fn recipients(
-    service: &ServerService,
-    row: &GameServerRow,
-) -> Result<BTreeSet<String>, DbError> {
-    let grants = SqlGrantRepo::new(service.db.clone());
-    let mut users: BTreeSet<String> = row.owner_id.iter().cloned().collect();
-    for (kind, id) in [
-        (ScopeKind::Server, &row.id),
-        (ScopeKind::Host, &row.host_id),
-    ] {
-        for grant in grants.for_scope(kind.as_str(), id).await? {
-            let GrantPrincipal::User(user) = &grant.principal else {
-                continue;
-            };
-            let views = Permission::parse(&grant.permission)
-                .is_some_and(|p| p.verbs_at(Some(kind)).contains(&Verb::ServerView));
-            if views {
-                users.insert(user.clone());
+impl ServerService {
+    /// The dispatcher announcing events of this service's servers.
+    pub(super) fn dispatcher(&self) -> Dispatcher {
+        Dispatcher::new(
+            self.db.clone(),
+            Notifier::new(self.db.clone(), Arc::clone(&self.events)),
+            self.email.get().cloned(),
+        )
+    }
+
+    /// Announce `event` about `row` to the owner and the accounts watching it that can still view
+    /// it; the owner's personal channels get it too.
+    pub(super) async fn announce(&self, row: &GameServerRow, event: &NotifyEvent) {
+        match Recipients::new(self.db.clone()).server(row).await {
+            Ok(audience) => {
+                audience.announce(&self.dispatcher(), event).await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, server = %row.id, "cannot find whom to notify about a server");
             }
         }
     }
-    Ok(users)
 }
 
 async fn notify_failure(service: &ServerService, row: &GameServerRow, exit_code: Option<i32>) {
-    let users = match recipients(service, row).await {
-        Ok(users) => users,
-        Err(error) => {
-            tracing::warn!(%error, server = %row.id, "cannot find whom to notify about a server");
-            return;
-        }
-    };
     let (level, what) = if row.actual_state == "failed" {
         (NotificationLevel::Error, "failed")
     } else {
@@ -214,15 +213,14 @@ async fn notify_failure(service: &ServerService, row: &GameServerRow, exit_code:
         body.push_str("Exit code ");
         body.push_str(&code.to_string());
     }
-    let notifier = Notifier::new(service.db.clone(), Arc::clone(&service.events));
-    for user in users {
-        let note = NewNotification::new(user, level, format!("Server {} {what}", row.name))
-            .body(body.clone())
-            .link(format!("/servers/{}", row.id));
-        if let Err(error) = notifier.notify(note).await {
-            tracing::warn!(%error, server = %row.id, "cannot notify about a server");
-        }
-    }
+    let event = NotifyEvent {
+        kind: EventKind::ServerCrashed,
+        level,
+        title: format!("Server {} {what}", row.name),
+        body,
+        link: Some(format!("/servers/{}", row.id)),
+    };
+    service.announce(row, &event).await;
 }
 
 /// A command finished: settle the deletion that waited for it, if any.

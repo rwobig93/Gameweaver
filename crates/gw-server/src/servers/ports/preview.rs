@@ -1,8 +1,8 @@
 //! A read-only preview of the ports a new server would get on a host.
 
-use gw_db::Db;
 use gw_db::repo::port_allocations::{PortAllocationRepo, SqlPortAllocationRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
+use gw_db::{Db, Tx};
 use gw_gamedef::Definition;
 
 use super::{Layout, PortError, allocate, db_error, ranges_of, role_name, taken_of, transports};
@@ -36,6 +36,19 @@ pub enum Preview {
 pub async fn default_definition(db: &Db, game_id: &str) -> Result<Option<Definition>, ApiError> {
     let profile = SqlProfileRepo::new(db.clone())
         .default_for_game(game_id)
+        .await
+        .map_err(db_error)?;
+    Ok(profile.and_then(|p| Definition::from_json(&p.definition_json).ok()))
+}
+
+/// [`default_definition`] read inside `tx`, for callers that already hold a connection.
+pub async fn default_definition_in(
+    tx: &mut Tx,
+    db: &Db,
+    game_id: &str,
+) -> Result<Option<Definition>, ApiError> {
+    let profile = SqlProfileRepo::new(db.clone())
+        .default_for_game_in(tx, game_id)
         .await
         .map_err(db_error)?;
     Ok(profile.and_then(|p| Definition::from_json(&p.definition_json).ok()))

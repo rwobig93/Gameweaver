@@ -171,6 +171,8 @@ struct Shared {
     options: SchedulerOptions,
     holder: String,
     tracker: TaskTracker,
+    /// While set (server maintenance), scheduled runs are skipped.
+    paused: std::sync::atomic::AtomicBool,
 }
 
 /// Runs jobs and serves their state. Cheap to share behind an `Arc`.
@@ -218,6 +220,7 @@ impl JobScheduler {
                 options,
                 holder: gw_db::new_id(),
                 tracker: TaskTracker::new(),
+                paused: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -255,6 +258,13 @@ impl JobScheduler {
                 .tracker
                 .spawn(Shared::run_loop(Arc::clone(shared), Arc::clone(entry)));
         }
+    }
+
+    /// Skip scheduled runs while `paused` (server maintenance); runs already going finish.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared
+            .paused
+            .store(paused, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Wait for every job task and in-flight run to end. Call after the shutdown token fired.
@@ -463,6 +473,10 @@ impl Shared {
     async fn run_scheduled(self: &Arc<Self>, entry: &Arc<Entry>) {
         let name = entry.job.name();
         entry.live().next_run = None;
+        if self.paused.load(std::sync::atomic::Ordering::SeqCst) {
+            tracing::debug!(job = name, "scheduled run skipped during maintenance");
+            return;
+        }
         match self.effective(entry).await {
             Ok(effective) if !effective.enabled => return,
             Ok(_) => {}

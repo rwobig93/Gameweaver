@@ -750,3 +750,44 @@ async fn workshop_items_install_and_a_newer_time_updated_is_flagged() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disabled_mod_is_left_out_of_updates() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone(), true).await;
+        let server = world.entities.server_own.clone();
+        seed_mod(&db, &server, "1700000000", "1700000500").await;
+        let base = format!("/api/v1/servers/{server}/mods");
+        let option = |enabled: bool| {
+            let (world, path) = (&world, format!("{base}/{SEEDED_MOD}"));
+            async move {
+                let reply = send(
+                    world,
+                    Who::Owner,
+                    Method::PATCH,
+                    &path,
+                    Some(json!({ "enabled": enabled })),
+                )
+                .await;
+                assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+            }
+        };
+        let updates = || async {
+            let reply = send(
+                &world,
+                Who::Owner,
+                Method::POST,
+                &format!("{base}/update"),
+                None,
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
+            reply.body["activity_ids"].as_array().unwrap().len()
+        };
+        option(false).await;
+        assert_eq!(updates().await, 0, "a disabled mod stays as it is");
+        option(true).await;
+        assert_eq!(updates().await, 1);
+    })
+    .await;
+}

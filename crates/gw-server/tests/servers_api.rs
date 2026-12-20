@@ -1040,11 +1040,16 @@ async fn deleting_uninstalls_first_and_keeps_backups_by_default() {
 
             answer_until_uninstalled(&mut woven, &id).await;
             gone(&world, &id).await;
-            assert!(
-                removals.0.lock().unwrap().contains(&(id.clone(), !keep)),
-                "{:?}",
-                removals.0.lock().unwrap()
-            );
+            // The row goes before the removal hooks run, so wait for the hook.
+            let deadline = tokio::time::Instant::now() + WAIT;
+            while !removals.0.lock().unwrap().contains(&(id.clone(), !keep)) {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "removal hook never ran: {:?}",
+                    removals.0.lock().unwrap()
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
             let grants = SqlGrantRepo::new(world.db().clone())
                 .for_scope("server", &id)
                 .await
@@ -1347,6 +1352,22 @@ async fn server_routes_allow_deny_and_hide() {
                 ],
             );
         }
+        for method in [Method::GET, Method::PUT, Method::DELETE] {
+            rows(
+                method,
+                "/api/v1/servers/{server}/watch",
+                &[
+                    (Who::Admin, Own, ok),
+                    (Who::Owner, Own, ok),
+                    (Who::Granted(Level::View), Own, ok),
+                    (Who::Operator, Own, ok),
+                    (Who::Unrelated, Own, hidden),
+                    (Who::Owner, Other, hidden),
+                    (Who::Admin, Unknown, hidden),
+                    (Who::Anonymous, Own, unauth),
+                ],
+            );
+        }
         // Creates: on a host the caller sees with server.create there or globally.
         for (who, rel, expect) in [
             (Who::Admin, Own, accepted),
@@ -1525,6 +1546,71 @@ async fn create_options_list_hosts_with_reasons_and_preview_ports() {
             );
         }
         world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn degraded_steps_are_stored_and_cleared_by_the_next_report() {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let world = setup(db).await;
+            let (port, handle) = serve(&world).await;
+            let identity = Identity::enroll(&world, 34).await;
+            let mut woven = FakeWoven::connect(port, &identity, hello("0.1.0")).await;
+            let (status, created) = send(
+                &world,
+                Who::Operator,
+                Method::POST,
+                SERVERS,
+                Some(create_body("Stepped", &identity.host_id)),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+            let id = created["server"]["id"].as_str().unwrap().to_owned();
+            assert_eq!(created["server"]["degraded_steps"], json!([]));
+            let mut live = world
+                .app
+                .state
+                .events
+                .subscribe(&Topic::server(&id), None)
+                .unwrap()
+                .events;
+            let report = |state: ServerRunState, steps: &[&str]| {
+                Body::Event(Event::ServerState {
+                    server_id: Uuid::parse_str(&id).unwrap(),
+                    state,
+                    detail: None,
+                    exit_code: None,
+                    config_hash: None,
+                    console_tail: Vec::new(),
+                    degraded_steps: steps.iter().map(|step| (*step).to_owned()).collect(),
+                })
+            };
+            let steps_of = || {
+                let world = &world;
+                let path = format!("{SERVERS}/{id}");
+                async move {
+                    let (status, server) =
+                        send(world, Who::Operator, Method::GET, &path, None).await;
+                    assert_eq!(status, StatusCode::OK, "{server}");
+                    server["degraded_steps"].clone()
+                }
+            };
+
+            woven
+                .send(report(ServerRunState::Running, &["db", "proxy"]))
+                .await;
+            next_state(&mut live).await;
+            assert_eq!(steps_of().await, json!(["db", "proxy"]));
+
+            woven.send(report(ServerRunState::Running, &[])).await;
+            next_state(&mut live).await;
+            assert_eq!(steps_of().await, json!([]));
+
+            woven.close().await;
+            stop(&world, handle).await;
+        })
     })
     .await;
 }

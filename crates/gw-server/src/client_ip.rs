@@ -40,6 +40,69 @@ impl IpNet {
             _ => false,
         }
     }
+
+    /// The network address as written, before [`Self::normalised`].
+    pub fn addr(&self) -> IpAddr {
+        self.addr
+    }
+
+    /// The prefix length.
+    pub fn prefix(&self) -> u8 {
+        self.prefix
+    }
+
+    /// The same range with host bits cleared, and an IPv4-mapped IPv6 range of /96 or longer
+    /// written as IPv4 (`::ffff:192.0.2.0/120` becomes `192.0.2.0/24`), so equal ranges
+    /// compare and print the same.
+    #[must_use]
+    pub fn normalised(self) -> Self {
+        let (addr, prefix) = match self.addr {
+            IpAddr::V6(v6) if self.prefix >= 96 && v6.to_ipv4_mapped().is_some() => {
+                (v6.to_canonical(), self.prefix.saturating_sub(96))
+            }
+            other => (other, self.prefix),
+        };
+        let addr = match addr {
+            IpAddr::V4(v4) => {
+                IpAddr::V4(Ipv4Addr::from(u32::from(v4) & mask_v4(prefix).unwrap_or(0)))
+            }
+            IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(
+                u128::from(v6) & mask_v6(prefix).unwrap_or(0),
+            )),
+        };
+        Self { addr, prefix }
+    }
+
+    /// The single-address range of `ip`, IPv4-mapped IPv6 written as IPv4.
+    pub fn host(ip: IpAddr) -> Self {
+        let addr = ip.to_canonical();
+        let prefix = if addr.is_ipv4() { 32 } else { 128 };
+        Self { addr, prefix }
+    }
+
+    /// The range of length `prefix` around `ip`, normalised; `None` when the prefix is longer
+    /// than the address.
+    pub fn with_prefix(ip: IpAddr, prefix: u8) -> Option<Self> {
+        let max = if ip.is_ipv4() { 32 } else { 128 };
+        (prefix <= max).then(|| Self { addr: ip, prefix }.normalised())
+    }
+
+    /// Whether every address of `other` is inside this range.
+    pub fn covers(&self, other: &Self) -> bool {
+        let other = other.normalised();
+        self.normalised().prefix <= other.prefix && self.contains(other.addr)
+    }
+
+    /// Whether the two ranges share an address.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.covers(other) || other.covers(self)
+    }
+}
+
+impl std::fmt::Display for IpNet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.addr, self.prefix)
+    }
 }
 
 fn mask_v4(prefix: u8) -> Option<u32> {
@@ -340,5 +403,35 @@ mod tests {
         assert!(!net.contains("192.169.0.1".parse().unwrap()));
         let all: IpNet = "0.0.0.0/0".parse().unwrap();
         assert!(all.contains("8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn normalised_ranges_compare_equal() {
+        let net = |s: &str| s.parse::<IpNet>().unwrap().normalised().to_string();
+        assert_eq!(net("192.0.2.77/24"), "192.0.2.0/24");
+        assert_eq!(net("::ffff:192.0.2.77/120"), "192.0.2.0/24");
+        assert_eq!(net("::ffff:192.0.2.77"), "192.0.2.77/32");
+        assert_eq!(net("2001:db8::1234/64"), "2001:db8::/64");
+        assert_eq!(net("0.0.0.0/0"), "0.0.0.0/0");
+        let mapped: IpNet = "::ffff:192.0.2.0/120"
+            .parse::<IpNet>()
+            .unwrap()
+            .normalised();
+        assert!(mapped.contains("192.0.2.5".parse().unwrap()));
+        assert!(mapped.contains("::ffff:192.0.2.5".parse().unwrap()));
+        assert_eq!(
+            IpNet::host("::ffff:198.51.100.1".parse().unwrap()).to_string(),
+            "198.51.100.1/32"
+        );
+    }
+
+    #[test]
+    fn covers_and_overlaps() {
+        let net = |s: &str| s.parse::<IpNet>().unwrap();
+        assert!(net("10.0.0.0/8").covers(&net("10.1.2.3/32")));
+        assert!(!net("10.1.2.3/32").covers(&net("10.0.0.0/8")));
+        assert!(net("10.1.2.3/32").overlaps(&net("10.0.0.0/8")));
+        assert!(!net("10.0.0.0/8").overlaps(&net("192.0.2.0/24")));
+        assert!(!net("::/0").covers(&net("192.0.2.1/32")));
     }
 }

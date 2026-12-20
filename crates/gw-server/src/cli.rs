@@ -32,6 +32,9 @@ pub enum Command {
         /// Config file; defaults to `GW_CONFIG` or the platform location.
         #[arg(long)]
         config: Option<PathBuf>,
+        /// Run under the Windows service manager; set by `service install`.
+        #[arg(long, hide = true)]
+        windows_service: bool,
     },
     /// Configuration tools.
     Config {
@@ -51,14 +54,50 @@ pub enum Command {
         #[command(subcommand)]
         action: crate::cli_admin::AdminAction,
     },
+    /// Host-local IP rule recovery; works while the web UI refuses your address.
+    IpRules {
+        /// The IP rules action.
+        #[command(subcommand)]
+        action: crate::cli_ip_rules::IpRulesAction,
+    },
+    /// Back up the database to a file; works while the server runs.
+    Backup(crate::updates::backup::BackupArgs),
+    /// Restore a backup written by `backup`; stop the server first.
+    Restore(crate::updates::backup::RestoreArgs),
     /// Probe a running server and exit non-zero when it is unhealthy.
     Healthcheck {
         /// Plain-HTTP health URL to request.
         #[arg(long, default_value = DEFAULT_HEALTH_URL)]
         url: String,
     },
+    /// Windows service management; run from an elevated shell.
+    Service {
+        /// The service action.
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
     /// Print the version.
     Version,
+}
+
+/// Actions under `service`.
+#[derive(Debug, Subcommand)]
+pub enum ServiceAction {
+    /// Register the `GameweaverServer` service, secure its directories and create the key file.
+    Install {
+        /// The update helper executable to register; defaults to the newest version under
+        /// `UpdateHelper\bin` next to this executable.
+        #[arg(long)]
+        helper: Option<PathBuf>,
+    },
+    /// Stop and remove the service; data and configuration are kept.
+    Uninstall,
+    /// Start the service and wait until it runs.
+    Start,
+    /// Stop the service and wait until it has stopped.
+    Stop,
+    /// Show the service state.
+    Status,
 }
 
 /// Actions under `config`.

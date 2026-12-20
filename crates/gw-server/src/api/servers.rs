@@ -17,7 +17,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::header::{ETAG, IF_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use gw_db::repo::game_servers::{GameServerQuery, GameServerRow, GameServerSort};
+use gw_db::repo::game_servers::{
+    GameServerQuery, GameServerRepo, GameServerRow, GameServerSort, SqlGameServerRepo,
+};
 use secrecy::SecretString;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -26,6 +28,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use super::auth::JsonBody;
 use super::list::{ListDoc, ListPage, ListQuery, ListSpec, SortDir};
 use super::openapi::{ApiErrorBody, BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
+use super::permission_summary::PermissionSummary;
 use super::profiles::IssueView;
 use crate::app::AppState;
 use crate::catalogue::profiles::ProfileRules;
@@ -58,7 +61,8 @@ use crate::servers::service::{
     favorite,
     unfavorite,
     transfer_owner,
-    effective_config
+    effective_config,
+    permissions
 ))]
 pub(super) struct Doc;
 
@@ -119,6 +123,11 @@ pub fn routes() -> Routes {
         .get(
             "/v1/servers/{id}/effective-config",
             effective_config,
+            Policy::Scoped(VIEW),
+        )
+        .get(
+            "/v1/servers/{id}/permissions",
+            permissions,
             Policy::Scoped(VIEW),
         )
 }
@@ -193,6 +202,9 @@ pub struct ServerView {
     admin_password_set: bool,
     /// Whether an RCON password is set.
     rcon_password_set: bool,
+    /// Launch steps that are down while the primary step runs, in start order. Filled in by
+    /// the answers about one server; empty in lists.
+    degraded_steps: Vec<String>,
     /// Hidden from lists of users without a grant on it.
     is_private: bool,
     /// When the game's EULA was accepted.
@@ -235,6 +247,7 @@ impl ServerView {
             admin_password_set: row.admin_password_secret_id.is_some(),
             rcon_password_set: row.rcon_password_secret_id.is_some(),
             deleting: row.delete_requested_at.is_some(),
+            degraded_steps: Vec::new(),
             favorite,
             id: row.id,
             name: row.name,
@@ -278,7 +291,13 @@ pub(super) async fn with_etag(
 ) -> Result<Response, ApiError> {
     let version = row.version;
     let favorite = is_favorite(state, authz, &row.id).await?;
-    let mut response = (status, Json(ServerView::new(row, favorite))).into_response();
+    let degraded = SqlGameServerRepo::new(state.db()?.clone())
+        .degraded_steps(&row.id)
+        .await
+        .map_err(ApiError::internal)?;
+    let mut view = ServerView::new(row, favorite);
+    view.degraded_steps = degraded;
+    let mut response = (status, Json(view)).into_response();
     response.headers_mut().insert(ETAG, etag(version));
     Ok(response)
 }
@@ -1074,6 +1093,7 @@ struct NewOwner {
         Unauthorized,
         Forbidden,
         NotFound,
+        Conflict,
     ),
 )]
 async fn transfer_owner(
@@ -1085,9 +1105,30 @@ async fn transfer_owner(
 ) -> Result<StatusCode, ApiError> {
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, VIEW).await?;
-    Rbac::new(&state)?
-        .transfer_owner(&authz, &scope_of(&row), &body.user_id, ip.addr)
-        .await?;
+    let rbac = Rbac::new(&state)?;
+    let currency = crate::currency::Currency::of(&state)?;
+    let scope = scope_of(&row);
+    let moved = if authz.is_admin() || authz.grants.owns(scope.key()) {
+        currency
+            .move_cost(Some(&authz), &row, &body.user_id, Some(ip.addr))
+            .await?
+    } else {
+        None
+    };
+    if let Err(error) = rbac
+        .transfer_owner(&authz, &scope, &body.user_id, ip.addr)
+        .await
+    {
+        // The cost goes back to the account that paid it, which need not be the owner.
+        if let Some(moved) = moved
+            && let Err(undo) = currency
+                .move_cost(Some(&authz), &row, &moved.out.user_id, Some(ip.addr))
+                .await
+        {
+            tracing::warn!(%undo, server = %row.id, "cannot give back the cost of a failed ownership transfer");
+        }
+        return Err(error);
+    }
     servers.record_owner(&row, &body.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1143,6 +1184,30 @@ async fn effective_config(
         resolved: serde_json::to_value(&effective.resolved).map_err(ApiError::internal)?,
         issues: effective.issues.into_iter().map(IssueView::from).collect(),
     }))
+}
+
+/// The verbs the caller holds on one server, so the UI offers only what will work. Needs
+/// `server.view`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/permissions",
+    operation_id = "servers_permissions",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(("id" = String, Path, description = "Server id")),
+    responses(
+        (status = 200, description = "The caller's permissions on the server", body = PermissionSummary),
+        Unauthorized,
+        NotFound,
+    ),
+)]
+async fn permissions(
+    State(state): State<AppState>,
+    authz: Authz,
+    Path(id): Path<String>,
+) -> Result<Json<PermissionSummary>, ApiError> {
+    let row = state.servers()?.authorized(&authz, &id, VIEW).await?;
+    Ok(Json(PermissionSummary::of(&authz, &scope_of(&row))))
 }
 
 #[cfg(test)]

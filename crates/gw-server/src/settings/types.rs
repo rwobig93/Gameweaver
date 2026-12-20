@@ -15,6 +15,9 @@ pub const MAX_KEY_LEN: usize = 64;
 /// Extra check of a string value, returning the reason it is refused.
 pub type StringCheck = fn(&str) -> Result<(), String>;
 
+/// Check of a structured value, returning its canonical form or the reason it is refused.
+pub type JsonCheck = fn(&Value) -> Result<Value, String>;
+
 /// A time of day as `HH:MM` on a 24-hour clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TimeOfDay {
@@ -93,6 +96,14 @@ pub enum SettingKind {
         /// Further rule for each entry.
         check: Option<StringCheck>,
     },
+    /// A structured JSON value of at most `max_len` bytes when written out, checked and
+    /// normalised by `check`.
+    Json {
+        /// Longest value in bytes of its JSON text.
+        max_len: usize,
+        /// Rule for the value; returns its canonical form.
+        check: JsonCheck,
+    },
 }
 
 /// The wire description of a [`SettingKind`].
@@ -133,6 +144,11 @@ pub enum KindView {
         max_items: usize,
         /// Longest entry in characters.
         item_max_len: usize,
+    },
+    /// A structured JSON value.
+    Json {
+        /// Longest value in bytes of its JSON text.
+        max_len: usize,
     },
 }
 
@@ -181,6 +197,7 @@ impl SettingKind {
                 max_items,
                 item_max_len,
             },
+            Self::Json { max_len, .. } => KindView::Json { max_len },
         }
     }
 
@@ -242,6 +259,12 @@ impl SettingKind {
                 }
                 Ok(value.clone())
             }
+            Self::Json { max_len, check } => {
+                if value.to_string().len() > max_len {
+                    return Err(format!("must be at most {max_len} bytes"));
+                }
+                check(value)
+            }
         }
     }
 
@@ -264,7 +287,7 @@ impl SettingKind {
                         .collect(),
                 )
             })),
-            Self::Bool | Self::Int { .. } | Self::Duration { .. } => {
+            Self::Bool | Self::Int { .. } | Self::Duration { .. } | Self::Json { .. } => {
                 json().ok_or_else(|| "is not a valid value".to_owned())
             }
         }
@@ -357,7 +380,7 @@ impl SettingDef {
     /// Changes to the setting also notify the Admins: everything that decides who may sign
     /// in or which networks the server may reach.
     pub fn security_relevant(&self) -> bool {
-        matches!(self.group(), "auth" | "net" | "smtp")
+        matches!(self.group(), "auth" | "net" | "smtp" | "security")
     }
 
     /// The environment variable that forces the setting.

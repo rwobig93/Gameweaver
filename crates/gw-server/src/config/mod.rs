@@ -65,6 +65,8 @@ pub struct ServerConfig {
     pub jobs: JobsConfig,
     /// API documentation.
     pub api: ApiConfig,
+    /// Self-update locations that must never be runtime settings.
+    pub updates: UpdatesConfig,
 }
 
 /// `[http]` section.
@@ -286,6 +288,20 @@ pub struct ApiConfig {
     pub public_spec: bool,
 }
 
+/// `[updates]` section: self-update values an administrator sets on the host, never through
+/// the web UI, because they decide which programs the server runs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UpdatesConfig {
+    /// Absolute directory holding `pg_dump` and `pg_restore` for PostgreSQL snapshots. The
+    /// tools there are used only when they are owned by root or Administrators and not
+    /// writable by the service account. Unset: only such directories on `PATH` are searched.
+    pub pg_bin_dir: Option<PathBuf>,
+    /// Absolute directory of the signed Woven bundle, replacing the location of the install
+    /// kind; for development runs and tests. Never a runtime setting.
+    pub woven_bundle_dir: Option<PathBuf>,
+}
+
 impl ServerConfig {
     /// Load the config from `path` (when given), overlay the process environment, then validate.
     pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
@@ -387,6 +403,22 @@ impl ServerConfig {
         }
         if tracing_subscriber::EnvFilter::try_new(&self.log.level).is_err() {
             return bad("log.level: not a valid filter directive");
+        }
+        if self
+            .updates
+            .pg_bin_dir
+            .as_deref()
+            .is_some_and(|dir| !dir.is_absolute())
+        {
+            return bad("updates.pg_bin_dir: must be an absolute path");
+        }
+        if self
+            .updates
+            .woven_bundle_dir
+            .as_deref()
+            .is_some_and(|dir| !dir.is_absolute())
+        {
+            return bad("updates.woven_bundle_dir: must be an absolute path");
         }
         Ok(())
     }

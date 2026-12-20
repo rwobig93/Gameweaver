@@ -33,7 +33,7 @@ use gw_server::cli_admin::AdminCli;
 use gw_server::client_ip::ClientIp;
 use gw_server::crypto::{self, KekLocator, SecretBinding, SecretStore};
 use gw_server::rbac::catalog::Verb;
-use gw_server::settings::{SettingDef, Settings, SettingsRegistry};
+use gw_server::settings::{Settings, SettingsRegistry};
 use harness::with_each_backend;
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
@@ -69,11 +69,7 @@ async fn store_for(db: &Db, dir: &std::path::Path) -> SecretStore {
 async fn rig(db: Db) -> (World, Arc<Settings>) {
     let mut world = World::new(db.clone()).await;
     let store = store_for(&db, world.app.dir.path()).await;
-    let mut registry = SettingsRegistry::production();
-    registry.add(
-        SettingDef::boolean("updates.check_enabled", false, "Check for updates")
-            .requires(Verb::SystemUpdate),
-    );
+    let registry = SettingsRegistry::production();
     let settings = Settings::load(
         db,
         Arc::new(store.clone()),
@@ -779,6 +775,13 @@ async fn step_up_asks_only_accounts_with_mfa_for_a_recent_code() {
             )
             .await;
         assert_eq!(code_of(&reply), "mfa_stepup_required");
+        for (path, body) in [
+            ("/api/v1/updates/apply", json!({ "version": "9.9.9" })),
+            ("/api/v1/updates/rollback", json!({})),
+        ] {
+            let reply = client.send(Method::POST, path, &cookie, Some(body)).await;
+            assert_eq!(code_of(&reply), "mfa_stepup_required", "{path}");
+        }
         let reply = client
             .send(
                 Method::PATCH,
@@ -832,6 +835,16 @@ async fn step_up_asks_only_accounts_with_mfa_for_a_recent_code() {
             )
             .await;
         assert_eq!(reply.status, StatusCode::OK, "{reply:?}");
+        // Past the step-up; this world runs no update service.
+        let reply = client
+            .send(
+                Method::POST,
+                "/api/v1/updates/rollback",
+                &cookie,
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{reply:?}");
         let reply = client
             .send(
                 Method::PATCH,

@@ -3,6 +3,7 @@
 //! Module list is append-only: a feature adds one `pub mod` line.
 
 pub mod builtin;
+pub mod discovery;
 pub mod export;
 pub mod games;
 pub mod legacy_import;

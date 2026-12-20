@@ -406,3 +406,65 @@ async fn step_input_names_the_server_and_step_and_needs_a_woven_that_can_route_i
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn step_input_is_checked_again_when_it_is_dispatched() {
+    use gw_protocol::command::Sensitive;
+    use gw_server::servers::console::StepInputGate;
+    use gw_server::woven::commands::{CommandActor, NewCommand, PreDispatchAuthorize};
+
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let world = setup(db.clone()).await;
+            let (port, handle) = serve(&world).await;
+            let service = world.app.state.servers().unwrap().clone();
+            let gate = StepInputGate::new(service.clone());
+            let commands =
+                std::sync::Arc::clone(world.app.state.woven.as_ref().unwrap().commands());
+            let queued = |host: &str, step: Option<&str>| {
+                let prepared = commands
+                    .prepare(NewCommand::new(
+                        host.to_owned(),
+                        CommandKind::ConsoleInput {
+                            server_id: uuid::Uuid::new_v4(),
+                            line: Sensitive::new("status".to_owned()),
+                            step: step.map(str::to_owned),
+                        },
+                        CommandActor::System("test"),
+                    ))
+                    .unwrap();
+                prepared.row().clone()
+            };
+
+            let capable = Identity::enroll(&world, 46).await;
+            let mut announcing = hello("0.1.0");
+            announcing.capabilities =
+                vec![gw_protocol::envelope::capability::CONSOLE_STEPS.to_owned()];
+            let woven = FakeWoven::connect(port, &capable, announcing).await;
+            assert!(
+                gate.authorize(&queued(&capable.host_id, Some("db")))
+                    .await
+                    .is_ok()
+            );
+
+            // The same host, after a rollback to a Woven without step input.
+            woven.close().await;
+            let rolled_back = FakeWoven::connect(port, &capable, hello("0.1.0")).await;
+            let refusal = gate
+                .authorize(&queued(&capable.host_id, Some("db")))
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.code, "unsupported_on_host");
+            assert!(
+                gate.authorize(&queued(&capable.host_id, None))
+                    .await
+                    .is_ok(),
+                "input for the primary needs no capability"
+            );
+
+            rolled_back.close().await;
+            stop(&world, handle).await;
+        })
+    })
+    .await;
+}

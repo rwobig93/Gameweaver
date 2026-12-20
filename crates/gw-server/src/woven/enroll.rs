@@ -23,6 +23,7 @@ use axum::{Extension, Json, Router};
 use gw_db::DbError;
 use gw_db::repo::enroll_tokens::{EnrollTokenRepo, SqlEnrollTokenRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
+use gw_db::repo::host_allotment::{HostAllotmentRepo, SqlHostAllotmentRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo, WovenCertRow};
@@ -195,6 +196,8 @@ async fn enroll_host(
         .issue_client(csr, &host_id, at)
         .map_err(ApiError::internal)?;
     let tokens = SqlEnrollTokenRepo::new(db.clone());
+    let allotments = SqlHostAllotmentRepo::new(db.clone());
+    let visibility = crate::hosts::allotment::default_visibility(state.settings.as_ref());
     let hosts = SqlHostRepo::new(db.clone());
     let certs = SqlWovenCertRepo::new(db.clone());
     let grants = SqlGrantRepo::new(db.clone());
@@ -230,6 +233,9 @@ async fn enroll_host(
                     created_at: now_text.clone(),
                 };
                 hosts.create_in(tx, &host).await?;
+                allotments
+                    .set_visibility_in(tx, &new_host, visibility)
+                    .await?;
                 tokens.set_used_by_in(tx, &token.id, &new_host).await?;
                 certs.insert_cert_in(tx, &record).await?;
                 let owner = owner_row(

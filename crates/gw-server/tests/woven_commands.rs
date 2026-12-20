@@ -391,6 +391,8 @@ async fn woven_updates_follow_the_reported_version_or_expire() {
                     CommandKind::WovenUpdate {
                         manifest: format!("manifest for {version}"),
                         artifact_url: format!("https://updates.example.test/woven-{version}"),
+                        signature: String::new(),
+                        artifact_key: String::new(),
                     },
                     rig.admin(),
                 )

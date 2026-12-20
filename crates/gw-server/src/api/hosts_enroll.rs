@@ -62,8 +62,10 @@ struct NewEnrollment {
 /// Commands that enroll a host with the token, ready to copy.
 #[derive(Debug, Serialize, ToSchema)]
 struct InstallCommands {
-    /// For a Linux shell.
+    /// For a Linux shell, after a tarball or `install.sh` install (`/opt/gameweaver`).
     linux: String,
+    /// For a Linux shell, after a deb or rpm package install (`/usr/bin`).
+    linux_package: String,
     /// For PowerShell on Windows.
     windows: String,
 }
@@ -98,8 +100,9 @@ impl From<CreatedEnrollment> for HostEnrollmentView {
         );
         Self {
             commands: InstallCommands {
-                linux: format!("gw-woven {args}"),
-                windows: format!("gw-woven.exe {args}"),
+                linux: format!("/opt/gameweaver/bin/gw-woven {args}"),
+                linux_package: format!("/usr/bin/gw-woven {args}"),
+                windows: format!("& \"$env:ProgramFiles\\Gameweaver\\Woven\\gw-woven.exe\" {args}"),
             },
             id: created.id,
             token: created.token.to_string(),

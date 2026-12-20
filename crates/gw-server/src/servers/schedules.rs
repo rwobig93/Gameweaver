@@ -675,6 +675,14 @@ impl ScheduleService {
         Uuid::parse_str(&server.id).map_err(ApiError::internal)
     }
 
+    /// The actor of the commands a schedule queues: the schedule, for its owner.
+    fn actor_of(row: &ServerScheduleRow) -> CommandActor {
+        CommandActor::Schedule {
+            id: row.id.clone(),
+            owner: row.created_by.clone(),
+        }
+    }
+
     async fn warn(
         &self,
         servers: &ServerService,
@@ -685,6 +693,7 @@ impl ScheduleService {
         let action = TaskAction::parse(&row.action).unwrap_or(TaskAction::Restart);
         let line = render_warning(&row.warn_command_template, left_secs, action);
         check_input("warning", &line)?;
+        let actor = Self::actor_of(row);
         let server_id = Self::reachable(servers, server)?;
         let kind = match WarnVia::parse(&row.warn_via).unwrap_or(WarnVia::Console) {
             WarnVia::Console => CommandKind::ConsoleInput {
@@ -699,11 +708,7 @@ impl ScheduleService {
         };
         servers
             .commands()
-            .enqueue(NewCommand::new(
-                server.host_id.clone(),
-                kind,
-                CommandActor::System(ACTOR),
-            ))
+            .enqueue(NewCommand::new(server.host_id.clone(), kind, actor.clone()))
             .await?;
         Ok(())
     }
@@ -825,6 +830,7 @@ impl ScheduleService {
     ) -> Result<(Option<String>, String), ApiError> {
         let action = TaskAction::parse(&row.action)
             .ok_or_else(|| ApiError::internal(anyhow::anyhow!("stored action")))?;
+        let actor = Self::actor_of(row);
         let params: serde_json::Value =
             serde_json::from_str(&row.params_json).map_err(ApiError::internal)?;
         let params = TaskParams::parse(action, &params)?;
@@ -850,14 +856,20 @@ impl ScheduleService {
             (TaskAction::Restart, _) => {
                 installed()?;
                 let queued = servers
-                    .run_action(None, server, ServerAction::Restart, None)
+                    .run_action(None, Some(&actor), server, ServerAction::Restart, None)
                     .await?;
                 Ok((Some(queued.id), "restart queued".to_owned()))
             }
             (TaskAction::Update, TaskParams::Update { validate }) => {
                 installed()?;
                 let queued = servers
-                    .run_action(None, server, ServerAction::Update { validate }, None)
+                    .run_action(
+                        None,
+                        Some(&actor),
+                        server,
+                        ServerAction::Update { validate },
+                        None,
+                    )
                     .await?;
                 Ok((Some(queued.id), "update queued".to_owned()))
             }
@@ -866,7 +878,15 @@ impl ScheduleService {
                     ApiError::internal(anyhow::anyhow!("backups are not attached"))
                 })?;
                 let backup = backups
-                    .create(servers, None, server, BackupKind::Scheduled, "", None)
+                    .create_for(
+                        servers,
+                        None,
+                        Some(&actor),
+                        server,
+                        BackupKind::Scheduled,
+                        "",
+                        None,
+                    )
                     .await?;
                 Ok((backup.command_id, "backup queued".to_owned()))
             }
@@ -882,7 +902,7 @@ impl ScheduleService {
                             line: Sensitive::new(line),
                             step: None,
                         },
-                        CommandActor::System(ACTOR),
+                        actor.clone(),
                     ))
                     .await?;
                 Ok((Some(queued.id), "console line queued".to_owned()))
@@ -898,13 +918,13 @@ impl ScheduleService {
                             server_id,
                             command: Sensitive::new(command),
                         },
-                        CommandActor::System(ACTOR),
+                        actor.clone(),
                     ))
                     .await?;
                 Ok((Some(queued.id), "RCON command queued".to_owned()))
             }
             (TaskAction::Cleanup, TaskParams::Cleanup(plan)) => {
-                self.cleanup(servers, server, &plan).await
+                self.cleanup(servers, server, &plan, &actor).await
             }
             _ => Err(ApiError::internal(anyhow::anyhow!(
                 "stored parameters do not fit the action"
@@ -954,6 +974,7 @@ impl ScheduleService {
         servers: &ServerService,
         server: &GameServerRow,
         plan: &CleanupPlan,
+        actor: &CommandActor,
     ) -> Result<(Option<String>, String), ApiError> {
         let dir = Self::cleanup_root(servers, server, plan).await?;
         let server_id = files::check_writable(servers, server).await?;
@@ -966,7 +987,7 @@ impl ScheduleService {
                     server_id,
                     path: dir.clone(),
                 },
-                CommandActor::System(ACTOR),
+                actor.clone(),
             ))
             .await?;
         let settled =
@@ -990,7 +1011,7 @@ impl ScheduleService {
                         path: path.clone(),
                         recursive: false,
                     },
-                    CommandActor::System(ACTOR),
+                    actor.clone(),
                 ))
                 .await?;
             last = Some(queued.id);

@@ -175,6 +175,7 @@ pub const fn policy(kind: &CommandKind) -> KindPolicy {
         | K::FileRead { .. }
         | K::InventoryRefresh
         | K::DesiredStateSync { .. }
+        | K::DiscoveryScan { .. }
         | K::PortStatus { .. } => row(false, false, true, No),
     }
 }
@@ -260,6 +261,13 @@ pub enum CommandActor {
     User(AuditActor),
     /// The server itself, such as the reconciler.
     System(&'static str),
+    /// A schedule of a server, acting for the account that created it (if it still exists).
+    Schedule {
+        /// The schedule's id.
+        id: String,
+        /// The account that created the schedule.
+        owner: Option<String>,
+    },
 }
 
 impl CommandActor {
@@ -271,14 +279,25 @@ impl CommandActor {
     fn account_id(&self) -> Option<&str> {
         match self {
             Self::User(actor) => actor.id(),
+            Self::Schedule { owner, .. } => owner.as_deref(),
             Self::System(_) => None,
         }
     }
 
-    fn audit(&self) -> AuditActor {
+    /// The actor as the audit trail names it.
+    pub fn audit(&self) -> AuditActor {
         match self {
             Self::User(actor) => actor.clone(),
             Self::System(name) => AuditActor::System { name },
+            Self::Schedule { .. } => AuditActor::System { name: "schedule" },
+        }
+    }
+
+    /// What the audit summary says about who acted when the audit actor alone does not.
+    fn origin_note(&self) -> Option<String> {
+        match self {
+            Self::Schedule { id, .. } => Some(format!(" (schedule {id})")),
+            Self::User(_) | Self::System(_) => None,
         }
     }
 }
@@ -657,6 +676,10 @@ impl CommandService {
                 || format!("queued {}", row.kind),
                 |server| format!("queued {} for server {server}", row.kind),
             );
+            let summary = match prepared.actor.origin_note() {
+                Some(note) => format!("{summary}{note}"),
+                None => summary,
+            };
             self.auth.audit(
                 AuditEvent::new("command.enqueue", prepared.actor.audit())
                     .target("command", row.id.clone())
@@ -784,6 +807,74 @@ impl CommandService {
         } else {
             Err(finished())
         }
+    }
+
+    /// Cancel the open command `id` on the server's own behalf, for work whose purpose is
+    /// gone (its server was deleted): a queued command is cancelled at once, an active one
+    /// gets a `cancel` command for Woven. A command that finished is left alone.
+    pub async fn cancel_unneeded(
+        self: &Arc<Self>,
+        id: &str,
+        by: &'static str,
+    ) -> Result<(), ApiError> {
+        let Some(row) = self.repo.get(id).await.map_err(ApiError::internal)? else {
+            return Ok(());
+        };
+        if !states::OPEN.contains(&row.state.as_str()) {
+            return Ok(());
+        }
+        let actor = CommandActor::System(by);
+        if row.state == states::QUEUED {
+            let done = self
+                .finish(
+                    &row,
+                    &[states::QUEUED],
+                    Finish {
+                        state: states::CANCELLED,
+                        at: at_text(now()),
+                        error_code: None,
+                        message: None,
+                        result_json: None,
+                        completed_after_expiry: false,
+                    },
+                    None,
+                )
+                .await
+                .map_err(ApiError::internal)?;
+            if done {
+                self.auth.audit(
+                    AuditEvent::new("command.cancel", actor.audit())
+                        .target("command", row.id.clone())
+                        .summary(format!("cancelled queued {}", row.kind)),
+                );
+                return Ok(());
+            }
+        }
+        if self
+            .repo
+            .cancel_of(&row.id)
+            .await
+            .map_err(ApiError::internal)?
+            .is_none()
+        {
+            let target = Uuid::parse_str(&row.id).map_err(ApiError::internal)?;
+            let new = NewCommand::new(
+                row.host_id.clone(),
+                CommandKind::Cancel { command_id: target },
+                actor.clone(),
+            )
+            .for_server(row.server_id.clone());
+            match self.enqueue(new).await {
+                Ok(_) | Err(CommandError::Conflict) => {}
+                Err(error) => return Err(error.into()),
+            }
+            self.auth.audit(
+                AuditEvent::new("command.cancel", actor.audit())
+                    .target("command", row.id.clone())
+                    .summary(format!("asked Woven to cancel {}", row.kind)),
+            );
+        }
+        Ok(())
     }
 
     /// Relay a Steam Guard `code` from `authz` to the install or update `target_id` waiting
@@ -1127,6 +1218,7 @@ impl CommandService {
             matches!(
                 d,
                 ResultData::FileList { .. }
+                    | ResultData::DiscoveryScan { .. }
                     | ResultData::Backup { .. }
                     | ResultData::ModInstalled { .. }
             )
@@ -1512,6 +1604,8 @@ mod tests {
             CommandKind::WovenUpdate {
                 manifest: "m".into(),
                 artifact_url: "https://example.invalid/a".into(),
+                signature: String::new(),
+                artifact_key: String::new(),
             },
         ];
         for kind in &once_mutating {
@@ -1558,6 +1652,8 @@ mod tests {
         let update = policy(&CommandKind::WovenUpdate {
             manifest: "m".into(),
             artifact_url: "u".into(),
+            signature: String::new(),
+            artifact_key: String::new(),
         });
         assert!(update.resumable && update.dispatch_deadline == Some(WOVEN_UPDATE_TIMEOUT));
         assert_eq!(update.cancel, CancelRule::Host);

@@ -27,6 +27,7 @@ use crate::error::ApiError;
 use crate::rbac::manage::{Rbac, audit_actor};
 use crate::rbac::principal::RoleRef;
 use crate::rbac::{Authorized, Authz, Policy, Routes, Verb, verb};
+use crate::settings::ui::Banners;
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
@@ -246,14 +247,21 @@ async fn login(
         });
     }
     let client = ClientInfo::new(ip, &headers);
-    let (user, issued) = Accounts::new(state.db()?, &state.auth)
+    let result = Accounts::new(state.db()?, &state.auth)
         .login(
             &request.username,
             &request.password,
             &client,
             previous.as_ref(),
         )
-        .await?;
+        .await;
+    if let Err(
+        crate::auth::AuthError::InvalidCredentials | crate::auth::AuthError::Throttled { .. },
+    ) = &result
+    {
+        state.ip_filter.record_failure(&state, &ip).await;
+    }
+    let (user, issued) = result?;
     Ok(signed_in(&state, StatusCode::OK, &user, &issued))
 }
 
@@ -363,6 +371,9 @@ struct CsrfHeader {
 struct SetupHints {
     /// The SMTP settings are not verified yet, so invitations and registration stay off.
     smtp_required: bool,
+    /// Forwarding headers arrived from a peer outside `trusted_proxies`, so client addresses
+    /// are probably wrong; the reverse proxy needs adding to `trusted_proxies`.
+    proxy_misconfigured: bool,
 }
 
 /// The signed-in account, its permissions and the session.
@@ -373,6 +384,8 @@ struct SessionResponse {
     session: SessionInfo,
     csrf: CsrfHeader,
     setup: SetupHints,
+    /// The banners to show above and below the page content.
+    banners: Banners,
     /// The session cookie is sent over plain HTTP.
     insecure_cookie: bool,
 }
@@ -396,6 +409,7 @@ async fn session(
         Some(email) if authz.is_admin() => !email.is_ready().await,
         _ => false,
     };
+    let proxy_misconfigured = authz.is_admin() && state.client_ip.proxy_misconfigured();
     Json(SessionResponse {
         user: UserView::from(&current.user),
         permissions: SessionPermissions {
@@ -408,7 +422,11 @@ async fn session(
             header: CSRF_HEADER,
             value: CSRF_VALUE,
         },
-        setup: SetupHints { smtp_required },
+        setup: SetupHints {
+            smtp_required,
+            proxy_misconfigured,
+        },
+        banners: Banners::current(state.settings.as_deref()),
         insecure_cookie: !state.auth.sessions.cookie.secure(),
     })
 }

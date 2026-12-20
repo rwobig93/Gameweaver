@@ -212,7 +212,7 @@ impl AuditEvent {
     pub fn is_security(&self) -> bool {
         self.outcome != AuditOutcome::Success
             || [
-                "auth.", "user.", "role.", "grant.", "token.", "mfa.", "setting.",
+                "auth.", "user.", "role.", "grant.", "token.", "mfa.", "setting.", "ip_rule.",
             ]
             .iter()
             .any(|prefix| self.action.starts_with(prefix))

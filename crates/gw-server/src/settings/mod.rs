@@ -14,6 +14,7 @@
 pub mod builtin;
 pub mod registry;
 pub mod types;
+pub mod ui;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -30,7 +31,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 pub use types::{
-    ENV_PREFIX, FromSetting, KindView, SettingDef, SettingKind, StringCheck, TimeOfDay, env_name,
+    ENV_PREFIX, FromSetting, JsonCheck, KindView, SettingDef, SettingKind, StringCheck, TimeOfDay,
+    env_name,
 };
 
 use crate::app::AppState;

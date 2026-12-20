@@ -40,6 +40,7 @@ use crate::app::AppState;
 use crate::auth::AuthError;
 use crate::auth::mfa::{self, MfaState};
 use crate::auth::session::{SessionKey, SessionRevoked, Sessions};
+use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::events::{EventBus, Resume, Stamped, Topic};
 use crate::rbac::cache::Invalidation;
@@ -86,6 +87,7 @@ pub fn routes() -> Routes {
 async fn upgrade(
     State(state): State<AppState>,
     authz: Authz,
+    client: ClientIp,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
@@ -119,8 +121,15 @@ async fn upgrade(
         .write_buffer_size(BUFFER_BYTES)
         .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
         .on_upgrade(move |socket| async move {
-            let (connection, inbox) =
-                Connection::new(state, socket, session.user, session.key, limits, permit);
+            let (connection, inbox) = Connection::new(
+                state,
+                socket,
+                session.user,
+                session.key,
+                client,
+                limits,
+                permit,
+            );
             connection.run(inbox, feeds).await;
         }))
 }
@@ -232,6 +241,7 @@ struct Connection {
     socket: WebSocket,
     who: Identity,
     key: SessionKey,
+    client: ClientIp,
     limits: SocketLimits,
     subs: HashMap<Arc<str>, Sub>,
     next_sub: u64,
@@ -247,6 +257,7 @@ impl Connection {
         socket: WebSocket,
         user: UserRow,
         key: SessionKey,
+        client: ClientIp,
         limits: SocketLimits,
         permit: ConnectionPermit,
     ) -> (Self, mpsc::Receiver<Forwarded>) {
@@ -260,6 +271,7 @@ impl Connection {
             state,
             socket,
             key,
+            client,
             limits,
             subs: HashMap::new(),
             next_sub: 0,
@@ -414,6 +426,9 @@ impl Connection {
     }
 
     async fn periodic(&mut self) -> Flow {
+        if crate::http::ipfilter::refuses(&self.state, &self.client) {
+            return Flow::Close(close_code::POLICY, "address refused");
+        }
         match self.check_session().await {
             Flow::Continue => self.recheck_subscriptions().await,
             other => other,
@@ -428,7 +443,7 @@ impl Connection {
     ) -> Flow {
         use broadcast::error::RecvError;
         let affects_me = match &change {
-            Ok(Invalidation::All) | Err(RecvError::Lagged(_)) => true,
+            Ok(Invalidation::All | Invalidation::Server(_)) | Err(RecvError::Lagged(_)) => true,
             Ok(Invalidation::User(id)) => *id == self.who.user.id,
             Err(RecvError::Closed) => false,
         };

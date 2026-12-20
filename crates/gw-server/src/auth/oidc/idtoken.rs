@@ -354,6 +354,7 @@ pub async fn validate(
         email_verified,
         username,
         display_name: text_claim(rest.get("name")),
+        picture: text_claim(rest.get("picture")),
         groups: expected
             .groups_claim
             .map_or_else(Vec::new, |claim| strings(rest.get(claim))),

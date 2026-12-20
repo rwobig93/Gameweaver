@@ -159,14 +159,20 @@ async fn register(
     // it is sent.
     let registrations = Registrations::new(&state);
     registrations.ensure_open()?;
-    let request: RegisterRequest = serde_json::from_slice(&body)
-        .map_err(|error| ApiError::Validation(format!("invalid request body: {error}")))?;
-    registrations.request(
-        &request.username,
-        &request.email,
-        &request.password,
-        ip.addr,
-    )?;
+    let result = serde_json::from_slice::<RegisterRequest>(&body)
+        .map_err(|error| ApiError::Validation(format!("invalid request body: {error}")))
+        .and_then(|request| {
+            registrations.request(
+                &request.username,
+                &request.email,
+                &request.password,
+                ip.addr,
+            )
+        });
+    if let Err(ApiError::Validation(_) | ApiError::RateLimited { .. }) = &result {
+        state.ip_filter.record_failure(&state, &ip).await;
+    }
+    result?;
     Ok((StatusCode::ACCEPTED, Json(Accepted::new())))
 }
 

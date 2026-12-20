@@ -463,7 +463,7 @@ impl Mods {
         Ok((activity, mod_row.id))
     }
 
-    /// Queue an install of the newest version of every mod of `row` that has one.
+    /// Queue an install of the newest version of every enabled mod of `row` that has one.
     pub async fn update_all(
         &self,
         authz: &Authz,
@@ -473,7 +473,10 @@ impl Mods {
         let mods = self.list(row).await?;
         let (spec, root) = self.mod_root(row).await?;
         let mut activities = Vec::new();
-        for m in mods.into_iter().filter(|m| m.update_available) {
+        for m in mods
+            .into_iter()
+            .filter(|m| m.update_available && m.view.server_mod.enabled)
+        {
             let mod_row = self
                 .repo
                 .get(&m.view.server_mod.mod_id)

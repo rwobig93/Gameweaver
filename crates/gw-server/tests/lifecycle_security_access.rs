@@ -541,14 +541,18 @@ async fn deleting_a_server_voids_its_transfer_tokens() {
             .await;
             assert_eq!(status, StatusCode::NO_CONTENT, "{reply}");
 
-            // A removal clears the grant cache for everyone, which also voids every token:
-            // coarser than needed, and safe.
-            until_tokens(&world, 0).await;
+            // Only the deleted server's tokens are voided; other servers keep theirs.
+            until_tokens(&world, 1).await;
             let admin = world.admin.0.id.clone();
             assert!(
                 transfers
                     .redeem(&issued[0], &admin, &own, "a.txt", Direction::Upload)
                     .is_err()
+            );
+            assert!(
+                transfers
+                    .redeem(&issued[1], &admin, &other, "a.txt", Direction::Upload)
+                    .is_ok()
             );
         })
     })

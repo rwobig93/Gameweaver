@@ -32,6 +32,9 @@ pub enum Invalidation {
     User(String),
     /// A role, or a grant held by a role, changed; any account may be affected.
     All,
+    /// A server was removed with its grants; any account may lose access to it, nothing else
+    /// changes.
+    Server(String),
 }
 
 /// Effective grants by account id, with a bounded lifetime.
@@ -106,7 +109,7 @@ impl GrantCache {
                 Invalidation::User(id) => {
                     entries.remove(id);
                 }
-                Invalidation::All => entries.clear(),
+                Invalidation::All | Invalidation::Server(_) => entries.clear(),
             }
         }
         // Announced after the entries are gone, so a subscriber that re-checks on receipt

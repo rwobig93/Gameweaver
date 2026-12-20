@@ -290,7 +290,8 @@ mod tests {
         assert_eq!(
             minecraft.requires(),
             Some(Requirements {
-                java_min_major: Some(25)
+                java_min_major: Some(25),
+                ..Requirements::default()
             })
         );
         assert!(minecraft.eula().is_some());

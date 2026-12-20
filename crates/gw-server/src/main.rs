@@ -15,11 +15,29 @@ const RUNTIME_SHUTDOWN: Duration = Duration::from_secs(10);
 
 fn main() -> anyhow::Result<()> {
     let command = Cli::parse().command;
+    #[cfg(windows)]
+    if let Command::Run {
+        config,
+        windows_service: true,
+    } = &command
+    {
+        let config = config.clone();
+        return gw_server::service::windows::run_hosted(Box::new(move |hooks| {
+            block_on_runtime(run(config, hooks))
+        }));
+    }
+    block_on_runtime(execute(command))
+}
+
+/// Runs `future` on a fresh multi-threaded runtime and stops the runtime afterwards.
+fn block_on_runtime<T>(
+    future: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("cannot start the async runtime")?;
-    let result = runtime.block_on(execute(command));
+    let result = runtime.block_on(future);
     // Stop and join every worker and blocking thread before the process exits. aws-lc tears
     // down its per-thread random generator state at exit, and on Windows a thread still in a
     // TLS handshake at that point aborts the process (aws/aws-lc#3818).
@@ -56,7 +74,20 @@ async fn execute(command: Command) -> anyhow::Result<()> {
             }
         },
         Command::Admin { action } => gw_server::cli_admin::run(action).await,
-        Command::Run { config } => run(config).await,
+        Command::IpRules { action } => gw_server::cli_ip_rules::run(action).await,
+        Command::Backup(args) => gw_server::updates::backup::run_backup(args).await,
+        Command::Restore(args) => gw_server::updates::backup::run_restore(args).await,
+        Command::Run {
+            config,
+            windows_service,
+        } => {
+            anyhow::ensure!(
+                !windows_service,
+                "--windows-service is for the Windows service manager only"
+            );
+            run(config, gw_server::service::HostHooks::default()).await
+        }
+        Command::Service { action } => gw_server::service::manage(action),
     }
 }
 
@@ -66,7 +97,10 @@ fn fatal(context: &str, error: &dyn std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{context}: {error}")
 }
 
-async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+async fn run(
+    config_path: Option<std::path::PathBuf>,
+    hooks: gw_server::service::HostHooks,
+) -> anyhow::Result<()> {
     let path = gw_server::cli::resolve_config_path(config_path);
     let config_dir = gw_server::config::config_dir(path.as_deref());
     let mut config = ServerConfig::load(path.as_deref())?;
@@ -82,6 +116,10 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         tracing::warn!("{warning}");
     }
 
+    // Before any migration: an update rollback may ask this version to restore its snapshot.
+    let update_boot = gw_server::updates::self_update::prepare_boot(&config)
+        .await
+        .map_err(|e| fatal("cannot prepare the update state", &format!("{e:#}")))?;
     let db = gw_server::database::open(&config)
         .await
         .map_err(|e| fatal("cannot open the database", &e))?;
@@ -121,6 +159,13 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             return Err(fatal("cannot load the runtime settings", &e));
         }
     };
+    let ip_rules = match gw_server::http::ipfilter::start(&state).await {
+        Ok(task) => task,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal("cannot load the IP rules", &format!("{e:#}")));
+        }
+    };
     let state = match gw_server::servers::start(state) {
         Ok(state) => state,
         Err(e) => {
@@ -132,6 +177,20 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
         db.close().await;
         return Err(fatal("cannot start server mods", &format!("{e:#}")));
     }
+    if let Err(e) = gw_server::catalogue::discovery::start(&state) {
+        db.close().await;
+        return Err(fatal("cannot start install discovery", &format!("{e:#}")));
+    }
+    let state = match gw_server::updates::start(state, update_boot).await {
+        Ok(state) => state,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal(
+                "cannot start the self-update service",
+                &format!("{e:#}"),
+            ));
+        }
+    };
     let (state, scheduler) = match gw_server::jobs::start(state).await {
         Ok(started) => started,
         Err(e) => {
@@ -139,11 +198,29 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             return Err(fatal("cannot start the job scheduler", &e));
         }
     };
+    if let Some(updates) = &state.updates {
+        updates
+            .maintenance()
+            .attach_jobs(std::sync::Arc::clone(&scheduler));
+    }
     let (state, email_worker) = match gw_server::email::start(state) {
         Ok(started) => started,
         Err(e) => {
             db.close().await;
             return Err(fatal("cannot start the email service", &e));
+        }
+    };
+    if let (Some(servers), Some(email)) = (&state.servers, &state.email) {
+        let _ = servers.email.set(std::sync::Arc::clone(email));
+    }
+    // Stops with the shutdown token.
+    drop(gw_server::hosts::offline::start(&state));
+    drop(gw_server::woven::bundle::start(&state));
+    let delivery_worker = match gw_server::notifications::delivery::start(&state) {
+        Ok(worker) => worker,
+        Err(e) => {
+            db.close().await;
+            return Err(fatal("cannot start the notification delivery worker", &e));
         }
     };
     let shutdown = state.shutdown.clone();
@@ -153,13 +230,24 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
             shutdown.cancel();
             scheduler.join().await;
             email_worker.join().await;
+            delivery_worker.join().await;
             let _ = settings_refresher.await;
+            let _ = ip_rules.await;
             audit.shutdown().await;
             db.close().await;
             return Err(fatal("cannot start the Woven listener", &format!("{e:#}")));
         }
     };
+    if let Some(updates) = &state.updates {
+        if let Some(email) = &state.email {
+            updates.attach_email(std::sync::Arc::clone(email));
+        }
+        updates.after_listen(state.config.http.bind);
+    }
     gw_server::app::cancel_on_signal(shutdown.clone());
+    hooks.link_stop(&shutdown);
+    hooks.ready();
+    gw_server::service::systemd::start(&shutdown);
     let result = gw_server::app::serve(state).await;
     // A serve failure leaves the token untouched; background work must still stop.
     shutdown.cancel();
@@ -168,6 +256,9 @@ async fn run(config_path: Option<std::path::PathBuf>) -> anyhow::Result<()> {
     tracing::info!("job scheduler stopped");
     email_worker.join().await;
     tracing::info!("email worker stopped");
+    delivery_worker.join().await;
+    tracing::info!("notification delivery worker stopped");
+    let _ = ip_rules.await;
     let _ = settings_refresher.await;
     audit.shutdown().await;
     db.close().await;

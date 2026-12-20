@@ -18,6 +18,7 @@ use auth_support::{Call, Reply};
 use authz::{Who, World};
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
+use gw_db::repo::ip_rules::{IpRuleRepo, IpRuleRow, SqlIpRuleRepo};
 use gw_db::repo::roles::{RoleRepo, SqlRoleRepo, USER_ROLE_ID};
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_protocol::browser::{
@@ -25,6 +26,7 @@ use gw_protocol::browser::{
     close_code,
 };
 use gw_server::auth::session::Sessions;
+use gw_server::client_ip::{ClientIpResolver, IpNet};
 use gw_server::events::{EventBus, Topic};
 use gw_server::notifications::NewNotification;
 use gw_server::rbac::cache::{GrantCache, Invalidation};
@@ -793,6 +795,76 @@ async fn revocations_made_in_another_process_are_found_by_the_periodic_check() {
         );
         bystander.send(&ClientMessage::Ping).await;
         assert_eq!(bystander.expect_message().await, ServerMessage::Pong);
+        live.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_that_refuses_an_open_sockets_address_closes_it() {
+    with_each_backend(|db, _| async move {
+        let limits = SocketLimits {
+            recheck_interval: Duration::from_millis(150),
+            ..SocketLimits::default()
+        };
+        let mut world = World::new(db).await;
+        world.app.state.client_ip = Arc::new(ClientIpResolver::new(vec![IpNet::host(
+            "127.0.0.1".parse().unwrap(),
+        )]));
+        world.app.state = world
+            .app
+            .state
+            .clone()
+            .with_realtime(EventBus::new(), SocketHub::new(limits));
+        let live = Live::start(world.app.state.clone()).await;
+        let session = cookie(&world, Who::Owner).await;
+        let other = cookie(&world, Who::Unrelated).await;
+        let origin = live.origin();
+        let from = |address: &'static str| {
+            let (session, origin, addr) = (session.clone(), origin.clone(), live.addr);
+            async move {
+                Client::connect_with(
+                    addr,
+                    "/api/ws",
+                    Some(&session),
+                    Some(&origin),
+                    &[("x-forwarded-for", address)],
+                )
+                .await
+                .expect("websocket handshake")
+            }
+        };
+        let mut remote = from("198.51.100.7").await;
+        let mut elsewhere = from("203.0.113.9").await;
+        let mut local = live.connect(&other).await;
+
+        let row = IpRuleRow {
+            id: gw_db::new_id(),
+            cidr: "198.51.100.0/24".into(),
+            action: "deny".into(),
+            source: "manual".into(),
+            reason: String::new(),
+            expires_at: None,
+            created_by: None,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            hits: 0,
+        };
+        let repo = SqlIpRuleRepo::new(world.db().clone());
+        world
+            .db()
+            .tx(move |tx| Box::pin(async move { repo.insert_in(tx, &row).await }))
+            .await
+            .unwrap();
+        world.app.state.ip_filter.reload(world.db()).await.unwrap();
+
+        assert_eq!(
+            remote.expect_close(Duration::from_secs(3)).await,
+            Some(close_code::POLICY)
+        );
+        for socket in [&mut elsewhere, &mut local] {
+            socket.send(&ClientMessage::Ping).await;
+            assert_eq!(socket.expect_message().await, ServerMessage::Pong);
+        }
         live.stop().await;
     })
     .await;

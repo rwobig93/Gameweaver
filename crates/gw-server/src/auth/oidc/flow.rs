@@ -12,6 +12,7 @@ use gw_db::repo::identity_links::{
     IdentityLinkRepo, IdentityLinkRow, PreauthPurpose, PreauthRow, SqlIdentityLinkRepo,
 };
 use gw_db::repo::identity_providers::{ProviderRepo, SqlProviderRepo};
+use gw_db::repo::preferences::{AvatarRow, PreferenceRepo, SqlPreferenceRepo};
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
@@ -33,6 +34,7 @@ use crate::auth::session::{ClientInfo, CurrentSession, IssuedSession, Sessions};
 use crate::auth::throttle::Scope;
 use crate::auth::{AuthError, fill_random, hex, now, sha256, timestamp};
 use crate::rbac::{Invalidation, sole_enabled_admin_in};
+use crate::users::avatar;
 
 /// Cookie binding a sign-in in progress to the browser, over HTTPS.
 pub const SECURE_COOKIE: &str = "__Host-gw_oidc";
@@ -572,6 +574,7 @@ async fn sign_in(
     let link = links
         .find(&provider.row.id, &identity.issuer, &identity.subject)
         .await?;
+    let first_sign_in = link.is_none();
     let (user, link_id) = match link {
         Some(link) => (users.get(&link.user_id).await?, link.id),
         None => provision(state, provider, identity, client_info).await?,
@@ -602,6 +605,9 @@ async fn sign_in(
         )
         .await?;
     links.touch(&link_id, &timestamp(now())).await?;
+    if first_sign_in {
+        adopt_picture(state, &user, identity.picture.as_deref()).await;
+    }
     note_admin_use(state, provider, &user).await?;
     let mfa_note = if mfa_asserted {
         "; the provider vouched for a second factor"
@@ -615,6 +621,57 @@ async fn sign_in(
             .summary(format!("signed in with {}{mfa_note}", provider.row.slug)),
     );
     Ok(issued)
+}
+
+/// Use the provider's picture as the avatar of an account that has none. The address is
+/// fetched through the vetted client, capped by the avatar size limit and re-encoded like an
+/// upload; any failure is logged and the sign-in goes on.
+async fn adopt_picture(state: &AppState, user: &UserRow, picture: Option<&str>) {
+    let Some(url) = picture.filter(|url| url.starts_with("https://")) else {
+        return;
+    };
+    let attempt = async {
+        let repo = SqlPreferenceRepo::new(state.db().map_err(|e| e.to_string())?.clone());
+        if repo
+            .avatar_etag(&user.id)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let limit =
+            usize::try_from(avatar::max_bytes(state.settings.as_deref())).unwrap_or(usize::MAX);
+        let response = client(state)
+            .map_err(|e| e.to_string())?
+            .get(url)
+            .map_err(|e| e.to_string())?
+            .send(limit)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status.is_success() {
+            return Err(format!("the picture answered {}", response.status.as_u16()));
+        }
+        let bytes = response.body;
+        let processed = tokio::task::spawn_blocking(move || avatar::process(&bytes))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        repo.put_avatar(
+            &user.id,
+            &AvatarRow {
+                content_type: avatar::CONTENT_TYPE.into(),
+                bytes: processed.bytes,
+                etag: processed.etag,
+                updated_at: timestamp(now()),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())
+    };
+    if let Err(error) = attempt.await {
+        tracing::debug!(%error, "cannot use the provider's picture as the avatar");
+    }
 }
 
 /// A free username derived from `hint`.

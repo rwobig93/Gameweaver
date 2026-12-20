@@ -90,7 +90,24 @@ impl Client {
         cookie: Option<&str>,
         origin: Option<&str>,
     ) -> Result<Self, u16> {
+        Self::connect_with(addr, path, cookie, origin, &[]).await
+    }
+
+    /// Like [`Self::connect_to`] with extra request headers.
+    pub async fn connect_with(
+        addr: SocketAddr,
+        path: &str,
+        cookie: Option<&str>,
+        origin: Option<&str>,
+        headers: &[(&str, &str)],
+    ) -> Result<Self, u16> {
         let mut request = format!("ws://{addr}{path}").into_client_request().unwrap();
+        for (name, value) in headers {
+            request.headers_mut().insert(
+                tungstenite::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
+        }
         if let Some(cookie) = cookie {
             request.headers_mut().insert(
                 "cookie",

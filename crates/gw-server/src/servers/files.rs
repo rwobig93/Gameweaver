@@ -344,6 +344,15 @@ impl FileTransfers {
         self.tokens().retain(|_, e| e.server != server);
     }
 
+    /// Revokes the tokens an access change makes stale: one account's, one server's or all.
+    pub fn on_invalidation(&self, change: &Invalidation) {
+        match change {
+            Invalidation::User(account) => self.revoke_account(account),
+            Invalidation::Server(server) => self.revoke_server(server),
+            Invalidation::All => self.revoke_all(),
+        }
+    }
+
     /// Tokens currently held, expired ones included until the next issue.
     pub fn token_count(&self) -> usize {
         self.tokens().len()
@@ -632,10 +641,8 @@ pub fn register(service: &Arc<ServerService>, state: &AppState) {
             tokio::select! {
                 () = shutdown.cancelled() => return,
                 change = changes.recv() => match change {
-                    Ok(Invalidation::User(account)) => transfers.revoke_account(&account),
-                    Ok(Invalidation::All) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        transfers.revoke_all();
-                    }
+                    Ok(change) => transfers.on_invalidation(&change),
+                    Err(broadcast::error::RecvError::Lagged(_)) => transfers.revoke_all(),
                     Err(broadcast::error::RecvError::Closed) => return,
                 },
             }

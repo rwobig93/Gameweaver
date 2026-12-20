@@ -17,7 +17,9 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::openapi::{BadRequest, NotFound, Unauthorized};
 use crate::app::AppState;
+use crate::currency::Currency;
 use crate::error::ApiError;
+use crate::hosts::availability::{Free, Need, Reason, Standing, open_to};
 use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
 use crate::servers::ServerService;
 use crate::servers::install_plan::{requires_acceptance, templates};
@@ -61,10 +63,16 @@ struct HostOption {
     status: &'static str,
     /// Whether a server can be created here now.
     eligible: bool,
-    /// Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline` or
-    /// `no_free_ports`.
+    /// Why not: `no_permission`, `disabled`, `os_unsupported`, `os_unknown`, `offline`,
+    /// `no_free_ports`, `server_limit`, `user_limit`, `not_enough_ram`, `not_enough_disk` or
+    /// `not_enough_cpu`.
     #[schema(required = true)]
     reason: Option<&'static str>,
+    /// What a server costs the caller here in currency; 0 when the currency is off or the
+    /// host is exempt.
+    cost: i64,
+    /// Whether the caller's balance covers `cost`; true when the currency is off.
+    affordable: bool,
 }
 
 /// One port a new server would get.
@@ -118,6 +126,15 @@ struct SettingOption {
     advanced: bool,
 }
 
+/// The currency, present while it is enabled.
+#[derive(Debug, Serialize, ToSchema)]
+struct CurrencyOption {
+    /// What the currency is called.
+    name: String,
+    /// What the caller can spend.
+    balance: i64,
+}
+
 /// What the wizard needs for one game and host.
 #[derive(Debug, Serialize, ToSchema)]
 struct CreateOptions {
@@ -130,6 +147,9 @@ struct CreateOptions {
     acceptances: Vec<AcceptanceOption>,
     /// Settings the definition uses.
     settings: Vec<SettingOption>,
+    /// The currency and the caller's balance; absent while the currency is off.
+    #[schema(required = true)]
+    currency: Option<CurrencyOption>,
 }
 
 const MAX_PLAYERS: (i64, i64) = (1, 100_000);
@@ -246,6 +266,10 @@ async fn options(
         })?;
     let definition = default_definition(&db, &game.id).await?;
     let woven = state.woven()?;
+    let currency = Currency::of(&state)?;
+    let creator = authz.account_id().map(str::to_owned);
+    let standing = Standing::load(&db, creator.as_deref()).await?;
+    let need = Need::of(definition.as_ref());
     let rows = SqlHostRepo::new(db.clone())
         .list()
         .await
@@ -253,7 +277,10 @@ async fn options(
     let mut hosts = Vec::new();
     let mut ports = None;
     for row in rows {
-        if !authz.can_view(&Scope::host(row.id.clone())) {
+        let open = standing
+            .allotment(&row.id)
+            .is_some_and(|allotment| open_to(&authz, allotment));
+        if !open && !authz.can_view(&Scope::host(row.id.clone())) {
             continue;
         }
         let status = if !row.enabled {
@@ -270,7 +297,7 @@ async fn options(
         if query.host_id.as_deref() == Some(row.id.as_str()) {
             ports = found.as_ref().map(port_preview);
         }
-        let reason = if ServerService::authorize_create(&authz, &row.id).is_err() {
+        let reason = if !open && ServerService::authorize_create(&authz, &row.id).is_err() {
             Some("no_permission")
         } else if !row.enabled {
             Some("disabled")
@@ -280,10 +307,32 @@ async fn options(
                 Some(false) => Some("os_unsupported"),
                 Some(true) if status != "online" => Some("offline"),
                 Some(true) if found == Some(Preview::Exhausted) => Some("no_free_ports"),
-                Some(true) => None,
+                Some(true) => {
+                    let free = woven
+                        .telemetry()
+                        .and_then(|t| t.live(&row.id))
+                        .map(|sample| Free::of(&sample));
+                    standing
+                        .verdict(&row.id, free.as_ref(), need)
+                        .map(Reason::code)
+                }
             }
         };
+        let quote = match &creator {
+            Some(creator) => {
+                currency
+                    .quote(&game.id, row.owner_id.as_deref(), creator)
+                    .await?
+            }
+            None => crate::currency::Quote {
+                config: currency.config(),
+                cost: 0,
+                balance: 0,
+            },
+        };
         hosts.push(HostOption {
+            cost: quote.cost,
+            affordable: quote.affordable(),
             id: row.id,
             name: row.name,
             os: row.os,
@@ -293,6 +342,14 @@ async fn options(
         });
     }
     hosts.sort_by_key(|h| h.name.to_lowercase());
+    let config = currency.config();
+    let shown = match (&creator, config.enabled) {
+        (Some(creator), true) => Some(CurrencyOption {
+            balance: currency.available(creator).await?,
+            name: config.name,
+        }),
+        _ => None,
+    };
     let (acceptances, settings) = match &definition {
         Some(definition) => (
             if requires_acceptance(definition) {
@@ -312,5 +369,6 @@ async fn options(
         ports,
         acceptances,
         settings,
+        currency: shown,
     }))
 }

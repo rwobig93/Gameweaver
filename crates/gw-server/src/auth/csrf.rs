@@ -23,7 +23,11 @@ pub const CSRF_VALUE: &str = "1";
 
 /// Path patterns (below `/api`) that accept `multipart/form-data` uploads. Upload routes add
 /// their pattern here; a `{name}` segment matches any one non-empty segment.
-const MULTIPART_PATHS: &[&str] = &["/v1/games/{id}/files", "/v1/servers/{id}/files/upload"];
+const MULTIPART_PATHS: &[&str] = &[
+    "/v1/games/{id}/files",
+    "/v1/servers/{id}/files/upload",
+    "/v1/me/avatar",
+];
 
 /// Whether `path` has the segments of `pattern`, `{...}` segments matching anything.
 fn matches_pattern(pattern: &str, path: &str) -> bool {

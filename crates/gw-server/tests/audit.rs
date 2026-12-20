@@ -189,6 +189,12 @@ async fn query_filters_and_cursor_paging() {
         record("role.delete", "b2", ("role", "r2"));
         record("grant.create", "a1", ("grant", "g1"));
         record("role.create", "a1", ("role", "r3"));
+        sink.record(
+            AuditEvent::new("role.update", actor("c3"))
+                .target("role", "r4")
+                .outcome(AuditOutcome::Denied)
+                .request_id("req-lookup-1"),
+        );
         sink.flush().await;
 
         let items = |body: &Value| -> Vec<String> {
@@ -218,6 +224,9 @@ async fn query_filters_and_cursor_paging() {
             items(&list(query("target_type=role&target_id=r2")).await),
             ["r2"]
         );
+        assert_eq!(items(&list(query("outcome=denied")).await), ["r4"]);
+        assert_eq!(items(&list(query("request_id=req-lookup-1")).await), ["r4"]);
+        assert_eq!(items(&list(query("request_id=nothing")).await).len(), 0);
         let future = list(query("from=2999-01-01T00:00:00Z")).await;
         assert_eq!(items(&future).len(), 0);
         let all = list(query("to=2999-01-01T00:00:00Z&actor=a1")).await;

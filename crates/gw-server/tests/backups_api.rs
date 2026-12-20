@@ -713,3 +713,61 @@ async fn a_refused_update_queues_no_pre_update_backup() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pending_backup_of_a_deleted_server_is_cancelled_and_removed() {
+    use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let rig = Rig::new(db.clone()).await;
+            let own = rig.world.entities.server_own.clone();
+            let host = rig.world.entities.host_own.clone();
+            let (status, body) = rig
+                .send(
+                    Who::Admin,
+                    Method::POST,
+                    &format!("/api/v1/servers/{own}/backups"),
+                    Some(json!({})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            let id = body["id"].as_str().unwrap().to_owned();
+            let command = rig
+                .backups()
+                .repo()
+                .get(&id)
+                .await
+                .unwrap()
+                .unwrap()
+                .command_id
+                .unwrap();
+
+            // A host that is off takes the server's row at once.
+            let hosts = SqlHostRepo::new(db.clone());
+            db.tx(move |tx| Box::pin(async move { hosts.set_enabled_in(tx, &host, false).await }))
+                .await
+                .unwrap();
+            let (status, body) = rig
+                .send(
+                    Who::Admin,
+                    Method::DELETE,
+                    &format!("/api/v1/servers/{own}?delete_backups=true"),
+                    None,
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+            assert!(
+                rig.backups().repo().get(&id).await.unwrap().is_none(),
+                "the pending backup row is gone"
+            );
+            let row = SqlCommandRepo::new(db.clone())
+                .get(&command)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.state, "cancelled");
+        })
+    })
+    .await;
+}

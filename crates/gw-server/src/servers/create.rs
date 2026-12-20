@@ -283,6 +283,8 @@ pub fn register(hooks: &mut CreateHooks, state: &AppState) -> anyhow::Result<()>
     hooks.effect(Arc::new(super::ports::PortAllocator::new(db.clone())));
     hooks.guard(Arc::new(super::idempotency::IdempotencyReplay::new()));
     hooks.effect(Arc::new(super::idempotency::IdempotencyRecord::new()));
+    crate::hosts::register_create_hooks(hooks, state)?;
+    crate::currency::register_create_hooks(hooks, state)?;
     Ok(())
 }
 

@@ -253,14 +253,19 @@ async fn a_token_enrolls_one_host_with_a_client_certificate_chained_to_the_ca() 
         assert_eq!(reply.body["ca_sha256"], fingerprint.as_str());
         assert_eq!(
             reply.body["commands"]["linux"],
-            format!("gw-woven enroll --server {url} --token {token} --ca-sha256 {fingerprint}")
+            format!("/opt/gameweaver/bin/gw-woven enroll --server {url} --token {token} --ca-sha256 {fingerprint}")
+                .as_str()
+        );
+        assert_eq!(
+            reply.body["commands"]["linux_package"],
+            format!("/usr/bin/gw-woven enroll --server {url} --token {token} --ca-sha256 {fingerprint}")
                 .as_str()
         );
         assert!(
             reply.body["commands"]["windows"]
                 .as_str()
                 .unwrap()
-                .starts_with("gw-woven.exe enroll --server ")
+                .starts_with(r#"& "$env:ProgramFiles\Gameweaver\Woven\gw-woven.exe" enroll --server "#)
         );
 
         // Only the hash is stored.
