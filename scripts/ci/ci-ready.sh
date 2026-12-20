@@ -95,7 +95,7 @@ summarize_failures() {
                 run = tok
             }
             line = $0
-            sub(/^.*\([0-9]+\/[0-9]+\)[ \t]*/, "", line)
+            sub(/^.*\([ \t]*[0-9]+\/[0-9]+\)[ \t]*/, "", line)
             key = run "|" line
             if (!(key in seen)) { seen[key] = 1; print "run " run ": " line }
         }'
