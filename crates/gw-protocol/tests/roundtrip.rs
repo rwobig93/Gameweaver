@@ -3,6 +3,7 @@
 use gw_protocol::command::{
     Command, CommandKind, ConfigFile, ConfigScope, DesiredServer, LogSource, Sensitive,
 };
+use gw_protocol::discovery::{DiscoveredFile, DiscoveredFormat};
 use gw_protocol::envelope::{
     Body, Envelope, Hello, ProtocolError, Reject, RejectReason, UpdateOutcome, UpdatePhase, Welcome,
 };
@@ -414,6 +415,8 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             .prop_map(|(server_id, path)| CommandKind::FileMkdir { server_id, path }),
         id.clone()
             .prop_map(|server_id| CommandKind::RepairPermissions { server_id }),
+        id.clone()
+            .prop_map(|server_id| CommandKind::DiscoveryScan { server_id }),
         (id.clone(), path(), any::<bool>()).prop_map(|(server_id, path, recursive)| {
             CommandKind::FileDelete {
                 server_id,
@@ -458,7 +461,9 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
         )
             .prop_map(|(manifest, artifact_url)| CommandKind::WovenUpdate {
                 manifest,
-                artifact_url
+                artifact_url,
+                signature: "untrusted comment: signature\nAAAA\n".to_owned(),
+                artifact_key: "woven-deb-x86_64-unknown-linux-musl".to_owned(),
             }),
         Just(CommandKind::InventoryRefresh),
         (id.clone(), sensitive())
@@ -620,6 +625,30 @@ fn result_data() -> impl Strategy<Value = ResultData> {
             0..4
         )
         .prop_map(|ports| ResultData::PortStatus { ports }),
+        proptest::collection::vec(
+            (
+                path(),
+                any::<u64>(),
+                prop_oneof![
+                    Just(DiscoveredFormat::Ini),
+                    Just(DiscoveredFormat::Json),
+                    Just(DiscoveredFormat::Binary)
+                ],
+                any::<bool>()
+            )
+                .prop_map(|(path, size_bytes, format, executable)| DiscoveredFile {
+                    path,
+                    size_bytes,
+                    format,
+                    executable
+                }),
+            0..4
+        )
+        .prop_map(|files| ResultData::DiscoveryScan {
+            files,
+            truncated: false,
+            skipped: 0
+        }),
         (uuid(), any::<u64>(), "[0-9a-f]{64}").prop_map(|(backup_id, size_bytes, sha256)| {
             ResultData::Backup {
                 backup_id,

@@ -55,6 +55,27 @@ pub struct Quiesce {
     /// Seconds to wait after the `before` commands so the game finishes writing.
     #[serde(default)]
     pub wait_secs: u32,
+    /// Where the commands go.
+    #[serde(default, skip_serializing_if = "QuiesceVia::is_console")]
+    pub via: QuiesceVia,
+}
+
+/// How quiesce commands reach the game.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuiesceVia {
+    /// The game's console input.
+    #[default]
+    Console,
+    /// The game's RCON port.
+    Rcon,
+}
+
+impl QuiesceVia {
+    /// Whether this is the default channel.
+    pub const fn is_console(&self) -> bool {
+        matches!(self, Self::Console)
+    }
 }
 
 /// An entry a backup left out, with the reason.
@@ -182,6 +203,7 @@ mod tests {
             before: vec!["save-off".into(), "save-all flush".into()],
             after: vec!["save-on".into()],
             wait_secs: 5,
+            via: QuiesceVia::Rcon,
         });
         assert!(p.validate().is_ok());
         p.quiesce = Some(Quiesce {

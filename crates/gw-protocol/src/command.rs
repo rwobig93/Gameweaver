@@ -19,6 +19,9 @@ use crate::limits::{
 };
 use crate::mods::ModInstallPlan;
 
+/// Largest `woven_update` manifest signature; an SLH-DSA `.minisig2` is about 10.6 KB.
+const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
+
 /// A secret value. `Debug` never prints it; use [`Sensitive::expose`] to read it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -271,6 +274,13 @@ pub enum CommandKind {
         manifest: String,
         /// Where to download the artifact; verified against the manifest before use.
         artifact_url: String,
+        /// Detached minisign signature of `manifest`; Woven checks it with its embedded keys.
+        #[serde(default)]
+        signature: String,
+        /// Manifest key of the artifact to install, `woven-<install kind>-<target>`; Woven
+        /// refuses any key other than its own.
+        #[serde(default)]
+        artifact_key: String,
     },
     /// Report hardware and installed servers again.
     InventoryRefresh,
@@ -358,6 +368,12 @@ pub enum CommandKind {
         /// The server.
         server_id: Uuid,
     },
+    /// Scan a server's directory for executable and configuration candidates without
+    /// running anything; the result is `DiscoveryScan`.
+    DiscoveryScan {
+        /// The server.
+        server_id: Uuid,
+    },
 }
 
 impl CommandKind {
@@ -396,6 +412,7 @@ impl CommandKind {
             Self::FileRename { .. } => "file_rename",
             Self::FileMkdir { .. } => "file_mkdir",
             Self::RepairPermissions { .. } => "repair_permissions",
+            Self::DiscoveryScan { .. } => "discovery_scan",
         }
     }
 
@@ -429,7 +446,8 @@ impl CommandKind {
             | Self::ModUninstall { server_id, .. }
             | Self::FileRename { server_id, .. }
             | Self::FileMkdir { server_id, .. }
-            | Self::RepairPermissions { server_id } => Some(*server_id),
+            | Self::RepairPermissions { server_id }
+            | Self::DiscoveryScan { server_id } => Some(*server_id),
             Self::WovenUpdate { .. }
             | Self::InventoryRefresh
             | Self::SteamGuardCode { .. }
@@ -691,7 +709,8 @@ impl Validate for CommandKind {
             | Self::ServerRollback { .. }
             | Self::ModUninstall { .. }
             | Self::Cancel { .. }
-            | Self::RepairPermissions { .. } => Ok(()),
+            | Self::RepairPermissions { .. }
+            | Self::DiscoveryScan { .. } => Ok(()),
             Self::ModInstall { plan, .. } => plan.validate(),
             Self::ConfigApply { scope, files, .. } => {
                 if let ConfigScope::Resource { resource } = scope {
@@ -765,8 +784,16 @@ impl Validate for CommandKind {
             Self::WovenUpdate {
                 manifest,
                 artifact_url,
+                signature,
+                artifact_key,
             } => {
                 limits::non_empty("manifest", manifest, MAX_MANIFEST_BYTES)?;
+                if signature.len() > MAX_SIGNATURE_BYTES {
+                    return Err(ValidationError::new("signature", "too long"));
+                }
+                if !artifact_key.is_empty() {
+                    limits::name("artifact_key", artifact_key)?;
+                }
                 limits::non_empty("artifact_url", artifact_url, MAX_URL_BYTES)?;
                 if artifact_url.chars().any(char::is_control) {
                     return Err(ValidationError::new("artifact_url", "control character"));

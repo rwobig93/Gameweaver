@@ -401,6 +401,33 @@ fn definitions_round_trip_through_json() {
 }
 
 #[test]
+fn the_host_minimums_are_range_checked() {
+    let parse = |requires: &str| {
+        Definition::from_json(&format!(r#"{{"schema_version":1,"requires":{requires}}}"#))
+            .expect("parses")
+    };
+    let ok = parse(r#"{"min_ram_mb":2048,"min_disk_gb":10}"#);
+    assert!(validate_definition(&ok).is_ok());
+    let requires = ok.requires.expect("requires");
+    assert_eq!(
+        (requires.min_ram_mb, requires.min_disk_gb),
+        (Some(2048), Some(10))
+    );
+    for (bad, location) in [
+        (r#"{"min_ram_mb":0}"#, "requires.min_ram_mb"),
+        (r#"{"min_ram_mb":16777217}"#, "requires.min_ram_mb"),
+        (r#"{"min_disk_gb":0}"#, "requires.min_disk_gb"),
+        (r#"{"min_disk_gb":1048577}"#, "requires.min_disk_gb"),
+    ] {
+        let errors = validate_definition(&parse(bad)).expect_err("out of range");
+        assert!(
+            errors.issues.iter().any(|i| i.location == location),
+            "{bad}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn the_java_requirement_is_parsed_range_checked_and_exported() {
     let parse = |major: &str| {
         Definition::from_json(&format!(

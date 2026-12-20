@@ -58,6 +58,27 @@ pub struct QuiesceSpec {
     /// Seconds to wait after the `before` commands.
     #[serde(default)]
     pub wait_secs: u32,
+    /// Where the commands go: the game's console (default) or its RCON port.
+    #[serde(default, skip_serializing_if = "QuiesceChannel::is_console")]
+    pub via: QuiesceChannel,
+}
+
+/// How quiesce commands reach the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuiesceChannel {
+    /// The game's console input.
+    #[default]
+    Console,
+    /// The game's RCON port, with the server's RCON password.
+    Rcon,
+}
+
+impl QuiesceChannel {
+    /// Whether this is the default channel.
+    pub const fn is_console(&self) -> bool {
+        matches!(self, Self::Console)
+    }
 }
 
 impl BackupSpec {
@@ -210,6 +231,7 @@ mod tests {
                 before: vec!["a\nb".into()],
                 after: Vec::new(),
                 wait_secs: 9999,
+                via: QuiesceChannel::default(),
             }),
         }));
         assert_eq!(BackupSpec::issues(&bad).len(), 4);

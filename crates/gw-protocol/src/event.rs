@@ -183,6 +183,18 @@ pub enum ResultData {
         #[serde(default)]
         skipped: u32,
     },
+    /// The executable and configuration candidates of a server's directory.
+    DiscoveryScan {
+        /// The candidates, shallowest first.
+        files: Vec<crate::discovery::DiscoveredFile>,
+        /// The directory has more candidates than one report carries.
+        #[serde(default)]
+        truncated: bool,
+        /// Files left out because they are links, have an untrusted owner or a name that is
+        /// not a valid relative path.
+        #[serde(default)]
+        skipped: u32,
+    },
     /// A file was sent to the server over its transfer.
     FileSent {
         /// Size in bytes.
@@ -504,6 +516,12 @@ impl Validate for ResultData {
             Self::ModInstalled { version, .. } => limits::name("version", version),
             Self::ModUninstalled { .. } | Self::PermissionsRepaired { .. } => Ok(()),
             Self::DirListing { entries, .. } => crate::files::validate_entries(entries),
+            Self::DiscoveryScan { files, .. } => {
+                limits::count("files", files.len(), crate::discovery::MAX_DISCOVERED_FILES)?;
+                files
+                    .iter()
+                    .try_for_each(crate::discovery::DiscoveredFile::validate)
+            }
             Self::FileSent { size_bytes, .. } | Self::FileWritten { size_bytes, .. } => {
                 crate::files::validate_size("size_bytes", *size_bytes)
             }

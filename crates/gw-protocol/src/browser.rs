@@ -287,6 +287,12 @@ pub enum EventPayload {
         #[ts(optional, type = "number")]
         net_tx_bytes_per_sec: Option<u64>,
     },
+    /// A server self-update moved to another phase (published on `system`); holders of
+    /// `system.update` refetch the status over REST, everyone else may show a notice.
+    UpdateStatusChanged {
+        /// The phase, such as `download`, `applied`, `confirmed` or `rolled_back`.
+        phase: String,
+    },
 }
 
 /// The live part of an activity, as published on `server:{id}` and `jobs`.

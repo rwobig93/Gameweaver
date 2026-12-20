@@ -42,6 +42,10 @@ pub const MAX_REGEX_BYTES: usize = 512;
 pub const MAX_REGEX_NFA_BYTES: usize = 1 << 20;
 /// Largest Java major version a definition may require; guards against typos.
 pub const MAX_JAVA_MAJOR: u16 = 99;
+/// Largest `requires.min_ram_mb`.
+pub const MAX_MIN_RAM_MB: u32 = 16_777_216;
+/// Largest `requires.min_disk_gb`.
+pub const MAX_MIN_DISK_GB: u32 = 1_048_576;
 
 /// Environment variables a definition may not set: they inject code into the process or its
 /// interpreter, or change how programs are found.
@@ -406,11 +410,37 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
             format!("must be 1 to {MAX_JAVA_MAJOR}"),
         );
     }
+    check_host_minimums(&mut c, def);
     check_mods(&mut c, def);
     for (location, message) in crate::backup::BackupSpec::issues(def) {
         c.push(location, IssueCode::InvalidValue, message);
     }
     c.finish()
+}
+
+/// The memory and disk the host must have free are within sane bounds.
+fn check_host_minimums(c: &mut Collector, def: &Definition) {
+    let Some(requires) = def.requires else {
+        return;
+    };
+    if let Some(ram) = requires.min_ram_mb
+        && !(1..=MAX_MIN_RAM_MB).contains(&ram)
+    {
+        c.push(
+            "requires.min_ram_mb",
+            IssueCode::InvalidValue,
+            format!("must be 1 to {MAX_MIN_RAM_MB}"),
+        );
+    }
+    if let Some(disk) = requires.min_disk_gb
+        && !(1..=MAX_MIN_DISK_GB).contains(&disk)
+    {
+        c.push(
+            "requires.min_disk_gb",
+            IssueCode::InvalidValue,
+            format!("must be 1 to {MAX_MIN_DISK_GB}"),
+        );
+    }
 }
 
 /// The mod spec names an existing `mod_path_root` resource and a real workshop app.

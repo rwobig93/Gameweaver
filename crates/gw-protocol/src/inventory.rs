@@ -35,6 +35,25 @@ pub struct Inventory {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub woven_build: Option<WovenBuild>,
+    /// Standing warnings about the host, such as weakened game isolation.
+    #[serde(default)]
+    pub warnings: Vec<HostWarning>,
+}
+
+/// Kind of a standing host warning: game isolation is off.
+pub const WARNING_ISOLATION_NONE: &str = "isolation_none";
+/// Kind of a standing host warning: a game folder has the wrong owner or permissions.
+pub const WARNING_OWNERSHIP_DRIFT: &str = "ownership_drift";
+
+/// A standing warning about a host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "woven/")]
+pub struct HostWarning {
+    /// What the warning is about, such as `isolation_none` or `ownership_drift`; a newer Woven
+    /// may send other kinds.
+    pub kind: String,
+    /// The warning as text.
+    pub message: String,
 }
 
 /// Operating system of a host.
@@ -176,6 +195,15 @@ impl Validate for Inventory {
         if let Some(build) = &self.woven_build {
             build.validate()?;
         }
+        limits::count("warnings", self.warnings.len(), MAX_LIST_ITEMS)?;
+        for warning in &self.warnings {
+            limits::name("warnings.kind", &warning.kind)?;
+            limits::max_len(
+                "warnings.message",
+                &warning.message,
+                limits::MAX_MESSAGE_BYTES,
+            )?;
+        }
         Ok(())
     }
 }
@@ -241,6 +269,46 @@ mod tests {
         assert_eq!(inventory.nics, Vec::new());
         assert_eq!(inventory.disks[0].fs, None);
         inventory.validate().unwrap();
+    }
+
+    #[test]
+    fn warnings_round_trip_and_are_limited() {
+        let warning = HostWarning {
+            kind: WARNING_ISOLATION_NONE.into(),
+            message: "Game isolation is off".into(),
+        };
+        let inventory = Inventory {
+            warnings: vec![warning.clone()],
+            ..Inventory::default()
+        };
+        let json = serde_json::to_string(&inventory).unwrap();
+        assert_eq!(serde_json::from_str::<Inventory>(&json).unwrap(), inventory);
+        inventory.validate().unwrap();
+
+        let unknown = Inventory {
+            warnings: vec![HostWarning {
+                kind: "bad\nkind".into(),
+                ..warning.clone()
+            }],
+            ..Inventory::default()
+        };
+        assert!(
+            unknown.validate().is_err(),
+            "kinds are short names without control characters"
+        );
+        let long = Inventory {
+            warnings: vec![HostWarning {
+                message: "x".repeat(limits::MAX_MESSAGE_BYTES + 1),
+                ..warning.clone()
+            }],
+            ..Inventory::default()
+        };
+        assert!(long.validate().is_err());
+        let many = Inventory {
+            warnings: vec![warning; MAX_LIST_ITEMS + 1],
+            ..Inventory::default()
+        };
+        assert!(many.validate().is_err());
     }
 
     #[test]

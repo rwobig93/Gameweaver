@@ -106,6 +106,14 @@ pub struct Requirements {
     /// Lowest Java major version the game runs on (1 to 99); the operator installs Java.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java_min_major: Option<u16>,
+    /// Memory the host needs free for one server, in MB (1 to 16,777,216). The server checks
+    /// it when a server is created; Woven does not enforce it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ram_mb: Option<u32>,
+    /// Disk space the host needs free for one server, in GB (1 to 1,048,576). The server
+    /// checks it when a server is created; Woven does not enforce it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_disk_gb: Option<u32>,
 }
 
 impl Definition {

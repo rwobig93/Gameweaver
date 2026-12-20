@@ -295,6 +295,19 @@ impl NetRequest {
         )
     }
 
+    /// A body of `content_type`.
+    #[must_use]
+    pub fn body(self, content_type: &'static str, body: Vec<u8>) -> Self {
+        Self(
+            self.0
+                .header(
+                    reqwest::header::CONTENT_TYPE,
+                    HeaderValue::from_static(content_type),
+                )
+                .body(body),
+        )
+    }
+
     /// Send the request and hand back the response with its body unread. The request
     /// timeout still bounds the whole transfer.
     pub async fn stream(self) -> Result<NetStream, NetError> {

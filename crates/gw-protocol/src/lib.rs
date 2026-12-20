@@ -5,6 +5,7 @@ pub mod backup;
 pub mod browser;
 pub mod command;
 pub mod console;
+pub mod discovery;
 pub mod envelope;
 pub mod event;
 pub mod files;
