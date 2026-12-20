@@ -8,6 +8,9 @@ describe("visibleNavItems", () => {
 
 	it("shows an entry whose verb is held and every entry to admins", () => {
 		expect(visibleNavItems(fakeSession({ verbs: ["settings.manage"] }).permissions).map((item) => item.id)).toEqual(["dashboard", "admin", "servers"]);
+		expect(visibleNavItems(fakeSession({ verbs: ["user.manage"] }).permissions).map((item) => item.id)).toEqual(["dashboard", "servers", "users"]);
+		expect(visibleNavItems(fakeSession({ verbs: ["audit.read"] }).permissions).map((item) => item.id)).toEqual(["dashboard", "servers", "audit"]);
+		expect(visibleNavItems(fakeSession({ verbs: ["jobs.manage"] }).permissions).map((item) => item.id)).toEqual(["dashboard", "servers", "jobs"]);
 		expect(visibleNavItems(fakeSession({ admin: true }).permissions)).toHaveLength(NAV_ITEMS.length);
 	});
 

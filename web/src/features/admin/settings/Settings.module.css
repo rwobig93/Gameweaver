@@ -1,0 +1,139 @@
+@layer components {
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-5);
+		max-width: 56rem;
+	}
+
+	.section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		padding: var(--gw-space-4);
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+
+	.sectionTitle {
+		margin: 0;
+		font-size: 1.125rem;
+		font-weight: 500;
+	}
+
+	.danger {
+		border-color: var(--gw-color-error);
+	}
+
+	.setting {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		align-items: flex-start;
+	}
+
+	.switchRow {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-1);
+	}
+
+	.hint {
+		margin: 0;
+		color: var(--gw-text-muted);
+		font-size: 0.875rem;
+	}
+
+	.fieldError,
+	.alert {
+		margin: 0;
+		color: var(--gw-color-error);
+		font-size: 0.875rem;
+	}
+
+	.warning {
+		margin: 0;
+		color: var(--gw-color-warning);
+		font-size: 0.875rem;
+	}
+
+	.reset {
+		align-self: flex-start;
+	}
+
+	.textarea {
+		width: 100%;
+		padding: var(--gw-space-2) var(--gw-space-3);
+		color: var(--gw-text);
+		font-family: monospace;
+		font-size: 0.8125rem;
+		background: transparent;
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+		resize: vertical;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+	}
+
+	.banner {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+		margin: 0;
+		padding: var(--gw-space-3);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+
+	.preview {
+		padding: var(--gw-space-2) var(--gw-space-3);
+		border-left: 4px solid var(--gw-color-info);
+		background: var(--gw-surface);
+	}
+
+	.preview[data-level="warning"] {
+		border-left-color: var(--gw-color-warning);
+	}
+
+	.preview[data-level="error"] {
+		border-left-color: var(--gw-color-error);
+	}
+
+	.confirmList {
+		margin: 0 0 var(--gw-space-3);
+		padding-left: var(--gw-space-5);
+	}
+
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.875rem;
+	}
+
+	.table th,
+	.table td {
+		padding: var(--gw-space-2);
+		text-align: left;
+		border-bottom: 1px solid var(--gw-border);
+		overflow-wrap: anywhere;
+	}
+}

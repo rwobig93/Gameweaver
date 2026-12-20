@@ -1,0 +1,134 @@
+@layer components {
+	.nav {
+		margin-block-end: var(--gw-space-4);
+		border-block-end: 1px solid var(--gw-border);
+	}
+
+	.navList {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.navLink {
+		display: inline-block;
+		padding: var(--gw-space-2) var(--gw-space-3);
+		color: var(--gw-text-muted);
+		text-decoration: none;
+		border-block-end: 2px solid transparent;
+	}
+
+	.navLink[aria-current="page"] {
+		color: var(--gw-text);
+		border-block-end-color: var(--gw-color-primary);
+	}
+
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-5);
+		max-width: 64rem;
+	}
+
+	.section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+		padding: var(--gw-space-4);
+		background: var(--gw-surface);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-3);
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+	}
+
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-3);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.hint {
+		margin: 0;
+		color: var(--gw-text-muted);
+		font-size: 0.875rem;
+	}
+
+	.alert {
+		margin: 0;
+		color: var(--gw-color-error);
+		font-size: 0.875rem;
+	}
+
+	.warning {
+		margin: 0;
+		color: var(--gw-color-warning);
+		font-size: 0.875rem;
+	}
+
+	.mono {
+		font-family: monospace;
+		word-break: break-all;
+	}
+
+	.checks {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+		gap: var(--gw-space-2);
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+
+	.check {
+		display: flex;
+		gap: var(--gw-space-2);
+		align-items: flex-start;
+	}
+
+	.diff {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.875rem;
+	}
+
+	.diff th,
+	.diff td {
+		padding: var(--gw-space-1) var(--gw-space-2);
+		text-align: start;
+		vertical-align: top;
+		border-block-end: 1px solid var(--gw-border);
+		word-break: break-all;
+	}
+
+	.filters {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+		gap: var(--gw-space-3);
+		align-items: end;
+	}
+}
+
+@layer components {
+	.muted {
+		color: var(--gw-text-muted);
+	}
+}

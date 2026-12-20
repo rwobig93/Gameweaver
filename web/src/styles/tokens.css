@@ -86,4 +86,15 @@
 		--gw-font-sans: "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
 		--perlin-noise-dot-size: 20px;
 	}
+
+	/* Compact density tightens the spacing every component takes from the scale */
+	:root[data-density="compact"] {
+		--gw-space-1: 3px;
+		--gw-space-2: 6px;
+		--gw-space-3: 8px;
+		--gw-space-4: 12px;
+		--gw-space-5: 14px;
+		--gw-space-6: 18px;
+		--gw-space-8: 24px;
+	}
 }

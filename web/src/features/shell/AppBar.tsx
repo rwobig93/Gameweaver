@@ -1,6 +1,9 @@
 import { useRouter } from "@tanstack/react-router";
 import { MdMenu, MdRefresh } from "react-icons/md";
 import { IconButton } from "@/components/ui";
+import { UserAvatar } from "@/features/account/UserAvatar";
+import { BalanceBadge } from "@/features/currency";
+import { JobToasts, NotificationBell } from "@/features/notifications";
 import classes from "./Shell.module.css";
 import type { Session } from "./session";
 import { useUiStore } from "./uiStore";
@@ -8,10 +11,6 @@ import { useUiStore } from "./uiStore";
 export interface AppBarProps {
 	session: Session;
 	overlayNav: boolean;
-}
-
-function initialsOf(name: string): string {
-	return name.trim().slice(0, 2).toUpperCase() || "?";
 }
 
 export function AppBar({ session, overlayNav }: AppBarProps) {
@@ -34,16 +33,15 @@ export function AppBar({ session, overlayNav }: AppBarProps) {
 			</IconButton>
 			<span className={classes.appName}>Gameweaver</span>
 			<span className={classes.spacer} />
+			{session.permissions.admin || session.permissions.verbs.includes("jobs.manage") ? <JobToasts /> : null}
+			<NotificationBell userId={session.user.id} />
+			<BalanceBadge />
 			<IconButton label="Refresh" intent="secondary" onClick={() => void router.invalidate()}>
 				<MdRefresh />
 			</IconButton>
-			<button
-				type="button"
-				className={classes.avatar}
-				aria-label={`Account and settings for ${session.user.display_name || session.user.username}`}
-				onClick={() => setSettingsOpen(true)}
-			>
-				{initialsOf(session.user.display_name || session.user.username)}
+			<button type="button" className={classes.avatar} onClick={() => setSettingsOpen(true)}>
+				<UserAvatar userId={session.user.id} name={session.user.display_name || session.user.username} />
+				<span className="gw-sr-only">Account and settings for {session.user.display_name || session.user.username}</span>
 			</button>
 		</header>
 	);

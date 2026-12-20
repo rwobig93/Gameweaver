@@ -20,6 +20,20 @@ function Probe() {
 	);
 }
 
+function Hydrate() {
+	const { hydrate, setTheme } = useTheme();
+	return (
+		<div>
+			<button type="button" onClick={() => hydrate({ theme: "bright", gamerMode: true, motion: "full", customColors: {} })}>
+				apply
+			</button>
+			<button type="button" onClick={() => setTheme("darker")}>
+				pick
+			</button>
+		</div>
+	);
+}
+
 describe("ThemeProvider", () => {
 	afterEach(() => {
 		window.localStorage.clear();
@@ -54,5 +68,32 @@ describe("ThemeProvider", () => {
 		expect(document.documentElement.dataset.motion).toBe("reduced");
 		expect(window.localStorage.getItem("gw.theme")).toBe("hackerman");
 		expect(window.localStorage.getItem("gw.motion")).toBe("reduced");
+	});
+
+	it("reports user changes but not the account look it applies", () => {
+		const onPersist = vi.fn();
+		render(
+			<ThemeProvider onPersist={onPersist}>
+				<Hydrate />
+			</ThemeProvider>,
+		);
+		act(() => screen.getByText("apply").click());
+		expect(document.documentElement.dataset.theme).toBe("bright");
+		expect(document.documentElement.dataset.motion).toBe("full");
+		expect(window.localStorage.getItem("gw.theme")).toBe("bright");
+		expect(onPersist).not.toHaveBeenCalled();
+		act(() => screen.getByText("pick").click());
+		expect(onPersist).toHaveBeenCalledWith({ theme: "darker" });
+	});
+
+	it("applies custom colours from the account and ignores a bad cache", () => {
+		window.localStorage.setItem("gw.custom-themes", JSON.stringify({ "custom-1": { primary: "red;}" } }));
+		window.localStorage.setItem("gw.theme", "custom-1");
+		render(
+			<ThemeProvider>
+				<Probe />
+			</ThemeProvider>,
+		);
+		expect(document.documentElement.style.getPropertyValue("--mud-palette-primary")).toBe("");
 	});
 });

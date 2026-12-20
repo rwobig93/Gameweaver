@@ -1,6 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";
+import { formatTime } from "@/lib/format/dateTime";
 import type { ConnectionState } from "@/lib/ws/manager";
 import { wsManager } from "@/lib/ws/manager";
 import { useConnectionState } from "@/lib/ws/useConnectionState";
@@ -12,7 +13,7 @@ import { cleanReturnTo } from "./returnTo";
 export const UNREACHABLE_AFTER_ATTEMPTS = 3;
 
 function lastSeen(state: ConnectionState): string {
-	return state.lastSeenAt === null ? "" : ` Last update at ${new Date(state.lastSeenAt).toLocaleTimeString()}.`;
+	return state.lastSeenAt === null ? "" : ` Last update at ${formatTime(state.lastSeenAt)}.`;
 }
 
 /** Counts down to `at`; hidden from assistive technology so the status region is not re-announced every second. */

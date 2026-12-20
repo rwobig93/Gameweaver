@@ -1,6 +1,7 @@
 import { Outlet } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { visibleNavItems } from "@/app/nav";
+import { BottomBanner, TopBanners } from "@/features/admin/settings";
 import { useMediaQuery } from "@/features/theme/mediaStore";
 import { wsManager } from "@/lib/ws/manager";
 import { AppBar } from "./AppBar";
@@ -29,10 +30,12 @@ export function AppShell({ session }: { session: Session }) {
 			<div className={classes.body}>
 				<NavDrawer items={items} overlay={narrow} />
 				<div className={classes.content}>
+					<TopBanners session={session} />
 					<Breadcrumbs />
 					<Main>
 						<Outlet />
 					</Main>
+					<BottomBanner session={session} />
 				</div>
 			</div>
 			{narrow ? <BottomBar items={items} /> : null}

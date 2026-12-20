@@ -1,8 +1,9 @@
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { MdLogout } from "react-icons/md";
 import { Button, Select, Switch } from "@/components/ui";
 import { isMotionPreference, MOTION_PREFERENCES, THEMES, useTheme } from "@/features/theme";
+import { dateTimeFormat, formatDateTime } from "@/lib/format/dateTime";
 import { Drawer } from "./Drawer";
 import classes from "./SettingsDrawer.module.css";
 import { type Session, sessionClient } from "./session";
@@ -11,8 +12,7 @@ import { useUiStore } from "./uiStore";
 const MOTION_LABELS = { system: "Follow system", reduced: "Reduced", full: "Full" } as const;
 
 function formatExpiry(iso: string): string {
-	const date = new Date(iso);
-	return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+	return formatDateTime(iso);
 }
 
 export function SettingsDrawer({ session }: { session: Session }) {
@@ -45,6 +45,9 @@ export function SettingsDrawer({ session }: { session: Session }) {
 				<p className={classes.muted}>{user.username}</p>
 				{user.email ? <p className={classes.muted}>{user.email}</p> : null}
 				<p className={classes.muted}>{permissions.admin ? "Admin" : permissions.roles.map((role) => role.name).join(", ") || "No roles"}</p>
+				<Link to="/account" onClick={() => setOpen(false)}>
+					Account settings
+				</Link>
 			</section>
 
 			<section className={classes.group} aria-labelledby="settings-theme">
@@ -79,7 +82,7 @@ export function SettingsDrawer({ session }: { session: Session }) {
 				</h3>
 				<dl className={classes.info}>
 					<dt>Timezone</dt>
-					<dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
+					<dd>{dateTimeFormat.timeZone}</dd>
 					<dt>Session ends</dt>
 					<dd>{formatExpiry(session.session.absolute_expiry)}</dd>
 				</dl>

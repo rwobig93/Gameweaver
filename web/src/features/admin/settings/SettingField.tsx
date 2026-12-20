@@ -1,0 +1,157 @@
+import { Button, Field, PasswordField, Select, Switch, TextField } from "@/components/ui";
+import { kindOf, type SettingEntry } from "./api";
+import classes from "./Settings.module.css";
+
+export interface SettingFieldProps {
+	entry: SettingEntry;
+	/** The value being edited; `undefined` while the stored value is untouched. */
+	draft: unknown;
+	error?: string | undefined;
+	onChange: (key: string, value: unknown) => void;
+}
+
+function describe(entry: SettingEntry): string {
+	const notes = [entry.description];
+	if (entry.restart_required) {
+		notes.push("Applies after the server restarts.");
+	}
+	if (entry.read_only_reason) {
+		notes.push(`Read-only: ${entry.read_only_reason}.`);
+	}
+	return notes.join(" ");
+}
+
+function listText(value: unknown): string {
+	return Array.isArray(value) ? value.join("\n") : "";
+}
+
+function parseList(text: string): string[] {
+	return text
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line !== "");
+}
+
+/** One generated control per setting kind; environment-forced and permission-locked settings are disabled with the reason. */
+export function SettingField({ entry, draft, error, onChange }: SettingFieldProps) {
+	const kind = kindOf(entry);
+	const edited = draft !== undefined;
+	const value = edited ? draft : entry.value;
+	const disabled = entry.read_only;
+	const label = entry.key;
+	const hint = describe(entry);
+	const common = { label, hint, error, disabled, name: entry.key };
+	const canReset = !disabled && entry.source === "stored" && draft !== null;
+
+	const control = (() => {
+		switch (kind.type) {
+			case "bool":
+				return (
+					<div className={classes.switchRow}>
+						<Switch label={label} checked={value === true} disabled={disabled} onCheckedChange={(checked) => onChange(entry.key, checked)} />
+						<p className={classes.hint}>{hint}</p>
+						{error ? (
+							<p role="alert" className={classes.fieldError}>
+								{error}
+							</p>
+						) : null}
+					</div>
+				);
+			case "enum":
+				return (
+					<Field label={label} hint={hint} error={error}>
+						{() => (
+							<Select
+								label={label}
+								options={kind.values.map((option) => ({ value: option, label: option }))}
+								value={typeof value === "string" ? value : ""}
+								disabled={disabled}
+								onValueChange={(next) => onChange(entry.key, next)}
+							/>
+						)}
+					</Field>
+				);
+			case "int":
+			case "duration": {
+				const [min, max] = kind.type === "int" ? [kind.min, kind.max] : [kind.min_secs, kind.max_secs];
+				return (
+					<TextField
+						{...common}
+						type="number"
+						inputMode="numeric"
+						min={min}
+						max={max}
+						autoComplete="off"
+						value={value === null || value === undefined ? "" : String(value)}
+						onChange={(event) => {
+							const text = event.target.value;
+							onChange(entry.key, text.trim() === "" || !Number.isFinite(Number(text)) ? text : Number(text));
+						}}
+					/>
+				);
+			}
+			case "list":
+				return (
+					<Field label={label} hint={`${hint} One entry per line.`} error={error}>
+						{(controlProps) => (
+							<textarea
+								{...controlProps}
+								className={classes.textarea}
+								rows={4}
+								spellCheck={false}
+								autoComplete="off"
+								disabled={disabled}
+								value={edited ? listText(draft) : listText(entry.value)}
+								onChange={(event) => onChange(entry.key, parseList(event.target.value))}
+							/>
+						)}
+					</Field>
+				);
+			case "string":
+				if (entry.sensitive) {
+					return (
+						<PasswordField
+							{...common}
+							autoComplete="new-password"
+							hint={`${hint} ${entry.value ? "A value is saved; leave empty to keep it." : "No value is saved."}`}
+							value={typeof draft === "string" ? draft : ""}
+							onValueChange={(next) => onChange(entry.key, next === "" ? undefined : next)}
+						/>
+					);
+				}
+				return (
+					<TextField
+						{...common}
+						maxLength={kind.max_len}
+						autoComplete="off"
+						value={typeof value === "string" ? value : ""}
+						onChange={(event) => onChange(entry.key, event.target.value)}
+					/>
+				);
+			case "time_of_day":
+				return (
+					<TextField
+						{...common}
+						placeholder="HH:MM"
+						autoComplete="off"
+						value={typeof value === "string" ? value : ""}
+						onChange={(event) => onChange(entry.key, event.target.value)}
+					/>
+				);
+			default:
+				return <TextField {...common} readOnly disabled value={JSON.stringify(entry.value)} />;
+		}
+	})();
+
+	return (
+		<div className={classes.setting}>
+			{control}
+			{canReset ? (
+				<Button className={classes.reset} onClick={() => onChange(entry.key, null)} aria-label={`Restore the default of ${entry.key}`}>
+					Restore default
+				</Button>
+			) : null}
+			{draft === null ? <p className={classes.hint}>The default will be restored when you save.</p> : null}
+		</div>
+	);
+}

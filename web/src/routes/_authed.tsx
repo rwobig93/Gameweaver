@@ -1,4 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
+import { AccountPreferencesSync } from "@/features/account/AccountPreferencesSync";
 import { AppShell, cleanReturnTo, MFA_CHALLENGE_PATH, MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import { ApiError, ErrorCodes } from "@/lib/api/errors";
 
@@ -24,5 +25,10 @@ export const Route = createFileRoute("/_authed")({
 
 function AuthedLayout() {
 	const { session } = Route.useRouteContext();
-	return <AppShell session={session} />;
+	return (
+		<>
+			<AccountPreferencesSync />
+			<AppShell session={session} />
+		</>
+	);
 }

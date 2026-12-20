@@ -1,0 +1,1 @@
+export { IpRulesPage } from "./IpRulesPage";

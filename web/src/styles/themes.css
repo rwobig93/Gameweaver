@@ -5,12 +5,12 @@
 		--mud-palette-black: #27272f;
 		--mud-palette-tertiary: #1ec8a5;
 		--mud-palette-tertiary-rgb: 30, 200, 165;
-		--mud-palette-info: #3299ff;
-		--mud-palette-info-rgb: 50, 153, 255;
+		--mud-palette-info: #4aa5ff;
+		--mud-palette-info-rgb: 74, 165, 255;
 		--mud-palette-warning: #ffa800;
 		--mud-palette-warning-rgb: 255, 168, 0;
-		--mud-palette-error: #f64e62;
-		--mud-palette-error-rgb: 246, 78, 98;
+		--mud-palette-error: #ff7284;
+		--mud-palette-error-rgb: 255, 114, 132;
 		--mud-palette-text-disabled: rgba(255, 255, 255, 0.26);
 		--mud-palette-action-default: #adadb1;
 		--mud-palette-action-disabled: rgba(255, 255, 255, 0.26);
@@ -20,12 +20,12 @@
 		--mud-palette-divider: rgba(255, 255, 255, 0.12);
 		--mud-palette-table-striped: rgba(255, 255, 255, 0.2);
 		--mud-palette-skeleton: rgba(255, 255, 255, 0.11);
-		--mud-palette-primary: #bb86fc;
-		--mud-palette-primary-rgb: 187, 134, 252;
+		--mud-palette-primary: #cfa5ff;
+		--mud-palette-primary-rgb: 207, 165, 255;
 		--mud-palette-secondary: #03dac6;
 		--mud-palette-secondary-rgb: 3, 218, 198;
-		--mud-palette-success: #007e33;
-		--mud-palette-success-rgb: 0, 126, 51;
+		--mud-palette-success: #4ccf7f;
+		--mud-palette-success-rgb: 76, 207, 127;
 		--mud-palette-background: #32333d;
 		--mud-palette-background-gray: #27272f;
 		--mud-palette-surface: #222222;
@@ -35,7 +35,7 @@
 		--mud-palette-appbar-background: #373740;
 		--mud-palette-appbar-text: rgba(255, 255, 255, 0.7);
 		--mud-palette-text-primary: rgba(255, 255, 255, 0.7);
-		--mud-palette-text-secondary: rgba(255, 255, 255, 0.55);
+		--mud-palette-text-secondary: rgba(255, 255, 255, 0.65);
 	}
 
 	[data-theme="darker"] {
@@ -43,12 +43,12 @@
 		--mud-palette-black: #202324;
 		--mud-palette-tertiary: #1ec8a5;
 		--mud-palette-tertiary-rgb: 30, 200, 165;
-		--mud-palette-info: #3299ff;
-		--mud-palette-info-rgb: 50, 153, 255;
+		--mud-palette-info: #4aa5ff;
+		--mud-palette-info-rgb: 74, 165, 255;
 		--mud-palette-warning: #ffa800;
 		--mud-palette-warning-rgb: 255, 168, 0;
-		--mud-palette-error: #f64e62;
-		--mud-palette-error-rgb: 246, 78, 98;
+		--mud-palette-error: #ff7284;
+		--mud-palette-error-rgb: 255, 114, 132;
 		--mud-palette-text-disabled: rgba(255, 255, 255, 0.26);
 		--mud-palette-action-default: #adadb1;
 		--mud-palette-action-disabled: rgba(255, 255, 255, 0.26);
@@ -58,12 +58,12 @@
 		--mud-palette-divider: rgba(255, 255, 255, 0.12);
 		--mud-palette-table-striped: rgba(255, 255, 255, 0.2);
 		--mud-palette-skeleton: rgba(255, 255, 255, 0.11);
-		--mud-palette-primary: #bb86fc;
-		--mud-palette-primary-rgb: 187, 134, 252;
+		--mud-palette-primary: #cfa5ff;
+		--mud-palette-primary-rgb: 207, 165, 255;
 		--mud-palette-secondary: #03dac6;
 		--mud-palette-secondary-rgb: 3, 218, 198;
-		--mud-palette-success: #007e33;
-		--mud-palette-success-rgb: 0, 126, 51;
+		--mud-palette-success: #4ccf7f;
+		--mud-palette-success-rgb: 76, 207, 127;
 		--mud-palette-background: #2a2d2f;
 		--mud-palette-background-gray: #202324;
 		--mud-palette-surface: #111111;
@@ -73,7 +73,7 @@
 		--mud-palette-appbar-background: #181a1b;
 		--mud-palette-appbar-text: rgba(255, 255, 255, 0.7);
 		--mud-palette-text-primary: rgba(255, 255, 255, 0.7);
-		--mud-palette-text-secondary: rgba(255, 255, 255, 0.5);
+		--mud-palette-text-secondary: rgba(255, 255, 255, 0.65);
 	}
 
 	[data-theme="hackerman"] {
@@ -98,8 +98,8 @@
 		--mud-palette-skeleton: rgba(255, 255, 255, 0.11);
 		--mud-palette-primary: #00bf00;
 		--mud-palette-primary-rgb: 0, 191, 0;
-		--mud-palette-secondary: #c933c9;
-		--mud-palette-secondary-rgb: 201, 51, 201;
+		--mud-palette-secondary: #d440d4;
+		--mud-palette-secondary-rgb: 212, 64, 212;
 		--mud-palette-success: #00d000;
 		--mud-palette-success-rgb: 0, 208, 0;
 		--mud-palette-background: #000000;
@@ -111,25 +111,25 @@
 		--mud-palette-appbar-background: #000000;
 		--mud-palette-appbar-text: #00bf00;
 		--mud-palette-text-primary: #00bf00;
-		--mud-palette-text-secondary: #c933c9;
+		--mud-palette-text-secondary: #d440d4;
 	}
 
 	[data-theme="bright"] {
 		color-scheme: light;
-		--mud-palette-primary: #1a75c5;
-		--mud-palette-primary-rgb: 26, 117, 197;
+		--mud-palette-primary: #1565ae;
+		--mud-palette-primary-rgb: 21, 101, 174;
 		--mud-palette-secondary: #ce3468;
 		--mud-palette-secondary-rgb: 206, 52, 104;
 		--mud-palette-tertiary: #137f68;
 		--mud-palette-tertiary-rgb: 19, 127, 104;
-		--mud-palette-info: #2674c2;
-		--mud-palette-info-rgb: 38, 116, 194;
-		--mud-palette-success: #007e33;
-		--mud-palette-success-rgb: 0, 126, 51;
-		--mud-palette-warning: #9d6700;
-		--mud-palette-warning-rgb: 157, 103, 0;
-		--mud-palette-error: #c73f4f;
-		--mud-palette-error-rgb: 199, 63, 79;
+		--mud-palette-info: #1d66b0;
+		--mud-palette-info-rgb: 29, 102, 176;
+		--mud-palette-success: #007430;
+		--mud-palette-success-rgb: 0, 116, 48;
+		--mud-palette-warning: #8a5a00;
+		--mud-palette-warning-rgb: 138, 90, 0;
+		--mud-palette-error: #b8303f;
+		--mud-palette-error-rgb: 184, 48, 63;
 		--mud-palette-black: #27272f;
 		--mud-palette-background: #fafafa;
 		--mud-palette-background-gray: #f0f0f0;
