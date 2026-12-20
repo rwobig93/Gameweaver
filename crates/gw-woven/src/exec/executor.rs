@@ -16,7 +16,8 @@
 //!   code always reaches an install that holds a slot.
 //!
 //! Commands naming a server that is not in local state fail with `unknown_server`, except
-//! `server_install`.
+//! `server_install`, `server_uninstall` (a repeat after the server was forgotten succeeds) and
+//! `backup_delete` and `backup_read` (backups outlive their server).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,7 +27,7 @@ use gw_protocol::command::{Command, CommandKind, Sensitive};
 use gw_protocol::envelope::{Body, Envelope};
 use gw_protocol::event::{Ack, CommandResult, Outcome};
 use gw_protocol::version::PROTOCOL_VERSION;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -70,7 +71,8 @@ impl Schedule {
             | K::LogFetch { .. }
             | K::InventoryRefresh
             | K::DesiredStateSync { .. }
-            | K::PortStatus { .. } => Self::ReadOnly,
+            | K::PortStatus { .. }
+            | K::DiscoveryScan { .. } => Self::ReadOnly,
             K::ServerInstall { .. }
             | K::ServerUpdate { .. }
             | K::ServerUninstall { .. }
@@ -95,6 +97,19 @@ impl Schedule {
     }
 }
 
+/// Whether `kind` fails with `unknown_server` when its server is not in local state. Installs
+/// create the server, an uninstall of a forgotten server has nothing left to do, and the
+/// archives of a deleted server stay on the host until the server deletes them.
+const fn needs_known_server(kind: &CommandKind) -> bool {
+    !matches!(
+        kind,
+        CommandKind::ServerInstall { .. }
+            | CommandKind::ServerUninstall { .. }
+            | CommandKind::BackupDelete { .. }
+            | CommandKind::BackupRead { .. }
+    )
+}
+
 /// Why a command was told to stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EndReason {
@@ -108,6 +123,7 @@ pub(super) enum EndReason {
 #[derive(Debug)]
 pub(super) struct Entry {
     pub(super) kind: &'static str,
+    bypass: bool,
     server_tail: Option<(Uuid, u64)>,
     pub(super) cancel: CancellationToken,
     pub(super) done: CancellationToken,
@@ -143,6 +159,10 @@ pub(crate) struct Shared {
     registry: HandlerRegistry,
     permits: Arc<Semaphore>,
     table: Mutex<Table>,
+    /// While set, commands that need an execution slot wait before they start.
+    draining: watch::Sender<bool>,
+    /// Signalled whenever a command is retired.
+    retired: Notify,
 }
 
 impl std::fmt::Debug for Shared {
@@ -234,8 +254,49 @@ impl Shared {
         if let Some(entry) = &entry {
             entry.done.cancel();
         }
+        self.retired.notify_waiters();
         self.publish_running();
         entry
+    }
+
+    /// Whether a command other than `except` that needs an execution slot is running.
+    fn others_running(&self, except: Uuid) -> bool {
+        self.table()
+            .commands
+            .iter()
+            .any(|(id, e)| *id != except && e.started && !e.bypass)
+    }
+
+    /// Hold new commands that need an execution slot, then wait until every other running
+    /// one has finished, for at most `timeout`. Bypass kinds (kills, cancels, console input)
+    /// keep running. On timeout the hold is lifted again and `false` is returned.
+    pub(super) async fn drain(&self, except: Uuid, timeout: Duration) -> bool {
+        self.draining.send_replace(true);
+        let deadline = Instant::now() + timeout;
+        loop {
+            let retired = self.retired.notified();
+            if !self.others_running(except) {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, retired).await.is_err() {
+                if self.others_running(except) {
+                    self.draining.send_replace(false);
+                    return false;
+                }
+                return true;
+            }
+        }
+    }
+
+    /// Let held commands start.
+    pub(super) fn end_drain(&self) {
+        self.draining.send_replace(false);
+    }
+
+    /// Wait while a drain holds new commands.
+    async fn wait_for_drain(&self) {
+        let mut draining = self.draining.subscribe();
+        let _ = draining.wait_for(|on| !*on).await;
     }
 
     /// Journal and queue the result of `id`. A result that breaks a protocol limit is
@@ -326,6 +387,8 @@ impl Executor {
             registry,
             permits,
             table: Mutex::new(Table::default()),
+            draining: watch::channel(false).0,
+            retired: Notify::new(),
         });
         let supervisor = Arc::new(Supervisor::start(Arc::clone(&shared), stop));
         Self { shared, supervisor }
@@ -468,7 +531,7 @@ impl Executor {
             return;
         }
         if let Some(server) = kind.server_id()
-            && !matches!(kind, CommandKind::ServerInstall { .. })
+            && needs_known_server(&kind)
         {
             match self.shared.state.servers.get(&server.to_string()).await {
                 Ok(Some(_)) => {}
@@ -571,6 +634,7 @@ impl Executor {
                 id,
                 Entry {
                     kind,
+                    bypass: schedule == Schedule::Bypass,
                     server_tail,
                     cancel: cancel.clone(),
                     done,
@@ -589,6 +653,7 @@ impl Executor {
 
         let shared = Arc::clone(&self.shared);
         let slot = (schedule != Schedule::Bypass).then(|| Arc::clone(&self.shared.permits));
+        let slot_held = slot.is_some();
         let future = async move {
             if let Some(previous) = previous {
                 tokio::select! {
@@ -605,6 +670,13 @@ impl Executor {
                 },
                 None => None,
             };
+            if slot_held {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(CommandError::cancelled()),
+                    () = shared.wait_for_drain() => {}
+                }
+            }
             if cancel.is_cancelled() {
                 return Err(CommandError::cancelled());
             }

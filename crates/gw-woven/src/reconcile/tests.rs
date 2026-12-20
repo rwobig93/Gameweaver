@@ -1016,6 +1016,8 @@ fn every_kind() -> Vec<CommandKind> {
         CommandKind::WovenUpdate {
             manifest: "m".into(),
             artifact_url: "u".into(),
+            signature: String::new(),
+            artifact_key: String::new(),
         },
         CommandKind::InventoryRefresh,
         CommandKind::SteamGuardCode {
@@ -1084,7 +1086,8 @@ fn every_kind() -> Vec<CommandKind> {
             | CommandKind::ModUninstall { .. }
             | CommandKind::FileRename { .. }
             | CommandKind::FileMkdir { .. }
-            | CommandKind::RepairPermissions { .. } => {}
+            | CommandKind::RepairPermissions { .. }
+            | CommandKind::DiscoveryScan { .. } => {}
         }
     }
     all

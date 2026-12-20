@@ -243,6 +243,7 @@ pub struct Woven {
     host_shutdown: Option<CancellationToken>,
     supervisor: Option<Arc<Supervisor>>,
     console: Option<crate::console::Console>,
+    update_boot: Option<crate::update::BootReport>,
 }
 
 impl Woven {
@@ -265,6 +266,7 @@ impl Woven {
             host_shutdown: None,
             supervisor: None,
             console: None,
+            update_boot: None,
         })
     }
 
@@ -387,10 +389,16 @@ impl Woven {
     }
 
     fn connection_config(&self) -> ConnectionConfig {
+        let (update_outcome, failed_versions) = self
+            .update_boot
+            .as_ref()
+            .map_or_default(crate::update::BootReport::hello);
         ConnectionConfig {
             heartbeat: Duration::from_secs(self.config.heartbeat_secs),
             status_file: Some(self.paths.state_dir.join(client::STATUS_FILE_NAME)),
             capabilities: vec![gw_protocol::envelope::capability::CONSOLE_STEPS.to_owned()],
+            update_outcome,
+            failed_versions,
             ..ConnectionConfig::default()
         }
     }
@@ -402,6 +410,20 @@ const ENROLLMENT_POLL: Duration = Duration::from_secs(10);
 impl HostedService for Woven {
     async fn start(&mut self) -> anyhow::Result<()> {
         self.check_state()?;
+        // Before woven.db opens: a rollback may need its pre-update snapshot restored first.
+        let update_paths = crate::update::UpdatePaths::platform(&self.paths.state_dir);
+        let principal = self.principal;
+        let version = crate::update::running_version();
+        self.update_boot = tokio::task::spawn_blocking(move || {
+            crate::update::boot(
+                &update_paths,
+                &version,
+                &crate::update::SystemHelper,
+                principal,
+            )
+        })
+        .await
+        .ok();
         let state = StateStore::open(&self.paths.state_dir, self.principal)
             .await
             .context("cannot open Woven's local state")?;
@@ -485,6 +507,13 @@ impl Woven {
                 runtime,
                 &self.keystore,
             );
+            crate::exec::handlers::uninstall::register_for_host(
+                &mut registry,
+                &self.paths,
+                &self.config,
+                &state,
+                runtime,
+            );
         }
         if let Some(runtime) = &self.runtime {
             crate::exec::handlers::backup::register_for_host(
@@ -494,9 +523,17 @@ impl Woven {
                 &state,
                 runtime,
                 self.console.as_ref().map(crate::console::Console::stdin),
+                self.console
+                    .as_ref()
+                    .map(crate::console::Console::rcon_stop),
             );
         }
         crate::exec::handlers::logs::register_for_host(&mut registry, &self.paths, &self.config);
+        crate::exec::handlers::woven_update::register_for_host(
+            &mut registry,
+            &self.paths,
+            &self.keystore,
+        );
         if let Some(console) = &self.console {
             console.register(&mut registry);
         }
@@ -532,6 +569,19 @@ impl Woven {
             console.attach_outbox(exec.outbox().clone());
         }
         let reporter_stop = stop.child_token();
+        let health = self
+            .update_boot
+            .as_ref()
+            .filter(|boot| boot.confirms_health())
+            .map(|_| {
+                tokio::spawn(crate::update::confirm_when_stable(
+                    crate::update::UpdatePaths::platform(&self.paths.state_dir).spool,
+                    crate::update::running_version(),
+                    connection.state.clone(),
+                    crate::update::STABLE_SESSION,
+                    reporter_stop.clone(),
+                ))
+            });
         let server_state = reporter_state.clone();
         let reporter = tokio::spawn(crate::metrics::run(
             exec.outbox().clone(),
@@ -557,6 +607,9 @@ impl Woven {
         let _ = reporter.await;
         if let Some(server_reporter) = server_reporter {
             let _ = server_reporter.await;
+        }
+        if let Some(health) = health {
+            let _ = health.await;
         }
         drop(connection.events);
         match connection.task.await {

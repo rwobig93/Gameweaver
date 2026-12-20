@@ -18,6 +18,8 @@ pub mod lifecycle;
 pub mod logs;
 pub mod mods;
 pub mod ports;
+pub mod uninstall;
+pub mod woven_update;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -125,6 +127,19 @@ impl HandlerRegistry {
     }
 }
 
+/// How often a draining command tells the watchdog it is alive.
+const DRAIN_TOUCH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Holds new commands while it lives; see [`CommandContext::drain`].
+#[derive(Debug)]
+pub struct DrainGuard(Arc<Shared>);
+
+impl Drop for DrainGuard {
+    fn drop(&mut self) {
+        self.0.end_drain();
+    }
+}
+
 /// What a running handler can use besides its payload.
 pub struct CommandContext {
     pub(super) command_id: Uuid,
@@ -204,6 +219,23 @@ impl CommandContext {
     /// nothing to report.
     pub fn touch(&self) {
         self.shared.touch(self.command_id);
+    }
+
+    /// Stop starting new commands that need an execution slot and wait until every other
+    /// running one has finished, for at most `timeout`; bypass kinds keep running. The hold
+    /// lasts until the returned guard is dropped. `None` when others still run at the
+    /// deadline (the hold is lifted then).
+    pub async fn drain(&self, timeout: std::time::Duration) -> Option<DrainGuard> {
+        let drain = self.shared.drain(self.command_id, timeout);
+        let mut drain = std::pin::pin!(drain);
+        loop {
+            tokio::select! {
+                done = &mut drain => {
+                    return done.then(|| DrainGuard(Arc::clone(&self.shared)));
+                }
+                () = tokio::time::sleep(DRAIN_TOUCH) => self.touch(),
+            }
+        }
     }
 
     /// The next Steam Guard code relayed for this command; `None` once the command is

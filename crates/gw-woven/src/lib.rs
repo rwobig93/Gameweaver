@@ -25,3 +25,4 @@ pub mod runtime;
 pub mod service;
 pub mod state;
 pub mod steamcmd;
+pub mod update;

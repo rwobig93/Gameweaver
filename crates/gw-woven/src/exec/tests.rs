@@ -437,22 +437,25 @@ async fn a_panicking_handler_yields_a_failed_result() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_for_one_server_run_serially_and_different_servers_in_parallel() {
-    type Spans = Arc<Mutex<Vec<(Uuid, Uuid, Instant, Instant)>>>;
-    let spans: Spans = Arc::default();
+    /// Handler events in the order they happened: (command, began or ended).
+    type Events = Arc<Mutex<Vec<(Uuid, bool)>>>;
+    type Gates = Arc<Mutex<std::collections::HashMap<Uuid, Arc<tokio::sync::Notify>>>>;
+    fn gate(gates: &Gates, id: Uuid) -> Arc<tokio::sync::Notify> {
+        Arc::clone(gates.lock().unwrap().entry(id).or_default())
+    }
+    let events: Events = Arc::default();
+    let gates: Gates = Arc::default();
     let mut registry = HandlerRegistry::new();
     for kind in ["server_start", "server_stop"] {
-        let spans = Arc::clone(&spans);
-        registry.register_fn(kind, move |ctx, kind| {
-            let spans = Arc::clone(&spans);
+        let (events, gates) = (Arc::clone(&events), Arc::clone(&gates));
+        registry.register_fn(kind, move |ctx, _kind| {
+            let (events, gates) = (Arc::clone(&events), Arc::clone(&gates));
             async move {
-                let began = Instant::now();
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                spans.lock().unwrap().push((
-                    kind.server_id().unwrap(),
-                    ctx.command_id(),
-                    began,
-                    Instant::now(),
-                ));
+                let id = ctx.command_id();
+                events.lock().unwrap().push((id, true));
+                // Each command runs until the test releases it.
+                gate(&gates, id).notified().await;
+                events.lock().unwrap().push((id, false));
                 Ok(None)
             }
         });
@@ -474,23 +477,30 @@ async fn commands_for_one_server_run_serially_and_different_servers_in_parallel(
     let mut expected = vec![first.command_id, second.command_id, other.command_id];
     expected.sort_unstable();
     assert_eq!(listed, expected);
-    for cmd in [&first, &second, &other] {
+
+    let began = |id: Uuid| events.lock().unwrap().contains(&(id, true));
+    // Both servers' first commands run at the same time: neither is released yet.
+    until(|| began(first.command_id) && began(other.command_id)).await;
+    gate(&gates, other.command_id).notify_one();
+    assert_eq!(
+        rig.result(other.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    // The second command for server a waits for the first, which is still held.
+    assert!(
+        !began(second.command_id),
+        "a second command for one server started before the first ended"
+    );
+    gate(&gates, first.command_id).notify_one();
+    until(|| began(second.command_id)).await;
+    gate(&gates, second.command_id).notify_one();
+    for cmd in [&first, &second] {
         assert_eq!(rig.result(cmd.command_id).await.outcome, Outcome::Succeeded);
     }
 
-    let spans = spans.lock().unwrap().clone();
-    let span = |id: Uuid| *spans.iter().find(|s| s.1 == id).unwrap();
-    let (_, _, first_start, first_end) = span(first.command_id);
-    let (_, _, second_start, _) = span(second.command_id);
-    let (_, _, other_start, other_end) = span(other.command_id);
-    assert!(
-        second_start >= first_end,
-        "commands for one server overlapped"
-    );
-    assert!(
-        other_start < first_end && first_start < other_end,
-        "commands for different servers did not overlap"
-    );
+    let log = events.lock().unwrap().clone();
+    let at = |id: Uuid, began: bool| log.iter().position(|e| *e == (id, began)).unwrap();
+    assert!(at(first.command_id, false) < at(second.command_id, true));
     until(|| rig.link.running().is_empty()).await;
     rig.stop().await;
 }
@@ -682,6 +692,8 @@ async fn a_restart_reports_running_commands_but_never_a_woven_update() {
     let update = command(CommandKind::WovenUpdate {
         manifest: "signed manifest".into(),
         artifact_url: "https://example.invalid/gw-woven".into(),
+        signature: String::new(),
+        artifact_key: String::new(),
     });
     rig.send(&running).await;
     rig.send(&update).await;
@@ -841,6 +853,42 @@ async fn unknown_servers_and_unsupported_kinds_fail_with_stable_codes() {
         Outcome::Succeeded
     );
     assert_eq!(installs.load(Ordering::SeqCst), 1);
+
+    // An uninstall repeated after the server was forgotten, and the archives of a deleted
+    // server, still reach their handlers.
+    let mut registry = HandlerRegistry::new();
+    let uninstalls = counting(&mut registry, "server_uninstall");
+    let backup_deletes = counting(&mut registry, "backup_delete");
+    let backup_reads = counting(&mut registry, "backup_read");
+    let mut rig = rig.restart(registry).await;
+    rig.connect(false).await;
+    let gone = Uuid::new_v4();
+    for kind in [
+        CommandKind::ServerUninstall {
+            server_id: gone,
+            delete_data: true,
+        },
+        CommandKind::BackupDelete {
+            server_id: gone,
+            backup_id: Uuid::new_v4(),
+        },
+        CommandKind::BackupRead {
+            server_id: gone,
+            backup_id: Uuid::new_v4(),
+            offset: 0,
+            max_bytes: 1,
+        },
+    ] {
+        let sent = command(kind);
+        rig.send(&sent).await;
+        assert_eq!(
+            rig.result(sent.command_id).await.outcome,
+            Outcome::Succeeded
+        );
+    }
+    for runs in [&uninstalls, &backup_deletes, &backup_reads] {
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
 
     let unsupported = command(CommandKind::InventoryRefresh);
     rig.send(&unsupported).await;
@@ -1454,6 +1502,163 @@ async fn a_command_with_a_manual_plan_reaches_the_manual_installer() {
     assert_eq!(
         failed_code(&rig.result(again.command_id).await),
         "no_previous"
+    );
+    rig.stop().await;
+}
+
+/// A handler that runs until the test notifies `release`.
+fn held(registry: &mut HandlerRegistry, kind: &'static str, release: &Arc<tokio::sync::Notify>) {
+    let release = Arc::clone(release);
+    registry.register_fn(kind, move |_ctx, _kind| {
+        let release = Arc::clone(&release);
+        async move {
+            release.notified().await;
+            Ok(None)
+        }
+    });
+}
+
+fn install() -> CommandKind {
+    CommandKind::ServerInstall {
+        server_id: Uuid::new_v4(),
+        game_id: "valheim".into(),
+        branch: None,
+        manual: None,
+    }
+}
+
+fn woven_update() -> CommandKind {
+    CommandKind::WovenUpdate {
+        manifest: "signed manifest".into(),
+        artifact_url: "/woven/v1/updates/1.3.0/woven-deb-x86_64-unknown-linux-musl".into(),
+        signature: String::new(),
+        artifact_key: String::new(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_drain_waits_for_running_commands_and_holds_new_ones() {
+    let install_done = Arc::new(tokio::sync::Notify::new());
+    let update_done = Arc::new(tokio::sync::Notify::new());
+    let drained = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut registry = HandlerRegistry::new();
+    held(&mut registry, "server_install", &install_done);
+    let runs = counting(&mut registry, "server_start");
+    {
+        let (update_done, drained) = (Arc::clone(&update_done), Arc::clone(&drained));
+        registry.register_fn("woven_update", move |ctx, _kind| {
+            let (update_done, drained) = (Arc::clone(&update_done), Arc::clone(&drained));
+            async move {
+                let guard = ctx.drain(Duration::from_secs(20)).await;
+                assert!(guard.is_some(), "the drain timed out");
+                drained.store(true, Ordering::SeqCst);
+                update_done.notified().await;
+                drop(guard);
+                Ok(None)
+            }
+        });
+    }
+    let mut rig = Rig::new(registry).await;
+    let server = Uuid::new_v4();
+    rig.add_server(server).await;
+    rig.connect(false).await;
+
+    let install = command(install());
+    rig.send(&install).await;
+    until_async(|| async {
+        rig.journal_status(install.command_id).await == Some(JournalStatus::Running)
+    })
+    .await;
+    let update = command(woven_update());
+    rig.send(&update).await;
+    until_async(|| async {
+        rig.journal_status(update.command_id).await == Some(JournalStatus::Running)
+    })
+    .await;
+    // A command that arrives during the drain is accepted but held.
+    let start = command(start(server));
+    rig.send(&start).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !drained.load(Ordering::SeqCst),
+        "the drain did not wait for the install"
+    );
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        0,
+        "a new command started during the drain"
+    );
+
+    install_done.notify_one();
+    assert_eq!(
+        rig.result(install.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    let flag = Arc::clone(&drained);
+    until(|| flag.load(Ordering::SeqCst)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        0,
+        "the hold ended before the update did"
+    );
+
+    update_done.notify_one();
+    assert_eq!(
+        rig.result(update.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    assert_eq!(
+        rig.result(start.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_drain_times_out_as_busy_and_lifts_the_hold() {
+    let install_done = Arc::new(tokio::sync::Notify::new());
+    let mut registry = HandlerRegistry::new();
+    held(&mut registry, "server_install", &install_done);
+    let runs = counting(&mut registry, "server_start");
+    registry.register_fn("woven_update", |ctx, _kind| async move {
+        match ctx.drain(Duration::from_millis(300)).await {
+            Some(_) => Ok(None),
+            None => Err(CommandError::new("busy", "commands were still running")),
+        }
+    });
+    let mut rig = Rig::new(registry).await;
+    let server = Uuid::new_v4();
+    rig.add_server(server).await;
+    rig.connect(false).await;
+
+    let install = command(install());
+    rig.send(&install).await;
+    until_async(|| async {
+        rig.journal_status(install.command_id).await == Some(JournalStatus::Running)
+    })
+    .await;
+    let update = command(woven_update());
+    rig.send(&update).await;
+    let result = rig.result(update.command_id).await;
+    assert_eq!(failed_code(&result), "busy");
+    // The install was never interrupted and new commands run again.
+    assert_eq!(
+        rig.journal_status(install.command_id).await,
+        Some(JournalStatus::Running)
+    );
+    let start = command(start(server));
+    rig.send(&start).await;
+    assert_eq!(
+        rig.result(start.command_id).await.outcome,
+        Outcome::Succeeded
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    install_done.notify_one();
+    assert_eq!(
+        rig.result(install.command_id).await.outcome,
+        Outcome::Succeeded
     );
     rig.stop().await;
 }

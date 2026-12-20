@@ -34,6 +34,7 @@ struct Inner {
     states: HashMap<Uuid, ActualState>,
     gone: Vec<AttachOutcome>,
     failing: HashSet<Uuid>,
+    failing_stops: HashSet<Uuid>,
     orphans: Vec<Orphan>,
     calls: Vec<Call>,
     conditions: HashMap<Uuid, Condition>,
@@ -127,6 +128,16 @@ impl FakeRuntime {
         }
     }
 
+    /// Stops of `server` fail and leave it running while `failing` is set.
+    pub fn fail_stops(&self, server: Uuid, failing: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        if failing {
+            inner.failing_stops.insert(server);
+        } else {
+            inner.failing_stops.remove(&server);
+        }
+    }
+
     /// Report `orphan` from `orphans`.
     pub fn add_orphan(&self, orphan: Orphan) {
         self.inner.lock().unwrap().orphans.push(orphan);
@@ -196,6 +207,11 @@ impl Runtime for FakeRuntime {
         let id = id_of(server);
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(Call::Stop(id));
+        if inner.failing_stops.contains(&id) {
+            return Box::pin(std::future::ready(Err(RuntimeError::Failed(
+                "the stop failed".to_owned(),
+            ))));
+        }
         inner.states.insert(id, ActualState::Stopped);
         Box::pin(std::future::ready(Ok(())))
     }

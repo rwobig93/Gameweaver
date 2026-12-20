@@ -152,6 +152,16 @@ impl ServerSource {
     /// The file `file_id` of `server`, presenting the client identity in `tls`. Redirects are
     /// never followed and no proxy is used, like the session connection.
     pub fn new(server: &ServerUrl, tls: ClientConfig, file_id: Uuid) -> Result<Self, InstallError> {
+        Self::at(
+            server,
+            tls,
+            &format!("/woven/v1/files/{}", file_id.hyphenated()),
+        )
+    }
+
+    /// The route `path` of `server` (built by the caller from trusted parts, never from a
+    /// command), with the same client as [`ServerSource::new`].
+    pub fn at(server: &ServerUrl, tls: ClientConfig, path: &str) -> Result<Self, InstallError> {
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .redirect(reqwest::redirect::Policy::none())
@@ -162,7 +172,7 @@ impl ServerSource {
             .user_agent(concat!("gw-woven/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| InstallError::Download(format!("cannot build the HTTP client: {e}")))?;
-        let url = server.https(&format!("/woven/v1/files/{}", file_id.hyphenated()));
+        let url = server.https(path);
         Ok(Self { client, url })
     }
 

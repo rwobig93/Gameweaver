@@ -190,7 +190,61 @@ pub fn manage(action: Action) -> anyhow::Result<()> {
         Action::Start => start(),
         Action::Stop => stop(),
         Action::Status => status(),
+        Action::Prepare => prepare(),
     }
+}
+
+/// `service prepare`: lays out the directories the game and `SteamCMD` accounts reach and
+/// stores their passwords, read from standard input (game account first, then `SteamCMD`).
+/// The installer creates the accounts before this runs; the passwords never leave this process.
+fn prepare() -> anyhow::Result<()> {
+    use crate::runtime::isolation::{
+        GAME_ACCOUNT, GameCredential, IsolationConfig, IsolationMode, STEAM_ACCOUNT,
+        WindowsAccounts, prepare_layout, prepare_steam_layout,
+    };
+
+    let paths = WovenPaths::platform_default()?;
+    let config = crate::config::WovenConfig::load(&paths, false)?;
+    if config.runtime.isolation != IsolationMode::Dedicated {
+        println!("game isolation is off; no account directories to prepare");
+        return Ok(());
+    }
+    let isolation = IsolationConfig::from_woven(&paths, &config);
+    let woven_sid = windows_acl::woven_service_sid();
+    let game_sid = WindowsAccounts::sid(GAME_ACCOUNT)?;
+    let steam_sid = WindowsAccounts::sid(STEAM_ACCOUNT).ok();
+    let mut input = std::io::stdin().lock();
+    let game_password = read_secret_line(&mut input)?;
+    let steam_password = steam_sid
+        .as_ref()
+        .map(|_| read_secret_line(&mut input))
+        .transpose()?;
+    prepare_layout(&isolation, &game_sid, &woven_sid)?;
+    GameCredential::store(
+        &isolation.state_dir,
+        GAME_ACCOUNT,
+        &game_password,
+        &woven_sid,
+    )?;
+    if let (Some(steam_sid), Some(password)) = (&steam_sid, &steam_password) {
+        prepare_steam_layout(&isolation, &game_sid, &woven_sid, steam_sid)?;
+        GameCredential::store(&isolation.state_dir, STEAM_ACCOUNT, password, &woven_sid)?;
+    }
+    println!("prepared the game account directories and stored the account passwords");
+    Ok(())
+}
+
+/// One non-empty line of standard input without its line ending.
+fn read_secret_line(
+    input: &mut impl std::io::BufRead,
+) -> anyhow::Result<zeroize::Zeroizing<String>> {
+    let mut line = zeroize::Zeroizing::new(String::new());
+    input
+        .read_line(&mut line)
+        .context("cannot read a password from standard input")?;
+    let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
+    anyhow::ensure!(!trimmed.is_empty(), "a password line is empty or missing");
+    Ok(zeroize::Zeroizing::new(trimmed))
 }
 
 fn manager(access: ServiceManagerAccess) -> anyhow::Result<ServiceManager> {

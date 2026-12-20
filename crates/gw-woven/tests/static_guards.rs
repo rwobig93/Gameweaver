@@ -175,6 +175,10 @@ fn spawns_process(line: &str) -> bool {
 
 /// A shell as a program or a shell command line.
 fn names_a_shell(line: &str) -> bool {
+    // Comparing a file extension is not naming a program.
+    if line.contains("== Some(\"sh\")") {
+        return false;
+    }
     [
         "\"sh\"",
         "\"/bin/sh\"",
@@ -280,6 +284,10 @@ fn filesystem_access_goes_through_confined_paths_except_where_listed() {
                 "wraps handles from Confined; type names only",
             ),
             (
+                "src/files/scan.rs",
+                "reads permission bits of handles from TrustedOwners::open; type names only",
+            ),
+            (
                 "src/install/download.rs",
                 "writes the resumable download into Woven-owned staging",
             ),
@@ -336,6 +344,10 @@ fn filesystem_access_goes_through_confined_paths_except_where_listed() {
                 "Woven-owned runscript and socket files",
             ),
             ("src/steamcmd/runner.rs", "Woven-owned runscript directory"),
+            (
+                "src/update.rs",
+                "Woven-owned state-directory files with fixed names: the update status, the restore ledger and the database restore",
+            ),
         ],
     );
 }

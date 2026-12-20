@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gw_protocol::envelope::Body;
 use gw_protocol::event::{Event, LogLevel};
+use gw_protocol::inventory::{HostWarning, WARNING_ISOLATION_NONE, WARNING_OWNERSHIP_DRIFT};
 use gw_protocol::limits::Validate;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -47,12 +48,23 @@ pub async fn start(
     ipc_stop: CancellationToken,
 ) -> Result<RuntimeStack, String> {
     let isolation = IsolationConfig::from_woven(paths, config);
+    let mut standing = Vec::new();
     if let Some(warning) = isolation.mode.host_warning() {
         host_warning(&state.outbox, None, warning.to_owned()).await;
+        standing.push(HostWarning {
+            kind: WARNING_ISOLATION_NONE.to_owned(),
+            message: warning.to_owned(),
+        });
     }
     for finding in check_drift(&isolation) {
-        host_warning(&state.outbox, None, format!("isolation drift: {finding}")).await;
+        let message = format!("isolation drift: {finding}");
+        host_warning(&state.outbox, None, message.clone()).await;
+        standing.push(HostWarning {
+            kind: WARNING_OWNERSHIP_DRIFT.to_owned(),
+            message,
+        });
     }
+    crate::inventory::set_standing_warnings(standing);
     let mode = isolation.mode;
     let launcher = IsolationLauncher::new(isolation)
         .map_err(|e| format!("game servers cannot run on this host: {e}"))?;

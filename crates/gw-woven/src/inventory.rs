@@ -8,13 +8,15 @@
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use gw_protocol::command::CommandKind;
 use gw_protocol::envelope::Body;
 use gw_protocol::event::Event;
-use gw_protocol::inventory::{InstallKind, InstalledServer, Inventory, Nic, OsInfo, WovenBuild};
+use gw_protocol::inventory::{
+    HostWarning, InstallKind, InstalledServer, Inventory, Nic, OsInfo, WovenBuild,
+};
 use gw_protocol::limits::{MAX_NAME_BYTES, Validate};
 use gw_protocol::metrics::DiskUsage;
 use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, Networks, System};
@@ -24,6 +26,33 @@ use crate::exec::{CommandContext, CommandError, Handler, HandlerResult, OutboxWr
 use crate::runtime::launch_values::LaunchValueStore;
 use crate::state::{OutboxClass, StateError, StateStore};
 
+/// Standing warnings about this host, reported with every inventory: weakened isolation and
+/// ownership drift found at start.
+static STANDING_WARNINGS: Mutex<Vec<HostWarning>> = Mutex::new(Vec::new());
+
+/// Replace the standing host warnings the inventory reports.
+pub fn set_standing_warnings(warnings: Vec<HostWarning>) {
+    *STANDING_WARNINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = warnings;
+}
+
+fn standing_warnings() -> Vec<HostWarning> {
+    let mut warnings = STANDING_WARNINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    warnings.truncate(MAX_WARNINGS);
+    for warning in &mut warnings {
+        warning.message = clean_to(&warning.message, WARNING_BYTES);
+    }
+    warnings
+}
+
+/// Longest warning text reported.
+const WARNING_BYTES: usize = 512;
+/// Warnings reported at most.
+const MAX_WARNINGS: usize = 32;
 /// Disks reported at most; a host with more lists the first ones.
 const MAX_DISKS: usize = 64;
 /// Interfaces reported at most.
@@ -155,6 +184,7 @@ impl InventoryCollector {
                 target: env!("GW_TARGET").to_owned(),
                 install_kind: read_install_kind(&self.install_kind_paths),
             }),
+            warnings: standing_warnings(),
         };
         inventory
             .servers
@@ -187,8 +217,12 @@ fn build_sha() -> Option<String> {
 /// `text` without control characters, cut to the protocol's name limit on a character
 /// boundary.
 fn clean(text: &str) -> String {
+    clean_to(text, MAX_NAME_BYTES)
+}
+
+fn clean_to(text: &str, max: usize) -> String {
     let mut out: String = text.chars().filter(|c| !c.is_control()).collect();
-    let mut end = out.len().min(MAX_NAME_BYTES);
+    let mut end = out.len().min(max);
     while !out.is_char_boundary(end) {
         end -= 1;
     }
@@ -362,6 +396,29 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, text).unwrap();
         path
+    }
+
+    #[test]
+    fn standing_warnings_are_cleaned_and_limited() {
+        let warning = |kind: &str, message: String| HostWarning {
+            kind: kind.into(),
+            message,
+        };
+        let mut many: Vec<HostWarning> = (0..MAX_WARNINGS + 5)
+            .map(|i| warning("ownership_drift", format!("finding {i}")))
+            .collect();
+        many[0] = warning(
+            "isolation_none",
+            format!("off\n{}", "x".repeat(2 * WARNING_BYTES)),
+        );
+        set_standing_warnings(many);
+        let reported = standing_warnings();
+        assert_eq!(reported.len(), MAX_WARNINGS);
+        assert_eq!(reported[0].kind, "isolation_none");
+        assert!(reported[0].message.len() <= WARNING_BYTES);
+        assert!(!reported[0].message.contains('\n'));
+        set_standing_warnings(Vec::new());
+        assert_eq!(standing_warnings(), Vec::new());
     }
 
     #[test]

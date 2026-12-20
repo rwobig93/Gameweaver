@@ -721,6 +721,7 @@ fn java_definition(min: u16) -> Definition {
     let mut definition = Definition::empty();
     definition.requires = Some(gw_gamedef::Requirements {
         java_min_major: Some(min),
+        ..gw_gamedef::Requirements::default()
     });
     definition
 }

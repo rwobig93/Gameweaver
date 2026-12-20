@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use gw_common::paths::Confined;
-use gw_protocol::backup::{BackupPlan, Quiesce};
+use gw_protocol::backup::{BackupPlan, Quiesce, QuiesceVia};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
 use uuid::Uuid;
@@ -25,6 +25,7 @@ use crate::backup::{
 use crate::console::StdinLink;
 use crate::exec::{CommandContext, CommandError, codes};
 use crate::runtime::isolation::{IsolationConfig, IsolationLauncher};
+use crate::runtime::native::RconStop;
 use crate::runtime::{Runtime, launch};
 use crate::state::{ServerRecord, StateStore};
 
@@ -39,6 +40,8 @@ pub struct BackupDeps {
     pub runtime: Option<Arc<dyn Runtime>>,
     /// Console input of running servers, for quiesce commands.
     pub stdin: Option<Arc<dyn StdinLink>>,
+    /// RCON of running servers, for quiesce commands a game takes over RCON.
+    pub rcon: Option<Arc<dyn RconStop>>,
     /// Runs the archive and extract work.
     pub worker: Arc<dyn BackupWorker>,
     /// Where archives live.
@@ -85,6 +88,7 @@ pub fn register_for_host(
     state: &StateStore,
     runtime: &Arc<dyn Runtime>,
     stdin: Option<Arc<dyn StdinLink>>,
+    rcon: Option<Arc<dyn RconStop>>,
 ) {
     let isolation = IsolationConfig::from_woven(paths, config);
     let launcher = match IsolationLauncher::new(isolation.clone()) {
@@ -113,6 +117,7 @@ pub fn register_for_host(
             state: state.clone(),
             runtime: Some(Arc::clone(runtime)),
             stdin,
+            rcon,
             worker: Arc::new(worker),
             layout: BackupLayout {
                 backups_root: config.paths.backups_root.clone(),
@@ -282,22 +287,45 @@ async fn is_running(deps: &BackupDeps, record: &ServerRecord) -> Result<bool, Co
         .map_err(|e| CommandError::new(codes::RUNTIME_FAILED, e.to_string()))
 }
 
-/// Send `commands` to `server_id`'s console in order; a failure is logged and the rest are
+/// What quiesce commands are sent through; a channel the host lacks sends nothing.
+#[derive(Clone, Copy, Default)]
+pub struct QuiesceLinks<'a> {
+    /// The game's console input.
+    pub stdin: Option<&'a dyn StdinLink>,
+    /// The game's RCON port.
+    pub rcon: Option<&'a dyn RconStop>,
+}
+
+/// Send `commands` to `server_id` over `via` in order; a failure is logged and the rest are
 /// still sent. Returns how many went out.
-async fn send_console(
-    stdin: Option<&dyn StdinLink>,
+async fn send_commands(
+    links: QuiesceLinks<'_>,
+    via: QuiesceVia,
     server_id: Uuid,
     commands: &[String],
 ) -> usize {
-    let Some(stdin) = stdin else {
-        return 0;
-    };
     let mut sent = 0;
     for line in commands {
-        match super::console::send_input(stdin, server_id, line).await {
-            Ok(_) => sent += 1,
-            Err(error) => {
-                tracing::warn!(server = %server_id, code = %error.code, "a quiesce command was not sent");
+        let outcome = match via {
+            QuiesceVia::Console => match links.stdin {
+                Some(stdin) => super::console::send_input(stdin, server_id, line)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.code),
+                None => return sent,
+            },
+            QuiesceVia::Rcon => match links.rcon {
+                Some(rcon) => rcon
+                    .send(server_id, line)
+                    .await
+                    .map_err(|_| "rcon_failed".to_owned()),
+                None => return sent,
+            },
+        };
+        match outcome {
+            Ok(()) => sent += 1,
+            Err(code) => {
+                tracing::warn!(server = %server_id, %code, "a quiesce command was not sent");
             }
         }
     }
@@ -308,7 +336,7 @@ async fn send_console(
 /// wait, then `work`, then the `after` commands, which are sent whenever a `before` command
 /// went out, also when `work` failed or `cancelled` fired during the wait.
 pub async fn run_quiesced<T>(
-    stdin: Option<&dyn StdinLink>,
+    links: QuiesceLinks<'_>,
     server_id: Uuid,
     quiesce: Option<&Quiesce>,
     cancelled: impl Future<Output = ()>,
@@ -317,13 +345,14 @@ pub async fn run_quiesced<T>(
     let Some(quiesce) = quiesce else {
         return work.await;
     };
-    let paused = send_console(stdin, server_id, &quiesce.before).await > 0;
+    let via = quiesce.via;
+    let paused = send_commands(links, via, server_id, &quiesce.before).await > 0;
     if quiesce.wait_secs > 0 {
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(u64::from(quiesce.wait_secs))) => {}
             () = cancelled => {
                 if paused {
-                    send_console(stdin, server_id, &quiesce.after).await;
+                    send_commands(links, via, server_id, &quiesce.after).await;
                 }
                 return Err(CommandError::cancelled());
             }
@@ -331,7 +360,7 @@ pub async fn run_quiesced<T>(
     }
     let result = work.await;
     if paused {
-        send_console(stdin, server_id, &quiesce.after).await;
+        send_commands(links, via, server_id, &quiesce.after).await;
     }
     result
 }
@@ -364,7 +393,10 @@ async fn create(
     };
     ctx.progress("archiving", None, message).await?;
     let result = run_quiesced(
-        deps.stdin.as_deref(),
+        QuiesceLinks {
+            stdin: deps.stdin.as_deref(),
+            rcon: deps.rcon.as_deref(),
+        },
         server_id,
         quiesce.as_ref(),
         ctx.cancelled(),

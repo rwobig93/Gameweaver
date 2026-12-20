@@ -178,6 +178,19 @@ impl StateStore {
         Ok(())
     }
 
+    /// Write a consistent copy of `woven.db` (never `runtime.db`) to the new file `dest`
+    /// with `VACUUM INTO`, for an update rollback to restore.
+    pub async fn snapshot_woven(&self, dest: &Path) -> Result<(), StateError> {
+        let dest = dest
+            .to_str()
+            .ok_or_else(|| StateError::invalid("snapshot path", "not valid UTF-8"))?;
+        sqlx::query("VACUUM INTO ?")
+            .bind(dest)
+            .execute(&self.woven_pool)
+            .await?;
+        Ok(())
+    }
+
     /// Close both databases, checkpointing their logs.
     pub async fn close(self) {
         self.woven_pool.close().await;

@@ -118,6 +118,10 @@ pub struct ConnectionConfig {
     pub status_file: Option<PathBuf>,
     /// Optional features announced in `hello`.
     pub capabilities: Vec<String>,
+    /// How the update helper's last attempt ended, mirrored in `hello`.
+    pub update_outcome: Option<gw_protocol::envelope::UpdateOutcome>,
+    /// Versions the update helper failed or rolled back, mirrored in `hello`.
+    pub failed_versions: Vec<String>,
 }
 
 impl Default for ConnectionConfig {
@@ -136,6 +140,8 @@ impl Default for ConnectionConfig {
             send_rate: SEND_RATE,
             status_file: None,
             capabilities: Vec::new(),
+            update_outcome: None,
+            failed_versions: Vec::new(),
         }
     }
 }
@@ -560,8 +566,8 @@ impl Supervisor {
             arch: self.facts.arch.clone(),
             hostname: self.facts.hostname.clone(),
             capabilities: self.config.capabilities.clone(),
-            update_outcome: None,
-            failed_versions: Vec::new(),
+            update_outcome: self.config.update_outcome.clone(),
+            failed_versions: self.config.failed_versions.clone(),
         }
     }
 

@@ -51,6 +51,12 @@ pub enum SteamError {
     /// The install finished but no app manifest names a build.
     #[error("the app manifest is missing or names no build: {0}")]
     ManifestMissing(String),
+    /// `SteamCMD` could not download a Workshop item (any cause but the two below).
+    #[error("the workshop item could not be downloaded: {0}")]
+    WorkshopDownloadFailed(String),
+    /// The Workshop item is visible only to accounts that own it or its game.
+    #[error("the workshop item needs a Steam account that owns it: {0}")]
+    WorkshopNeedsAccount(String),
     /// The server did not hand out the command's Steam source.
     #[error("the Steam source of this command is not available: {0}")]
     SourceUnavailable(String),
@@ -89,6 +95,8 @@ impl SteamError {
             Self::Bootstrap(_) => "steamcmd_bootstrap_failed",
             Self::LinkPlanted(_) => "steam_link_planted",
             Self::ManifestMissing(_) => "steam_manifest_missing",
+            Self::WorkshopDownloadFailed(_) => "workshop_download_failed",
+            Self::WorkshopNeedsAccount(_) => "workshop_needs_account",
             Self::SourceUnavailable(_) => "steam_source_unavailable",
             Self::AccountForbidden => gw_protocol::steam::STEAM_ACCOUNT_FORBIDDEN,
             Self::Unavailable(_) => "steamcmd_unavailable",
@@ -154,6 +162,25 @@ pub fn classify_line(line: &str, app_id: u32) -> LineEvent {
     }
     if let Some(progress) = parse_progress(line) {
         return LineEvent::Progress(progress);
+    }
+    if lower.starts_with("error! download item") {
+        // `ERROR! Download item <id> failed (<reason>).`
+        if lower.contains("access denied")
+            || lower.contains("no subscription")
+            || lower.contains("not logged in")
+        {
+            return LineEvent::Error(SteamError::WorkshopNeedsAccount(clip(line)));
+        }
+        if lower.contains("timeout")
+            || lower.contains("timed out")
+            || lower.contains("no connection")
+        {
+            return LineEvent::Error(SteamError::UpdateInterrupted(clip(line)));
+        }
+        if lower.contains("disk write failure") || lower.contains("disk space") {
+            return LineEvent::Error(SteamError::DiskFull(clip(line)));
+        }
+        return LineEvent::Error(SteamError::WorkshopDownloadFailed(clip(line)));
     }
     if lower.contains("rate limit exceeded") || lower.contains("ratelimitexceeded") {
         return LineEvent::Error(SteamError::RateLimited);
@@ -306,6 +333,22 @@ mod tests {
         assert_eq!(
             code("FAILED (Invalid Login Auth Code)"),
             "steam_guard_invalid"
+        );
+        assert_eq!(
+            code("ERROR! Download item 450814997 failed (Failure)."),
+            "workshop_download_failed"
+        );
+        assert_eq!(
+            code("ERROR! Download item 450814997 failed (Access Denied)."),
+            "workshop_needs_account"
+        );
+        assert_eq!(
+            code("ERROR! Download item 450814997 failed (No subscription)."),
+            "workshop_needs_account"
+        );
+        assert_eq!(
+            code("ERROR! Download item 450814997 failed (Timeout)."),
+            "steam_update_interrupted"
         );
         assert_eq!(code("FAILED (Account Logon Denied)"), "steam_guard_invalid");
         assert_eq!(

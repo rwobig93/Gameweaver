@@ -21,6 +21,9 @@ gw-gamedef.workspace = true
 gw-protocol.workspace = true
 gw-query.workspace = true
 gw-shim.workspace = true
+gw-update.workspace = true
+gw-update-helper.workspace = true
+jiff.workspace = true
 rcgen.workspace = true
 regex-automata = { workspace = true, features = ["meta"] }
 reqwest.workspace = true
@@ -72,6 +75,8 @@ gw-db.workspace = true
 gw-server = { path = "../gw-server" }
 gw-shim = { workspace = true, features = ["shim"] }
 gw-testkit.workspace = true
+# Swaps in the test-only release keys so the signed fixtures verify in update tests.
+gw-update = { workspace = true, features = ["test-keys"] }
 secrecy.workspace = true
 sqlx = { workspace = true, features = ["postgres", "tls-rustls-aws-lc-rs"] }
 tempfile.workspace = true

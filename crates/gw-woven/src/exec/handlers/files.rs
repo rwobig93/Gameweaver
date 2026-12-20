@@ -28,7 +28,7 @@ use crate::keystore::Keystore;
 use crate::runtime::isolation::{self, IsolationConfig};
 
 /// The kinds these handlers serve.
-pub const KINDS: [&str; 7] = [
+pub const KINDS: [&str; 8] = [
     "file_list",
     "file_read",
     "file_write",
@@ -36,6 +36,7 @@ pub const KINDS: [&str; 7] = [
     "file_rename",
     "file_mkdir",
     "repair_permissions",
+    "discovery_scan",
 ];
 
 /// Progress is reported each time this share of a transfer (in percent) is done.
@@ -409,6 +410,16 @@ impl FileHandlers {
                     entries: listing.entries,
                     truncated: listing.truncated,
                     skipped: listing.skipped,
+                }))
+            }
+            CommandKind::DiscoveryScan { server_id } => {
+                let root = self.root(ctx, server_id).await?;
+                let owners = Arc::clone(&self.owners);
+                let found = blocking(move || files::scan::scan(&root, &owners)).await?;
+                Ok(Some(ResultData::DiscoveryScan {
+                    files: found.files,
+                    truncated: found.truncated,
+                    skipped: found.skipped,
                 }))
             }
             CommandKind::FileRead {

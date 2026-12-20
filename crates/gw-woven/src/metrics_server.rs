@@ -5,8 +5,8 @@
 //! for it (the shim: `main_pid` of the Linux unit, the shim process on Windows), so servers
 //! that Woven re-attached after a restart keep reporting from their runtime record alone.
 //! A server with several launch steps adds the trees below each step's own supervisor (its
-//! record in `server_step_runtime`) to the primary's; network figures stay those of the
-//! primary unit.
+//! record in `server_step_runtime`) to the primary's; network rates add up the primary unit and
+//! the units of the steps.
 //! Processes that detach from their parent leave the tree and are not counted.
 //!
 //! [`run`] queues one `server_metrics` event per running server every [`REPORT_INTERVAL`]
@@ -14,7 +14,7 @@
 //! accounting (systemd enables it for units with `IPAddressDeny=`, which the game unit has);
 //! elsewhere nothing is reported and the server shows the network as unavailable.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
@@ -156,11 +156,11 @@ impl ProcessTable {
     }
 }
 
-/// Reads the cumulative network counters of one server, where the host keeps them.
+/// Reads the cumulative network counters of one process unit, where the host keeps them.
 pub trait NetCounters: std::fmt::Debug + Send + Sync {
-    /// Bytes received and sent by the server's processes since its unit started, or `None`
-    /// when the host does not account them.
-    fn read(&self, server_id: Uuid) -> BoxFuture<'_, Option<(u64, u64)>>;
+    /// Bytes received and sent by the processes of `unit` since it started, or `None` when the
+    /// host does not account them.
+    fn read(&self, unit: &str) -> BoxFuture<'_, Option<(u64, u64)>>;
 }
 
 /// A host that accounts no per-server network use.
@@ -168,7 +168,7 @@ pub trait NetCounters: std::fmt::Debug + Send + Sync {
 pub struct NoNetCounters;
 
 impl NetCounters for NoNetCounters {
-    fn read(&self, _server_id: Uuid) -> BoxFuture<'_, Option<(u64, u64)>> {
+    fn read(&self, _unit: &str) -> BoxFuture<'_, Option<(u64, u64)>> {
         Box::pin(std::future::ready(None))
     }
 }
@@ -205,17 +205,30 @@ pub fn parse_ip_counters(text: &str) -> Option<(u64, u64)> {
     }
 }
 
+/// Whether `unit` is a game unit name Woven made (`gw-game@<instance>.service`): the only
+/// names handed to `systemctl`.
+pub fn is_game_unit(unit: &str) -> bool {
+    unit.strip_prefix("gw-game@")
+        .and_then(|rest| rest.strip_suffix(".service"))
+        .is_some_and(|instance| {
+            !instance.is_empty()
+                && instance.len() <= 128
+                && instance
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+        })
+}
+
 #[cfg(unix)]
 mod unit {
     use std::path::PathBuf;
     use std::process::Stdio;
 
     use futures_util::future::BoxFuture;
-    use uuid::Uuid;
 
-    use super::{NetCounters, parse_ip_counters};
+    use super::{NetCounters, is_game_unit, parse_ip_counters};
 
-    /// Reads the IP accounting of `gw-game@<id>.service` through `systemctl show`.
+    /// Reads the IP accounting of a `gw-game@<instance>.service` unit through `systemctl show`.
     #[derive(Debug, Clone)]
     pub struct UnitIpCounters {
         program: PathBuf,
@@ -230,15 +243,19 @@ mod unit {
     }
 
     impl NetCounters for UnitIpCounters {
-        fn read(&self, server_id: Uuid) -> BoxFuture<'_, Option<(u64, u64)>> {
+        fn read(&self, unit: &str) -> BoxFuture<'_, Option<(u64, u64)>> {
+            let unit = unit.to_owned();
             Box::pin(async move {
+                if !is_game_unit(&unit) {
+                    return None;
+                }
                 let output = tokio::process::Command::new(&self.program)
                     .args([
                         "show",
                         "--property=IPIngressBytes",
                         "--property=IPEgressBytes",
                     ])
-                    .arg(format!("gw-game@{server_id}.service"))
+                    .arg(&unit)
                     .env_clear()
                     .env("SYSTEMD_PAGER", "")
                     .stdin(Stdio::null())
@@ -334,12 +351,19 @@ impl ServerSampler {
     ) -> Vec<ServerMetrics> {
         let entries = self.processes().await;
         let mut step_roots: HashMap<&str, Vec<u32>> = HashMap::new();
+        let mut step_units: HashMap<&str, Vec<&str>> = HashMap::new();
         for record in records.iter().filter(|r| r.step.is_some()) {
             if let Some(root) = root_pid(record) {
                 step_roots
                     .entry(record.server_id.as_str())
                     .or_default()
                     .push(root);
+            }
+            if let Some(unit) = record.unit_name.as_deref() {
+                step_units
+                    .entry(record.server_id.as_str())
+                    .or_default()
+                    .push(unit);
             }
         }
         let mut out = Vec::new();
@@ -357,17 +381,32 @@ impl ServerSampler {
                 continue;
             };
             live.insert(server_id);
-            let net = match self.counters.read(server_id).await {
-                Some((rx, tx)) => {
-                    let (rx_rate, tx_rate) = self
-                        .rates
-                        .entry(server_id)
-                        .or_default()
-                        .observe(Instant::now(), [("unit".to_owned(), rx, tx)]);
-                    Some((rx_rate, tx_rate))
+            // The primary unit and the units of the helper steps each keep their own
+            // counters; the server's rate is the sum of their rates.
+            let units = record
+                .unit_name
+                .as_deref()
+                .into_iter()
+                .chain(
+                    step_units
+                        .get(record.server_id.as_str())
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                )
+                .collect::<BTreeSet<_>>();
+            let mut readings = Vec::new();
+            for unit in units {
+                if let Some((rx, tx)) = self.counters.read(unit).await {
+                    readings.push((unit.to_owned(), rx, tx));
                 }
-                None => None,
-            };
+            }
+            let net = (!readings.is_empty()).then(|| {
+                self.rates
+                    .entry(server_id)
+                    .or_default()
+                    .observe(Instant::now(), readings)
+            });
             let uptime = u64::try_from(now_unix.saturating_sub(record.launched_at)).unwrap_or(0);
             out.push(build_metrics(
                 server_id,
@@ -694,11 +733,96 @@ mod tests {
         assert!(orphaned.is_empty(), "{orphaned:?}");
     }
 
+    /// Counters that grow on every read and remember which units were asked.
+    #[derive(Debug, Default)]
+    struct GrowingCounters {
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl NetCounters for GrowingCounters {
+        fn read(&self, unit: &str) -> BoxFuture<'_, Option<(u64, u64)>> {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(unit.to_owned());
+            let reads = asked.iter().filter(|u| *u == unit).count() as u64;
+            Box::pin(std::future::ready(Some((reads * 1000, reads * 10))))
+        }
+    }
+
+    #[tokio::test]
+    async fn helper_step_units_add_their_network_rates_to_the_servers() {
+        let exe = std::env::current_exe().unwrap();
+        let mut primary = spawn_helper(&exe, "sleeper");
+        let mut helper = spawn_helper(&exe, "sleeper");
+        let server = Uuid::new_v4();
+        let record = |pid: u32, unit: &str, step: Option<&str>| {
+            let mut record = RuntimeRecord::new(
+                server.to_string(),
+                Uuid::new_v4().to_string(),
+                crate::state::RuntimeKind::Systemd,
+                0,
+            );
+            record.main_pid = Some(i64::from(pid));
+            record.unit_name = Some(unit.to_owned());
+            record.step = step.map(|key| crate::state::StepRef {
+                key: key.to_owned(),
+                index: 1,
+                channel_id: gw_protocol::launch::step_channel(server, key).to_string(),
+            });
+            record
+        };
+        let records = [
+            record(primary.id(), "gw-game@main.service", None),
+            record(helper.id(), "gw-game@helper.service", Some("db")),
+        ];
+        let counters = Arc::new(GrowingCounters::default());
+        let mut sampler = ServerSampler::new(counters.clone());
+        let mut observed = None;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while tokio::time::Instant::now() < deadline {
+            let rates = sampler.sample(&records, 0, |_| None).await;
+            if let [metrics] = rates.as_slice()
+                && metrics.net_rx_bytes_per_sec.is_some_and(|rate| rate > 0)
+            {
+                observed = Some(metrics.clone());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = primary.kill();
+        let _ = helper.kill();
+        let _ = primary.wait();
+        let _ = helper.wait();
+        assert!(observed.is_some(), "a rate was reported");
+        let asked = counters.asked.lock().unwrap().clone();
+        for unit in ["gw-game@main.service", "gw-game@helper.service"] {
+            assert!(asked.iter().any(|u| u == unit), "{unit} was not read");
+        }
+    }
+
+    #[test]
+    fn only_game_units_reach_systemctl() {
+        assert!(is_game_unit(
+            "gw-game@0190a000-0000-7000-8000-000000000001.service"
+        ));
+        assert!(is_game_unit("gw-game@srv-1_db.service"));
+        for bad in [
+            "",
+            "--user",
+            "gw-game@.service",
+            "gw-game@a b.service",
+            "gw-game@a.service --now",
+            "ssh.service",
+            "gw-game@a/b.service",
+        ] {
+            assert!(!is_game_unit(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn no_counters_means_the_network_is_unavailable() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        assert_eq!(rt.block_on(NoNetCounters.read(Uuid::new_v4())), None);
+        assert_eq!(rt.block_on(NoNetCounters.read("gw-game@a.service")), None);
     }
 }

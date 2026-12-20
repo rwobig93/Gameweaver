@@ -16,6 +16,7 @@
 //! All functions here block; the handlers in `exec::handlers::files` run them on blocking
 //! threads.
 
+pub mod scan;
 pub mod transfer;
 
 use std::fs::File;

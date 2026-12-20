@@ -388,3 +388,63 @@ fn a_huge_directory_is_truncated_within_the_list_limit() {
     assert_eq!(listing.entries.len(), MAX_LIST_ITEMS);
     gw_protocol::files::validate_entries(&listing.entries).unwrap();
 }
+
+mod scan_tests {
+    use super::*;
+    use gw_protocol::discovery::DiscoveredFormat;
+
+    fn write(fx: &Fixture, rel: &str, bytes: &[u8]) {
+        let path = fx.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_scan_lists_executables_and_configs_with_their_formats() {
+        let fx = Fixture::new();
+        write(&fx, "MyGameServer.exe", b"MZ");
+        write(&fx, "start.sh", b"#!/bin/sh\n");
+        write(&fx, "Config/server.ini", b"[Server]\nName=x\n");
+        write(&fx, "settings.json", b"{\"a\":1}");
+        write(&fx, "assets/deep/atlas.json", b"{}");
+        write(&fx, "readme.txt", b"hi");
+        write(&fx, ".gameweaver/state.json", b"{}");
+        let found = scan::scan(&fx.confined(), &fx.me()).unwrap();
+        let paths: Vec<&str> = found.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&"MyGameServer.exe"), "{paths:?}");
+        assert!(paths.contains(&"start.sh"), "{paths:?}");
+        assert!(paths.contains(&"Config/server.ini"), "{paths:?}");
+        assert!(paths.contains(&"settings.json"), "{paths:?}");
+        assert!(!paths.contains(&"assets/deep/atlas.json"), "{paths:?}");
+        assert!(!paths.contains(&"readme.txt"), "{paths:?}");
+        assert!(
+            !paths.iter().any(|p| p.starts_with(".gameweaver")),
+            "{paths:?}"
+        );
+        let ini = found
+            .files
+            .iter()
+            .find(|f| f.path == "Config/server.ini")
+            .unwrap();
+        assert_eq!(ini.format, DiscoveredFormat::Ini);
+    }
+
+    #[test]
+    fn files_of_an_untrusted_owner_are_counted_not_read() {
+        let fx = Fixture::new();
+        write(&fx, "server.cfg", b"a=b\n");
+        let foreign = TrustedOwners::new(vec![other_owner()]);
+        let found = scan::scan(&fx.confined(), &foreign).unwrap();
+        assert_eq!(found.files, Vec::new());
+        assert_eq!(found.skipped, 1);
+    }
+
+    #[test]
+    fn a_large_config_is_not_a_candidate() {
+        let fx = Fixture::new();
+        let big = vec![b'a'; usize::try_from(scan::MAX_CONFIG_BYTES).unwrap() + 1];
+        write(&fx, "server.json", &big);
+        let found = scan::scan(&fx.confined(), &fx.me()).unwrap();
+        assert_eq!(found.files, Vec::new());
+    }
+}

@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex};
 use futures_util::future::BoxFuture;
 use gw_common::hash::{HashAlgorithm, digest_reader};
 use gw_common::paths::Confined;
-use gw_protocol::backup::Quiesce;
+use gw_protocol::backup::{Quiesce, QuiesceVia};
 use gw_woven::backup::{
     BackupLayout, BackupWorker, ChildTask, CreateRequest, ExtractRequest, OwnerId, codes, create,
     restore,
 };
 use gw_woven::console::{StdinError, StdinLink};
-use gw_woven::exec::handlers::backup::run_quiesced;
+use gw_woven::exec::handlers::backup::{QuiesceLinks, run_quiesced};
 use uuid::Uuid;
 
 struct Rig {
@@ -287,10 +287,14 @@ async fn quiesce_commands_are_sent_in_order() {
         before: vec!["save-off".to_owned(), "save-all flush".to_owned()],
         after: vec!["save-on".to_owned()],
         wait_secs: 0,
+        via: QuiesceVia::Console,
     };
     let log = Arc::clone(&recorder);
     let result = run_quiesced(
-        Some(recorder.as_ref() as &dyn StdinLink),
+        QuiesceLinks {
+            stdin: Some(recorder.as_ref() as &dyn StdinLink),
+            rcon: None,
+        },
         Uuid::new_v4(),
         Some(&quiesce),
         std::future::pending(),
@@ -308,7 +312,10 @@ async fn quiesce_commands_are_sent_in_order() {
 
     let failing = Arc::new(Recorder::default());
     let result: Result<(), _> = run_quiesced(
-        Some(failing.as_ref() as &dyn StdinLink),
+        QuiesceLinks {
+            stdin: Some(failing.as_ref() as &dyn StdinLink),
+            rcon: None,
+        },
         Uuid::new_v4(),
         Some(&quiesce),
         std::future::pending(),
@@ -326,6 +333,74 @@ async fn quiesce_commands_are_sent_in_order() {
         ["save-off", "save-all flush", "save-on"],
         "the game's saves are resumed after a failed archive"
     );
+}
+
+#[derive(Debug, Default)]
+struct RconRecorder(Mutex<Vec<String>>);
+
+impl gw_woven::runtime::native::RconStop for RconRecorder {
+    fn send<'a>(&'a self, _server_id: Uuid, command: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        self.0.lock().unwrap().push(command.to_owned());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
+    let console = Arc::new(Recorder::default());
+    let rcon = Arc::new(RconRecorder::default());
+    let quiesce = Quiesce {
+        before: vec!["save-off".to_owned(), "save-all".to_owned()],
+        after: vec!["save-on".to_owned()],
+        wait_secs: 0,
+        via: QuiesceVia::Rcon,
+    };
+    let log = Arc::clone(&rcon);
+    let result = run_quiesced(
+        QuiesceLinks {
+            stdin: Some(console.as_ref() as &dyn StdinLink),
+            rcon: Some(rcon.as_ref() as &dyn gw_woven::runtime::native::RconStop),
+        },
+        Uuid::new_v4(),
+        Some(&quiesce),
+        std::future::pending(),
+        async move {
+            log.0.lock().unwrap().push("ARCHIVE".to_owned());
+            Ok(())
+        },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(
+        *rcon.0.lock().unwrap(),
+        ["save-off", "save-all", "ARCHIVE", "save-on"]
+    );
+    assert!(
+        console.0.lock().unwrap().is_empty(),
+        "nothing goes to the console"
+    );
+
+    // Without an RCON link nothing is sent and the saves were never paused.
+    let unpaused = Arc::new(RconRecorder::default());
+    let ran = Arc::new(Mutex::new(false));
+    let flag = Arc::clone(&ran);
+    let result = run_quiesced(
+        QuiesceLinks {
+            stdin: Some(console.as_ref() as &dyn StdinLink),
+            rcon: None,
+        },
+        Uuid::new_v4(),
+        Some(&quiesce),
+        std::future::pending(),
+        async move {
+            *flag.lock().unwrap() = true;
+            Ok(())
+        },
+    )
+    .await;
+    assert!(result.is_ok() && *ran.lock().unwrap());
+    assert!(unpaused.0.lock().unwrap().is_empty());
+    assert!(console.0.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

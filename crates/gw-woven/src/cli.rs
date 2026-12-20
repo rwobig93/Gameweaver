@@ -125,6 +125,10 @@ pub enum ServiceAction {
     Stop,
     /// Show the service state.
     Status,
+    /// Windows: lay out the game account's directories and store the account passwords read
+    /// from standard input (game, then `SteamCMD` account); run elevated by the installer after
+    /// `install`.
+    Prepare,
 }
 
 /// Run `command`.
