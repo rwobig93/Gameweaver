@@ -50,6 +50,9 @@ use crate::rbac::{Authz, Policy, Principal, Routes, Scope};
 const INTERNAL_ERROR: u16 = 1011;
 /// Time a closing connection waits for the peer's close reply.
 const CLOSE_GRACE: Duration = Duration::from_secs(1);
+/// How long a check that found its session gone waits for the notice of a rotation: the
+/// database change commits before the notice is published.
+const ROTATION_GRACE: Duration = Duration::from_millis(500);
 /// Messages a client may send in a burst.
 const BURST: f64 = 128.0;
 /// Messages per second a client may sustain.
@@ -401,6 +404,7 @@ impl Connection {
 
         let mut checking: Option<tokio::task::JoinHandle<Rechecked>> = None;
         let mut flow = self.check_session().await;
+        flow = self.confirm_ended(&mut feeds.sessions, flow).await;
         while matches!(flow, Flow::Continue) {
             flow = tokio::select! {
                 biased;
@@ -423,7 +427,8 @@ impl Connection {
                     }
                 } => {
                     checking = None;
-                    self.apply_recheck(result).await
+                    let flow = self.apply_recheck(result).await;
+                    self.confirm_ended(&mut feeds.sessions, flow).await
                 }
                 _ = recheck.tick(), if checking.is_none() => {
                     checking = Some(self.start_recheck());
@@ -513,6 +518,31 @@ impl Connection {
             Ok(_) | Err(RecvError::Closed) => Flow::Continue,
             Err(RecvError::Lagged(_)) => self.check_session().await,
         }
+    }
+
+    /// A check found the session gone. Wait briefly for the notice of a rotation the check
+    /// outran; a session that was rotated is checked again under its new id, and only a
+    /// session that is still gone closes the socket.
+    async fn confirm_ended(
+        &mut self,
+        sessions: &mut broadcast::Receiver<SessionRevoked>,
+        flow: Flow,
+    ) -> Flow {
+        if !matches!(flow, Flow::Close(close_code::SESSION_ENDED, _)) {
+            return flow;
+        }
+        let started = self.key;
+        let deadline = Instant::now() + ROTATION_GRACE;
+        while let Ok(event) = tokio::time::timeout_at(deadline, sessions.recv()).await {
+            let next = self.on_session_event(event).await;
+            if !matches!(next, Flow::Continue) {
+                return next;
+            }
+            if self.key != started {
+                return self.check_session().await;
+            }
+        }
+        flow
     }
 
     /// Start a periodic check in its own task, so the loop keeps serving the socket meanwhile.

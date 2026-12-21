@@ -18,7 +18,8 @@ use gw_protocol::browser::{
     ClientMessage, ErrorCode, EventPayload, NotificationLevel, ServerMessage, UnsubscribeReason,
     close_code,
 };
-use gw_server::auth::session::Sessions;
+use gw_server::auth::OpaqueToken;
+use gw_server::auth::session::{SessionKey, SessionRevoked, Sessions};
 use gw_server::client_ip::{ClientIpResolver, IpNet};
 use gw_server::events::{EventBus, Topic};
 use gw_server::notifications::NewNotification;
@@ -529,6 +530,46 @@ async fn a_rotated_session_keeps_its_socket_and_the_new_id_controls_it() {
             socket.expect_close(Duration::from_secs(1)).await,
             Some(close_code::SESSION_ENDED)
         );
+        live.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_outruns_the_rotation_notice_does_not_end_the_socket() {
+    with_each_backend(|db, _| async move {
+        let limits = SocketLimits {
+            recheck_interval: Duration::from_millis(100),
+            ..SocketLimits::default()
+        };
+        let (world, live) = serve_with(db, EventBus::new(), limits).await;
+        let old = cookie(&world, Who::Owner).await;
+        let mut socket = live.connect(&old).await;
+        let sessions = Sessions::new(world.db(), &world.app.state.auth);
+        let current = sessions.authenticate(&old).await.unwrap();
+
+        // The database changes first and the notice follows later, as in a real rotation.
+        let new_key = SessionKey(OpaqueToken::generate().unwrap().hash());
+        let repo = SqlSessionRepo::new(world.db().clone());
+        let (from, to) = (current.key.0, new_key.0);
+        world
+            .db()
+            .tx(move |tx| {
+                Box::pin(
+                    async move { repo.rotate_in(tx, &from, &to, "2030-01-01T00:00:00Z").await },
+                )
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        world.app.state.auth.hub.publish(SessionRevoked::Rotated {
+            user_id: current.user.id.clone(),
+            from: current.key,
+            to: new_key,
+        });
+
+        socket.send(&ClientMessage::Ping).await;
+        assert_eq!(socket.expect_message().await, ServerMessage::Pong);
         live.stop().await;
     })
     .await;

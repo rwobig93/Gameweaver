@@ -93,7 +93,7 @@ The periodic check (address rules, session, second factor, every subscription) r
 
 ## Session binding
 
-A socket is bound to its session. Sign-out, sign-out-everywhere, password change and account disable publish on `SessionHub` and close the socket with 4401 within a moment; a rotated session id moves the socket to the new id. Revocations made in another process (the recovery CLI, another instance) never reach `SessionHub`, so each socket also re-checks its session every 15 seconds without counting that as session activity.
+A socket is bound to its session. Sign-out, sign-out-everywhere, password change and account disable publish on `SessionHub` and close the socket with 4401 within a moment; a rotated session id moves the socket to the new id. A check that finds the session gone waits up to 0.5 seconds for the notice of a rotation it outran, then checks again under the new id, and closes with 4401 only if the session is still gone. Revocations made in another process (the recovery CLI, another instance) never reach `SessionHub`, so each socket also re-checks its session every 15 seconds without counting that as session activity.
 
 ## Notifications
 
