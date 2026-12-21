@@ -1,7 +1,7 @@
 //! An in-process SMTP server for tests: it listens on a loopback port, speaks enough of
 //! RFC 5321 for a client to greet, sign in and deliver a message, and records what it saw.
 //!
-//! Include with `#[path = "support/smtp.rs"] mod smtp;`.
+//! Declared once in `tests/it/main.rs` as `smtp`.
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::{Arc, Mutex};

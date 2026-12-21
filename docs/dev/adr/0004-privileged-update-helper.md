@@ -138,7 +138,7 @@ The helper crate has none. Handle-based ACLs (`gw_common::acl::apply_sddl`) and 
 ## Evidence
 
 - Linux polkit and Windows SCM grants: [ADR 0003, Update helper](0003-persistent-game-processes.md#update-helper) (spike with a stand-in helper on Debian 13, Rocky 10 and Windows 11)
-- Unprivileged tests in `crates/gw-update-helper`: apply, rollback and recover for every kind against a fake platform with a simulated component (`src/flow_tests.rs`); seeding (signed listings accepted and refused, a seeded deb and rpm rolling back, fixed cache names, links and directories refused); signed-manifest refusals with the `gw-update` test fixtures; link, junction and hard-link refusal; SID and SDDL construction; packaging text (`tests/packaging.rs`)
+- Unprivileged tests in `crates/gw-update-helper`: apply, rollback and recover for every kind against a fake platform with a simulated component (`src/flow_tests.rs`); seeding (signed listings accepted and refused, a seeded deb and rpm rolling back, fixed cache names, links and directories refused); signed-manifest refusals with the `gw-update` test fixtures; link, junction and hard-link refusal; SID and SDDL construction; packaging text (`tests/it/packaging.rs`)
 
 ## Open checks
 

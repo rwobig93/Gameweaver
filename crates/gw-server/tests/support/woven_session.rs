@@ -2,12 +2,8 @@
 //! Woven listener of a test world, and enroll hosts through the enroll route so the fake can
 //! connect with their client certificates.
 //!
-//! Include it after the auth, authz, harness and Woven support modules:
-//!
-//! ```ignore
-//! #[path = "support/woven_session.rs"]
-//! mod woven_session;
-//! ```
+//! Declared once in `tests/it/main.rs` as `woven_session`, next to the auth, authz, harness and
+//! Woven support modules it uses.
 #![allow(
     dead_code,
     unused_imports,

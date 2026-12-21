@@ -1,7 +1,8 @@
 //! Shared set-up for authentication tests: an app on a migrated database, seeded accounts
 //! with runtime-generated passwords, and request helpers that carry a client address.
 //!
-//! Include with `#[path = "support/auth.rs"] mod auth_support;` next to the gw-db harness.
+//! Declared once in `tests/it/main.rs` as `auth_support`; modules import it with
+//! `use crate::auth_support;`.
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

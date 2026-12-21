@@ -9,7 +9,7 @@ A game definition is data that tells Woven how to run one game: which files it m
 | `src/model.rs` | `Definition`, `Resource`, `ConfigItem`, `LaunchStep`, stop, readiness, query and port specs, `ProfileOverlay` and its patches, `from_json` |
 | `src/resolve.rs` | `resolve()`: game default, then shared profile, then server override, with provenance |
 | `src/placeholders.rs` | `Placeholder`, `Template`, `PlaceholderValues`, `Escape` contexts and `render_resource` |
-| `src/formats/` | The config merge engine: `Format::apply`, `Mode`, and `ini.rs`, `xml.rs`, `json.rs`, `raw.rs`; golden tests in `tests/formats/` |
+| `src/formats/` | The config merge engine: `Format::apply`, `Mode`, and `ini.rs`, `xml.rs`, `json.rs`, `raw.rs`; golden tests in `tests/it/formats/` |
 | `src/launch.rs` | `build_launch()`: argv arrays per launch step |
 | `src/backup.rs` | `BackupSpec`, `QuiesceSpec` and the resource and path selection of a backup |
 | `src/validate.rs` | `validate_definition`, `validate_overlay`, `validate_relative_path` and the admin-only flags |
@@ -169,9 +169,9 @@ Profiles live in the `profiles` table: one `default` row per game (partial uniqu
 
 `crates/gw-server/catalogue/builtin/*.json` are compiled in and loaded by `crates/gw-server/src/catalogue/builtin.rs` (`Builtins::load`). Each document holds `game` metadata, a `definition` (the default profile), a `version_check` (manual game source) and `eula` (the licence a user must accept; never accepted automatically). `Builtins::add` writes the game, its default profile and an enabled version check with auto fetch in one transaction, using the same `ProfileRules` and `CheckSetup` validation as the routes. Nothing is created at startup.
 
-`minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the built-in document only.
+`minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the built-in document only.
 
-The routes are in `crates/gw-server/src/api/builtins.rs`: `GET /api/v1/catalogue/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the licence URL; `POST /api/v1/catalogue/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/builtins_api.rs`.
+The routes are in `crates/gw-server/src/api/builtins.rs`: `GET /api/v1/catalogue/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the licence URL; `POST /api/v1/catalogue/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/it/builtins_api.rs`.
 
 Manual end-to-end check (needs the required Java on the host): add the built-in, let the version check store the current `server.jar` (SHA-1 verified), create a server with the licence accepted, install, start until the log shows `Done (`, then stop and look for `Saving worlds` in the log.
 
@@ -194,4 +194,4 @@ The values come from what the server holds: the name, the four ports, whether th
 - a start or restart of a server that has files on the host (anything but `not_installed` and `installing`); the per-server queue runs it before the start command,
 - the save of a PATCH that changes the override or the shared profile of such a server (the revision is the bumped one). A configuration that cannot be built does not stop the save; it is logged and the next start reports it.
 
-Nothing is pushed on create: the install has not run yet and ports are not allocated, so the first start applies the configuration. Tests: `tests/servers_config.rs` (own binary because it captures the log) and the unit tests in `config.rs`.
+Nothing is pushed on create: the install has not run yet and ports are not allocated, so the first start applies the configuration. Tests: `tests/it/servers_config.rs` (captures the process-wide log, so it needs the process of its own that nextest gives each test) and the unit tests in `config.rs`.

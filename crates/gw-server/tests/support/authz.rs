@@ -5,16 +5,8 @@
 //! and profiles) and a runner, [`authz_cases`], that sends one request per [`Case`] and checks
 //! the status: allow, deny (403), hidden (404) or anonymous (401).
 //!
-//! Include it with the auth support and the gw-db harness:
-//!
-//! ```ignore
-//! #[path = "support/auth.rs"]
-//! mod auth_support;
-//! #[path = "support/authz.rs"]
-//! mod authz;
-//! #[path = "../../gw-db/tests/harness.rs"]
-//! mod harness;
-//! ```
+//! Declared once in `tests/it/main.rs` next to the auth support and the gw-db harness; modules
+//! import it with `use crate::authz::{World, authz_cases, case};`.
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

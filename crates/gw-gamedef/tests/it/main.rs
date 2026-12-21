@@ -1,0 +1,13 @@
+//! gw-gamedef integration tests: definition validation, resolution, placeholders, launch steps and
+//! the config formats.
+//!
+//! One test binary per crate: each module below is a former test file, so the crate and its
+//! dependencies link once. Filter by module path, e.g. `cargo nextest run -p <crate> <module>::`.
+
+mod formats;
+mod hostile_definitions;
+mod launch_steps;
+mod minecraft;
+mod placeholders;
+mod resolve;
+mod validate;

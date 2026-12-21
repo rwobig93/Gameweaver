@@ -62,7 +62,7 @@ Rows live in `secrets(id, key_id, wrapped_dek, nonce, ciphertext, aad_hash, crea
 
 ### aws-lc randomness on Windows
 
-rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroisation has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead. Builds set `AWS_LC_SYS_NO_JITTER_ENTROPY=1` in `.cargo/config.toml`, so aws-lc is compiled without CPU jitter entropy and seeds its DRBG from the OS generator; any build that bypasses the repository's cargo config (for example a container build from another directory) must set the same variable.
+rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroisation has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/it/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead. Builds set `AWS_LC_SYS_NO_JITTER_ENTROPY=1` in `.cargo/config.toml`, so aws-lc is compiled without CPU jitter entropy and seeds its DRBG from the OS generator; any build that bypasses the repository's cargo config (for example a container build from another directory) must set the same variable.
 
 ### Where the code lives
 
@@ -227,7 +227,7 @@ User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). 
 
 | Concern | Choice | Why |
 | --- | --- | --- |
-| Route coverage | Modules return `Routes`, which records a `Policy` per method and path; the guard looks up `MatchedPath` and refuses (403, logged as an error) any route missing from the table. `tests/authz_routes.rs` compares the router's paths with the table | A forgotten check fails closed and fails a test |
+| Route coverage | Modules return `Routes`, which records a `Policy` per method and path; the guard looks up `MatchedPath` and refuses (403, logged as an error) any route missing from the table. `tests/it/authz_routes.rs` compares the router's paths with the table | A forgotten check fails closed and fails a test |
 | Check order | Disabled account, then Woven principal (never passes user verbs), then global verbs, then grants on the entity and its host, then deny | One function, `rbac::policy::decide`, behind every check |
 | Not found or forbidden | The caller gets 404 when it cannot view the entity, 403 when it can view it but lacks the verb | Entity ids do not leak |
 | Admin | The built-in Admin role; holders get every verb, including verbs added later, without stored rows. Replaces the `users.is_admin` column, which the RBAC migration copies into `user_roles` and drops | One mechanism for every permission check |
@@ -305,9 +305,9 @@ Creating or removing a rule needs a fresh second factor in the `users_roles` ste
 ### Tests
 
 - `crates/gw-server/src/http/ipfilter.rs` and `client_ip.rs` unit tests: precedence, expiry, normalisation, /64 keying, the failure window and doubling
-- `crates/gw-server/tests/ip_rules.rs`: deny and allowlist enforcement before routing, spoofed forwarding headers from untrusted peers, trusted-proxy forwarding, the 21st failure creating a block that expires on time on a paused clock, the lockout guard, input validation, the CLI against a running refresher, and the `authz_cases` rows
-- `crates/gw-server/tests/ip_rules_local_proxy.rs` (own binary for log capture): a forwarded request from loopback in allowlist mode is refused, raises `proxy_misconfigured` and logs the warning
-- `crates/gw-db/tests/ip_rules_repo.rs`: `IpRuleRepo` conformance on both backends
+- `crates/gw-server/tests/it/ip_rules.rs`: deny and allowlist enforcement before routing, spoofed forwarding headers from untrusted peers, trusted-proxy forwarding, the 21st failure creating a block that expires on time on a paused clock, the lockout guard, input validation, the CLI against a running refresher, and the `authz_cases` rows
+- `crates/gw-server/tests/it/ip_rules_local_proxy.rs` (captures the log, nextest only): a forwarded request from loopback in allowlist mode is refused, raises `proxy_misconfigured` and logs the warning
+- `crates/gw-db/tests/it/ip_rules_repo.rs`: `IpRuleRepo` conformance on both backends
 
 ## Background jobs
 
@@ -389,7 +389,7 @@ User-facing steps are in [docs/user/install-woven.md](../user/install-woven.md).
 | Revocation | Disable and delete set `revoked_at` on every certificate of the host in the same transaction, then announce the host id on `WovenState::subscribe_revocations`, which the session hub uses to close the live session | Immediate cut-off without CRLs or OCSP |
 | Abuse limits | Enroll bodies are capped at 16 KiB; each client address gets 20 enroll attempts a minute, counted before the body is parsed. The address is the TCP peer; forwarded headers are ignored on the Woven listener | Bounded work for an unauthenticated endpoint |
 | Step-up | Token creation and host deletion call `require_fresh_mfa(.., OperationGroup::Hosts)`; disabling is protective and does not | A stolen session cannot add or silently remove hosts |
-| Logging | Tokens and CSR bodies never reach logs, audit summaries or error bodies; the request types redact them in `Debug` | `tests/hosts_enroll_logs.rs` checks this |
+| Logging | Tokens and CSR bodies never reach logs, audit summaries or error bodies; the request types redact them in `Debug` | `tests/it/hosts_enroll_logs.rs` checks this |
 
 ### Rotate the CA
 
@@ -420,7 +420,7 @@ The listener on `woven.bind` (`crates/gw-server/src/woven/listener.rs`) carries 
 
 ### Woven channel tests
 
-The trust model above is pinned by negative tests; a failing one blocks the merge. `crates/gw-server/tests/woven_security.rs` drives the real listener with the fake Woven from `crates/gw-testkit/src/fake_woven.rs` (forged certificates come from `crates/gw-testkit/src/pki.rs`) and lists in its module doc the cases proven elsewhere.
+The trust model above is pinned by negative tests; a failing one blocks the merge. `crates/gw-server/tests/it/woven_security.rs` drives the real listener with the fake Woven from `crates/gw-testkit/src/fake_woven.rs` (forged certificates come from `crates/gw-testkit/src/pki.rs`) and lists in its module doc the cases proven elsewhere.
 
 | Protection | Test |
 | --- | --- |
@@ -433,7 +433,7 @@ The trust model above is pinned by negative tests; a failing one blocks the merg
 | Oversized and binary frames, and more than 16 unknown or server-only frames, end only the sending session | `woven_security.rs` `bad_frames_end_only_the_sending_session` |
 | A flood above the inbound rate disconnects only the flooding host | `woven_security.rs` `a_flood_disconnects_only_the_flooding_host` |
 | An old protocol or release gets `update_required`, whatever release it claims | `woven_listener.rs` `a_protocol_mismatch_gets_update_required`, `woven_security.rs` `a_spoofed_release_does_not_pass_an_old_protocol` |
-| Woven refuses a listener certificate that does not chain to the pinned CA or the stored bundle | `crates/gw-woven/tests/server_trust.rs` |
+| Woven refuses a listener certificate that does not chain to the pinned CA or the stored bundle | `crates/gw-woven/tests/it/server_trust.rs` |
 
 ## Lifecycle security tests
 
@@ -441,7 +441,7 @@ The game life cycle (console and RCON, files, backups, SteamCMD, mods, schedules
 
 ### Static guards
 
-`crates/gw-woven/tests/static_guards.rs` scans the production code of `gw-woven` and `gw-shim` (comment lines, test files and everything after an inline `#[cfg(test)] mod` are skipped, so code placed after one is not scanned). Each guard lists the files that may use the construct with a reason; a new file fails the guard, and an entry without a match fails too. Add an entry only with a justification.
+`crates/gw-woven/tests/it/static_guards.rs` scans the production code of `gw-woven` and `gw-shim` (comment lines, test files and everything after an inline `#[cfg(test)] mod` are skipped, so code placed after one is not scanned). Each guard lists the files that may use the construct with a reason; a new file fails the guard, and an entry without a match fails too. Add an entry only with a justification.
 
 | Guard | Rule |
 | --- | --- |
@@ -454,24 +454,24 @@ The game life cycle (console and RCON, files, backups, SteamCMD, mods, schedules
 
 | Protection | Test |
 | --- | --- |
-| Hostile peers on the runtime IPC (malformed, truncated, misordered and Woven-only frames, a claimed launch of another server) close only their connection; a squatter never gets a proof | `crates/gw-woven/tests/lifecycle_security_ipc.rs` |
+| Hostile peers on the runtime IPC (malformed, truncated, misordered and Woven-only frames, a claimed launch of another server) close only their connection; a squatter never gets a proof | `crates/gw-woven/tests/it/lifecycle_security_ipc.rs` |
 | Wrong pid, unit, creation time, MAC, unknown launch and an oversized frame | `crates/gw-woven/src/runtime/ipc_server.rs` tests |
 | A runtime record whose process changed identity is never signalled | `runtime/native/tests.rs`, `runtime/native/step_tests.rs` |
-| Hard-linked and foreign-owned files are refused by the file manager, log reads and backup creation (Linux and Windows) | `crates/gw-woven/tests/lifecycle_security_files.rs` |
-| The game user cannot reach Woven state or SteamCMD files; SteamCMD never runs as the game user; polkit allows only `gw-game@<uuid>.service` and `-s1` to `-s3` | `crates/gw-woven/tests/lifecycle_security_packaging.rs` |
-| Secrets in commands never reach `Debug` output | `crates/gw-woven/tests/lifecycle_security_secrets.rs` |
-| A stranger reaches no console, RCON, file or backup route and queues nothing on the host; a revoked grant closes the console subscription and voids that account's transfer tokens; a deleted server voids its tokens; the password API never returns a value | `crates/gw-server/tests/lifecycle_security_access.rs` |
-| Backup restore needs `server.backup` on source and target; orphans belong to their recorded owner and Admins | `crates/gw-server/tests/backups_api.rs` |
-| A Steam account of another user is refused (422) and a dispatch after an ownership transfer fails with `steam_account_forbidden` without opening the password | `crates/gw-server/tests/steam_accounts_api.rs` |
-| Passwords stay out of argv, environment and logs of SteamCMD; configuration passwords stay out of responses, stored commands and the log | `steamcmd/runner/tests.rs`, `crates/gw-server/tests/servers_config.rs` |
-| Hostile paths and executables in definitions | `crates/gw-gamedef/tests/hostile_definitions.rs`, `launch.rs` tests |
+| Hard-linked and foreign-owned files are refused by the file manager, log reads and backup creation (Linux and Windows) | `crates/gw-woven/tests/it/lifecycle_security_files.rs` |
+| The game user cannot reach Woven state or SteamCMD files; SteamCMD never runs as the game user; polkit allows only `gw-game@<uuid>.service` and `-s1` to `-s3` | `crates/gw-woven/tests/it/lifecycle_security_packaging.rs` |
+| Secrets in commands never reach `Debug` output | `crates/gw-woven/tests/it/lifecycle_security_secrets.rs` |
+| A stranger reaches no console, RCON, file or backup route and queues nothing on the host; a revoked grant closes the console subscription and voids that account's transfer tokens; a deleted server voids its tokens; the password API never returns a value | `crates/gw-server/tests/it/lifecycle_security_access.rs` |
+| Backup restore needs `server.backup` on source and target; orphans belong to their recorded owner and Admins | `crates/gw-server/tests/it/backups_api.rs` |
+| A Steam account of another user is refused (422) and a dispatch after an ownership transfer fails with `steam_account_forbidden` without opening the password | `crates/gw-server/tests/it/steam_accounts_api.rs` |
+| Passwords stay out of argv, environment and logs of SteamCMD; configuration passwords stay out of responses, stored commands and the log | `steamcmd/runner/tests.rs`, `crates/gw-server/tests/it/servers_config.rs` |
+| Hostile paths and executables in definitions | `crates/gw-gamedef/tests/it/hostile_definitions.rs`, `launch.rs` tests |
 | DNS rebinding and redirects to private addresses or unlisted hosts | `crates/gw-common/src/net/tests.rs`, `crates/gw-woven/src/install/tests.rs`, `catalogue_security.rs` |
 
 The Windows named-pipe, hard-link and ownership cases run in `test:rust-windows` with the rest of these binaries.
 
 ### Isolation user (manual record)
 
-Running a game or SteamCMD as the isolation user needs root and systemd, so no automated test does it in the default run (`crates/gw-shim/tests/systemd.rs` is root-only and covers the unit mechanics). After a change to the units or the isolation code, run them on a Linux host as root and record the result in the merge request: the game process runs as `gameweaver-game`, cannot read `backups_root`, `/var/lib/gameweaver-woven`, the SteamCMD runscript directory or sentry files, and SteamCMD runs as `gameweaver-steam` with its per-account home.
+Running a game or SteamCMD as the isolation user needs root and systemd, so no automated test does it in the default run (`crates/gw-shim/tests/it/systemd.rs` is root-only and covers the unit mechanics). After a change to the units or the isolation code, run them on a Linux host as root and record the result in the merge request: the game process runs as `gameweaver-game`, cannot read `backups_root`, `/var/lib/gameweaver-woven`, the SteamCMD runscript directory or sentry files, and SteamCMD runs as `gameweaver-steam` with its per-account home.
 
 ## Catalogue untrusted input
 
@@ -557,12 +557,12 @@ Records only grow optional fields and readers ignore unknown fields and accept n
 
 `gw-verify` is the checker the install scripts run on hosts without minisign 2.0+.
 
-- It depends only on `minisign-verify` and std (`crates/gw-verify/tests/deps.rs` guards this), forbids unsafe code and embeds the same two keys as `gw-update`
+- It depends only on `minisign-verify` and std (`crates/gw-verify/tests/it/deps.rs` guards this), forbids unsafe code and embeds the same two keys as `gw-update`
 - CLI: `gw-verify verify <file> <signature>` and `gw-verify keys` (prints the version and both key IDs). There is no option for a key, key file or trusted comment, so a caller cannot point it at another key
 - `verify` reads at most 1 MiB of the file (manifests and `SHA256SUMS`, never artifacts) and 16 KiB of the signature, and tries the current then the next key. Exit 0 prints the signer key ID; 1 means an invalid signature or a key that is not embedded; 2 means usage, I/O or size errors. Output never includes file contents
 - It cannot see revocations, which live in the helper's trust state. The scripts trust a copy of it only through the SHA-256 stamped into them, so a server or registry that serves another binary cannot get it run
 - Woven, the server and the helper never run it; they verify with `gw-update`
-- `crates/gw-verify/tests/agree.rs` checks that both verifiers reach the same verdict and signer on every fixture
+- `crates/gw-verify/tests/it/agree.rs` checks that both verifiers reach the same verdict and signer on every fixture
 
 ### Accepted risk
 

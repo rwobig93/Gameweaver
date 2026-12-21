@@ -5,6 +5,7 @@
 //! The test plays the browser: it reads the authorization URL the server redirects to and
 //! calls [`FakeIdp::authorize`], which records the request and returns the code the
 //! provider would send back.
+#![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

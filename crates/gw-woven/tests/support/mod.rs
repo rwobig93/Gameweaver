@@ -1,6 +1,6 @@
 //! A real in-process server listener and an enrolled Woven identity, shared by the
 //! integration tests that run Woven against it.
-#![allow(dead_code)]
+#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

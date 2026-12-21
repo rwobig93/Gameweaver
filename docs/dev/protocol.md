@@ -21,7 +21,7 @@ Woven dials the server over WebSocket with mTLS and exchanges JSON text frames. 
 | `crates/gw-protocol/src/backup.rs`, `mods.rs`, `launch.rs`, `steam.rs` | `BackupPlan` and its limits, `ModInstallPlan`, launch values and their hash, the `SteamSource` and `SteamLogin` bodies of `POST /woven/v1/steam/source` |
 | `crates/gw-protocol/src/console.rs`, `b64.rs` | The console text cleaner shared by Woven and the server, base64 helpers for chunked content |
 | `crates/gw-protocol/src/browser.rs` | Browser WebSocket and notification types (see [realtime.md](realtime.md)) |
-| `crates/gw-protocol/tests/roundtrip.rs` | Property round-trip tests and limit tests |
+| `crates/gw-protocol/tests/it/roundtrip.rs` | Property round-trip tests and limit tests |
 
 ## Envelope
 
@@ -65,7 +65,7 @@ Defined in `limits.rs`: frame 1 MiB, receipt 256 ids, console batch 256 lines, c
 
 ## Sessions
 
-The server side lives in `crates/gw-server/src/woven/`: `listener.rs` (TLS, routes, certificate check), `session.rs` (one connection) and `hub.rs` (live sessions and routing). Tests are in `crates/gw-server/tests/woven_listener.rs`. Woven's side is `crates/gw-woven/src/conn/` (see [woven](woven.md#connection)); its end-to-end tests against this listener are in `crates/gw-woven/tests/conn.rs`.
+The server side lives in `crates/gw-server/src/woven/`: `listener.rs` (TLS, routes, certificate check), `session.rs` (one connection) and `hub.rs` (live sessions and routing). Tests are in `crates/gw-server/tests/it/woven_listener.rs`. Woven's side is `crates/gw-woven/src/conn/` (see [woven](woven.md#connection)); its end-to-end tests against this listener are in `crates/gw-woven/tests/it/conn.rs`.
 
 1. Woven opens `wss://<woven.public_host>:7443/woven/v1/ws` with its client certificate. Without an admitted certificate the upgrade answers 401; while the host check cannot run it answers 503.
 2. The first frame must be `hello` within 10 seconds. The server answers `welcome`, or `reject` and closes. A disabled or revoked host gets `reject` `revoked`; a Woven whose newest protocol or release is below the server's floor gets `update_required`; a protocol range the server does not speak, or a first frame that is not a valid `hello`, gets `unsupported`.
@@ -128,7 +128,7 @@ Presence changes are also published on the `host:{id}` topic as `host_presence` 
 
 ## Command queue
 
-`crates/gw-server/src/woven/commands.rs` (`CommandService`, the kind policy, hooks, Woven answer handling, lease expiry) and `woven/dispatcher.rs` (claiming and sending) keep a durable queue in the `commands` table (`crates/gw-db/src/repo/commands.rs`). `WovenState::commands()` returns the service; the listener starts the dispatcher. Tests are in `crates/gw-server/tests/woven_commands.rs` (the fake Woven in `crates/gw-testkit/src/fake_woven.rs`; `tests/support/woven_session.rs` keeps only the server side) and `crates/gw-db/tests/commands_repo.rs`.
+`crates/gw-server/src/woven/commands.rs` (`CommandService`, the kind policy, hooks, Woven answer handling, lease expiry) and `woven/dispatcher.rs` (claiming and sending) keep a durable queue in the `commands` table (`crates/gw-db/src/repo/commands.rs`). `WovenState::commands()` returns the service; the listener starts the dispatcher. Tests are in `crates/gw-server/tests/it/woven_commands.rs` (the fake Woven in `crates/gw-testkit/src/fake_woven.rs`; `tests/support/woven_session.rs` keeps only the server side) and `crates/gw-db/tests/it/commands_repo.rs`.
 
 ### Lifecycle
 

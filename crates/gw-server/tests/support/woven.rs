@@ -2,12 +2,8 @@
 //! Woven host and the Woven state attached, plus helpers that call the Woven listener routes
 //! directly and build CSRs.
 //!
-//! Include it after the auth, authz and harness support modules:
-//!
-//! ```ignore
-//! #[path = "support/woven.rs"]
-//! mod woven_support;
-//! ```
+//! Declared once in `tests/it/main.rs` as `woven_support`, next to the auth, authz and harness
+//! support modules it uses.
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

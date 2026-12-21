@@ -1,4 +1,4 @@
-# Test-only unit for the gw-shim systemd tests (crates/gw-shim/tests/systemd.rs). It is never
+# Test-only unit for the gw-shim systemd tests (crates/gw-shim/tests/it/systemd.rs). It is never
 # packaged; the production template gw-game@.service carries the hardening and limits.
 #
 # The test installs the shim and the test game to /usr/local/libexec/gw-shim-test, writes the

@@ -20,7 +20,7 @@ name = "gw-verify"
 path = "src/main.rs"
 
 # Only minisign-verify and std, so the checker stays small and auditable (guarded by
-# tests/deps.rs).
+# tests/it/deps.rs).
 [dependencies]
 minisign-verify.workspace = true
 

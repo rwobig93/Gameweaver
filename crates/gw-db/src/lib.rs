@@ -7,6 +7,7 @@ pub mod repo;
 mod tx;
 
 pub use error::DbError;
+pub use migrate::postgres_migration_checksums;
 pub use pool::{DEFAULT_PG_SCHEMA, Db, DbConfig, PgPools, SqlitePools};
 pub use tx::{Tx, TxConn, TxFuture};
 

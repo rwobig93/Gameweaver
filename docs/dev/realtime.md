@@ -107,7 +107,7 @@ Marking read also publishes `notification_read` or `notifications_read_all` so o
 
 ## Tests
 
-`crates/gw-server/tests/ws_browser.rs` runs a real listener on 127.0.0.1 with a tokio-tungstenite client (`tests/support/ws.rs`). `tests/notifications_api.rs` covers the REST routes with the shared authorization helper.
+`crates/gw-server/tests/it/ws_browser.rs` runs a real listener on 127.0.0.1 with a tokio-tungstenite client (`tests/support/ws.rs`). `tests/it/notifications_api.rs` covers the REST routes with the shared authorization helper.
 
 ## Notification channels
 
@@ -147,4 +147,4 @@ Channels with no `owner_id` are instance-wide and receive every event of their t
 
 Personal channels reuse `ChannelService` with `owner_id` set: `row_owned` answers 404 for a channel of another account, the per-account cap is `MAX_OWNER_CHANNELS` (10) and creation needs `SqlNotificationChannelRepo::owns_entities`. The admin routes list every channel (`owner_id` in the view); on a personal channel they accept only `{enabled: false}` and delete, and refuse test with 403. Names stay unique across the installation (one `UNIQUE` index), so a taken name is a 409 even for another account's channel.
 
-Create, update, delete and test are audited as `notification_channel.*`; the URL and secret are never returned or audited. Tests: `crates/gw-server/tests/notification_producers.rs` (crash, backup failure and host offline notify once per transition with a channel delivery each; owner always, watcher only while it can view, non-watching viewers and admins not at all, transfer moves the owner notice; personal channels receive only their owner's events, also after a transfer; another account's channel is a 404), `crates/gw-server/tests/notification_channels.rs` (signature verified independently, private addresses refused, retries with backoff, rate limit, email for verified subscribers only, authorization rows); the web side in `web/src/features/notifications/` (`NotificationBell`, `NotificationCenter`, `Preferences`, `ChannelsPage`, `JobToasts`) with `Notifications.test.tsx`.
+Create, update, delete and test are audited as `notification_channel.*`; the URL and secret are never returned or audited. Tests: `crates/gw-server/tests/it/notification_producers.rs` (crash, backup failure and host offline notify once per transition with a channel delivery each; owner always, watcher only while it can view, non-watching viewers and admins not at all, transfer moves the owner notice; personal channels receive only their owner's events, also after a transfer; another account's channel is a 404), `crates/gw-server/tests/it/notification_channels.rs` (signature verified independently, private addresses refused, retries with backoff, rate limit, email for verified subscribers only, authorization rows); the web side in `web/src/features/notifications/` (`NotificationBell`, `NotificationCenter`, `Preferences`, `ChannelsPage`, `JobToasts`) with `Notifications.test.tsx`.

@@ -1,7 +1,7 @@
 //! Shared helpers for WebSocket tests: a server on a real listener (127.0.0.1, any port) and a
 //! client that speaks the browser protocol.
 //!
-//! Include with `#[path = "support/ws.rs"] mod ws_support;` next to the auth support.
+//! Declared once in `tests/it/main.rs` as `ws_support`, next to the auth support.
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
 
 use std::net::SocketAddr;
@@ -19,6 +19,13 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 /// How long a test waits for something that should happen.
 pub const PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long a test waits for something the server reaches through periodic work, such as a
+/// socket recheck that finds a session deleted by another process: a tick, then several
+/// database round trips per open socket, which a fully loaded test run (one process per test,
+/// hundreds of PostgreSQL connections) stretches to seconds. The wait ends as soon as the
+/// condition holds, so the bound only costs time when the test fails.
+pub const PERIODIC_PATIENCE: Duration = Duration::from_secs(30);
 
 /// A server on a real listener.
 pub struct Live {
@@ -173,7 +180,12 @@ impl Client {
 
     /// The next protocol message; panics on close or silence.
     pub async fn expect_message(&mut self) -> ServerMessage {
-        match self.next_within(PATIENCE).await {
+        self.expect_message_within(PATIENCE).await
+    }
+
+    /// The next protocol message within `wait`; panics on close or silence.
+    pub async fn expect_message_within(&mut self, wait: Duration) -> ServerMessage {
+        match self.next_within(wait).await {
             Incoming::Message(message) => message,
             other => panic!("expected a message, got {other:?}"),
         }

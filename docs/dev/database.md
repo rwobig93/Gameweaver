@@ -72,7 +72,7 @@ The closure bound is `for<'t> FnOnce(&'t mut Tx) -> TxFuture<'t, T>`, so the fut
 
 ## Repository traits and RepoSuite
 
-One trait per aggregate in `crates/gw-db/src/repo/<entity>.rs`, implemented for both backends. Add one `pub mod` line per entity to `repo/mod.rs` and leave neighbouring lines alone. Every trait ships a `RepoSuite` conformance test built with the harness in `crates/gw-db/tests/harness.rs`:
+One trait per aggregate in `crates/gw-db/src/repo/<entity>.rs`, implemented for both backends. Add one `pub mod` line per entity to `repo/mod.rs` and leave neighbouring lines alone. Every trait ships a `RepoSuite` conformance test built with the harness in `crates/gw-db/tests/support/harness.rs`:
 
 ```rust
 #[path = "harness.rs"]
@@ -83,7 +83,7 @@ repo_suite!(user_repo_suite, |db: gw_db::Db| async move {
 });
 ```
 
-`with_each_backend` runs a body on a migrated SQLite temporary file and, when `GW_TEST_PG_URL` is set, on PostgreSQL in a throwaway schema that is dropped afterwards. The harness adds `sslmode=disable` when the URL has no `sslmode`. Setup details are in [testing.md](testing.md).
+`with_each_backend` runs a body on a migrated SQLite temporary file and, when `GW_TEST_PG_URL` is set, on PostgreSQL in a throwaway database copied from a migrated template and dropped afterwards; `with_each_backend_from_empty` migrates an empty schema instead, for tests of the migrations themselves. The harness adds `sslmode=disable` when the URL has no `sslmode`. Setup details are in [testing.md](testing.md#postgresql-tests).
 
 ## Add a migration
 

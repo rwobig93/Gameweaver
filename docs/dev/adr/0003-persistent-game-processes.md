@@ -270,7 +270,7 @@ The spike harness is deleted, so these are re-checks by the owning items rather 
 
 Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". The server container is the distroless image (owner decision, 2026-12-17). Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation work on the unit, polkit rule and privileges and on detached start and re-attach.
 
-- Replacing a running Windows shim through the versioned copy under Woven's state dir: `crates/gw-shim/tests/shim.rs` places a new version while a game runs from the old copy and removes the old copy once that game has stopped. A full Woven update with a running game is still to be checked once the supervisor and installer use it
+- Replacing a running Windows shim through the versioned copy under Woven's state dir: `crates/gw-shim/tests/it/shim.rs` places a new version while a game runs from the old copy and removes the old copy once that game has stopped. A full Woven update with a running game is still to be checked once the supervisor and installer use it
 - The package tests re-run the transient denial on Ubuntu (a validated platform); systemd and polkit versions there are unverified by the spike
 - arm64 Windows (best effort): unverified and not validated
 - SELinux enforcing on Rocky 10 (best effort): unverified for the credential source file, socket connect and SteamCMD under `/var/lib`; not validated

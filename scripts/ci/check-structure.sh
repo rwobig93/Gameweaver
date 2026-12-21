@@ -86,6 +86,11 @@ check_unsafe_allow() {
     done
 }
 
+# Each crate links one integration test binary: every test file is a module of tests/it/main.rs.
+check_test_layout() {
+    printf '%s\n' "$files" | grep -E '^crates/[^/]+/tests/([^/]+\.rs|[^/]+/main\.rs)$' |
+        grep -vE '^crates/[^/]+/tests/it/main\.rs$' || true
+}
 
 # Subshell pipelines cannot update counters, so each check reports through its output.
 run_check() {
@@ -110,6 +115,8 @@ run_check check_crate_names "crate directory not named gw-*" \
     "crates live under crates/gw-<name>/"
 run_check check_unsafe_allow "unsafe_code allowed outside the FFI crates" \
     "only crates/gw-woven, crates/gw-shim and crates/gw-common may allow unsafe_code"
+run_check check_test_layout "integration test outside tests/it/" \
+    "integration tests are modules of crates/<crate>/tests/it/main.rs, one test binary per crate (docs/dev/testing.md, Integration test layout)"
 
 if [ "$failures" -gt 0 ]; then
     printf '[fail] structure check found %s violated rule(s)\n' "$failures" >&2

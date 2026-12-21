@@ -9,6 +9,14 @@ use crate::pool::{Db, validate_schema_name};
 static SQLITE: Migrator = sqlx::migrate!("migrations/sqlite");
 static POSTGRES: Migrator = sqlx::migrate!("migrations/postgres");
 
+/// Version and SHA-384 checksum of every embedded PostgreSQL migration, in order.
+///
+/// Identifies the schema [`Db::migrate`] produces, for example to name a migrated copy
+/// that must never outlive a change to any migration.
+pub fn postgres_migration_checksums() -> impl Iterator<Item = (i64, &'static [u8])> {
+    POSTGRES.iter().map(|m| (m.version, m.checksum.as_ref()))
+}
+
 impl Db {
     /// Apply pending migrations; applying twice is a no-op.
     ///

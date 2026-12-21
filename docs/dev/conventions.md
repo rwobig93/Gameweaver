@@ -84,6 +84,7 @@ Use POSIX `sh` for self-contained scripts or bash for scripts that source [scrip
 
 - Every change that adds or changes an HTTP route or WebSocket topic ships allow, deny and 404 cases using the table-driven authorization helper in `crates/gw-server/tests/support/authz.rs`. The authorization matrix only audits completeness.
 - Every repository trait has a `RepoSuite` that runs on both SQLite and PostgreSQL.
+- Integration tests of a crate are modules of one test binary, `crates/<crate>/tests/it/main.rs`; shared helpers go in `tests/support/`, fixtures in `tests/fixtures/` or next to the module that owns them. See [testing.md](testing.md#integration-test-layout).
 - Run `just test` while working and `just verify` before a merge request.
 
 ## Comments
@@ -114,7 +115,7 @@ Run the structure check locally; the pipeline runs the same script.
 just check-structure
 ```
 
-It fails with the offending path and the rule for: root files outside the allowlist, pipeline scripts in root `scripts/`, committed paths under `temp/`, em dashes in `docs/` markdown, crate directories not named `gw-*`, and `#[allow(unsafe_code)]` outside `gw-woven`, `gw-shim` and `gw-common`.
+It fails with the offending path and the rule for: root files outside the allowlist, pipeline scripts in root `scripts/`, committed paths under `temp/`, em dashes in `docs/` markdown, crate directories not named `gw-*`, `#[allow(unsafe_code)]` outside `gw-woven`, `gw-shim` and `gw-common`, and integration test files outside `crates/<crate>/tests/it/`.
 
 ## Change a convention
 
