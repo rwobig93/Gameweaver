@@ -89,6 +89,8 @@ Changing roles or grants never signs anyone out and never publishes a session re
 
 A change made by another component or process calls `EventBus::access_changed(&cache, &Invalidation::...)`, which invalidates the cache and wakes the sockets the same way. A change written to the database by another process without that call is found by the periodic check (every 15 seconds) once the cached grants expire (at most 30 seconds).
 
+The periodic check (address rules, session, second factor, every subscription) runs in its own task; the socket loop only starts it each interval and applies its verdicts when it finishes. A check slower than the interval therefore never delays pings or other client frames, and at most one check runs at a time. A result for a session id that rotated meanwhile is dropped, and a subscription replaced meanwhile keeps the authorization it was made with. Revocations and address-rule closes are found within one interval plus the time one check takes; a revocation made in this process closes the socket at once through the session feed. `SocketLimits::recheck_stall` adds a delay to every check so tests can slow it.
+
 ## Session binding
 
 A socket is bound to its session. Sign-out, sign-out-everywhere, password change and account disable publish on `SessionHub` and close the socket with 4401 within a moment; a rotated session id moves the socket to the new id. Revocations made in another process (the recovery CLI, another instance) never reach `SessionHub`, so each socket also re-checks its session every 15 seconds without counting that as session activity.

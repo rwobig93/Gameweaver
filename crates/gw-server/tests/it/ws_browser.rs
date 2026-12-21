@@ -1070,3 +1070,42 @@ async fn server_shutdown_closes_sockets_with_going_away() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_periodic_check_slower_than_its_interval_does_not_starve_client_frames() {
+    with_each_backend(|db, _| async move {
+        // Every check takes far longer than the interval, so one is always running.
+        let stall = Duration::from_secs(3);
+        let limits = SocketLimits {
+            recheck_interval: Duration::from_millis(200),
+            recheck_stall: stall,
+            ..SocketLimits::default()
+        };
+        let (mut world, live) = serve_with(db, EventBus::new(), limits).await;
+        let (member, _) = world.add_user("w-slow", &[USER_ROLE_ID], &[]).await;
+        let session = cookie(&world, Who::Named("w-slow")).await;
+        let mut socket = live.connect(&session).await;
+
+        let started = Instant::now();
+        while started.elapsed() < stall + Duration::from_secs(1) {
+            socket.send(&ClientMessage::Ping).await;
+            assert_eq!(
+                socket.expect_message_within(Duration::from_secs(2)).await,
+                ServerMessage::Pong,
+                "a ping is answered while a check is running"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        let sessions = SqlSessionRepo::new(world.db().clone());
+        let owned = sessions.list_for_user(&member.id).await.unwrap();
+        assert_eq!(owned.len(), 1);
+        assert!(sessions.delete(&owned[0].id_hash).await.unwrap());
+        assert_eq!(
+            socket.expect_close(PERIODIC_PATIENCE).await,
+            Some(close_code::SESSION_ENDED)
+        );
+        live.stop().await;
+    })
+    .await;
+}

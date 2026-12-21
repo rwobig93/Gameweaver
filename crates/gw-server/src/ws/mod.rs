@@ -24,6 +24,8 @@ pub struct SocketLimits {
     /// How often a connection re-checks its session and subscriptions without being told of
     /// a change; this bounds how long changes made in another process take to apply.
     pub recheck_interval: Duration,
+    /// Extra time every periodic check takes; zero outside tests that need a slow check.
+    pub recheck_stall: Duration,
     /// A message that cannot be written within this time ends the connection.
     pub write_timeout: Duration,
     /// Events queued per connection between the bus and the socket.
@@ -37,6 +39,7 @@ impl Default for SocketLimits {
             max_per_user: 16,
             idle_timeout: Duration::from_secs(gw_protocol::browser::IDLE_TIMEOUT_SECS),
             recheck_interval: Duration::from_secs(15),
+            recheck_stall: Duration::ZERO,
             write_timeout: Duration::from_secs(15),
             queue: 64,
         }

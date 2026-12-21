@@ -198,6 +198,7 @@ struct Sub {
 }
 
 /// The account behind a socket, with what is needed to authorize it.
+#[derive(Clone)]
 struct Identity {
     state: AppState,
     user: UserRow,
@@ -223,6 +224,94 @@ impl Identity {
         }
     }
 
+    /// Re-read the session and the account from the database and apply the second-factor gate.
+    async fn check_session(&mut self, key: SessionKey) -> Flow {
+        let Ok(db) = self.state.db() else {
+            return Flow::Close(INTERNAL_ERROR, "internal error");
+        };
+        match Sessions::new(db, &self.state.auth).check(key).await {
+            Ok(current) => {
+                self.user = current.user;
+                self.check_mfa(&current.session).await
+            }
+            Err(AuthError::Unauthenticated) => {
+                Flow::Close(close_code::SESSION_ENDED, "session ended")
+            }
+            Err(error) => {
+                // A database hiccup must not sign everyone out; the next check retries.
+                tracing::warn!(%error, "websocket session check failed");
+                Flow::Continue
+            }
+        }
+    }
+
+    /// Close the socket, without ending the session, when the second factor became
+    /// outstanding, such as a role that now requires MFA from an account without it.
+    async fn check_mfa(&self, session: &gw_db::repo::sessions::SessionRow) -> Flow {
+        let (Ok(db), Some(authz)) = (self.state.db().cloned(), self.authz().await) else {
+            return Flow::Close(INTERNAL_ERROR, "internal error");
+        };
+        match mfa::state_of(&db, session, authz.grants.require_mfa).await {
+            Ok(MfaState::Satisfied) => Flow::Continue,
+            Ok(_) => Flow::Close(close_code::MFA_REQUIRED, "second factor required"),
+            Err(error) => {
+                tracing::warn!(%error, "websocket second-factor check failed");
+                Flow::Continue
+            }
+        }
+    }
+
+    /// The periodic check: address rules, session, second factor and every subscription.
+    /// Reads only; the connection applies the result.
+    async fn recheck(
+        mut self,
+        key: SessionKey,
+        client: ClientIp,
+        stall: Duration,
+        subs: Vec<(Arc<str>, u64, Topic)>,
+    ) -> Rechecked {
+        if !stall.is_zero() {
+            tokio::time::sleep(stall).await;
+        }
+        let done = |flow, user, verdicts| Rechecked {
+            key,
+            flow,
+            user,
+            verdicts,
+        };
+        if crate::http::ipfilter::refuses(&self.state, &client) {
+            return done(
+                Flow::Close(close_code::POLICY, "address refused"),
+                None,
+                Vec::new(),
+            );
+        }
+        let flow = self.check_session(key).await;
+        if !matches!(flow, Flow::Continue) {
+            return done(flow, None, Vec::new());
+        }
+        let user = Some(self.user.clone());
+        let Some(authz) = self.authz().await else {
+            return done(
+                Flow::Close(INTERNAL_ERROR, "internal error"),
+                user,
+                Vec::new(),
+            );
+        };
+        let mut verdicts = Vec::with_capacity(subs.len());
+        for (sub_key, id, topic) in subs {
+            let scope = self.resolve_scope(&topic).await;
+            let allowed = topic.allows(&authz, scope.as_ref());
+            verdicts.push(Verdict {
+                key: sub_key,
+                id,
+                scope,
+                allowed,
+            });
+        }
+        done(Flow::Continue, user, verdicts)
+    }
+
     async fn resolve_scope(&self, topic: &Topic) -> Option<Scope> {
         let bare = topic.entity()?;
         match self.state.rbac.entities.find(bare.kind(), bare.id()).await {
@@ -233,6 +322,23 @@ impl Identity {
             }
         }
     }
+}
+
+/// What the periodic check found out about one subscription.
+struct Verdict {
+    key: Arc<str>,
+    id: u64,
+    scope: Option<Scope>,
+    allowed: bool,
+}
+
+/// The result of a periodic check, for the loop to apply.
+struct Rechecked {
+    /// The session key the check ran with; a result for a rotated key is stale.
+    key: SessionKey,
+    flow: Flow,
+    user: Option<UserRow>,
+    verdicts: Vec<Verdict>,
 }
 
 /// One accepted socket.
@@ -293,6 +399,7 @@ impl Connection {
         let idle = tokio::time::sleep(self.limits.idle_timeout);
         tokio::pin!(idle);
 
+        let mut checking: Option<tokio::task::JoinHandle<Rechecked>> = None;
         let mut flow = self.check_session().await;
         while matches!(flow, Flow::Continue) {
             flow = tokio::select! {
@@ -302,7 +409,6 @@ impl Connection {
                 changed = feeds.access.recv() => self.on_access_change(changed).await,
                 Some(item) = inbox.recv() => self.deliver(item).await,
                 () = &mut idle => Flow::Close(close_code::IDLE_TIMEOUT, "idle timeout"),
-                _ = recheck.tick() => self.periodic().await,
                 message = self.socket.recv() => {
                     idle.as_mut().reset(Instant::now() + self.limits.idle_timeout);
                     match message {
@@ -310,7 +416,23 @@ impl Connection {
                         Some(Err(_)) | None => Flow::Dropped,
                     }
                 }
+                result = async {
+                    match checking.as_mut() {
+                        Some(task) => task.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    checking = None;
+                    self.apply_recheck(result).await
+                }
+                _ = recheck.tick(), if checking.is_none() => {
+                    checking = Some(self.start_recheck());
+                    Flow::Continue
+                }
             };
+        }
+        if let Some(task) = checking {
+            task.abort();
         }
         if let Flow::Close(code, reason) = flow {
             self.close(code, reason).await;
@@ -367,39 +489,7 @@ impl Connection {
     // --- session ---
 
     async fn check_session(&mut self) -> Flow {
-        let Ok(db) = self.state.db() else {
-            return Flow::Close(INTERNAL_ERROR, "internal error");
-        };
-        match Sessions::new(db, &self.state.auth).check(self.key).await {
-            Ok(current) => {
-                self.who.user = current.user;
-                self.check_mfa(&current.session).await
-            }
-            Err(AuthError::Unauthenticated) => {
-                Flow::Close(close_code::SESSION_ENDED, "session ended")
-            }
-            Err(error) => {
-                // A database hiccup must not sign everyone out; the next check retries.
-                tracing::warn!(%error, "websocket session check failed");
-                Flow::Continue
-            }
-        }
-    }
-
-    /// Close the socket, without ending the session, when the second factor became
-    /// outstanding, such as a role that now requires MFA from an account without it.
-    async fn check_mfa(&mut self, session: &gw_db::repo::sessions::SessionRow) -> Flow {
-        let (Ok(db), Some(authz)) = (self.state.db().cloned(), self.who.authz().await) else {
-            return Flow::Close(INTERNAL_ERROR, "internal error");
-        };
-        match mfa::state_of(&db, session, authz.grants.require_mfa).await {
-            Ok(MfaState::Satisfied) => Flow::Continue,
-            Ok(_) => Flow::Close(close_code::MFA_REQUIRED, "second factor required"),
-            Err(error) => {
-                tracing::warn!(%error, "websocket second-factor check failed");
-                Flow::Continue
-            }
-        }
+        self.who.check_session(self.key).await
     }
 
     async fn on_session_event(
@@ -425,14 +515,54 @@ impl Connection {
         }
     }
 
-    async fn periodic(&mut self) -> Flow {
-        if crate::http::ipfilter::refuses(&self.state, &self.client) {
-            return Flow::Close(close_code::POLICY, "address refused");
+    /// Start a periodic check in its own task, so the loop keeps serving the socket meanwhile.
+    fn start_recheck(&self) -> tokio::task::JoinHandle<Rechecked> {
+        let subs = self
+            .subs
+            .iter()
+            .map(|(key, sub)| (Arc::clone(key), sub.id, sub.topic.clone()))
+            .collect();
+        tokio::spawn(self.who.clone().recheck(
+            self.key,
+            self.client,
+            self.limits.recheck_stall,
+            subs,
+        ))
+    }
+
+    async fn apply_recheck(&mut self, result: Result<Rechecked, tokio::task::JoinError>) -> Flow {
+        let Ok(result) = result else {
+            return Flow::Close(INTERNAL_ERROR, "internal error");
+        };
+        if result.key != self.key {
+            // The session id rotated while the check ran; the next check uses the new one.
+            return Flow::Continue;
         }
-        match self.check_session().await {
-            Flow::Continue => self.recheck_subscriptions().await,
-            other => other,
+        if let Some(user) = result.user {
+            self.who.user = user;
         }
+        if !matches!(result.flow, Flow::Continue) {
+            return result.flow;
+        }
+        for verdict in result.verdicts {
+            // A subscription replaced or added while the check ran was authorized when it was made.
+            let current = self
+                .subs
+                .get_mut(&verdict.key)
+                .filter(|s| s.id == verdict.id);
+            let Some(sub) = current else {
+                continue;
+            };
+            if verdict.allowed {
+                sub.scope = verdict.scope;
+            } else {
+                let flow = self.end_subscription(&verdict.key).await;
+                if !matches!(flow, Flow::Continue) {
+                    return flow;
+                }
+            }
+        }
+        Flow::Continue
     }
 
     // --- access ---
