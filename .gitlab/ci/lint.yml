@@ -13,7 +13,8 @@ lint:ci-config:
 # rustup would otherwise download the pinned release plus every target listed in
 # rust-toolchain.toml (four cross targets) on each job. Setting RUSTUP_TOOLCHAIN
 # bypasses the file's targets, and an already installed release is reused.
-# Set RUST_COMPONENTS per job to add components such as llvm-tools.
+# Set RUST_COMPONENTS per job to add components such as llvm-tools. ci-cache.sh cargo-prepare
+# prints the restored cache size and, on jobs that save the cache, starts a stale target clean.
 .rust-host-toolchain:
   extends: [.linux, .cargo-cache]
   variables:
@@ -22,6 +23,7 @@ lint:ci-config:
     - export RUSTUP_TOOLCHAIN="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
     - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update $(for c in $RUST_COMPONENTS; do printf -- '--component %s ' "$c"; done)
     - !reference [.linux, before_script]
+    - bash scripts/ci/ci-cache.sh cargo-prepare
 
 lint:rust:
   extends: [.rust-host-toolchain, .not-schedule, .interruptible]
@@ -64,8 +66,8 @@ lint:structure:
     - sh scripts/ci/check-structure.sh
 
 # Regenerates the OpenAPI document and the web types and fails when they differ from the
-# committed files. Builds gw-server, so it uses the Rust toolchain template and a cache of
-# its own; the pnpm store is project-local and reinstalled.
+# committed files. Builds gw-server, so it uses the Rust toolchain template and a target cache
+# of its own, refreshed on develop; the pnpm store is project-local and reinstalled.
 lint:codegen-drift:
   extends: [.rust-host-toolchain, .not-schedule, .interruptible]
   stage: lint
@@ -75,6 +77,10 @@ lint:codegen-drift:
     PREFLIGHT_TOOLS: "rust cargo node pnpm"
     RUST_COMPONENTS: ""
     CARGO_TARGET_KEY: codegen
-  rules: !reference [.mr-and-protected, rules]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        CARGO_CACHE_POLICY: pull-push
+    - !reference [.mr-and-protected, rules]
   script:
     - bash scripts/ci/check-codegen.sh

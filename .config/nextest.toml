@@ -4,6 +4,8 @@
 [profile.default]
 fail-fast = true
 
+# A test that passes only on a retry is reported flaky in the JUnit file; test-rust.sh prints a
+# warning listing the flaky tests so the retry cannot hide them.
 [profile.ci]
 retries = 1
 fail-fast = false

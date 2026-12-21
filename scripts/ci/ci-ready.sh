@@ -12,10 +12,16 @@
 #   --skip-web        skip the web tests
 #   --codegen         also run the generated-files drift check (builds gw-server)
 #   --windows         also run the Rust tests natively on this Windows host (ready profile)
+#   --postgres        also run the PostgreSQL half like the pipeline's test:rust job: a throwaway
+#                     PostgreSQL container (the CI service image and flags, trust auth, on a
+#                     private docker network with no published port) is removed on exit
 #   --pull            pull the pipeline image before running
 #   -h, --help        show this help
 #
 # Env: PIPELINE_IMAGE overrides the image (default: the one in .gitlab-ci.yml).
+#
+# The Rust tests run like the pipeline's test:rust job (test-rust.sh pipeline): one build, the
+# doc tests, the SQLite run and, with --postgres, the PostgreSQL run.
 #
 # The repository is mounted into the container; cargo target, cargo registry
 # and web/node_modules live in named docker volumes (gw-ci-ready-*), so the host
@@ -27,7 +33,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
 cd "$GW_ROOT"
 
-runs=3 cpus=4 memory=8g filter="" skip_lint=0 skip_web=0 codegen=0 windows=0 pull=0 inside=0
+runs=3 cpus=4 memory=8g filter="" skip_lint=0 skip_web=0 codegen=0 windows=0 postgres=0 pull=0 inside=0
 log_file="${GW_CI_READY_LOG:-/tmp/ci-ready-tests.log}"
 
 usage() { sed -n '2,/^# Exit:/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
@@ -42,6 +48,7 @@ while (($#)); do
         --skip-web) skip_web=1; shift ;;
         --codegen) codegen=1; shift ;;
         --windows) windows=1; shift ;;
+        --postgres) postgres=1; shift ;;
         --pull) pull=1; shift ;;
         --inside) inside=1; shift ;;
         -h | --help) usage; exit 0 ;;
@@ -82,11 +89,13 @@ print_stage_table() {
     done
 }
 
-# Prints "run N: test name" for every failed test in a nextest log. Under --stress-count each
-# result line carries the iteration as [N/M] before the (i/total) counter. Plain POSIX awk,
-# because the pipeline image ships busybox awk.
+# Prints "<backend> run N: test name" for every failed test in a nextest log. test-rust.sh logs
+# "nextest: <backend> run" before each run; under --stress-count each result line carries the
+# iteration as [N/M] before the (i/total) counter. Plain POSIX awk, because the pipeline image
+# ships busybox awk.
 summarize_failures() {
     sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
+        match($0, /nextest: [a-z]+ run/) { backend = substr($0, RSTART + 9, RLENGTH - 13) " " }
         /^[ \t]*(FAIL|TIMEOUT|SIGABRT|SIGSEGV|SIGKILL|LEAK-FAIL|EXEC-FAIL)[ \t]+\[/ {
             run = 1
             if (match($0, /\[[0-9]+\/[0-9]+\] \(/)) {
@@ -96,19 +105,23 @@ summarize_failures() {
             }
             line = $0
             sub(/^.*\([ \t]*[0-9]+\/[0-9]+\)[ \t]*/, "", line)
-            key = run "|" line
-            if (!(key in seen)) { seen[key] = 1; print "run " run ": " line }
+            key = backend run "|" line
+            if (!(key in seen)) { seen[key] = 1; print backend "run " run ": " line }
         }'
 }
 
 # --- inside the container ---------------------------------------------------------------
 
+# Doc tests run once, never with --filter.
+skip_doctests() { [[ -n "$filter" ]] && echo 1 || echo 0; }
+
 run_tests() {
-    local rc=0
-    GW_NEXTEST_PROFILE=ready \
+    local rc=0 backends=sqlite
+    ((postgres)) && backends="sqlite postgres"
+    GW_NEXTEST_PROFILE=ready GW_TEST_BACKENDS="$backends" \
         GW_NEXTEST_ARGS="--stress-count $runs" GW_NEXTEST_FILTER="$filter" \
-        GW_SKIP_DOCTESTS="$([[ -n "$filter" ]] && echo 1 || echo 0)" \
-        bash scripts/ci/test-rust.sh 2>&1 | tee "$log_file" || rc=$?
+        GW_SKIP_DOCTESTS="$(skip_doctests)" \
+        bash scripts/ci/test-rust.sh pipeline 2>&1 | tee "$log_file" || rc=$?
     if ((rc != 0)); then
         local summary
         summary="$(summarize_failures "$log_file")"
@@ -167,6 +180,7 @@ args=(--inside --runs "$runs")
 ((skip_lint)) && args+=(--skip-lint)
 ((skip_web)) && args+=(--skip-web)
 ((codegen)) && args+=(--codegen)
+((postgres)) && args+=(--postgres)
 
 # Fresh named volumes are root-owned; hand them to the image user once.
 MSYS_NO_PATHCONV=1 docker run --rm --user 0 \
@@ -178,16 +192,54 @@ MSYS_NO_PATHCONV=1 docker run --rm --user 0 \
     --entrypoint sh "$image" -c 'for d in /cache/target /home/pipeline/.cargo/registry /home/pipeline/.cargo/git /work/web/node_modules /pnpm/store; do [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"; done' ||
     die "cannot prepare the docker volumes"
 
+container_name="gw-ci-ready-$$"
+pg_name="gw-ci-ready-pg-$$"
+network="gw-ci-ready-$$"
+
+# Stops the test container and removes the PostgreSQL container (with its data volume) and
+# network on every exit, including an interrupt or a timeout kill.
+cleanup() {
+    docker kill "$container_name" >/dev/null 2>&1 || true
+    if ((postgres)); then
+        docker rm -f -v "$pg_name" >/dev/null 2>&1 || true
+        docker network rm "$network" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# Waits until PostgreSQL accepts TCP connections. The image's first-start initialisation runs a
+# temporary server on the unix socket only, so a TCP probe does not pass early.
+wait_for_postgres() {
+    local deadline=$((SECONDS + 60))
+    until docker exec "$pg_name" pg_isready -q -h 127.0.0.1 -U gw_test -d gw_test; do
+        ((SECONDS < deadline)) || die "PostgreSQL did not become ready within 60s (docker logs $pg_name)"
+        sleep 1
+    done
+}
+
+pg_env=()
+if ((postgres)); then
+    # The image (pinned digest) comes from the test:rust service; the flags match its command.
+    pg_image="$(sed -n 's/^ *- name: \(postgres:[^ ]*\)$/\1/p' .gitlab/ci/test.yml | head -n 1)"
+    [[ -n "$pg_image" ]] || die "cannot find the PostgreSQL service image in .gitlab/ci/test.yml"
+    log_info "starting throwaway PostgreSQL $pg_image on network $network"
+    docker network create "$network" >/dev/null || die "cannot create docker network $network"
+    docker run -d --rm --name "$pg_name" --network "$network" \
+        -e POSTGRES_USER=gw_test -e POSTGRES_DB=gw_test -e POSTGRES_HOST_AUTH_METHOD=trust \
+        "$pg_image" postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+        -c max_connections=300 >/dev/null || die "cannot start PostgreSQL ($pg_image)"
+    wait_for_postgres
+    pg_env=(--network "$network" -e "GW_TEST_PG_URL=postgres://gw_test@$pg_name:5432/gw_test")
+fi
+
 # Same variables as .rust-test-memory in .gitlab/ci/test.yml. The container runs as the image
 # user with its home on a volume-backed cargo registry; the repository is mounted read-write
 # because the web and nextest steps write under it.
 # MSYS_NO_PATHCONV stops Git Bash rewriting the container paths below.
 log_info "docker run $image (cpus $cpus, memory $memory, runs $runs)"
 container_rc=0
-container_name="gw-ci-ready-$$"
-# Stops the container when the script is interrupted or killed by a timeout.
-trap 'docker kill "$container_name" >/dev/null 2>&1 || true' INT TERM
-MSYS_NO_PATHCONV=1 docker run --rm --name "$container_name" \
+MSYS_NO_PATHCONV=1 docker run --rm --name "$container_name" ${pg_env[@]+"${pg_env[@]}"} \
     --cpus "$cpus" --memory "$memory" \
     -v "$GW_ROOT:/work" -w /work \
     -v gw-ci-ready-target:/cache/target \

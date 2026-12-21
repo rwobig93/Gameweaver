@@ -43,43 +43,47 @@
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
     - if: $CI_PIPELINE_SOURCE == "web"
 
-# Cargo registry cache keyed on Cargo.lock and a target cache keyed per target and ref,
-# falling back to develop then main. Pull-only by default; the job that should refresh
-# the cache sets CARGO_CACHE_POLICY: pull-push. Set CARGO_TARGET_KEY per build target.
+# Runner storage: GitLab never deletes a local cache entry, so every key here is stable (no
+# lockfile hash, ref or commit in it) and a save replaces the previous entry instead of adding
+# one. Only develop pushes save (pull-push); every other pipeline pulls the develop entries.
+# scripts/ci/ci-cache.sh keeps each entry bounded before it is saved and prints its size.
+
+# Cargo registry cache shared by every Rust job, and a target cache per job kind and build
+# target (CARGO_TARGET_KEY). Pull-only by default; the job that refreshes the cache sets
+# CARGO_CACHE_POLICY: pull-push. Before the save, `ci-cache.sh cargo-prune` drops the workspace
+# crates' outputs (rebuilt by every pipeline anyway), extracted sources and crates Cargo.lock
+# no longer lists; `ci-cache.sh cargo-prepare` in .rust-host-toolchain starts the target clean
+# when the toolchain or profile settings changed or it is older than 14 days.
 .cargo-cache:
   variables:
     CARGO_CACHE_POLICY: pull
     CARGO_TARGET_KEY: host
   cache:
-    - key:
-        files:
-          - Cargo.lock
-        prefix: cargo-registry
+    - key: cargo-registry
       paths:
-        - .cache/cargo/registry
-        - .cache/cargo/git
+        - .cache/cargo/registry/index
+        - .cache/cargo/registry/cache
+        - .cache/cargo/git/db
       policy: $CARGO_CACHE_POLICY
-    - key: cargo-target-${CARGO_TARGET_KEY}-${CI_COMMIT_REF_SLUG}
-      fallback_keys:
-        - cargo-target-${CARGO_TARGET_KEY}-develop
-        - cargo-target-${CARGO_TARGET_KEY}-main
+    - key: cargo-target-${CARGO_TARGET_KEY}
       paths:
         - target/
       policy: $CARGO_CACHE_POLICY
+  after_script:
+    - bash scripts/ci/ci-cache.sh cargo-prune
 
-# pnpm store cache keyed on the web lockfile. Pull-only by default; set
-# PNPM_CACHE_POLICY: pull-push on the job that should refresh it.
+# pnpm store cache. Pull-only by default; set PNPM_CACHE_POLICY: pull-push on the job that
+# refreshes it, whose after_script prunes packages the current lockfile no longer uses.
 .pnpm-cache:
   variables:
     PNPM_CACHE_POLICY: pull
   cache:
-    key:
-      files:
-        - web/pnpm-lock.yaml
-      prefix: pnpm-store
+    key: pnpm-store
     paths:
       - .cache/pnpm
     policy: $PNPM_CACHE_POLICY
+  after_script:
+    - bash scripts/ci/ci-cache.sh pnpm-prune
 
 # Defence in depth for windows jobs: never run for a merge request whose source project is
 # a fork. Fork pipelines in the parent project are also disabled in the project settings.

@@ -1,5 +1,10 @@
 # Test stage. Runs on merge requests, main and develop pushes and web runs. Jobs have
 # `needs: []` so they start immediately and in parallel with the lint stage.
+#
+# Linux Rust tests compile once per job and pipeline: test:rust builds the test binaries, then
+# runs the doc tests, the SQLite run and the PostgreSQL run from that one build. On develop
+# pushes test:rust-coverage is the SQLite run, so test:rust runs the doc tests and PostgreSQL
+# only there.
 
 # The linux runner hosts several concurrent jobs on shared memory. Unbounded rustc and linker
 # parallelism with full test-binary debuginfo got both OOM-killed (SIGKILL) once other cargo
@@ -12,40 +17,40 @@
     CARGO_PROFILE_DEV_DEBUG: "0"
     CARGO_PROFILE_TEST_DEBUG: "0"
 
+# `test-rust.sh pipeline`: one build, then the doc tests and one nextest run per backend in
+# GW_TEST_BACKENDS. Every step runs even when an earlier one failed, and the job fails at the
+# end; each run writes its own JUnit report (junit-sqlite.xml, junit-postgres.xml) and lists
+# the tests that passed only on a retry. The sqlite run unsets GW_TEST_PG_URL; the postgres run
+# sets GW_TEST_SKIP_SQLITE=1. Owns the `test` target cache and refreshes it on develop. The
+# PostgreSQL credentials exist only in this job.
+# Set CI_CARGO_FINGERPRINT_LOG=1 on a pipeline run to log why cargo rebuilt each unit.
 test:rust:
   extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
   stage: test
   needs: []
-  variables:
-    PREFLIGHT_TOOLS: "rust cargo cargo-nextest"
-    CARGO_TARGET_KEY: test
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
-      variables:
-        CARGO_CACHE_POLICY: pull-push
-    - !reference [.mr-and-protected, rules]
-  script:
-    - bash scripts/ci/test-rust.sh
-  artifacts:
-    when: always
-    expire_in: 1 week
-    paths:
-      - target/nextest/ci/junit.xml
-    reports:
-      junit: target/nextest/ci/junit.xml
-
-# Same tests as test:rust against a throwaway PostgreSQL service. The credentials exist
-# only in this job. Shares the test target cache with test:rust and never writes it.
-test:rust-postgres:
-  extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
-  stage: test
-  needs: []
   services:
+    # Throwaway database: durability flags off (nothing survives the job anyway) and a
+    # connection limit above 16 test threads times the pool size.
     - name: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
       alias: postgres
+      command:
+        - postgres
+        - -c
+        - fsync=off
+        - -c
+        - synchronous_commit=off
+        - -c
+        - full_page_writes=off
+        - -c
+        - max_connections=300
   variables:
     PREFLIGHT_TOOLS: "rust cargo cargo-nextest"
     CARGO_TARGET_KEY: test
+    # Trial: CARGO_BUILD_JOBS 8 instead of 4 for a faster compile, on this job only. Check the
+    # peak memory in the job's preflight/cgroup log and that no job is OOM-killed (SIGKILL);
+    # revert to 4 if the peak nears the runner limit.
+    CARGO_BUILD_JOBS: "8"
+    GW_TEST_BACKENDS: sqlite
     POSTGRES_USER: gw_test
     POSTGRES_DB: gw_test
     # The service lives only inside this job's network, so trust auth keeps credentials
@@ -53,21 +58,30 @@ test:rust-postgres:
     POSTGRES_HOST_AUTH_METHOD: trust
     GW_TEST_PG_URL: postgres://gw_test@postgres:5432/gw_test
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+    # test:rust-coverage is the SQLite run on develop pushes.
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        CARGO_CACHE_POLICY: pull-push
+        GW_TEST_BACKENDS: postgres
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+      variables:
+        GW_TEST_BACKENDS: sqlite postgres
+    # Merge requests into main, main pushes and web runs: SQLite only. main only receives
+    # develop, which already passed the PostgreSQL run.
+    - !reference [.mr-and-protected, rules]
   script:
-    - bash scripts/ci/test-rust.sh
+    - bash scripts/ci/test-rust.sh pipeline
   artifacts:
     when: always
     expire_in: 1 week
     paths:
-      - target/nextest/ci/junit.xml
+      - target/nextest/ci/junit-*.xml
     reports:
-      junit: target/nextest/ci/junit.xml
+      junit: target/nextest/ci/junit-*.xml
 
-# Coverage on develop only. Refreshes its own target cache.
-# The timeout covers a cold cache: instrumented builds are slower and the cache is empty on
-# the first run per ref.
+# Coverage on develop only, where it is also the SQLite test run: the ci nextest profile (one
+# retry, flaky warning, JUnit) through test-rust.sh, like test:rust. Refreshes its own target
+# cache. The timeout covers a cold cache: instrumented builds are slower than test:rust's.
 test:rust-coverage:
   extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
   stage: test
@@ -81,14 +95,15 @@ test:rust-coverage:
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
   script:
-    - mkdir -p target/coverage
-    - cargo llvm-cov nextest --workspace --locked --no-tests=pass --cobertura --output-path target/coverage/cobertura.xml
+    - bash scripts/ci/test-rust.sh coverage
   artifacts:
     when: always
     expire_in: 1 week
     paths:
       - target/coverage/cobertura.xml
+      - target/nextest/ci/junit.xml
     reports:
+      junit: target/nextest/ci/junit.xml
       coverage_report:
         coverage_format: cobertura
         path: target/coverage/cobertura.xml

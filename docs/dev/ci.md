@@ -10,7 +10,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/templates.yml` | Hidden job templates (see Templates) |
 | `.gitlab/ci/lint.yml` | Lint stage jobs |
 | `.gitlab/ci/guards.yml` | Merge request guards (commit lint, main source) |
-| `.gitlab/ci/test.yml` | Test stage jobs |
+| `.gitlab/ci/test.yml` | Test stage jobs (see Rust test jobs) |
 | `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit |
 | `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, maintenance sweep |
 | `.gitlab/ci/build.yml` | Build stage: TLS and SQLite toolchain smoke builds for the four release targets (see Build) |
@@ -18,6 +18,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
+| `scripts/ci/ci-cache.sh` | Keeps the cargo and pnpm caches bounded (see Runner storage) |
 
 The package and release stages are added to the `include:` list by the change that creates them; see [release.md](release.md) for the release flow.
 
@@ -68,8 +69,8 @@ Defined in `.gitlab/ci/templates.yml`. `extends` replaces arrays such as `rules`
 | `.not-schedule` | Skip in scheduled pipelines |
 | `.schedule-only` | Run only in scheduled pipelines |
 | `.mr-and-protected` | Run on merge requests, `main` and `develop` pushes, and web runs |
-| `.cargo-cache` | Registry cache keyed on `Cargo.lock`; `target/` cache keyed on `CARGO_TARGET_KEY` and the ref, falling back to `develop` then `main`; pull-only unless `CARGO_CACHE_POLICY: pull-push` |
-| `.pnpm-cache` | pnpm store cache keyed on `web/pnpm-lock.yaml`; pull-only unless `PNPM_CACHE_POLICY: pull-push` |
+| `.cargo-cache` | Registry cache (key `cargo-registry`) and `target/` cache (key `cargo-target-<CARGO_TARGET_KEY>`); pull-only unless `CARGO_CACHE_POLICY: pull-push`; `after_script` prunes both before the save |
+| `.pnpm-cache` | pnpm store cache (key `pnpm-store`); pull-only unless `PNPM_CACHE_POLICY: pull-push`; `after_script` prunes the store before the save |
 
 A job that overrides `before_script` drops the preflight; include it again with `!reference [.linux, before_script]`.
 
@@ -137,13 +138,83 @@ Run record: not yet run.
 
 The pipeline image ships rustup with a different stable release than `rust-toolchain.toml` pins, and the file lists four cross targets. Linux Rust jobs extend `.rust-host-toolchain` (in `lint.yml`), which exports `RUSTUP_TOOLCHAIN` to the pinned channel and runs `rustup toolchain install` for the host target and the components in `RUST_COMPONENTS` only. This avoids downloading the cross targets on every job and is a no-op once the image ships the pinned release. Build jobs that need a cross target run `rustup target add` themselves.
 
-Cache policy: merge request jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`) and `lint:web` (pnpm) refresh their cache with `pull-push`.
+Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`), `build:linux-smoke` (keys `smoke-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see Runner storage).
+
+## Rust test jobs
+
+The Linux test binaries compile once per pipeline: `test:rust` (`.gitlab/ci/test.yml`) builds them and runs every Linux test phase from that build through `scripts/ci/test-rust.sh pipeline` (see [testing.md](testing.md#pipeline-jobs)).
+
+| Job | Runs | Does |
+| --- | --- | --- |
+| `test:rust` | MR, `main` and `develop` pushes, web | One build, then the doc tests and one nextest run per backend in `GW_TEST_BACKENDS`: `sqlite postgres` on MRs targeting `develop`, `postgres` on `develop` pushes, `sqlite` elsewhere |
+| `test:rust-coverage` | `develop` pushes | `test-rust.sh coverage`: instrumented build and run with the `ci` profile (JUnit, Cobertura); the SQLite run on `develop` |
+
+Behaviour:
+
+- The doc tests, the SQLite run and the PostgreSQL run all execute even when an earlier one fails; the job prints a summary line per step and fails at the end. A failed build stops the job
+- The SQLite run unsets `GW_TEST_PG_URL`; the PostgreSQL run sets `GW_TEST_SKIP_SQLITE=1` against the job's PostgreSQL service (durability off, `max_connections=300`), so each dual-backend test body runs once per backend across the two runs
+- Each run keeps its own JUnit report, `target/nextest/ci/junit-sqlite.xml` and `junit-postgres.xml`; the PostgreSQL report's suite and class names start with `postgres/` so the merge request test widget keeps both. Both runs use the `ci` profile (one retry) and list every test that passed only on a retry
+- On `develop` pushes `test:rust-coverage` runs the SQLite tests with the same profile, so `test:rust` skips its SQLite run there and the SQLite suite runs once per pipeline. Merge requests into `main`, `main` pushes and web runs skip the PostgreSQL run, as before: `main` only receives `develop`, which already passed it
+- Coverage cannot reuse the `test:rust` build because `cargo llvm-cov` needs instrumented binaries, so `develop` compiles twice, in parallel, with separate target caches
+- Filters in CI and docs use packages and nextest filtersets (`GW_TEST_PACKAGES`, `GW_NEXTEST_FILTER`, for example `package(gw-server) and test(/^servers_api::/)`), never per-file `--test` names, because each crate's integration tests build into one test binary
+
+Every job keeps `needs: []`. The merge request critical path is `test:rust`: the build (13 to 14 minutes on a cold cache with 4 build jobs in pipelines 1417 and 1418, expected lower with `CARGO_BUILD_JOBS=8` and one integration test binary per crate), the doc tests (about 15 s), the SQLite run (about 50 s) and the PostgreSQL run (423 s in pipeline 1417, before the template database harness). Before, `test:rust` and `test:rust-postgres` each compiled the same ~360 crates in parallel, and `test:rust-postgres` set the critical path at about 22 minutes.
+
+Reproduce locally with `just ci-ready --postgres` (see [testing.md](testing.md#check-readiness-before-pushing)), or on a host with `GW_TEST_PG_URL` set and `bash scripts/ci/test-rust.sh pipeline`.
+
+### Cargo cache hits
+
+Findings from pipelines 1415 to 1418:
+
+- The runners have no shared cache server ("No URL provided"), so caches are local to the runner host and to the docker executor's concurrent slot (`runner-<id>-project-111-concurrent-<n>`). A job only finds a cache written by an earlier job on the same host and slot; most Rust jobs missed both the registry and the target cache.
+- A hit can be stale. `test:rust-postgres` in pipeline 1418 extracted the slot's `cargo-target-test-develop` cache, last written two days earlier before `.rust-test-memory` set `CARGO_PROFILE_*_DEBUG=0`. The profile is part of every unit's fingerprint and file name hash, so all ~360 crates rebuilt. `ci-cache.sh cargo-prepare` now starts such a target clean on the saving job instead of carrying both generations (see Runner storage).
+- Merge request pipelines started by a Maintainer or Owner read the `-protected` cache entries that `develop` writes (the project keeps protected and unprotected caches separate); pipelines started by a Developer read `-non_protected` entries, which nothing writes.
+- Real reuse needs a cache shared across slots and hosts: a distributed cache for the runners (`[runners.cache]` with an S3-compatible store such as MinIO and `Shared = true`). With it, the `test` cache that `test:rust` writes on `develop` reaches every merge request, and its compile drops to the workspace crates.
+
+To see why cargo rebuilt, run a pipeline with the variable `CI_CARGO_FINGERPRINT_LOG=1` (Build > Pipelines > Run pipeline). `test-rust.sh` then sets `CARGO_LOG` for cargo's fingerprint module during the build and afterwards prints the number of rebuilt units and their first 40 reasons instead of the whole log. Units "without a usable fingerprint" were not in the restored target (a cache miss or a changed profile, toolchain or flags); "dirty" units name the changed input. Workspace crates are always dirty in CI: a fresh checkout gives every source file a newer mtime than the cached outputs.
+
+## Runner storage
+
+The runners keep caches on local docker volumes and GitLab never deletes a cache entry, so the pipeline is built not to add entries over time.
+
+Cache keys are stable, without a lockfile hash, ref or commit, so each save replaces the previous entry on that runner slot:
+
+| Key | Contents | Written by (`develop` pushes only) | Expected size |
+| --- | --- | --- | --- |
+| `cargo-registry` | `.cache/cargo/registry/index`, `registry/cache` (the `.crate` files `Cargo.lock` lists), `git/db` | every saving Rust job | Estimate 0.1 to 0.3 GB (76 MB for the gw-db dependency graph alone, 2026-12-20); extracted sources, about four times that, are not saved |
+| `cargo-target-<kind>` | `target/` of `clippy`, `codegen`, `test`, `coverage`, `smoke-<target>` | the job of that kind | Estimate 1 to 2 GB per kind, third-party crates only (0.6 GB for the gw-db dependency graph alone); the workspace outputs it drops were about 2.2 GB of test binaries in `test` |
+| `pnpm-store` | `.cache/pnpm` | `lint:web` | the packages `web/pnpm-lock.yaml` uses |
+
+GitLab appends `-protected` or `-non_protected` to each key and stores it per runner and concurrent slot, so the most a runner holds is one entry per key, protection suffix and slot.
+
+Each job log prints the restored sizes (`cargo cache restored: ...`) and, on saving jobs, the sizes before and after pruning (`cargo cache saved: target A -> B, registry C -> D`), so the estimates can be replaced with measured values.
+
+Bounding each entry (`scripts/ci/ci-cache.sh`, only on jobs that save):
+
+- `cargo-prepare` (before the build) starts `target/` clean when the stamp `target/.gw-cache-stamp` shows another toolchain (`rustc -vV`), other profile or flag variables (`CARGO_PROFILE_*`, `RUSTFLAGS` and similar; not `CARGO_BUILD_JOBS`) or a generation older than 14 days (`GW_CACHE_MAX_AGE_DAYS`). The age limit bounds artifacts of dependency versions `Cargo.lock` no longer uses; a clean start costs one cold build on that `develop` job
+- `cargo-prune` (`after_script`, before the save) drops everything each pipeline rebuilds anyway: the workspace crates' libraries, test binaries, binaries, build script runs and fingerprints (each workspace package's unit directory `build/<package>/` in every profile directory, so test binary names do not matter; the older `deps/` layout is handled through dep-info files), `incremental/`, `examples/`, `target/tmp`, coverage `*.profraw` files and extracted registry sources (`registry/src`, `git/checkouts`), plus `.crate` files `Cargo.lock` no longer lists. It keeps `target/nextest` and `target/coverage` because artifacts upload after the cache is saved
+- `pnpm-prune` runs `pnpm store prune`, which removes packages no installed project references
+
+Artifacts hold only reports (JUnit, Cobertura) and expire after one week; no job passes build outputs between jobs.
+
+Windows jobs use no `cache:`. The shell executor keeps one checkout per runner slot, `target/` and `.cache/` survive between jobs (`GIT_CLEAN_FLAGS`), files are overwritten in place, and the daily scheduled `maintenance:windows-sweep` removes `target/` subtrees older than 14 days and unreferenced tool versions. Cargo's automatic cache cleaning removes registry files there that no build has used for one to three months.
+
+### Owner checks on the runner hosts
+
+These are runner-side tasks the pipeline cannot do. Schedule them on every linux runner host (docker executor):
+
+1. Once, after this change: remove the cache entries under the old key names (`cargo-registry-<hash>`, `cargo-target-*-develop`, `cargo-target-*-<branch>`, `pnpm-store-<hash>`). They sit in the runner's cache volumes (`docker volume ls --filter name=runner-`, under `<volume>/_data/applications/gameweaver/<key>/cache.zip`) and are never read again. Deleting the cache volumes with the weekly step below removes them too; the next `develop` pipeline rebuilds the caches
+2. Weekly (cron): `/usr/share/gitlab-runner/clear-docker-cache` (default `prune-volumes`: unused runner containers and volumes). It also removes the cache volumes of idle slots, including those of removed projects, so the next `develop` pipeline starts those caches cold. Run `clear-docker-cache space` first to see what it reclaims
+3. Weekly (cron): `docker image prune -f` for dangling images, such as the previous `pipeline-web:latest` after the tag moved
+4. Monthly: check `docker system df` and the size of each `runner-*-cache-*` volume against the expected sizes above; a volume that keeps growing points at a cache key or path that changed
+
+The Windows runner needs no extra schedule beyond the `maintenance:windows-sweep` pipeline schedule; check the free space of the runner's builds directory monthly.
 
 ## Rust test memory
 
 Run `just ci-ready` to reproduce these limits locally before pushing (see [testing.md](testing.md)).
 
-`test:rust`, `test:rust-postgres` and `test:rust-coverage` extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
+The compiling Rust test jobs, `test:rust` and `test:rust-coverage`, extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. `test:rust` alone trials `CARGO_BUILD_JOBS=8`: compare its peak memory with the other jobs' and revert to 4 if it nears the runner limit or any job is OOM-killed. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
 
 ## Generated files
 
