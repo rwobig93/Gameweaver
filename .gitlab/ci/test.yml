@@ -2,9 +2,8 @@
 # `needs: []` so they start immediately and in parallel with the lint stage.
 #
 # Linux Rust tests compile once per job and pipeline: test:rust builds the test binaries, then
-# runs the doc tests, the SQLite run and the PostgreSQL run from that one build. On develop
-# pushes test:rust-coverage is the SQLite run, so test:rust runs the doc tests and PostgreSQL
-# only there.
+# runs the doc tests, the SQLite run and the PostgreSQL run from that one build. Coverage needs a
+# second, instrumented build and runs in scheduled pipelines only (test:rust-coverage).
 
 # The linux runner hosts several concurrent jobs on shared memory. Unbounded rustc and linker
 # parallelism with full test-binary debuginfo got both OOM-killed (SIGKILL) once other cargo
@@ -58,11 +57,10 @@ test:rust:
     POSTGRES_HOST_AUTH_METHOD: trust
     GW_TEST_PG_URL: postgres://gw_test@postgres:5432/gw_test
   rules:
-    # test:rust-coverage is the SQLite run on develop pushes.
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
       variables:
         CARGO_CACHE_POLICY: pull-push
-        GW_TEST_BACKENDS: postgres
+        GW_TEST_BACKENDS: sqlite postgres
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
       variables:
         GW_TEST_BACKENDS: sqlite postgres
@@ -79,11 +77,13 @@ test:rust:
     reports:
       junit: target/nextest/ci/junit-*.xml
 
-# Coverage on develop only, where it is also the SQLite test run: the ci nextest profile (one
-# retry, flaky warning, JUnit) through test-rust.sh, like test:rust. Refreshes its own target
-# cache. The timeout covers a cold cache: instrumented builds are slower than test:rust's.
+# Coverage of the SQLite run in scheduled pipelines only: a second, instrumented build that would
+# hold every develop pipeline past its time budget (docs/dev/ci.md#pipeline-time-budget). The ci
+# nextest profile (one retry, flaky warning, JUnit) through test-rust.sh, like test:rust. Refreshes
+# its own target cache. The timeout covers a cold cache: instrumented builds are slower than
+# test:rust's.
 test:rust-coverage:
-  extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
+  extends: [.rust-host-toolchain, .rust-test-memory, .interruptible]
   stage: test
   needs: []
   timeout: 60m
@@ -92,8 +92,7 @@ test:rust-coverage:
     RUST_COMPONENTS: "rustfmt clippy llvm-tools"
     CARGO_TARGET_KEY: coverage
     CARGO_CACHE_POLICY: pull-push
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+  rules: !reference [.schedule-only, rules]
   script:
     - bash scripts/ci/test-rust.sh coverage
   artifacts:
