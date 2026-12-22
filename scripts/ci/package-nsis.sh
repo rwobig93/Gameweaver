@@ -86,7 +86,6 @@ build_arch() { # arch target
     stage="$WORK/stage-$arch"
     stage_files "$arch" "$target" "$stage"
     out="$OUT_DIR/gameweaver-$COMPONENT-$VERSION-$arch-setup.exe"
-    mkdir -p "$OUT_DIR"
     local defines=(
         "-DVERSION=$VERSION" "-DVERSION_NUM=$VERSION_NUM" "-DARCH=$arch" "-DSTAGE=$stage"
         "-DSERVICE_SID=$(service_sid "Gameweaver${COMPONENT^}")" "-DOUTFILE=$out"
@@ -144,6 +143,10 @@ main() {
     third_party_licenses >/dev/null
 
     bash "$GW_ROOT/scripts/ci/linux-preflight.sh" makensis
+
+    # makensis resolves a relative OutFile from the directory of the .nsi, so hand it an absolute path.
+    mkdir -p "$OUT_DIR"
+    OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
     EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || true)}"
     [[ "$EPOCH" =~ ^[0-9]+$ ]] || die "set SOURCE_DATE_EPOCH (no git history to take it from)"

@@ -161,6 +161,13 @@ else
         "$(sha256sum "$WORK/again/gameweaver-woven-1.2.3-x86_64-setup.exe" | cut -d' ' -f1)" \
         "$(sha256sum "$OUT/gameweaver-woven-1.2.3-x86_64-setup.exe" | cut -d' ' -f1)"
 
+    # The pipeline passes no --out-dir, so the output path is relative to the repository root, not to the .nsi directory makensis works in.
+    relative="temp/package-nsis-test-$$"
+    expect_ok "a setup into a relative output directory" \
+        bash "$PACKAGE" woven 1.2.3 --arch x86_64 --dist-dir "$WORK/dist" --out-dir "$relative"
+    if [[ -f "$GW_ROOT/$relative/gameweaver-woven-1.2.3-x86_64-setup.exe" ]]; then pass; else fail "the setup was not written to the relative output directory"; fi
+    rm -rf "${GW_ROOT:?}/$relative"
+
     expect_fails "a missing build directory" "no build output at" bash "$PACKAGE" woven 1.2.4 --dist-dir "$WORK/empty" --out-dir "$OUT"
 fi
 #endregion
