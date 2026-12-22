@@ -292,6 +292,124 @@ fn reserved_names_and_streams_are_rejected_on_every_os() {
     }
 }
 
+fn assert_nul_refused(fx: &Fixture, bytes: Vec<u8>, what: &str) {
+    let err = run(fx, bytes, ArchiveKind::Tar).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ArchiveError::InvalidPath {
+                source: PathError::ForbiddenChar('\0'),
+                ..
+            }
+        ),
+        "{what}: {err:?}"
+    );
+    assert_eq!(err.code(), "archive_invalid_path");
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn tar_names_with_bytes_after_a_nul_are_rejected() {
+    // A NUL ends a tar name field, so each of these would otherwise extract under the part
+    // before it (`/`, an empty name, `a`, ...) while the field holds a different name. A
+    // trailing NUL is padding, not a hidden byte.
+    let names: [&[u8]; 6] = [
+        b"/\0/",
+        b"\0/b",
+        b"a\0b",
+        b"a/\0/b",
+        b"a\0../../evil",
+        b"ok\0\0\0\0x",
+    ];
+    for name in names {
+        for kind in [tar::EntryType::Regular, tar::EntryType::Directory] {
+            let fx = Fixture::new();
+            let data: &[u8] = if kind == tar::EntryType::Regular {
+                b"x"
+            } else {
+                b""
+            };
+            let tar = tar_of(&[(raw_header(name, kind, data.len() as u64, 0o644), data)]);
+            assert_nul_refused(&fx, tar, &format!("{name:?} {kind:?}"));
+        }
+    }
+    // The ustar prefix field is NUL-terminated the same way.
+    let fx = Fixture::new();
+    let mut header = tar::Header::new_ustar();
+    header.as_old_mut().name[..4].copy_from_slice(b"file");
+    header.as_ustar_mut().unwrap().prefix[..8].copy_from_slice(b"dir\0evil");
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_size(1);
+    header.set_mode(0o644);
+    assert_nul_refused(&fx, tar_of(&[(header, b"x")]), "ustar prefix");
+}
+
+#[test]
+fn tar_long_names_with_a_nul_are_rejected() {
+    // GNU long name: the tar crate drops one trailing NUL; any other NUL stays in the name.
+    let fx = Fixture::new();
+    let long = b"a\0b\0";
+    let tar = tar_of(&[
+        (
+            raw_header(
+                b"././@LongLink",
+                tar::EntryType::GNULongName,
+                long.len() as u64,
+                0o644,
+            ),
+            &long[..],
+        ),
+        (raw_header(b"x", tar::EntryType::Regular, 1, 0o644), b"x"),
+    ]);
+    assert_nul_refused(&fx, tar, "GNU long name");
+    // PAX `path` record.
+    let fx = Fixture::new();
+    let record = b"12 path=a\0b\n";
+    let tar = tar_of(&[
+        (
+            raw_header(b"pax", tar::EntryType::XHeader, record.len() as u64, 0o644),
+            &record[..],
+        ),
+        (raw_header(b"x", tar::EntryType::Regular, 1, 0o644), b"x"),
+    ]);
+    assert_nul_refused(&fx, tar, "PAX path");
+}
+
+#[test]
+fn tar_root_and_empty_names_are_ignored_or_refused() {
+    // An all-NUL name is empty: refused, not ignored.
+    let fx = Fixture::new();
+    let tar = tar_of(&[(raw_header(b"\0", tar::EntryType::Regular, 1, 0o644), b"x")]);
+    let err = run(&fx, tar, ArchiveKind::Tar).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ArchiveError::InvalidPath {
+                source: PathError::Empty,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    fx.assert_nothing_extracted();
+    // Names that are only slashes name the archive root and are left out; `a/` is a directory.
+    let fx = Fixture::new();
+    let tar = tar_of(&[
+        (raw_header(b"/", tar::EntryType::Regular, 0, 0o644), b""),
+        (raw_header(b"//", tar::EntryType::Directory, 0, 0o755), b""),
+        (raw_header(b"a/", tar::EntryType::Directory, 0, 0o755), b""),
+        (raw_header(b"a/f", tar::EntryType::Regular, 1, 0o644), b"x"),
+    ]);
+    let report = run_with(&fx, tar, ArchiveKind::Tar, &ExtractOptions::default()).unwrap();
+    assert_eq!((report.files, report.dirs), (1, 1));
+    assert_eq!(read(&fx.root, "out/a/f"), b"x");
+    let names: Vec<_> = fs::read_dir(fx.root.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["a"]);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Links and special entries
 

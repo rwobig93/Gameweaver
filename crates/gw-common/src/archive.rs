@@ -2,7 +2,9 @@
 //!
 //! Entries are read with the `zip` and `tar` crates but written only through [`Confined`]; the
 //! crates' own extract and unpack functions are never used. Every entry path is checked with
-//! [`validate_relative`]; links are rejected (or skipped) and never created; FIFOs and devices
+//! [`validate_relative`], and a tar name field with bytes after its terminating NUL is refused
+//! (zip, GNU long and PAX names keep any NUL, which [`validate_relative`] refuses); links are
+//! rejected (or skipped) and never created; FIFOs and devices
 //! are refused; set-id and sticky bits are dropped; and entry count, sizes and the
 //! decompression ratio are capped on the bytes actually produced, not on the sizes an archive
 //! declares. Extraction goes into a staging directory beside the target, which is renamed into
@@ -526,6 +528,24 @@ fn extract_zip<R: Read + Seek>(src: R, sink: &mut Sink<'_>) -> Result<(), Archiv
     Ok(())
 }
 
+/// The header's name field (or ustar prefix field), escaped, if it has bytes after its
+/// terminating NUL. The tar crate stops at the first NUL, so `a\0../x` would be extracted as
+/// `a` while the field holds another name; such a header is refused. A NUL inside a GNU long
+/// name or PAX `path` reaches [`validate_relative`] and is refused there.
+fn bytes_after_nul(header: &tar::Header) -> Option<String> {
+    let fields = [
+        Some(&header.as_old().name[..]),
+        header.as_ustar().map(|u| &u.prefix[..]),
+    ];
+    fields.into_iter().flatten().find_map(|field| {
+        let end = field.iter().rposition(|b| *b != 0)?;
+        let field = &field[..=end];
+        field
+            .contains(&0)
+            .then(|| String::from_utf8_lossy(field).escape_debug().to_string())
+    })
+}
+
 fn extract_tar<R: Read>(src: R, sink: &mut Sink<'_>) -> Result<(), ArchiveError> {
     let max_ratio = sink.options.limits.max_ratio;
     let mut archive = tar::Archive::new(src);
@@ -546,6 +566,12 @@ fn extract_tar<R: Read>(src: R, sink: &mut Sink<'_>) -> Result<(), ArchiveError>
             }
         };
         let header = entry.header();
+        if let Some(path) = bytes_after_nul(header) {
+            return Err(ArchiveError::InvalidPath {
+                path,
+                source: PathError::ForbiddenChar('\0'),
+            });
+        }
         let mode = header.mode().ok();
         match header.entry_type() {
             tar::EntryType::Regular | tar::EntryType::Continuous | tar::EntryType::GNUSparse => {
