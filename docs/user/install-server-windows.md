@@ -4,6 +4,17 @@ Audience: people who install and run Gameweaver.
 
 This page installs the Gameweaver server as a Windows service from the release zip. Windows 11 on x64 is the tested platform. Windows on ARM is built and may work, but it is not tested. You need an elevated Windows PowerShell 5.1 or PowerShell 7 prompt (Run as administrator).
 
+## Requirements and ports
+
+| Need | Detail |
+| --- | --- |
+| System | Windows 11 on x64 is tested; Windows on ARM is best effort |
+| Access | An elevated PowerShell (Run as administrator) |
+| Port 8080 (TCP) | The web interface and API. It listens on loopback only; open it to users through a [reverse proxy](reverse-proxy.md) with TLS (443), not directly |
+| Port 7443 (TCP) | The Woven listener. Hosts connect to it, so it must be reachable from every host; the install can add the Windows Firewall rule |
+
+Plain HTTP carries sign-in cookies and passwords in the clear. Use it only on the same machine, until the proxy is in place. Releases are downloaded from the project's package registry, as described in [the Linux guide](install-server-linux.md#download-and-check-the-release).
+
 ## Download and check the release
 
 The release page offers one zip per system, `gameweaver-server-<version>-x86_64-pc-windows-msvc.zip` or `...-aarch64-pc-windows-msvc.zip`, with `SHA256SUMS` and `SHA256SUMS.minisig2` next to it. Download all three. Gameweaver binaries are not code signed, so Windows reacts to them as it does to any unsigned download.
@@ -85,7 +96,7 @@ The script:
 7. Asks whether to open Windows Firewall for the Woven listener port (TCP 7443 by default); `-OpenFirewall` answers yes
 8. Starts the service
 
-Open `http://127.0.0.1:8080` on the same machine. The first-run setup token is in `%ProgramData%\Gameweaver\data\setup-token`; see [getting started](getting-started.md). Put a TLS reverse proxy in front before other people reach the server: see [reverse proxy](reverse-proxy.md).
+Open `http://127.0.0.1:8080` on the same machine. The first-run setup token is in `%ProgramData%\Gameweaver\data\setup-token`; [getting started](getting-started.md) walks through the token, the first admin and the email (SMTP) setup. Put a TLS reverse proxy in front before other people reach the server: see [reverse proxy](reverse-proxy.md).
 
 ### Where files live
 
@@ -135,6 +146,26 @@ An upgrade stops the service, replaces the program files, swaps in the new `wove
 ```
 
 This stops and removes both services, the firewall rule and the program files, and keeps the configuration, the key file and the data. Add `-Purge` to delete them too; the script lists what it deletes and asks first (`-Force` skips the question). Without the key file, the encrypted secrets in a database backup cannot be read.
+
+## Install with the setup program
+
+Each release also offers a guided installer, `gameweaver-server-<version>-x86_64-setup.exe` (`-aarch64-setup.exe` for Windows on ARM, best effort), next to the zips. It installs the same layout as the zip: `%ProgramFiles%\Gameweaver\Server`, the `GameweaverServer` service as `NT SERVICE\GameweaverServer`, the update helper service, the first `server.toml` when none exists and the key-encryption key. Pre-releases have no setup program; use the zip.
+
+Check the setup file the way [Download and check the release](#download-and-check-the-release) describes for the zip: its line in `SHA256SUMS` and the signature of `SHA256SUMS`. Then run it. SmartScreen shows "Windows protected your PC" because the file is unsigned; choose **More info** and then **Run anyway** only after the checks passed. Windows asks for administrator approval, and the wizard asks for the install folder and whether to allow Woven hosts through Windows Firewall (off by default).
+
+For an unattended install, run an elevated prompt in the folder with the file:
+
+```powershell
+.\gameweaver-server-<version>-x86_64-setup.exe /S /FIREWALL=1
+```
+
+`/S` hides the wizard, `/FIREWALL=1` adds the firewall rule for the Woven listener port (without it no rule is created) and `/D=` names the install folder; `/D=` must be the last option and the path takes no quotes. The default folder is the only one the update helper supports, so keep it for a server that updates itself. The exit code is 0 on success; 2 means an older version than the installed one, 3 the wrong Windows architecture, 5 a failed step, 6 another install in that folder (for example one made with `install.ps1`) and 7 a service that did not start.
+
+**Upgrade** by running a newer setup file; it stops the service, replaces the program files and the `woven-bundle` folder, adds the new update helper beside the old one and starts the service. Configuration, key file and data are kept. A setup that is older than the installed version stops with a message; `/ALLOWDOWNGRADE=1` allows it. A server with the update feature on can also update itself from **Admin > Updates**; see [updates](updates.md).
+
+To let a later update roll back to this version, keep `SHA256SUMS` and `SHA256SUMS.minisig2` in the same folder as the setup file when you run it; the setup then has the update helper verify and keep itself as the rollback source. Without them it says so in the log and the command to run later is `gw-update-helper.exe seed-package` (see [updates](updates.md#keep-the-installed-package-for-rollbacks)).
+
+**Uninstall** from **Settings > Apps > Installed apps** (Gameweaver Server) or run `%ProgramFiles%\Gameweaver\Server\uninstall.exe`. It stops and removes both services, the firewall rule and the program files and asks whether to delete the configuration, key file and data too (default: keep). Unattended, `uninstall.exe /S` keeps them and `/S /PURGE=1` deletes them. Without the key file the encrypted secrets in a database backup cannot be read.
 
 ## Troubleshooting
 

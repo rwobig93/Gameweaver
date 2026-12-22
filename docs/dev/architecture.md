@@ -1,5 +1,7 @@
 # Architecture
 
+Audience: developers and coding agents. This page maps the components, processes, channels, trust boundaries and data flows; each section links the page that holds the detail. The generated Rust reference is described in [Generated references](#generated-references).
+
 ## Crates
 
 | Crate | Responsibility |
@@ -15,7 +17,7 @@
 | `gw-server` | Server binary: HTTP API, web UI hosting, orchestration |
 | `gw-woven` | Woven host service binary: enrollment, the mTLS session, command executor, native runtime, SteamCMD, installs, backups, files, mods, console: [woven.md](woven.md) |
 | `gw-shim` | Per-server supervisor binary that owns a game's stdio and console log and dials Woven's local runtime endpoint. Woven links its IPC, spec and exit-record modules without the `shim` feature |
-| `gw-testkit` | Dev-only test helpers: the configurable fake Woven, throwaway CAs and forged certificates, the `tls_smoke` binary |
+| `gw-testkit` | Dev-only test helpers: the configurable fake Woven, throwaway CAs and forged certificates, the doc-sync reader, the `tls_smoke` binary: [testing.md](testing.md#woven-and-shim-tests) |
 
 Outside `crates/`: `web/` is the React SPA (embedded into `gw-server` in release builds), `packaging/` holds the systemd units, polkit rules, tmpfiles configuration, the server Dockerfile and compose example (distroless, non-root, carries the Woven bundle; see [release.md](release.md#server-image)) and reverse proxy examples, `keys/` the release public keys, `scripts/` the development and CI scripts. The full layout is [.agents/project-map.md](../../.agents/project-map.md).
 
@@ -33,11 +35,14 @@ Woven opens every connection to the server, so game hosts need no inbound ports 
 
 ```mermaid
 flowchart LR
-    Browser[Browser] -->|HTTPS, cookie session or API token| Server[gw-server]
+    Browser[Browser: React SPA served by gw-server] -->|HTTPS, cookie session or API token| Server[gw-server]
     Browser -.->|WebSocket /api/ws| Server
     Server --> DB[(SQLite or PostgreSQL)]
+    Server -->|SSRF-guarded HTTPS, SMTP| Outside[Update source, Steam, vendor hosts, webhooks, mail relay]
+    Server -->|start unit or service, spool files| Helper[gw-update-helper]
     Woven[gw-woven] -->|mTLS WebSocket and HTTPS, Woven-initiated| Server
     Woven --> WDB[(woven.db and runtime.db)]
+    Woven -->|start unit or service, spool files| Helper
     Woven -->|local IPC, HMAC handshake| Shim[gw-shim per server]
     Shim -->|stdio| Game[Game server process]
     Woven -->|systemd unit or named job| Shim
@@ -84,6 +89,29 @@ The client address is resolved once per request by `client_ip::ClientIpResolver`
 
 ### Flows
 
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as gw-server handler
+    participant Q as commands table
+    participant H as Dispatcher and WovenHub
+    participant W as Woven executor
+    B->>S: REST request
+    S->>S: check permissions, write desired state
+    S->>Q: enqueue (queued)
+    H->>Q: claim per server, in order (dispatched)
+    H->>W: command frame with a lease
+    W->>H: ack
+    W->>W: journal, run the handler
+    W->>H: progress (running)
+    W->>H: result
+    H->>Q: settle (succeeded, failed or cancelled)
+    H->>W: receipt, Woven drops the outbox rows
+    S-->>B: events on /api/ws (server:{id})
+```
+
+The states, leases, retries and expiry are in [protocol.md](protocol.md#lifecycle).
+
 - Server actions: a handler calls `ServerService`, which checks permissions, writes the desired state and enqueues a command in the durable `commands` table. The dispatcher claims it per server in order and sends it over the session; Woven journals, acks, runs the handler and answers `progress` and `result`. Both sides repeat harmlessly: results sit in Woven's outbox until the server receipts them. A lapsed lease requeues or expires the command. Details: [protocol.md](protocol.md#command-queue) and [woven.md](woven.md#executor)
 - Desired state: the server sends `desired_state_sync` on connect and on change. Woven's reconciler re-attaches to running shims after a restart or host reboot, restarts crashed servers under a crash-loop policy and reports `server_state` events: [woven.md](woven.md#reconciliation)
 - Create and install: the create wizard calls `POST /api/v1/servers`; one transaction runs the guards (idempotency replay, host availability, currency balance), inserts the server and its override profile, then the effects (port allocation, owner grant, currency debit, idempotency record) and stores the `server_install` command, so a rolled back create leaves nothing behind (`servers/create.rs`). The host availability guard locks the host row and enforces the host's server limits and resource reserves; the currency debit and its ledger row commit with the server. Deleting a server refunds its charge once when the removal completes, and an ownership transfer moves the charge to the new owner before the owner changes (402 and no change when the new owner cannot pay): [currency and hosts](#currency-and-host-allotment). Install runs as `server_install`: Steam games through SteamCMD as `gameweaver-steam` with the Steam Guard pause, manual games from a file the host pulls from the server (or an allowlisted vendor URL) with hash check, safe extraction and rollback. Config files are rendered on the server from the effective definition and pushed with `config_apply`; launch values (ports, names, passwords, limits) are pushed sealed and compared by hash for drift. See [game-definitions.md](game-definitions.md#config-push)
@@ -108,14 +136,67 @@ The client address is resolved once per request by `client_ip::ClientIpResolver`
 
 ## Trust boundaries
 
+```mermaid
+flowchart TB
+    subgraph Net[Untrusted network]
+        Browser[Browser]
+        Third[Third-party hosts: SteamCMD, game files, vendor URLs, version checks]
+        Dest[Webhook and Discord destinations, mail relay]
+    end
+    subgraph SrvHost[Server host]
+        Server[gw-server]
+        DB[(Database and KEK)]
+        SH[gw-update-helper, root or LocalSystem]
+    end
+    subgraph GameHost[Game host]
+        Woven[gw-woven]
+        WH[gw-update-helper, root or LocalSystem]
+        Shim[gw-shim]
+    end
+    subgraph Untrusted[Untrusted code]
+        Game[Game servers, mods]
+    end
+    subgraph CI[CI and release]
+        Build[Build and package jobs] --> Sign[Signing jobs, environment production]
+        Sign --> Registry[Release registry]
+    end
+    Browser -->|IP rules, session or token, CSRF, route policy| Server
+    Server --> DB
+    Woven <-->|mutual TLS 1.3, internal CA pinned at enrollment| Server
+    Server -->|SSRF-guarded client| Third
+    Server -->|outbound policy, signed webhook bodies| Dest
+    Server -->|spool files only| SH
+    Woven -->|spool files only| WH
+    Woven -->|HMAC proof, confined reads| Shim
+    Shim --> Game
+    Registry -->|signed manifest, signed packages| Server
+```
+
 - Browser to server: IP allow and deny rules before anything else, then sessions, CSRF protection and authorisation on every resource. The client address comes only from the socket peer or, for a peer in `http.trusted_proxies`, from its forwarding header ([request path](#request-path-of-the-browser-listener)).
 - Server to Woven: mutual TLS 1.3 with certificates from the server's internal CA, which Woven pins at enrollment. A rogue Woven or a rogue server is refused, a revoked host is closed, and every inbound frame is attributed to the host of the certificate, never to an id in the payload ([security.md](security.md#woven-listener)).
 - Server and Woven to the update source: updates are signed and verified before install, by the component and again by the privileged update helper, whose trust state is authoritative ([security.md](security.md#update-signing)).
 - Server and Woven to the update helper: the component can only start its own helper (polkit rule or service DACL) and pass nothing but files in its spool. The helper reads the spool without following links or writing there, re-verifies the signed manifest and artifact with its embedded keys and its own trust state, and selects the artifact by its root-owned `install-kind` file and compiled target ([ADR 0004](adr/0004-privileged-update-helper.md)).
 - Woven to game processes: game servers, their mods and the shim are untrusted code. They run as `gameweaver-game`, and Woven reads game-writable files only through confined, link-refusing reads ([ADR 0002](adr/0002-game-process-isolation.md)).
-- CI to release artifacts: release signing and build integrity.
+- CI to release artifacts: release signing and build integrity. Only four `main`-only jobs in environment `production` can read the minisign and rpm signing keys (`scripts/ci/check-environment-scope.sh`); the Woven bundle is signed before the server packages that carry it are built, and `SHA256SUMS` and `manifest.json` after every package exists ([release.md](release.md#packaging-signing-and-sbom)). A release dry run (a web pipeline on `develop`) signs with a throwaway key made in the job, holds no production-scoped variable and writes only to the `gameweaver-dryrun` packages ([release.md](release.md#release-dry-run)).
 - Third-party downloads (SteamCMD, game files, vendor URLs, version-check hosts): fetched through the SSRF-guarded client or an allowlist and verified by hash before use.
 - Server to notification destinations: webhook and Discord URLs are chosen by Admins with `settings.manage`, sealed at rest, vetted against the outbound policy when saved and on every request (https only unless the host is on `net.allowed_private_hosts`, private and reserved addresses refused, no redirects followed, replies read up to 16 KiB and discarded). Account owners of a server or host may add personal channels under the same checks; they receive only events about entities their owner owns. Webhook bodies are signed with HMAC-SHA-256 under a per-channel secret ([realtime.md](realtime.md#notification-channels)).
+
+### Release and signing path
+
+```mermaid
+flowchart LR
+    Merge[develop to main merge] --> Prep[release:prepare: version, notes]
+    Prep --> Build[Build jobs on digest-pinned images]
+    Build --> W1[Wave 1: Woven packages]
+    W1 --> Bundle[woven-bundle.json] --> SignB[release:sign-woven-bundle]
+    SignB --> W2[Wave 2: server packages carry the signed bundle]
+    W2 --> Asm[release:assemble: manifest.json, SHA256SUMS]
+    Asm --> Sign[release:sign]
+    Sign --> Pub[release:publish: registry, tag, release page, latest pointer]
+    Pub -.-> Clients[Server, Woven, install scripts verify with the embedded keys]
+```
+
+The signing key is the only secret in the path. It reaches two `main`-only jobs through environment `production`, the rpm key two more, and the dry run and develop pipelines use throwaway keys the release binaries do not trust. Clients never trust the registry or the runner: they trust the two public keys embedded at build time, so a replaced file fails verification. Job order: [ci.md](ci.md#packaging-and-signing); files and verification: [release.md](release.md#packaging-signing-and-sbom); key custody and compromise: [release-keys.md](release-keys.md).
 
 ## Server module map
 
@@ -150,6 +231,7 @@ The client address is resolved once per request by `client_ip::ClientIpResolver`
 | `catalogue` | Games and profiles (install discovery in `discovery.rs`: suggestion ranking, applying accepted suggestions, the finished-command watcher): validation and usage registries, Steam sync and version checks (`steam/`), manual games and version checks (`manual/`), built-in games, catalogue export and import, portable profile and game documents |
 | `currency` | The optional server tokens currency: `ledger.rs` (signed ledger rows and the materialised balance, always in one transaction, checked arithmetic), `policy.rs` (settings, the price of a server and the create guard and effect), `mod.rs` (the `Currency` service behind the API, the refund on removal and the cost move on ownership transfer); routes in `api/currency.rs` |
 | `users` | Account preferences (`preferences.rs`) and avatar processing (`avatar.rs`); the admin account list and lookup in `api/users_admin.rs` over the `gw-db` `UserDirectory` |
+| `demo` | Only with the `demo` cargo feature, which no release or dist build enables: `gw-server demo seed` fills a throwaway database and keeps three fake hosts connected for the documentation screenshots ([testing.md](testing.md#documentation-screenshots)) |
 | `hosts` | Host allotment: `allotment.rs` (visibility, limits and reserves, the `hosts.default_visibility` setting) and `availability.rs` (whether a server fits a host now: the create guard and the create-options verdicts); routes in `api/host_allotment.rs` |
 | `mods` | Mod targets from the definition's `ModSpec`, workshop and game-file sources, settling from finished commands, the `mods.update_check` job |
 | `service` | Running as an OS service: `HostHooks` (the stop request and the ready signal from the service host into the run loop), the Windows service in `windows.rs` (SCM entry, `service install\|uninstall\|start\|stop\|status`, directory and key file ACLs, install-kind and update helper registration): [windows-packaging.md](windows-packaging.md); on Linux `systemd.rs` reports `READY=1`, feeds the unit's watchdog and reports `STOPPING=1`: [linux-packaging.md](linux-packaging.md) |
@@ -235,3 +317,30 @@ The dispatcher, the Woven listener, the settings refresher, the email outbox wor
 ## Realtime
 
 The browser holds one WebSocket (`/api/ws`) per tab. Features publish typed events on topics (`server:{id}`, `host:{id}`, `console:{id}[:{step}]`, `game:{id}`, `jobs`, `settings`, `notifications:{user}`, `system`) on an in-process bus, with a sequence number per topic. A subscriber that falls behind, or reconnects past the replay window or across a server restart, receives `resync_required` and refetches over REST. Details: [realtime.md](realtime.md).
+
+## Web feature map
+
+`web/` is a React SPA (TanStack Router file routes, TanStack Query, a WebSocket manager): [web.md](web.md). Routes are in `web/src/routes/`, feature code in `web/src/features/`.
+
+| Area | Routes | Features and shared code |
+| --- | --- | --- |
+| Shell and navigation | `__root.tsx`, `_authed.tsx` (session guard), `_authed/$.tsx` (404) | `features/shell` (app bar, bottom bar, drawers, banners, connection banner), `app/nav.ts` |
+| Sign-in and recovery | `login`, `login_.sso`, `mfa`, `account.mfa`, `register`, `setup`, `forgot-password`, `reset-password`, `verify-email`, `accept-invitation` | `features/auth` |
+| Dashboard | `_authed/index` | `features/dashboard` |
+| Servers | `_authed/servers/index`, `new`, `$serverId` | `features/servers`, `wizard` (create), `console`, `metrics`, `schedules` |
+| Hosts | `_authed/hosts/index`, `$hostId` | `features/hosts`, `metrics` |
+| Games and profiles | `_authed/games/*`, `_authed/profiles/*` | `features/games`, `profiles` |
+| Account | `_authed/account/*` (index, security, preferences, themes, currency, notifications, notification-channels) | `features/account`, `currency`, `theme` |
+| Notifications | `_authed/notifications`, `account/notification-channels`, `admin/notification-channels` | `features/notifications` |
+| Administration | `_authed/admin/*` (settings, users, roles, audit, jobs, ip-rules, security, email, auth-providers, troubleshoot, updates, notification-channels) | `features/admin`, `people` (grants, user picker), `email`, `updates` |
+| Shared | - | `components/{ui,status,safe,data,layout}`, `lib/api` (generated REST client), `lib/ws`, `lib/protocol` (generated frame types), `lib/format` |
+
+Navigation entries are append-only in `app/nav.ts`; each entry names the global verb that shows it, and the server enforces the same verb on every route.
+
+## Generated references
+
+| Reference | Source | Where to read it |
+| --- | --- | --- |
+| Rust API (rustdoc) | Doc comments of every workspace crate; `missing_docs` is a workspace lint, so clippy `-D warnings` rejects undocumented public items | The `docs:rustdoc` artifact of a `develop` pipeline, or `cargo doc --workspace --no-deps --open`: [ci.md](ci.md#rustdoc) |
+| REST API (OpenAPI) | `#[utoipa::path]` handlers merged in `crates/gw-server/src/api/openapi.rs` | `web/src/lib/api/gen/openapi.json` and `GET /api/openapi.json` on a running server: [api.md](api.md) |
+| Wire types | `gw-protocol` | `web/src/lib/protocol/gen`: [protocol.md](protocol.md) |

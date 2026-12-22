@@ -39,6 +39,8 @@ Exactly one file of a game is current. Making a file current also records its ve
 
 On the game page choose **Manage version files**. The dialog lists each file with its version, size and SHA-256 and lets you:
 
+![Version files dialog](../images/screenshots/game-version-files.png)
+
 - Upload a file with its version and notes. A progress bar shows the transfer; when it finishes, the SHA-256 that the server computed is shown so you can compare it with the publisher's value.
 - **Set current** on another file; the **Current** badge moves to it.
 - Edit the version or notes of a file, or delete it after confirming.

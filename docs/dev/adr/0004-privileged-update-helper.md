@@ -28,7 +28,7 @@ A separate binary, `gw-update-helper`, does every privileged step. The component
 | Linux | `gameweaver-update@.service`, a root oneshot (`run --component %i`) | `60-gameweaver-update-server.rules` and `60-gameweaver-update-woven.rules`: `manage-units`, verb `start`, exactly `gameweaver-update@<component>.service`, exactly that component's account; transient-unit requests fall through (`NOT_HANDLED`) |
 | Windows | `GameweaverUpdateServer` and `GameweaverUpdateWoven`, demand-start `LocalSystem` services | Service DACL `D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;LCRP;;;<component service SID>)`, applied with `%SystemRoot%\System32\sc.exe sdset` (argv, no shell) |
 
-- The unit has no install section and `TimeoutStartSec=infinity`, because the helper bounds its own waits and must survive a long database restore. It sets `NoNewPrivileges`, `ProtectHome` and `PrivateTmp`
+- The unit has no install section and `TimeoutStartSec=infinity`, because the helper bounds its own waits and must survive a long database restore. It sets `NoNewPrivileges`, `ProtectHome` and `PrivateTmp`, drops the capabilities the package scripts do not use, denies the network and the kernel interfaces, and scores "OK" in `systemd-analyze security` ([hardening report](../security/hardening-report.md))
 - Tarball installs run `/opt/gameweaver/libexec/gw-update-helper`; the deb and rpm packages ship the unit with `ExecStart=` pointing at `/usr/libexec/gameweaver/gw-update-helper`
 - The Windows service ignores its start arguments. The component service SID is `S-1-5-80-` followed by the SHA-1 of the upper-cased UTF-16LE service name, computed in `service_windows.rs`, so installing needs no account lookup
 - The scheduled-task fallback was not needed: the SCM DACL mirrors the polkit rule, needs no stored credentials and SCM status is observable by installers and tests
@@ -98,7 +98,7 @@ Input paths come from the administrator's command line: a final link is not foll
 | `install.sh --kind deb\|rpm`, from the server or an offline copy with `--bundle-manifest` | The script runs `seed-package --bundle-manifest` with the manifest it verified; a failure only warns and names the command |
 | `install.sh --kind deb\|rpm --from-file` without a manifest, `apt install ./...`, `dnf install ./...`, hand upgrades | The administrator runs `seed-package --sums SHA256SUMS`; the postinst prints the command on a first install |
 | A confirmed update or a rollback through the helper | `after_confirm` and `after_rollback` keep the installed package (unchanged) |
-| NSIS installer (later) | The same command (`gw-update-helper.exe seed-package ... --package <setup.exe> --sums SHA256SUMS`) into `%ProgramData%\Gameweaver\UpdateHelper\<component>\installed\` |
+| NSIS installer | The setup runs the same command (`gw-update-helper.exe seed-package ... --package <setup.exe> --sums SHA256SUMS`, or `--bundle-manifest` for Woven) for itself when the signed listing is next to it or named by `/SEEDSUMS=` or `/SEEDMANIFEST=`; a failure only warns. A setup started by the helper skips it. Cache: `%ProgramData%\Gameweaver\UpdateHelper\<component>\installed\` |
 
 Without a cache entry for the installed version and without `previous-*` in the spool, an apply is refused before anything stops with a message that names the `seed-package` command. Develop snapshots have no signed `SHA256SUMS`, so their packages cannot be seeded and package updates of a snapshot host are refused.
 

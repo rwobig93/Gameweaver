@@ -2,6 +2,10 @@
 
 Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up, how secrets are encrypted at rest, how authentication and sessions work, and how authorization is enforced
 
+## Threat model and residual risks
+
+[security/threat-model.md](security/threat-model.md) maps every threat per trust boundary to its control, code and test, and lists the controls that still lack a test. [security/residual-risks.md](security/residual-risks.md) holds the open, proposed and accepted risks with the owner decisions behind them. [security/hardening-report.md](security/hardening-report.md) records the `systemd-analyze security` scores of the Linux units, what was tightened and the owner checks of the OS hardening. Update both when a control changes.
+
 ## Coverage
 
 | Scanner | Covers | Runs | Job | Gate |
@@ -10,8 +14,8 @@ Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up
 | Secret Detection (GitLab template) | all files, recent history | MR, main and develop pushes, web runs | `secret_detection` | `security:gate`, any finding |
 | clippy `-D warnings` | Rust code | MR, main and develop pushes | `lint:rust` | job fails |
 | cargo-deny licenses, bans, sources | Rust dependencies | MR, main and develop pushes | `lint:rust` | job fails |
-| cargo-deny advisories | Rust dependencies | daily schedule | `audit:cargo-deny` | job fails |
-| osv-scanner | `Cargo.lock`, `web/pnpm-lock.yaml` | daily schedule | `audit:osv` | job fails |
+| cargo-deny advisories | Rust dependencies | daily schedule, main pushes, develop pushes (warning only) | `audit:cargo-deny` | job fails; `release:publish` needs it |
+| osv-scanner | `Cargo.lock`, `web/pnpm-lock.yaml` | daily schedule, main pushes, develop pushes (warning only) | `audit:osv` | job fails; `release:publish` needs it |
 
 ## Gaps on GitLab Free
 
@@ -22,7 +26,7 @@ Scanner coverage, the gaps GitLab Free leaves, how the scheduled audit is set up
 
 ## Scheduled advisory audit
 
-Advisories change without a commit, so `audit:cargo-deny` and `audit:osv` run only in scheduled pipelines and fail when a security update is needed.
+Advisories change without a commit, so `audit:cargo-deny` and `audit:osv` run on the daily schedule as well as on code changes. They run in every `main` pipeline, where `release:publish` needs both, so a release is never published while a dependency has a known advisory. On `develop` pushes they run with `allow_failure: true` (a warning that shows a new advisory before the merge to `main`); merge requests skip them. The release dry run runs them too. The daily schedule fails when a security update is needed.
 
 Create the schedule in the project (CI/CD, Schedules, New schedule):
 
@@ -31,7 +35,7 @@ Create the schedule in the project (CI/CD, Schedules, New schedule):
 3. Target branch: `develop`
 4. Activate it, and create it as the project owner so failure emails go to the owner
 
-A manual run of the schedule (Play) executes only the `audit:*` jobs.
+A manual run of the schedule (Play) executes only the scheduled jobs (`audit:*`, `container:rescan`).
 
 ## Ignores
 
@@ -329,7 +333,7 @@ Creating or removing a rule needs a fresh second factor in the `users_roles` ste
 
 - Every response carries `default-src 'none'` with `script-src 'self'` and `style-src 'self'`; the policy is built in `crates/gw-server/src/http/headers.rs`.
 - `style-src-elem 'self' 'unsafe-inline'` allows the inline `<style>` elements that Radix (react-remove-scroll-bar, Select viewport) and xterm.js inject; `style-src-attr 'none'` keeps inline `style` attributes blocked. Scripts never get `unsafe-inline`.
-- Injected `<style>` rules cannot load anything beyond the allowed image hosts because `img-src` is `'self' data:` plus the https hosts of `ui.allowed_image_hosts` (each re-checked against the host validator when the policy is built), `font-src` is `'self'` and everything else falls to `default-src 'none'`.
+- Injected `<style>` rules cannot load anything beyond the allowed image hosts because `img-src` is `'self' data:` plus the https hosts of `ui.allowed_image_hosts` (each re-checked against the host validator when the policy is built), `font-src` is `'self'`, `manifest-src 'self'` serves the web app manifest and everything else falls to `default-src 'none'`.
 - `web/e2e/csp-smoke.spec.ts` fails on any violation from these components under the exact policy.
 
 ## API document
@@ -505,7 +509,7 @@ Every finding of the review has a regression test; none is open. The suffix list
 
 ## Update signing
 
-Every update is verified on the device that installs it, by the component (server or Woven) and again by the privileged update helper. The panel only relays signed manifests and artifacts, so a compromised panel cannot push unsigned code. Key custody and rotation are in [release.md](release.md#release-keys).
+Every update is verified on the device that installs it, by the component (server or Woven) and again by the privileged update helper. The panel only relays signed manifests and artifacts, so a compromised panel cannot push unsigned code. Key custody, rotation and the compromise playbook are in [release-keys.md](release-keys.md); the release flow is in [release.md](release.md#release-keys).
 
 ### Where the code lives
 
@@ -566,4 +570,4 @@ Records only grow optional fields and readers ignore unknown fields and accept n
 
 ### Accepted risk
 
-Manifests do not expire, so an attacker who can intercept the update fetch could withhold newer releases (freeze attack). TLS to the release host with system roots and the latest-known release date in the UI mitigate it; the owner accepted the risk for a self-hosted home app.
+Manifests do not expire, so an attacker who can intercept the update fetch could withhold newer releases (freeze attack). TLS to the release host with system roots and the latest-known release date in the UI mitigate it; the owner accepted the risk for a self-hosted home app. It is R11 in [residual-risks.md](security/residual-risks.md), with the other accepted risks of the update channel.

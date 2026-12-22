@@ -25,6 +25,8 @@ A backup is an archive of a game server's save, config and backup files, written
 
 Open a server and choose the **Backups** tab. The tab appears for accounts with `server.backup` on the server.
 
+![Server backups tab](../images/screenshots/server-backups.png)
+
 - **Back up now** asks for an optional note and starts a manual backup
 - The table lists the server's backups with their status. **Download**, **Restore** and **Delete** act on a backup; restore and delete ask for confirmation. The web interface restores a backup into the server it belongs to; restoring into another server needs the API
 - **Schedule** holds the cron expression, how many scheduled backups to keep and the switch **Back up before every update**. Save them with **Save schedule**

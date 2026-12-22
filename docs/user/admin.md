@@ -90,6 +90,8 @@ PATCH /api/v1/jobs/{name}
 
 Open **Admin** to reach the settings page. It needs the `settings.manage` permission; some settings also need the Admin role or another permission and show as read-only for everyone else.
 
+![Admin settings](../images/screenshots/admin-settings.png)
+
 Settings are grouped by topic: General, Authentication, Catalogue, Files, Jobs, Updates, Network and Data retention. Changes are saved only when you press **Save changes**, a failed save names the setting and the reason, and nothing is applied unless every change is valid. **Restore default** puts a setting back to its default on the next save. Leaving the page with unsaved changes asks first.
 
 A setting forced by an environment variable (`GW_SETTING__<GROUP>__<NAME>`) is read-only and names the variable. Settings marked as needing a restart apply after the server restarts.

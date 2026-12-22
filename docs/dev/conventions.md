@@ -10,9 +10,13 @@ The layout below mirrors [.agents/project-map.md](../../.agents/project-map.md),
 Cargo.toml, Cargo.lock, rust-toolchain.toml   Rust workspace manifest, lockfile, pinned toolchain
 rustfmt.toml, clippy.toml, deny.toml          formatter, lint and dependency policy
 cliff.toml, osv-scanner.toml                  changelog and vulnerability scan config
-justfile, .editorconfig, .node-version        task entry point, editor settings, pinned Node
+justfile, .editorconfig, .gitattributes       task entry point, editor and git attribute settings
+.node-version                                 pinned Node
+README.md, CONTRIBUTING.md, SECURITY.md       project entry points; LICENSE is the license text
 AGENTS.md                                     read-first index for developers and coding agents
 .agents/                                      project-map.md and non-commit-specific memories/
+.cargo/config.toml, .config/nextest.toml      cargo aliases and build environment, nextest profiles
+.githooks/                                    commit-msg hook (enabled by just hooks)
 crates/
   gw-protocol/                                Woven <-> server and browser WS wire types
   gw-common/                                  confined paths, atomic writes, hashing, safe archive extraction
@@ -26,21 +30,22 @@ crates/
   gw-woven/                                   Woven host service (service, conn, state, exec, runtime, ...)
   gw-shim/                                    per-server supervisor owning game stdio and console log
   gw-testkit/                                 fake Woven, helper binaries, test fixtures (dev only)
-fuzz/                                         cargo-fuzz targets (separate workspace)
 web/                                          React SPA: src/{app,routes,features,components,lib,styles,test}, e2e/
-keys/                                         release public keys (release-signing.pub, release-signing-next.pub)
-packaging/                                    one directory per target: linux/, systemd/, nfpm/, windows/, docker/, examples/
+assets/brand/                                 brand masters (SVG, ICO) and their README; web icons live in web/public/
+dev/                                          server.dev.toml, the configuration just dev runs
+fuzz/                                         cargo-fuzz workspace (outside the root workspace): fuzz_targets/, corpus/ seeds, pinned nightly
+keys/                                         release public keys (release-signing.pub, release-signing-next.pub) and the rpm signing public key
+release/min-version                           version floor written into the update manifests
+packaging/                                    one directory per target: linux/, systemd/, nfpm/, windows/ (nsis/), docker/, examples/, testing/
 scripts/                                      development, setup and human-run scripts
 scripts/ci/                                   pipeline scripts shared with local runs
 scripts/lib/                                  shared shell and PowerShell helpers
 .gitlab-ci.yml, .gitlab/ci/                   pipeline split by concern
 .gitlab/merge_request_templates/              merge request templates
 ci/image-pins.env, ci/tool-versions.env       pinned CI images and tool versions
-docs/                                         human-only docs: user/, dev/ (adr/), images/, screenshots.md
+docs/                                         human-only docs: user/, dev/ (adr/), images/screenshots/, screenshots.md
 temp/                                         local scratch, plans and throwaway tests; never committed
 ```
-
-Some paths are created by later work; `crates/` only contains crates that exist.
 
 ### Placement rules
 
@@ -48,7 +53,7 @@ Some paths are created by later work; `crates/` only contains crates that exist.
 - Root `scripts/` holds development, setup and human-run scripts only. Pipeline scripts go in `scripts/ci/`; shared helpers go in `scripts/lib/`.
 - New crates go under `crates/gw-<name>/` and are added to the workspace dependencies in `Cargo.toml`.
 - Web code goes under `web/src/{app,routes,features,components,lib,styles,test}`; see [web.md](web.md).
-- Packaging goes under `packaging/<target>/`; release public keys go under `keys/`.
+- Packaging goes under `packaging/<target>/`; release public keys go under `keys/` and the update version floor in `release/min-version`.
 - `temp/` is local-only and ignored by git. `.agents/` is committed and holds the project map and non-sensitive memories only.
 - New files at the repository root need an entry in the allowlist in [scripts/ci/check-structure.sh](../../scripts/ci/check-structure.sh).
 - Shared append-only registries (router, repository modules, permission catalog, job registry, event topics, settings registry, protocol modules, Woven handlers, navigation and query keys) take one line per feature. Add your line; do not reorder or rewrite neighbours, so parallel branches merge cleanly.
@@ -70,7 +75,7 @@ Unsafe code is denied workspace-wide. Only FFI modules in `gw-woven`, `gw-shim` 
 
 - Strict TypeScript on the 6.0.x line, formatted and linted by Biome; the reasons and exact versions are in [web.md](web.md).
 - Organise by feature folder under `web/src/features/`; shared UI goes in `components/`, helpers in `lib/`.
-- Exported symbols carry TSDoc.
+- Exported symbols carry TSDoc, checked in review: [web.md](web.md#tsdoc-convention).
 
 ### PowerShell
 
@@ -82,7 +87,7 @@ Use POSIX `sh` for self-contained scripts or bash for scripts that source [scrip
 
 ## Testing
 
-- Every change that adds or changes an HTTP route or WebSocket topic ships allow, deny and 404 cases using the table-driven authorization helper in `crates/gw-server/tests/support/authz.rs`. The authorization matrix only audits completeness.
+- Every change that adds or changes an HTTP route or WebSocket topic ships allow, deny and 404 cases using the table-driven authorization helper in `crates/gw-server/tests/support/authz.rs`. The authorization matrix (`tests/it/authz_matrix.rs`) fails until the route has a row in `tests/support/authz_expected.rs`; see [testing.md](testing.md#authorization-matrix).
 - Every repository trait has a `RepoSuite` that runs on both SQLite and PostgreSQL.
 - Integration tests of a crate are modules of one test binary, `crates/<crate>/tests/it/main.rs`; shared helpers go in `tests/support/`, fixtures in `tests/fixtures/` or next to the module that owns them. See [testing.md](testing.md#integration-test-layout).
 - Run `just test` while working and `just verify` before a merge request.

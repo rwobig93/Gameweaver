@@ -41,11 +41,15 @@ The list supports a search (name or slug), sorting, and these filters:
 
 Open **Games** in the navigation. The page shows the catalogue as a poster grid; each card links to the game. Switch to the table with **Table**. **Show names** turns the name over each poster on or off, and both choices are remembered in your browser. The search box, the source, system and "with servers" filters, the sort order and the page are kept in the address, so a link to a filtered list opens the same view.
 
+![Games grid](../images/screenshots/games-grid.png)
+
 - **Create game** adds a game by hand. A manual game gets its files and version check on its page; Steam games are normally added by the Steam sync.
 - **Import** reads an exported game, profile or catalogue document. The page first runs a dry run and lists what is new, changed, unchanged or turned down, with the reasons. Nothing is written until you choose **Apply import**.
 - **Export CSV** downloads the games list as a spreadsheet file.
 
 A game page shows the cover, the store link, the systems it supports, its versions with the current one marked, and the Steam description as sanitised text. Steam games have **Check now** and **Sync Steam catalogue**. Every game can be edited (**Edit game**: name, description, links and images; only the changed fields are sent), exported as a document or deleted (type the name to confirm); a game with servers cannot be deleted.
+
+![Game detail](../images/screenshots/game-detail.png)
 
 ## Steam sync
 

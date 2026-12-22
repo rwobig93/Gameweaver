@@ -4,6 +4,10 @@ Audience: people who use the Gameweaver web interface.
 
 You choose a colour theme, Gamer Mode and how much motion the interface shows. The choices are saved to your account, so they follow you to every browser you sign in from; this browser also keeps a copy so the page starts in your theme.
 
+![Account themes](../images/screenshots/account-themes.png)
+
+![Dashboard in the Bright theme](../images/screenshots/dashboard-bright.png)
+
 ## Choose a theme
 
 | Theme | Look |

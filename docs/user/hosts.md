@@ -8,7 +8,11 @@ A host is a machine that runs Woven and your game servers. This page covers what
 
 **Hosts** in the navigation lists every host you can see, as a table or as cards. The table shows status, name, system, Woven version with an **Update available** badge, last seen, the number of servers and the current CPU and memory use. The cards show CPU and memory rings and the network rate; an offline host shows when it was last seen instead. Filter by status, search by name and sort from the table headers.
 
+![Hosts list](../images/screenshots/hosts-list.png)
+
 **Add host** (needs `host.enroll`) asks for an optional name and a token lifetime of 1 to 1440 minutes, then creates a one-time token. The dialog shows the enroll command for Linux and Windows with a copy button, the token itself and the time left. Run the command on the host; the dialog changes from **Waiting for Woven to connect** to **Connected** with the host name when it arrives. The token is shown only in this dialog: close it and it is gone, so create a new one if you need it again
+
+![Add host dialog](../images/screenshots/host-add.png)
 
 Open a host to see:
 
@@ -21,11 +25,13 @@ Open a host to see:
 - **Diagnostics**: connection state, last seen, protocol, the client certificate's end date, the warnings the host reports, rolled-back Woven versions and the last connection error
 - **Warnings**: when the host reports one, a box under the header names it; see [what a host reports](#what-a-host-reports)
 
+![Host detail](../images/screenshots/host-detail.png)
+
 ## Sharing and limits
 
 A host is **public** or **private**. On a public host every signed-in account can create servers without a grant; on a private host only accounts with a create grant can, and everyone else does not see the host in the create wizard. New hosts start with the visibility of the `hosts.default_visibility` setting, which is private until an admin changes it, so an owner has to opt in to sharing a host; hosts that existed before this setting was introduced are private too. The host's header shows its visibility
 
-A public host extends your trust: other accounts' servers and their mods run as the same game user in the same servers directory as yours, so they can read and change each other's files and yours. Make a host public only for people you trust with it. Switching a host to public asks you to confirm this, and the page keeps showing the note while the host is public
+A public host extends your trust: other accounts' servers and their mods run as the same game user in the same servers directory as yours, so they can read and change each other's files and yours. Make a host public only for people you trust with it. See [game servers on one host share trust](security.md#game-servers-on-one-host-share-trust). Switching a host to public asks you to confirm this, and the page keeps showing the note while the host is public
 
 On the **Sharing and limits** tab (needs `host.manage`; `host.view` can read it) you set:
 

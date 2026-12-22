@@ -2,9 +2,20 @@
 
 Audience: people who install and run Gameweaver.
 
-Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. On Windows the `install.ps1` script from the release zip installs it (see [Install Woven on Windows](#install-woven-on-windows)); the Linux tarball is installed with `install.sh` (see [Install Woven on Linux](#install-woven-on-linux)) and Debian- and RPM-family hosts can use the packages (see [Install Woven from a package](#install-woven-from-a-package)); the Windows installer program is coming soon. This page covers installing and enrolling a host with a token from the server, then running and managing the service.
+Woven (`gw-woven`) runs as a service on every game host. It connects out to the server, so the host needs no inbound ports. On Windows the `install.ps1` script from the release zip installs it (see [Install Woven on Windows](#install-woven-on-windows)); the Linux tarball is installed with `install.sh` (see [Install Woven on Linux](#install-woven-on-linux)) and Debian- and RPM-family hosts can use the packages (see [Install Woven from a package](#install-woven-from-a-package)); on Windows you can also use the guided setup program (see [Install Woven with the setup program](#install-woven-with-the-setup-program)). This page covers installing and enrolling a host with a token from the server, then running and managing the service.
 
 Game servers run outside the Woven service, so stopping, restarting or updating Woven does not stop them.
+
+## Before you install
+
+| Need | Detail |
+| --- | --- |
+| System | Ubuntu 24.04 LTS on x86_64 and Windows 11 on x64 are tested; other systemd distributions, aarch64 and Windows on ARM are best effort |
+| Access | root on Linux, an elevated PowerShell on Windows |
+| Network | An outbound connection from the host to the server's Woven port (TCP 7443 by default). The host needs no inbound ports for Woven itself |
+| Game ports | Open the ports of your game servers in the host's firewall yourself; Gameweaver never changes a firewall. The server's port test lists the commands (see [game servers](game-servers.md#ports-and-firewall)) |
+| Steam games on Linux | SteamCMD needs 32-bit libraries; see [game servers](game-servers.md) (error `steamcmd_missing_libraries`) for the packages |
+| Minecraft and other Java games | Java on the host; Woven does not bundle it (see [manual games](manual-games.md#example-minecraft-java-edition)) |
 
 ## Enroll a host
 
@@ -84,7 +95,7 @@ sudo sh install.sh woven --server https://gw.example.test:7443 --ca-sha256 <fing
 .\install.ps1 -Component woven -Server https://gw.example.test:7443 -CaSha256 <fingerprint>
 ```
 
-Add `--kind deb` or `--kind rpm` (`-Kind nsis` on Windows, which runs the guided setup silently) for a package install (the script installs the Woven and update helper packages in one `apt-get` or `dnf` call, which needs polkit from the configured repositories, then has the update helper keep the verified Woven package so later updates can [roll back](updates.md#keep-the-installed-package-for-rollbacks)); `-Kind zip` is the default on Windows. The script asks for the one-time token with a hidden prompt; for unattended runs set `GW_ENROLL_TOKEN` instead. The token is never a parameter, so it does not appear in the process list, the console or a transcript; `-NoEnroll` (`--no-enroll` on Linux) installs without enrolling and `-Yes` (`--yes`) skips the confirmation. It then:
+Add `--kind deb` or `--kind rpm` (`-Kind nsis` on Windows, which runs the guided setup silently) for a package install (the script installs the Woven and update helper packages in one `apt-get` or `dnf` call, which needs polkit from the configured repositories, then has the update helper keep the verified Woven package so later updates can [roll back](updates.md#keep-the-installed-package-for-rollbacks)); `-Kind zip` is the default on Windows. With `-Kind nsis` the setup also keeps the verified Woven setup for rollbacks, from the manifest the script checked. The script asks for the one-time token with a hidden prompt; for unattended runs set `GW_ENROLL_TOKEN` instead. The token is never a parameter, so it does not appear in the process list, the console or a transcript; `-NoEnroll` (`--no-enroll` on Linux) installs without enrolling and `-Yes` (`--yes`) skips the confirmation. It then:
 
 1. Connects to the Woven listener over TLS 1.3 and checks that the server's certificate chains to a certificate authority with the fingerprint (and matches the host name) before it sends the token. Windows PowerShell 5.1 and PowerShell 7 both work
 2. Downloads the signed bundle manifest (`woven-bundle.json` and `woven-bundle.json.minisig2`), the signature checker and the package from `GET /woven/v1/install/files/<name>`, sending the token only in the `Authorization` header
@@ -196,6 +207,28 @@ Remove it with `uninstall.ps1`:
 ```
 
 The script lists the game server processes it finds below `%ProgramData%\Gameweaver\Woven` and stops them after asking (`-Force` skips the question), then removes both services and the program files. Data and the host identity are kept; `-Purge` also deletes `%ProgramData%\Gameweaver\Woven`, including every game server's files, and the two accounts. Back up what you want to keep first.
+
+## Install Woven with the setup program
+
+Each release offers `gameweaver-woven-<version>-x86_64-setup.exe` (`-aarch64-setup.exe` for Windows on ARM, best effort) next to the zips; the server also serves it to new hosts (see [Install Woven from the server](#install-woven-from-the-server)). It installs what `install.ps1` installs: the program files below `%ProgramFiles%\Gameweaver\Woven`, the `GameweaverWoven` service, the update helper service and the `gameweaver-game` and `gameweaver-steam` accounts. Pre-releases have no setup program; use the zip.
+
+Check the setup file against `SHA256SUMS` and the signature first, as [the server page](install-server-windows.md#download-and-check-the-release) describes for the zip. The file is unsigned, so SmartScreen shows "Windows protected your PC": choose **More info** and then **Run anyway** once the checks passed. Windows asks for administrator approval.
+
+Run it by double-clicking, or unattended from an elevated prompt:
+
+```powershell
+.\gameweaver-woven-<version>-x86_64-setup.exe /S
+```
+
+`/D=<folder>` (last option, no quotes) names another install folder, which stops the update helper from updating Woven; keep the default. Exit codes: 0 done, 2 an older version than the installed one, 3 the wrong Windows architecture, 5 a failed step, 6 another install in that folder (for example one made with `install.ps1`), 7 the service did not start. Then enroll the host with the command from the **Add host** dialog.
+
+**Upgrade** by running a newer setup file. It stops only the Woven service, replaces the program files, adds the new update helper beside the old one and starts the service; game servers keep running with the same process ids. A setup older than the installed version is refused unless you add `/ALLOWDOWNGRADE=1`. To let the next update roll back, keep `SHA256SUMS` and `SHA256SUMS.minisig2` in the setup file's folder (or name the server's signed `woven-bundle.json` with `/SEEDMANIFEST=<path>`): the setup has the update helper keep itself as the rollback source, see [updates](updates.md#keep-the-installed-package-for-rollbacks).
+
+**Uninstall** from **Settings > Apps > Installed apps** (Gameweaver Woven) or `%ProgramFiles%\Gameweaver\Woven\uninstall.exe`. If game servers are running it lists them and stops them only after you confirm; `uninstall.exe /S` refuses to continue unless you add `/STOPSERVERS=1`. The configuration, host identity and game servers' files stay unless you agree to delete them (`/S /PURGE=1` unattended), which also removes the two accounts.
+
+## Update Woven
+
+By default a host updates to the Woven version bundled with the server, so the hosts and the server need no internet access for it. An admin can set `updates.woven_source` to `release` to follow the latest release instead, turn on the release fallback for hosts the bundle cannot serve, and turn on automatic updates. Updates keep game servers running. See [updates](updates.md#woven-updates-for-hosts) and [hosts](hosts.md).
 
 ## Where Woven keeps its files
 

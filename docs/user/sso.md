@@ -151,6 +151,8 @@ Discord and Spotify cannot force a new sign-in and report no sign-in time, so th
 
 The sign-in page shows one button per enabled provider: **Sign in with** followed by its name, with the Google, Discord or Spotify logo, or a key for any other OpenID Connect provider. Select it, sign in at the provider and you come back to the page you opened, or to the dashboard.
 
+![Sign-in page](../images/screenshots/login.png)
+
 If the sign-in does not work, the page that you land on says why, in words, and has a **Try again** button:
 
 | Message | What to do |

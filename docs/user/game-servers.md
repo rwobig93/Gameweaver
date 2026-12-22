@@ -4,6 +4,8 @@ Audience: people who install and run Gameweaver
 
 Each game server has a desired state: running or stopped. Starting or stopping a server sets it, and Woven on the host keeps the server in that state on its own, also while the host cannot reach the Gameweaver server
 
+All game servers on a host share one trust boundary with the host owner, so a hostile mod in one server can read and change the files of the others. See [game servers on one host share trust](security.md#game-servers-on-one-host-share-trust)
+
 ## Create a server
 
 In the web interface, use the create wizard described in [first-game-server](first-game-server.md). To create a server through the API, send `POST /api/v1/servers` with a `name` (1 to 64 characters), the `host_id`, the `game_id` and, optionally, a `shared_profile_id`, `is_private`, `eula_accepted` and the passwords `password`, `admin_password` and `rcon_password`
@@ -133,6 +135,8 @@ Scheduled backups with a retention count stay under [backup settings](backups.md
 ### Resource use
 
 Woven reports the CPU use, memory, player count and, where it can, network use of every running server about every 15 seconds. The figures cover the server's whole process tree, so helper processes the game starts count too. The server keeps the latest sample for the live view and one-minute averages for 14 days (setting `metrics.server_retention_days`)
+
+![Server metrics](../images/screenshots/server-metrics.png)
 
 | What | Route | Permission |
 | --- | --- | --- |
@@ -292,9 +296,15 @@ Servers lists every server you can see at `/servers`. Search, the state, game an
 
 A server opens at `/servers/<id>`. The header shows the name, game, host, the live state with its reason, the players online, and the address to connect to (with a copy button, and a Steam link for Steam games). Start, Stop and Restart wait while the server is changing state; Kill is in the menu behind the three dots and asks for confirmation, because a kill cannot be cancelled once sent. A server with several launch steps shows `Degraded` with the names of the steps that are down while the main process still runs; the list is stored with the server, so it survives a reload and is in `degraded_steps` of `GET /api/v1/servers/<id>` (empty in lists). When the game has a newer version, **Update available** opens a check that shows the players online, offers a backup first and, for Steam games, file verification
 
+![Servers list](../images/screenshots/servers-list.png)
+
+![Server overview](../images/screenshots/server-overview.png)
+
 The bar below the header stays in view while you scroll. **Edit** switches the Config tab to edit mode; **Save** stores all changes together and **Cancel** drops them. Leaving the page with unsaved changes asks first. The header also has a **Watch** button (**Watching** once on; owners see **Owner - always notified**) that decides whether you are told when the server crashes or a backup fails. Favourite, Ownership and Delete sit in the same bar (in a menu on a narrow screen). Delete needs you to type the server name and says how many backups the server has; they are kept unless you tick the box
 
 The tabs are part of the address (`?tab=`), so a reload or Back returns to the same tab
+
+![Server configuration tab](../images/screenshots/server-config.png)
 
 The Console, Files and Backups tabs appear only for accounts with `server.console.read`, `server.files.read` and `server.backup` on the server
 
@@ -313,6 +323,8 @@ The Console, Files and Backups tabs appear only for accounts with `server.consol
 | Permissions | Who has access to the server, by role and by user, with their level |
 
 Buttons you may not use are left out from the start: the page asks `GET /api/v1/servers/<id>/permissions`, which lists what you hold on this server, and shows only those actions. Buttons that are allowed but cannot run now are switched off with the reason once the server has refused them. Passwords are never shown; a field only sets a new value or clears the old one
+
+![Server console](../images/screenshots/server-console.png)
 
 ## What happens when the Gameweaver server is unreachable
 

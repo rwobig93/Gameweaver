@@ -109,6 +109,8 @@ Share a profile with the grants API like a host or server: `profile.view` shows 
 
 **Profiles** lists the profiles you can see. Search by name, filter by kind, then open one. **Create profile** makes a shared profile for a game; **Import** reads an exported profile (see [import and export](#import-and-export)).
 
+![Profile editor](../images/screenshots/profile-editor.png)
+
 A profile page has four tabs, and the tab is kept in the address:
 
 - **Config** shows the settings grouped by file and section, with friendly names and a search box. A badge says where each value comes from: Default (the game), Shared (this profile) or Override (a server). On a shared profile, editing a value records a patch; **Reset** removes it so the inherited value applies again.

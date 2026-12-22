@@ -6,9 +6,13 @@ The server image is small, runs as a non-root user and has no shell. It carries 
 
 The amd64 image is the tested one. The arm64 image is built from the same files but is not tested.
 
+## Requirements and ports
+
+You need Docker Engine with the Compose plugin (`docker compose`) and a reverse proxy for HTTPS. Publish port 8080 (web interface and API) to the proxy only, and port 7443 (TCP, Woven listener) to your hosts. Plain HTTP carries sign-in cookies and passwords in the clear, so do not expose 8080 directly. The image also carries the Woven installers of its release (see [install Woven from the server](install-woven.md#install-woven-from-the-server)); **Admin > Updates** lists the size of each file.
+
 ## Image tags
 
-Images are published to your project's container registry as `<registry>/gameweaver/server`.
+Images are published to the Gameweaver project's container registry as `<registry>/gameweaver/server`, where `<registry>` is the registry host followed by the project's group, `<registry-host>/<group>`. The release page of each version names the image with its digest, for example `<registry>/gameweaver/server@sha256:<digest>`.
 
 | Tag | Meaning |
 | --- | --- |

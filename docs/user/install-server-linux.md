@@ -6,7 +6,22 @@ This page installs the Gameweaver server as a systemd service from the release t
 
 The tarball also carries the signed Woven installers of the same release, so hosts can install and update Woven from this server. That makes the server download larger than the server binary alone; see [install Woven](install-woven.md#install-woven-from-the-server).
 
+## Requirements and ports
+
+| Need | Detail |
+| --- | --- |
+| System | Linux with systemd; Ubuntu 24.04 LTS on x86_64 is tested |
+| Access | root (for example `sudo`); `curl` 7.55 or newer, `openssl` and `sha256sum` when the script downloads the release |
+| Port 8080 (TCP) | The web interface and API. It listens on loopback only; open it to users through a [reverse proxy](reverse-proxy.md) with TLS (443), not directly |
+| Port 7443 (TCP) | The Woven listener. Hosts connect to it, so it must be reachable from every host (`woven.bind` and `woven.public_host` in [configuration](configuration.md)) |
+
+Plain HTTP carries sign-in cookies and passwords in the clear. Use it only on the same machine, until the proxy is in place.
+
 ## Download and check the release
+
+Release files are published in the project's generic package registry, as `<registry>/gameweaver/<version>/<file>`, where `<registry>` is the project's `.../api/v4/projects/<project id>/packages/generic` address on your GitLab server. `install.sh` has this address stamped in, so a script from a release downloads that release without any option.
+
+For example, the x86_64 tarball of version 0.1.0 is `https://<gitlab-host>/api/v4/projects/<project id>/packages/generic/gameweaver/0.1.0/gameweaver-server-0.1.0-x86_64-unknown-linux-musl.tar.gz`. Each version also has a release page in the project, under **Deploy > Releases**, named `Gameweaver <version>` on the tag `v<version>`, with the release notes and a link to every file. `https://<gitlab-host>/<project path>/-/releases/permalink/latest/downloads/<file>` always points at the newest release's copy of a file.
 
 The release page offers one tarball per system, `gameweaver-server-<version>-x86_64-unknown-linux-musl.tar.gz` or `...-aarch64-unknown-linux-musl.tar.gz`, with `SHA256SUMS` and `SHA256SUMS.minisig2` next to it, and the release's signature checker `gameweaver-verify-<version>-<target>`.
 
@@ -58,7 +73,7 @@ The script, in order:
 5. Places the Woven bundle
 6. Enables and starts `gameweaver-server`
 
-Open `http://127.0.0.1:8080` on the same machine. The first-run setup token is in `/var/lib/gameweaver/setup-token`; see [getting started](getting-started.md). The web port listens on loopback only: put a TLS reverse proxy in front before other people reach the server (see [reverse proxy](reverse-proxy.md)) or turn on the built-in TLS in [configuration](configuration.md). Hosts connect to the Woven port (TCP 7443 by default), which must be reachable from them.
+Open `http://127.0.0.1:8080` on the same machine. The first-run setup token is in `/var/lib/gameweaver/setup-token`; [getting started](getting-started.md) walks through the token, the first admin and the email (SMTP) setup. The web port listens on loopback only: put a TLS reverse proxy in front before other people reach the server (see [reverse proxy](reverse-proxy.md)) or turn on the built-in TLS in [configuration](configuration.md). Hosts connect to the Woven port (TCP 7443 by default), which must be reachable from them.
 
 ### Where files live
 
@@ -91,7 +106,16 @@ The unit tells systemd when the server is ready and keeps a watchdog: a server t
 
 ## Install from a .deb or .rpm package
 
-The release also offers packages for Debian-family and RPM-family systems: `gameweaver-server-<version>-amd64.deb` or `-arm64.deb` and `gameweaver-server-<version>-x86_64.rpm` or `-aarch64.rpm`, plus `gameweaver-update-helper-<version>-<arch>.<deb|rpm>`, which the server package needs. Ubuntu 24.04 on x86_64 is the tested platform; the rpm and arm64 packages are built and linted but not tested. Check the files against the release's signed `SHA256SUMS` as described [above](#download-and-check-the-release) and keep `SHA256SUMS` and `SHA256SUMS.minisig2` next to them for the rollback step below. The `.deb` packages are not signed; release `.rpm` packages are to be GPG-signed, and development snapshots stay unsigned.
+The release also offers packages for Debian-family and RPM-family systems: `gameweaver-server-<version>-amd64.deb` or `-arm64.deb` and `gameweaver-server-<version>-x86_64.rpm` or `-aarch64.rpm`, plus `gameweaver-update-helper-<version>-<arch>.<deb|rpm>`, which the server package needs. Ubuntu 24.04 on x86_64 is the tested platform; the rpm and arm64 packages are built and linted but not tested. Check the files against the release's signed `SHA256SUMS` as described [above](#download-and-check-the-release) and keep `SHA256SUMS` and `SHA256SUMS.minisig2` next to them for the rollback step below. The `.deb` packages are not signed; release `.rpm` packages are GPG-signed, and development snapshots stay unsigned.
+
+On an RPM-family system, import the release's rpm signing key first so `dnf` checks the signatures of the first install too. `RPM-GPG-KEY-gameweaver` is listed in `SHA256SUMS`, so check it with the other files; its fingerprint is `C97C 0EA2 7FFD 3905 E5EF  8E1A 6AE0 C302 FC40 B443`:
+
+```bash
+sudo rpm --import RPM-GPG-KEY-gameweaver
+rpm -K gameweaver-update-helper-<version>-x86_64.rpm gameweaver-server-<version>-x86_64.rpm
+```
+
+`rpm -K` must print `digests signatures OK` for each package. Without the import, the packages import the key themselves just after they install, so later updates are checked either way
 
 ```bash
 sudo apt install ./gameweaver-update-helper-<version>-amd64.deb ./gameweaver-server-<version>-amd64.deb
@@ -115,7 +139,7 @@ sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component server --
 
 The layout matches the tarball install except that programs live in `/usr/bin` (`gw-server`) and `/usr/libexec/gameweaver` (the update helper), the install kind in `/usr/lib/gameweaver/install-kind` and the Woven bundle in `/usr/share/gameweaver/woven-bundle/`. Configuration, key and data are in the same places as in the table above. The package manager owns the program files, so do not mix a package and a tarball install on one host.
 
-Upgrade by installing the newer packages the same way (`apt install ./...` or `dnf upgrade ./...`), or from **Admin > Updates**, which runs the package manager through the update helper. An upgrade keeps an edited `server.toml` and the key, replaces the bundle with the new release's and restarts the server. After upgrading by hand, run the `seed-package` command again with the new package; updates from **Admin > Updates** keep it themselves. Removing the packages (`apt remove`, `dnf remove`) stops the service and keeps configuration, key, data and the `gameweaver` account; an edited `server.toml` stays as `server.toml.rpmsave` after an rpm removal. The update helper always lets rpm check package signatures and never adds `--nosignature`. On Fedora, `rpm -U` and updates from **Admin > Updates** therefore refuse unsigned packages (development snapshots, and releases until rpm signing is in place); install those by hand with `dnf install ./...`, which asks nothing for local files, or `rpm -U --nosignature`.
+Upgrade by installing the newer packages the same way (`apt install ./...` or `dnf upgrade ./...`), or from **Admin > Updates**, which runs the package manager through the update helper. An upgrade keeps an edited `server.toml` and the key, replaces the bundle with the new release's and restarts the server. After upgrading by hand, run the `seed-package` command again with the new package; updates from **Admin > Updates** keep it themselves. Removing the packages (`apt remove`, `dnf remove`) stops the service and keeps configuration, key, data and the `gameweaver` account; an edited `server.toml` stays as `server.toml.rpmsave` after an rpm removal. The update helper always lets rpm check package signatures and never adds `--nosignature`. On Fedora, `rpm -U` and updates from **Admin > Updates** therefore refuse unsigned packages (development snapshots); install those by hand with `dnf install ./...`, which asks nothing for local files, or `rpm -U --nosignature`.
 
 ## Upgrade
 

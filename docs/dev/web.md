@@ -14,6 +14,15 @@ React SPA in `web/`, built with Vite and served by the Rust backend in productio
 
 `dev`, `build` (`tsc -b && vite build`), `typecheck`, `lint` (`biome check . && eslint src`), `format`, `test`, `test:e2e`. The dev server proxies `/api` and `/api/ws` to `http://127.0.0.1:8080`.
 
+## TSDoc convention
+
+Every exported function, component, hook, type and constant of `web/src` carries a `/** ... */` comment. No tool enforces it (Biome and ESLint do not check for it), so reviewers check it.
+
+- The first sentence says what the symbol is for, or the contract a caller relies on; do not restate the name or describe the implementation
+- A component documents each prop on the property of its props interface, as `NavItem` does in `app/nav.ts`; a function adds `@param` or `@returns` only when the name and the type do not carry the meaning
+- Document what the type system cannot say: the unit of a number, which verb a permission string is, what a rejected promise means, who owns a returned subscription
+- Comments never mention plans, tickets or sessions: [conventions.md](conventions.md#comments)
+
 ## Why TypeScript 6
 
 typescript-eslint 8.76.0 declares the peer range `typescript >=4.8.4 <6.1.0`, so TypeScript stays on 6.0.x until typescript-eslint supports 7. `pnpm why typescript` must show only 6.0.x.
@@ -100,7 +109,11 @@ In development only, `/__style` shows the background, every effect, each theme a
 
 ### Fonts and assets
 
-Roboto 300, 400, 500 and 700 (latin subset, from `@fontsource/roboto` 5.3.1, OFL) are copied to `src/assets/fonts/` and declared in `styles/fonts.css`, so no third-party host is contacted. Default cover images and the favicon are in `public/`.
+Roboto 300, 400, 500 and 700 (latin subset, from `@fontsource/roboto` 5.3.1, OFL) are copied to `src/assets/fonts/` and declared in `styles/fonts.css`, so no third-party host is contacted. Default cover images are in `public/`.
+
+### Brand assets
+
+The icon set is the transparent variant (thin outline, readable on every theme). Masters live in `assets/brand/` (`gameweaver-transparent.svg`, `gameweaver-transparent.ico` for the Windows setups; see its README). The web app has its own copies in `web/`: `public/` holds `favicon.ico`, `favicon.svg` (black rounded square), `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, the two `icon-maskable-*` files and `site.webmanifest`; `index.html` links them. `src/assets/brand/gameweaver-small.svg` is the variant redrawn for 32 px and below, rendered by `components/brand` `BrandMark` in the app bar and on the sign-in pages (decorative next to the visible name, otherwise named "Gameweaver"). The server serves `.webmanifest` as `application/manifest+json` and the CSP carries `manifest-src 'self'` because `default-src 'none'` would otherwise block the manifest. To refresh the icons, take the new set from the design owner, inspect each file you copy (no scripts, event handlers, external references, `<foreignObject>` or editor metadata in SVG; `file` must agree with each extension), replace the files above and update `site.webmanifest` colours if the theme tokens change. The documentation screenshots show the logo and are regenerated with `just screenshots`.
 
 ## Component kit
 

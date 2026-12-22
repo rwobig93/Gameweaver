@@ -35,7 +35,7 @@ After the password, the server asks for a code, sent to `POST /api/v1/auth/mfa` 
 
 ### Require it for a role
 
-No role requires a second factor out of the box, and the first admin is never forced to enroll. An Admin can turn on `require_mfa` for a role with `PATCH /api/v1/roles/<id>`; the web interface has no page for roles yet. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrollment, session info and sign-out is refused with `mfa_enrollment_required` until they enroll. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
+No role requires a second factor out of the box, and the first admin is never forced to enroll. An Admin can turn on **Require MFA for holders of this role** on the role page under **Admin > Roles**, or set `require_mfa` with `PATCH /api/v1/roles/<id>`. It applies at once, without signing anyone out: a holder without a second factor keeps the session, but every request except enrollment, session info and sign-out is refused with `mfa_enrollment_required` until they enroll. Live connections of that holder close until then. While any of your roles requires it, you cannot turn your second factor off
 
 ### Confirm sensitive changes
 
@@ -284,13 +284,15 @@ Anyone with root or Administrator rights on the server host can read the KEK and
 
 ## Game servers on one host share trust
 
-A Woven host belongs to one owner, and every game server on it runs as the same game account and keeps its files under the same servers folder. A game server is not isolated from the other servers on its host:
+Every game server on a host shares one trust boundary with the host's owner. All servers run as the same game account and keep their files under the same servers folder, so a server is not isolated from the other servers on its host:
 
-- a server's processes, including any mod or plugin it loads, can read and change the files of every other server on the host
-- a server's processes can read the memory of its own supervisor and of other servers' supervisors, including the secret each supervisor uses to talk to Woven, and can send Woven console lines and exit reports on that server's behalf
-- they cannot reach Woven's own files, its keys or the server's secrets, and Woven treats everything a game server sends as untrusted input
+- A hostile mod or plugin in one server can read and change the files of every other server on that host, and the owner's own servers too
+- It can read the memory of its own supervisor and of the other servers' supervisors, including the secret each supervisor uses to talk to Woven, and it can send Woven console lines and exit reports on any server's behalf
+- A public host puts other accounts' servers inside the owner's boundary. See [sharing and limits](hosts.md#sharing-and-limits)
+- It cannot reach what stays outside the boundary: Woven's keys, state and secrets, SteamCMD credentials and the backups. Woven treats everything a game server sends as untrusted input
+- Per-server isolation is not part of this release
 
-Only run mods and plugins you would trust with every game server on that host. Put game servers that must be kept apart on separate hosts.
+Only run mods and plugins you would trust with every game server on that host. Put game servers that must be kept apart on separate hosts. The design is recorded in [ADR 0002](../dev/adr/0002-game-process-isolation.md) and [ADR 0003](../dev/adr/0003-persistent-game-processes.md)
 
 ## How game servers are isolated
 
@@ -306,6 +308,16 @@ Woven never runs a game server as itself. Each server runs as the low-privilege 
 Woven's own account can only start, stop and kill game server units on Linux; it cannot change which account or program a unit runs.
 
 Woven checks the permissions of these folders every time it starts and warns when something has drifted, for example a backups folder the game account can read. On Linux it also warns when `fs.protected_hardlinks` or `fs.protected_symlinks` is off.
+
+### Service hardening on Linux
+
+The packaged systemd units confine every Gameweaver service. The server and Woven run without capabilities, with a read-only system, private temporary files and devices, no access to home directories and a filtered set of system calls. Game servers and SteamCMD also run without capabilities and cannot reach the cloud metadata address. The update helper runs as root only while it applies an update, with no network, no kernel tuning, module, clock or control group access and a short capability list. Each unit scores "OK" in `systemd-analyze security`; run it on your host to see the live value:
+
+```bash
+systemd-analyze security gameweaver-server.service gameweaver-woven.service
+```
+
+Do not weaken these settings in the unit files; use a drop-in for per-server limits. The scores and the reasons the remaining findings stay are in the [hardening report](../dev/security/hardening-report.md).
 
 ### Turn isolation off
 

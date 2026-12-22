@@ -22,6 +22,17 @@ The check downloads two files over HTTPS: the release manifest at `updates.manif
 
 When a newer version is found, everyone with `system.update` gets an `update_available` notification once per version, in the channels they chose in their notification preferences.
 
+### Where releases live
+
+Releases are published in the Gameweaver project's package registry on its GitLab server, where `<registry>` is `https://<gitlab-host>/api/v4/projects/<project id>/packages/generic`:
+
+| Address | Content |
+| --- | --- |
+| `<registry>/gameweaver-latest/stable/manifest.json` | The newest release's manifest and, next to it, its signature. Release builds check this address by default |
+| `<registry>/gameweaver/<version>/<file>` | Every file of a release. Files never change once published |
+
+The project's **Deploy > Releases** page lists each version with its release notes and a link to every file. To check somewhere else, for example a mirror, set `updates.manifest_url` in **Admin > Settings > Updates**; the manifest and its files still have to be signed with the release keys.
+
 ### Install kinds
 
 | Installed with | In-app update |
@@ -192,12 +203,19 @@ A `.deb` or `.rpm` install rolls an update back by reinstalling the package of t
 
 - `install.sh --kind deb` or `--kind rpm`, from the server or from an offline copy with `--bundle-manifest`, puts the package it installed there after the helper checked it against the signed bundle manifest
 - every confirmed update keeps the package it installed, and a rollback keeps the restored one
+- the Windows setup program (`gameweaver-<component>-<version>-<arch>-setup.exe`) keeps itself there when `SHA256SUMS` and `SHA256SUMS.minisig2` sit in its folder (for Woven, `woven-bundle.json` and its signature work too), checked by the helper in the same way; without them it only says so in its log
 - after you install or upgrade a package yourself (`apt install ./...`, `dnf install ./...`, `rpm -U`, or `install.sh --from-file` without a manifest), put it there yourself
 
 Download the release's `SHA256SUMS` and `SHA256SUMS.minisig2` into the folder with the package, then run:
 
 ```bash
 sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component woven --package ./gameweaver-woven-<version>-amd64.deb --sums ./SHA256SUMS
+```
+
+On Windows, run the helper from the newest folder below `%ProgramFiles%\Gameweaver\<Server or Woven>\UpdateHelper\bin` in an elevated prompt, with the setup file as the package:
+
+```powershell
+& "$env:ProgramFiles\Gameweaver\Woven\UpdateHelper\bin\<version>\gw-update-helper.exe" seed-package --component woven --package .\gameweaver-woven-<version>-x86_64-setup.exe --sums .\SHA256SUMS
 ```
 
 Use `--component server` and the server package on a server. The helper checks the signature of `SHA256SUMS` with its own release keys, that it lists the package and that the package is the installed version, then copies it into its records; anything else is refused and nothing is kept. For Woven, the server's signed bundle manifest also works (`--bundle-manifest woven-bundle.json` instead of `--sums`) when it is for the installed version. Run it while no update is running.

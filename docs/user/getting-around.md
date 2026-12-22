@@ -22,6 +22,8 @@ Audience: people who use the Gameweaver web interface.
 
 The dashboard is the first page after sign-in. It answers whether anything is broken or needs action.
 
+![Dashboard](../images/screenshots/dashboard.png)
+
 - Status tiles count running, stopped, crashed and updating servers, online and offline hosts, running activities and activities that failed in the last 24 hours. They count only what you can see.
 - Needs attention lists crashed servers, offline hosts, failed activities of the last 24 hours and hosts with a Woven update available. Each row has a status badge, the reason and an action: Restart for a crashed server, View for everything else.
 - Favourites shows the servers you marked as favourites; Your servers shows the servers you own. Each card has the cover image, name, game and status, and Start, Stop or Restart buttons. A running server has a green animated border and a crashed one a red border.
@@ -32,6 +34,8 @@ The dashboard is the first page after sign-in. It answers whether anything is br
 ## Small screens
 
 Under 768px wide the navigation button opens the navigation as a panel over the page. Press Esc or the close button to dismiss it. A bar at the bottom links to the main pages.
+
+![Dashboard on a phone](../images/screenshots/dashboard-mobile.png)
 
 ## Settings panel
 

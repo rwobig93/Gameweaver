@@ -38,4 +38,10 @@ If your session expires while you work, a window asks you to sign in again and y
 
 While the server allows only identity providers, password sign-in works only from the sign-in address with `?local=1` added (see [sso](sso.md)).
 
+## Next steps
+
+1. Put the server behind a [reverse proxy](reverse-proxy.md) with TLS if you have not yet
+2. [Install Woven on a game host](install-woven.md) and enroll it
+3. [Create your first game server](first-game-server.md)
+
 Back to the [user guide](README.md).

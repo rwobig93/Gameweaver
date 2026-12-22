@@ -151,7 +151,7 @@ Each is a conscious trade-off; the more recent, tested source wins.
 
 `systemd-analyze verify` passes for the template, an instance and `gameweaver-woven.service` on Ubuntu 24.04 (systemd 255.4-1ubuntu8.19, in a container), and `systemd-analyze security --offline=yes` rates an instance 3.1 OK; the remaining exposure is the network access and system calls games need.
 
-Left out for game compatibility: `MemoryDenyWriteExecute=` (JIT runtimes), `SystemCallArchitectures=native` (32-bit servers), `SystemCallFilter=` and `LockPersonality=` (Wine-based servers), and `RemoveIPC=` (servers share the account). A custom `servers_root` needs a drop-in adding it to `ReadWritePaths=`; Woven checks this before each start.
+Left out for game compatibility: `MemoryDenyWriteExecute=` (JIT runtimes), `SystemCallArchitectures=native` (32-bit servers), a `SystemCallFilter=` beyond the capability-gated groups `~@clock @module @mount @raw-io @reboot @swap` and `LockPersonality=` (Wine-based servers), and `RemoveIPC=` (servers share the account). A custom `servers_root` needs a drop-in adding it to `ReadWritePaths=`; Woven checks this before each start.
 
 `gameweaver-woven.service` gains `SupplementaryGroups=gameweaver-game` and `RuntimeDirectory=gameweaver-woven` (0750, preserved across restarts so running shims keep their socket). systemd creates the runtime directory with Woven's own group; `prepare_runtime_dir` sets it to `gameweaver-game` at start, which Woven may do as a member.
 

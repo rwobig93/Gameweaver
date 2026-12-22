@@ -20,11 +20,39 @@ The create-server wizard takes you from a game to a running install in five step
 
 Use Back or the step list to return to a step you already passed. Errors show next to the field when you leave it and again when you choose Next. The first invalid field gets focus
 
+![Create server, step 1: choose a game](../images/screenshots/wizard-game.png)
+
+![Create server, step 5: review](../images/screenshots/wizard-review.png)
+
 ## After you create the server
 
 You land on the server page with the Activity tab open, where the install shows its progress. Follow it under [activity](activity.md)
 
+![Server overview after creation](../images/screenshots/server-overview.png)
+
 Choosing Create twice (a double click or a retry after a lost connection) creates one server: each attempt carries an idempotency key, and the server answers a repeat within 10 minutes with the first result
+
+## Walkthrough: a Minecraft Java server
+
+This walkthrough creates a Minecraft Java Edition server on a host you already enrolled. Minecraft is a manual game: Gameweaver ships its definition but does not add it until you ask, and it needs Java on the host
+
+1. Install Java on the host, as described under [before you install](manual-games.md#before-you-install) in the manual games guide. Check it with `java -version` on the host
+2. Add the game. Adding built-in games is an API call that needs `game.manage`; use an [API token](api.md) and replace the address and token:
+
+   ```bash
+   curl -X POST "https://gameweaver.example.com/api/v1/catalogue/builtins/minecraft-java" \
+     -H "Authorization: Bearer <token>"
+   ```
+
+   The answer is the new game with its default profile and an enabled version check. A `409` means the game is already in the catalogue
+3. Fetch the server file. Open **Admin > Jobs** and choose **Run now** on `manual.version_check`, or wait up to an hour. Open **Games**, then **Minecraft Java Edition**, then **Manage version files**: one file shows the **Current** badge. Without a current file, creating a server fails with `no_game_file`. See [manual games](manual-games.md#check-for-new-versions-from-a-url)
+4. Open **Servers**, then create a server. Pick the game and the host in the wizard, give the player limit and memory under Profile and settings, and let Gameweaver assign the port
+5. On the review step, read the Minecraft EULA at <https://www.minecraft.net/en-us/eula> and tick the licence box. Gameweaver never accepts it for you, and Minecraft exits at start while `eula.txt` says `eula=false`
+6. Choose **Create and start**. The Activity tab shows the install and the start
+7. Open the Console tab. The server is ready when the console prints `Done (` and the state reads `running`
+8. Connect from Minecraft with the host's address and the server's port, shown in the server header. Open the port in the host's firewall if players cannot connect; the port test on the Overview tab lists the commands
+
+If a step fails, see [manual games](manual-games.md#install-update-and-roll-back-on-a-host) for the install errors and [troubleshooting](troubleshooting.md).
 
 ## Drafts and passwords
 
