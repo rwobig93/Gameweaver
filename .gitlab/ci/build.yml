@@ -3,12 +3,13 @@
 # Runs:
 #   - web:build: merge requests, main and develop pushes, web runs; builds web/dist once and
 #     passes it on as an artifact (gw-server embeds it, so every Linux build needs it)
-#   - build:linux-smoke: merge requests; x86_64 musl only, without cargo-auditable
+#   - build:linux-smoke: merge requests that change build inputs (manual on the others); x86_64
+#     musl only, unoptimised smoke profile, without cargo-auditable
 #   - build:linux: develop pushes and web runs (not the release dry run); both musl targets with
-#     cargo-auditable
+#     cargo-auditable and the snapshot profile
 #   - build:linux-release: main pushes and the release dry run (release.yml); both musl targets on
-#     the pinned image, no cache
-#   - build:windows-tls-smoke: develop pushes; manual on merge requests and web runs;
+#     the pinned image with the dist profile, no cache
+#   - build:windows-tls-smoke: scheduled pipelines; manual on merge requests and web runs;
 #     builds both Windows MSVC targets and runs the x64 binary
 #   - package:nsis-woven: develop and main pushes and the release dry run; the Woven setup
 #     executables for both Windows architectures, built with makensis from the build:windows
@@ -19,7 +20,8 @@
 #
 # The Linux jobs run scripts/ci/build-linux.sh, which stamps the version
 # (scripts/ci/set-version.sh), builds gw-server, gw-woven, gw-shim, gw-update-helper and
-# gw-verify with the dist profile and leaves them in dist/<target>/. Only x86_64 is validated;
+# gw-verify with the job's cargo profile (Cargo.toml: dist for releases, snapshot for develop,
+# smoke for merge requests) and leaves them in dist/<target>/. Only x86_64 is validated;
 # the aarch64 build is best effort and does not block a release. The Windows smoke build
 # compiles gw-testkit's tls_smoke binary, which pins the aws-lc-rs crypto provider, completes an
 # in-process mutual TLS handshake and opens a bundled in-memory SQLite database (see
@@ -51,7 +53,7 @@ web:build:
     expire_in: 1 day
 
 # Shared by the Linux build jobs. The target cache holds third-party crates only
-# (ci-cache.sh drops the workspace outputs); the key follows the target and profile settings.
+# (ci-cache.sh drops the workspace outputs); each job keys it by profile and target.
 .build-linux:
   extends: [.rust-host-toolchain]
   stage: build
@@ -64,7 +66,6 @@ web:build:
   variables:
     PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild cargo-auditable git"
     RUST_COMPONENTS: ""
-    CARGO_TARGET_KEY: dist-$TARGET
     # Fat LTO links are memory hungry and the runner shares memory between jobs.
     CARGO_BUILD_JOBS: "4"
   artifacts:
@@ -73,18 +74,46 @@ web:build:
       - dist/
     expire_in: 1 week
 
+# The release build path (cargo-zigbuild, static musl, version stamp, embedded web bundle, the
+# binary checks) without optimisation. test:rust already compiles and links every workspace binary
+# natively for the musl host, so the smoke build adds the zig toolchain and build-linux.sh, which
+# only change with the inputs listed below; it is manual on other merge requests, and every develop
+# push builds the optimised binaries for both targets. Nothing writes the smoke cache key, so the
+# build is cold: only the registry cache can hit.
 build:linux-smoke:
   extends: [.build-linux, .interruptible]
   variables:
     TARGET: x86_64-unknown-linux-musl
     PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild git"
+    CARGO_TARGET_KEY: smoke-$TARGET
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - Cargo.toml
+        - Cargo.lock
+        - crates/*/Cargo.toml
+        - crates/*/build.rs
+        - .cargo/config.toml
+        - rust-toolchain.toml
+        - keys/**/*
+        - ci/tool-versions.env
+        - scripts/ci/build-linux.sh
+        - scripts/ci/set-version.sh
+        - scripts/lib/common.sh
+        - .gitlab-ci.yml
+        - .gitlab/ci/build.yml
+        - .gitlab/ci/lint.yml
+        - .gitlab/ci/templates.yml
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
   script:
     - bash scripts/ci/build-linux.sh "$TARGET" --smoke
 
 build:linux:
   extends: [.build-linux, .interruptible]
+  variables:
+    CARGO_TARGET_KEY: snapshot-$TARGET
   parallel:
     matrix:
       - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
@@ -95,7 +124,7 @@ build:linux:
     # A release dry run builds with build:linux-release instead (release.yml).
     - if: $CI_PIPELINE_SOURCE == "web" && ($CI_COMMIT_BRANCH != "develop" || $RELEASE_DRY_RUN != "1")
   script:
-    - bash scripts/ci/build-linux.sh "$TARGET"
+    - bash scripts/ci/build-linux.sh "$TARGET" --profile snapshot
 
 # Clean build for releases: pinned image, no cache in or out, never cancelled by a new commit.
 build:linux-release:
@@ -115,12 +144,13 @@ build:linux-release:
       variables:
         GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
   script:
-    - bash scripts/ci/build-linux.sh "$TARGET"
+    - bash scripts/ci/build-linux.sh "$TARGET" --profile dist
 #endregion
 
 #region windows-smoke
-# Manual on merge requests because the cold build compiles AWS-LC and SQLite twice on the shared
-# windows runner; it runs on every main and develop push.
+# Manual on merge requests and web runs because the cold build compiles AWS-LC and SQLite twice on
+# the shared windows runner; it runs in scheduled pipelines. Develop pushes skip it: build:windows
+# compiles aws-lc for both targets there and test:rust-windows runs the TLS tests on x64.
 # AWS_LC_SYS_PREBUILT_NASM=0 makes a missing NASM fail the x64 build instead of falling back to
 # the object files shipped in aws-lc-sys.
 build:windows-tls-smoke:
@@ -135,11 +165,10 @@ build:windows-tls-smoke:
     AWS_LC_SYS_PREBUILT_NASM: "0"
   rules:
     - !reference [.no-fork-mr, rules]
+    - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual
       allow_failure: true
-    # Not on main: main only receives develop merges, which already passed this build.
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
     - if: $CI_PIPELINE_SOURCE == "web"
       when: manual
       allow_failure: true

@@ -4,8 +4,9 @@
 #
 # Runs:
 #   - lint:rust-windows, test:rust-windows: required, merge requests and main/develop pushes
-#   - build:windows-smoke: merge requests, develop pushes and web runs
-#   - build:windows-arm64-smoke: develop pushes; manual on merge requests
+#   - build:windows-smoke: merge requests and web runs
+#   - build:windows-arm64-smoke: manual on merge requests
+#     (develop pushes run build:windows, which builds the same binaries for both targets)
 #   - test:windows-packaging: merge requests, main and develop pushes and web runs
 #   - maintenance:windows-sweep: scheduled pipelines only
 #   - build:windows, package:woven-windows-zip: develop and main pushes and the release dry run (release section)
@@ -40,9 +41,9 @@ build:windows-smoke:
     PREFLIGHT_TOOLS: "rust msvc-x64"
   rules:
     - !reference [.no-fork-mr, rules]
-    # Not on main: main only receives develop merges, which already passed these builds.
+    # Not on main or develop pushes: build:windows builds these binaries there, and main only
+    # receives develop merges.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
     - if: $CI_PIPELINE_SOURCE == "web"
   script:
     - ./scripts/ci/rust-windows.ps1 -Task build -Target x86_64-pc-windows-msvc
@@ -60,7 +61,6 @@ build:windows-arm64-smoke:
     AWS_LC_SYS_USE_SYSTEM: "0"
   rules:
     - !reference [.no-fork-mr, rules]
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: manual
       allow_failure: true
@@ -150,6 +150,8 @@ maintenance:windows-sweep:
 # The version comes from the VERSION file in the repository root (written by the release
 # preparation job on main) and is 0.0.0-dev+<commit> without one; the zips carry it with `+`
 # replaced by `.` because the zip name allows no build metadata.
+# GW_BUILD_PROFILE picks the cargo profile (Cargo.toml): dist (fat LTO) on main and in the release
+# dry run, snapshot (no LTO, workspace crates at opt-level 1) on develop.
 # Timeouts are initial estimates for a cold fat-LTO build of five binaries per target.
 .windows-release-rules:
   rules:
@@ -158,16 +160,19 @@ maintenance:windows-sweep:
       variables:
         GIT_CLEAN_FLAGS: -ffdx
         PACKAGE_NAME: gameweaver
+        GW_BUILD_PROFILE: dist
         # Default update check URL of release builds (release.yml)
         GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
       variables:
         PACKAGE_NAME: gameweaver-dev
+        GW_BUILD_PROFILE: snapshot
     # Release dry run (web run on develop with RELEASE_DRY_RUN=1): the main path, stamped for gameweaver-dryrun.
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
       variables:
         GIT_CLEAN_FLAGS: -ffdx
         PACKAGE_NAME: gameweaver-dryrun
+        GW_BUILD_PROFILE: dist
         REQUIRE_SIGNED_BUNDLE: "1"
         GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
         GW_UPDATE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
@@ -194,7 +199,7 @@ build:windows:
     AWS_LC_SYS_USE_SYSTEM: "0"
     AWS_LC_SYS_PREBUILT_NASM: "0"
   script:
-    - ./scripts/ci/build-windows.ps1 -Target $env:TARGET
+    - ./scripts/ci/build-windows.ps1 -Target $env:TARGET -BuildProfile $env:GW_BUILD_PROFILE
   artifacts:
     name: dist-$TARGET
     expire_in: 1 week

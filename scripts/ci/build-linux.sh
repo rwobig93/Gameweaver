@@ -2,11 +2,14 @@
 # Builds the static Linux release binaries for one musl target with cargo-zigbuild and copies
 # them to dist/<target>/.
 #
-# Usage: scripts/ci/build-linux.sh <target> [--smoke]
-#   target   x86_64-unknown-linux-musl | aarch64-unknown-linux-musl
-#   --smoke  plain `cargo zigbuild` instead of `cargo auditable zigbuild` (merge request builds)
+# Usage: scripts/ci/build-linux.sh <target> [--smoke | --profile <dist|snapshot>]
+#   target     x86_64-unknown-linux-musl | aarch64-unknown-linux-musl
+#   --smoke    the unoptimised smoke profile with plain `cargo zigbuild` instead of
+#              `cargo auditable zigbuild` (merge request build check)
+#   --profile  cargo profile of the release binaries: dist (default, fat LTO, releases) or
+#              snapshot (workspace crates at opt-level 1, no LTO, develop snapshots)
 #
-# Builds gw-server, gw-woven, gw-shim, gw-update-helper and gw-verify with the dist profile and
+# Builds gw-server, gw-woven, gw-shim, gw-update-helper and gw-verify with that profile and
 # `--locked`. gw-server embeds web/dist, so run scripts/ci/build-web.sh first (the pipeline
 # passes web/dist as an artifact); the build refuses to continue without a valid
 # web/dist/build-id.txt.
@@ -28,17 +31,33 @@ source "$(dirname "${BASH_SOURCE[0]}")/set-version.sh"
 
 cd "$GW_ROOT" || exit 1
 
+readonly USAGE="usage: scripts/ci/build-linux.sh <x86_64-unknown-linux-musl|aarch64-unknown-linux-musl> [--smoke | --profile <dist|snapshot>]"
 readonly TARGET="${1:-}"
-readonly MODE="${2:-}"
 case "$TARGET" in
     x86_64-unknown-linux-musl | aarch64-unknown-linux-musl) ;;
-    *) die "usage: scripts/ci/build-linux.sh <x86_64-unknown-linux-musl|aarch64-unknown-linux-musl> [--smoke]" ;;
+    *) die "$USAGE" ;;
 esac
-[[ -z "$MODE" || "$MODE" == "--smoke" ]] || die "unknown option: $MODE"
+shift
+MODE=""
+PROFILE="dist"
+case "${1:-}" in
+    "") ;;
+    --smoke) MODE="--smoke" PROFILE="smoke" ;;
+    --profile)
+        case "${2:-}" in
+            dist | snapshot) PROFILE="$2" ;;
+            *) die "unknown profile: ${2:-} ($USAGE)" ;;
+        esac
+        shift
+        ;;
+    *) die "unknown option: $1 ($USAGE)" ;;
+esac
+[[ $# -le 1 ]] || die "$USAGE"
+readonly MODE PROFILE
 
 readonly PACKAGES=(gw-server gw-woven gw-shim gw-update-helper gw-verify)
 readonly OUT="dist/$TARGET"
-readonly PROFILE_DIR="target/$TARGET/dist"
+readonly PROFILE_DIR="target/$TARGET/$PROFILE"
 
 for cmd in rustup cargo cargo-zigbuild zig git sha256sum; do
     require_cmd "$cmd"
@@ -75,11 +94,11 @@ for pkg in "${PACKAGES[@]}"; do
 done
 
 if [[ "$MODE" == "--smoke" ]]; then
-    log_info "cargo zigbuild (dist profile, $TARGET)"
-    cargo zigbuild --profile dist --locked --target "$TARGET" "${pkg_args[@]}"
+    log_info "cargo zigbuild ($PROFILE profile, $TARGET)"
+    cargo zigbuild --profile "$PROFILE" --locked --target "$TARGET" "${pkg_args[@]}"
 else
-    log_info "cargo auditable zigbuild (dist profile, $TARGET)"
-    cargo auditable zigbuild --profile dist --locked --target "$TARGET" "${pkg_args[@]}"
+    log_info "cargo auditable zigbuild ($PROFILE profile, $TARGET)"
+    cargo auditable zigbuild --profile "$PROFILE" --locked --target "$TARGET" "${pkg_args[@]}"
 fi
 
 rm -rf "$OUT"

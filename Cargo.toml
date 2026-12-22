@@ -162,3 +162,24 @@ overflow-checks = true
 [profile.dist]
 inherits = "release"
 lto = "fat"
+
+# Develop snapshot builds (scripts/ci/build-linux.sh, build-windows.ps1). Third-party crates are
+# fully optimised and cached between develop pipelines; the workspace crates, rebuilt by every
+# pipeline, use opt-level 1 without LTO: gw-server at opt-level 3 alone would take most of the
+# pipeline time budget.
+[profile.snapshot]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 16
+
+[profile.snapshot.package."*"]
+opt-level = 3
+
+# Merge request build check (build-linux.sh --smoke): the release build path without optimisation.
+# Debug assertions stay off as in release, so rust-embed still embeds web/dist.
+[profile.smoke]
+inherits = "release"
+opt-level = 0
+lto = "off"
+codegen-units = 16

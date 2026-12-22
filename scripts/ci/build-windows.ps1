@@ -8,7 +8,7 @@ msvc-x64 and msvc-arm64 tools (plus cargo-auditable, and aws-lc-rs for aarch64) 
 environment and clang-cl or nasm are on PATH.
 
 Stamps the version (Cargo.toml and Cargo.lock in the working tree only), then builds gw-server,
-gw-woven, gw-shim, gw-update-helper and gw-verify with the dist profile and --locked.
+gw-woven, gw-shim, gw-update-helper and gw-verify with the chosen cargo profile and --locked.
 gw-server embeds web\dist, so the web:build artifact must be present; the build refuses to
 continue without a valid web\dist\build-id.txt. cargo auditable embeds the dependency list in
 each binary.
@@ -31,6 +31,10 @@ root, or 0.0.0-dev+<short commit>.
 .PARAMETER Plain
 Use plain cargo build instead of cargo auditable build.
 
+.PARAMETER BuildProfile
+Cargo profile: dist (default, fat LTO, releases) or snapshot (workspace crates at opt-level 1,
+no LTO, develop snapshots).
+
 .EXAMPLE
 ./scripts/ci/build-windows.ps1 -Target x86_64-pc-windows-msvc -Version 1.0.0
 
@@ -52,7 +56,11 @@ param(
 	[string]$Version,
 
 	[Parameter(Mandatory = $false)]
-	[switch]$Plain
+	[switch]$Plain,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateSet("dist", "snapshot")]
+	[string]$BuildProfile = "dist"
 )
 
 . (Join-Path $PSScriptRoot "../lib/common.ps1")
@@ -94,8 +102,8 @@ class WindowsBuild {
 		}
 	}
 
-	static [void] Build([string]$target, [bool]$plain) {
-		$arguments = @("build", "--profile", "dist", "--locked", "--target", $target)
+	static [void] Build([string]$target, [string]$buildProfile, [bool]$plain) {
+		$arguments = @("build", "--profile", $buildProfile, "--locked", "--target", $target)
 		if (-not $plain) {
 			$arguments = @("auditable") + $arguments
 		}
@@ -105,8 +113,8 @@ class WindowsBuild {
 		[WindowsBuild]::Cargo($arguments)
 	}
 
-	static [string] Collect([string]$root, [string]$target) {
-		$profileDir = Join-Path $root "target/$target/dist"
+	static [string] Collect([string]$root, [string]$target, [string]$buildProfile) {
+		$profileDir = Join-Path $root "target/$target/$buildProfile"
 		$out = Join-Path $root "dist/$target"
 		if (Test-Path -LiteralPath $out) {
 			Remove-Item -LiteralPath $out -Recurse -Force
@@ -125,8 +133,8 @@ class WindowsBuild {
 	}
 
 	# aws-lc's CPU jitter entropy sources would be objects under a jitterentropy directory.
-	static [void] CheckNoJitterEntropy([string]$root, [string]$target) {
-		$buildDir = Join-Path $root "target/$target/dist/build"
+	static [void] CheckNoJitterEntropy([string]$root, [string]$target, [string]$buildProfile) {
+		$buildDir = Join-Path $root "target/$target/$buildProfile/build"
 		$found = Get-ChildItem -LiteralPath $buildDir -Recurse -Filter "*jitterentropy*" -ErrorAction SilentlyContinue |
 			Where-Object { $_.FullName -like "*aws-lc-sys*" } | Select-Object -First 1
 		if ($found) {
@@ -168,10 +176,10 @@ try {
 	$env:AWS_LC_SYS_USE_SYSTEM = "0"
 	$env:AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
 
-	[Logger]::Info("cargo build (dist profile, $Target)")
-	[WindowsBuild]::Build($Target, [bool]$Plain)
-	$out = [WindowsBuild]::Collect($root, $Target)
-	[WindowsBuild]::CheckNoJitterEntropy($root, $Target)
+	[Logger]::Info("cargo build ($BuildProfile profile, $Target)")
+	[WindowsBuild]::Build($Target, $BuildProfile, [bool]$Plain)
+	$out = [WindowsBuild]::Collect($root, $Target, $BuildProfile)
+	[WindowsBuild]::CheckNoJitterEntropy($root, $Target, $BuildProfile)
 
 	foreach ($package in [WindowsBuild]::Packages) {
 		$file = Join-Path $out "$package.exe"
