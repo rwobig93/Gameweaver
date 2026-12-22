@@ -1,0 +1,6 @@
+@layer components {
+	.mark {
+		display: block;
+		flex: none;
+	}
+}

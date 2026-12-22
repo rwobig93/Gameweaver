@@ -49,8 +49,8 @@ pub fn content_security_policy(
     let mut csp = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; \
          style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src {img}; \
-         font-src 'self'; connect-src {connect}; frame-ancestors 'none'; base-uri 'none'; \
-         form-action 'self'; object-src 'none'"
+         font-src 'self'; manifest-src 'self'; connect-src {connect}; frame-ancestors 'none'; \
+         base-uri 'none'; form-action 'self'; object-src 'none'"
     );
     if https {
         csp.push_str("; upgrade-insecure-requests");

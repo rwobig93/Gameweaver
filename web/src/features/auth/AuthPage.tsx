@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { BrandMark } from "@/components/brand";
 import { Card } from "@/components/ui";
 import { Main } from "@/features/shell";
 import classes from "./AuthPage.module.css";
@@ -14,6 +15,7 @@ export function AuthPage({ heading, children }: AuthPageProps) {
 		<Main>
 			<div className={classes.page}>
 				<Card className={classes.card}>
+					<BrandMark size={32} />
 					<h1 className={classes.heading}>{heading}</h1>
 					{children}
 				</Card>

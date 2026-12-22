@@ -1,5 +1,6 @@
 import { useRouter } from "@tanstack/react-router";
 import { MdMenu, MdRefresh } from "react-icons/md";
+import { BrandMark } from "@/components/brand";
 import { IconButton } from "@/components/ui";
 import { UserAvatar } from "@/features/account/UserAvatar";
 import { BalanceBadge } from "@/features/currency";
@@ -31,6 +32,7 @@ export function AppBar({ session, overlayNav }: AppBarProps) {
 			>
 				<MdMenu />
 			</IconButton>
+			<BrandMark size={28} decorative />
 			<span className={classes.appName}>Gameweaver</span>
 			<span className={classes.spacer} />
 			{session.permissions.admin || session.permissions.verbs.includes("jobs.manage") ? <JobToasts /> : null}
