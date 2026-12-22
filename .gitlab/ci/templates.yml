@@ -16,8 +16,15 @@
     - bash scripts/ci/linux-preflight.sh $PREFLIGHT_TOOLS
 
 # Windows runner (PowerShell shell executor, no image).
+# GIT_CONFIG_* makes the git clean of the runner delete the deep paths cargo leaves under .cache/;
+# GIT_CLEAN_FLAGS keeps .cache/ and target/ between jobs (release jobs on main override it).
 .windows:
   tags: [windows]
+  variables:
+    GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: core.longPaths
+    GIT_CONFIG_VALUE_0: "true"
 
 # Validation jobs that a newer commit may cancel. Secret-holding and publishing jobs
 # must not use this.
