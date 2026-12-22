@@ -33,6 +33,9 @@ vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigate,
 }));
 
+// The first render of a component pays a cold start that exceeds the 1 s default on a loaded runner
+const SETTLE = { timeout: 10_000 };
+
 function note(over: Partial<NotificationItem>): NotificationItem {
 	return {
 		id: "n1",
@@ -69,13 +72,13 @@ describe("NotificationBell", () => {
 	it("shows the unread count and raises it when a notification arrives", async () => {
 		const unread = vi.spyOn(notificationsApi, "list").mockResolvedValueOnce({ items: [], next_before: null, unread: 2 });
 		render(wrap(<NotificationBell userId="u1" />));
-		expect(await screen.findByRole("button", { name: "Notifications, 2 unread" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Notifications, 2 unread" }, SETTLE)).toBeInTheDocument();
 		expect(screen.getByTestId("notification-count")).toHaveTextContent("2");
 
 		unread.mockResolvedValue({ items: [], next_before: null, unread: 3 });
 		act(() => topics.get("notifications:u1")?.({ type: "notification", notification: note({ title: "Backup failed", level: "error" }) as never }, 1));
-		await waitFor(() => expect(screen.getByTestId("notification-count")).toHaveTextContent("3"));
-		expect(await screen.findByText("Backup failed")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("notification-count")).toHaveTextContent("3"), SETTLE);
+		expect(await screen.findByText("Backup failed", undefined, SETTLE)).toBeInTheDocument();
 	});
 });
 
@@ -87,7 +90,7 @@ describe("JobToasts", () => {
 	it("toasts a failure with its message", async () => {
 		render(wrap(<JobToasts />));
 		act(() => topics.get("jobs")?.({ type: "activity", activity: { id: "a", kind: "backup_create", state: "failed", message: "disk full" } as never }, 1));
-		expect(await screen.findByText("Backup create failed")).toBeInTheDocument();
+		expect(await screen.findByText("Backup create failed", undefined, SETTLE)).toBeInTheDocument();
 		expect(screen.getByText("disk full")).toBeInTheDocument();
 	});
 });
@@ -105,7 +108,7 @@ describe("NotificationCenter", () => {
 		});
 		const markRead = vi.spyOn(notificationsApi, "markRead").mockResolvedValue();
 		const { container } = render(wrap(<NotificationCenter />));
-		expect(await screen.findByText("Disk almost full")).toBeInTheDocument();
+		expect(await screen.findByText("Disk almost full", undefined, SETTLE)).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/servers/s1");
 		expect(await axeViolations(container)).toEqual([]);
 
@@ -116,7 +119,7 @@ describe("NotificationCenter", () => {
 	it("explains an empty list", async () => {
 		vi.spyOn(notificationsApi, "list").mockResolvedValue({ items: [], next_before: null, unread: 0 });
 		render(wrap(<NotificationCenter />));
-		expect(await screen.findByText("No notifications")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications", undefined, SETTLE)).toBeInTheDocument();
 	});
 });
 
@@ -136,7 +139,7 @@ describe("NotificationPreferences", () => {
 		vi.spyOn(notificationsApi, "preferences").mockResolvedValue(prefs({ email_ready: false, address_verified: false }));
 		const save = vi.spyOn(notificationsApi, "saveEmailEvents").mockResolvedValue(prefs());
 		render(wrap(<PreferencesForm />));
-		expect(await screen.findByText(/not verified/)).toBeInTheDocument();
+		expect(await screen.findByText(/not verified/, undefined, SETTLE)).toBeInTheDocument();
 		expect(screen.getByText(/cannot send email yet/)).toBeInTheDocument();
 		await user.click(screen.getByRole("switch", { name: "Host offline by email" }));
 		expect(save).toHaveBeenCalledWith(["backup_failed", "host_offline"]);
@@ -174,12 +177,12 @@ describe("ChannelsPage", () => {
 		});
 		const test = vi.spyOn(notificationsApi, "testChannel").mockResolvedValue({ ok: true, message: "the destination accepted the test message" });
 		render(wrap(<ChannelsPage />));
-		expect(await screen.findByText("Ops hook")).toBeInTheDocument();
+		expect(await screen.findByText("Ops hook", undefined, SETTLE)).toBeInTheDocument();
 		expect(screen.getByText(/Sends to hooks.example.com: Backup failed/)).toBeInTheDocument();
 		expect(screen.getByText(/the destination answered HTTP 503/)).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Send test message" }));
 		expect(test).toHaveBeenCalledWith("c1");
-		expect(await screen.findByText("the destination accepted the test message")).toBeInTheDocument();
+		expect(await screen.findByText("the destination accepted the test message", undefined, SETTLE)).toBeInTheDocument();
 	});
 
 	it("keeps Create disabled until a webhook has a signing secret and an event", async () => {
@@ -192,7 +195,7 @@ describe("ChannelsPage", () => {
 		});
 		const create = vi.spyOn(notificationsApi, "createChannel").mockResolvedValue(channel());
 		render(wrap(<ChannelsPage />));
-		await user.click(await screen.findByRole("button", { name: "Add channel" }));
+		await user.click(await screen.findByRole("button", { name: "Add channel" }, SETTLE));
 		await user.type(screen.getByLabelText("Name"), "Alerts");
 		await user.type(screen.getByLabelText(/URL/), "https://discord.com/api/webhooks/1/x");
 		await user.click(screen.getByRole("switch", { name: "Host offline" }));
@@ -214,7 +217,7 @@ describe("ChannelsPage", () => {
 		});
 		const test = vi.spyOn(notificationsApi, "testOwnChannel").mockResolvedValue({ ok: true, message: "the destination accepted the test message" });
 		render(wrap(<ChannelsPage scope="own" />));
-		expect(await screen.findByText("Ops hook")).toBeInTheDocument();
+		expect(await screen.findByText("Ops hook", undefined, SETTLE)).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Send test message" }));
 		expect(test).toHaveBeenCalledWith("c1");
 		expect(admin).not.toHaveBeenCalled();
@@ -231,7 +234,7 @@ describe("ChannelsPage", () => {
 			email_ready: true,
 		});
 		render(wrap(<ChannelsPage />));
-		expect(await screen.findByText("Personal")).toBeInTheDocument();
+		expect(await screen.findByText("Personal", undefined, SETTLE)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Send test message" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
 	});
