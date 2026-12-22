@@ -26,3 +26,15 @@ die() {
 require_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"
 }
+
+# Logs the peak memory the job's cgroup reached (cgroup v2, else v1), to size CARGO_BUILD_JOBS.
+log_peak_memory() {
+    local file bytes
+    for file in /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory/memory.max_usage_in_bytes; do
+        if bytes="$(cat "$file" 2>/dev/null)" && [[ "$bytes" =~ ^[0-9]+$ ]]; then
+            log_info "peak memory of the job cgroup: $((bytes / 1048576)) MiB"
+            return 0
+        fi
+    done
+    log_info "peak memory of the job cgroup: unavailable"
+}

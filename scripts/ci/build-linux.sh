@@ -101,6 +101,7 @@ else
     cargo auditable zigbuild --profile "$PROFILE" --locked --target "$TARGET" "${pkg_args[@]}"
 fi
 
+log_peak_memory
 rm -rf "$OUT"
 mkdir -p "$OUT"
 for pkg in "${PACKAGES[@]}"; do
