@@ -435,6 +435,8 @@ package:docker:
   services:
     - name: $DIND_IMAGE
       alias: docker
+      variables:
+        DOCKER_HOST: unix:///var/run/dind.sock
   variables:
     PREFLIGHT_TOOLS: "docker git"
     DOCKER_HOST: tcp://docker:2376

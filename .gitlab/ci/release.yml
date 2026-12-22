@@ -401,6 +401,8 @@ dryrun:verify:
   services:
     - name: $DIND_IMAGE
       alias: docker
+      variables:
+        DOCKER_HOST: unix:///var/run/dind.sock
   variables:
     PREFLIGHT_TOOLS: "curl node git minisign docker"
     GW_REGISTRY_PACKAGE: gameweaver-dryrun
