@@ -274,6 +274,14 @@ try {
 	if (-not $KeyCurrentFile) { $KeyCurrentFile = Join-Path $root "keys\release-signing.pub" }
 	if (-not $KeyNextFile) { $KeyNextFile = Join-Path $root "keys\release-signing-next.pub" }
 	if (-not $LicensesFile) { $LicensesFile = if ($env:GW_THIRD_PARTY_LICENSES) { $env:GW_THIRD_PARTY_LICENSES } else { Join-Path $root "dist\THIRD_PARTY_LICENSES.md" } }
+	# .NET file calls resolve relative paths against the process directory, not the PowerShell location.
+	$BinDir = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BinDir)
+	$VerifierDir = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VerifierDir)
+	$OutDir = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+	$KeyCurrentFile = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($KeyCurrentFile)
+	$KeyNextFile = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($KeyNextFile)
+	$LicensesFile = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LicensesFile)
+	if ($WovenBundle) { $WovenBundle = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WovenBundle) }
 	if (-not (Test-Path -LiteralPath $LicensesFile -PathType Leaf) -or (Get-Item -LiteralPath $LicensesFile).Length -eq 0) {
 		throw "missing or empty $LicensesFile; generate it with scripts/ci/licenses.sh (the package:licenses job)"
 	}

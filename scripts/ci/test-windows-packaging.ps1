@@ -142,6 +142,20 @@ try {
 	[Check]::That(((& $run @("-Component", "woven", "-Target", "x86_64-pc-windows-msvc") @{}) -ne 0), "a zip without the licence inventory fails")
 	$licenses = $realLicenses
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc", "-WovenBundle", $bundle) @{}) -eq 0), "the server zip builds with a bundle")
+	# Relative paths must resolve against the PowerShell location even when the process directory is elsewhere.
+	$elsewhere = Join-Path $work "elsewhere"
+	New-Item -ItemType Directory -Path $elsewhere | Out-Null
+	$relativeOut = "relative-dist"
+	$previousDirectory = [Environment]::CurrentDirectory
+	try {
+		[Environment]::CurrentDirectory = $elsewhere
+		$relativeCommand = "Set-Location -LiteralPath '$work'; & '$package' -Component woven -Target x86_64-pc-windows-msvc -Version 1.2.3 -VerifierDir verify -BinDir bin -OutDir $relativeOut -RegistryUrl https://registry.example.test/packages/generic -LicensesFile THIRD_PARTY_LICENSES.md; exit `$LASTEXITCODE"
+		$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $relativeCommand 2>&1
+		[Check]::That(($LASTEXITCODE -eq 0), "the Woven zip builds from relative paths")
+	} finally {
+		[Environment]::CurrentDirectory = $previousDirectory
+	}
+	[Check]::That((Test-Path -LiteralPath (Join-Path $work "$relativeOut\gameweaver-woven-1.2.3-x86_64-pc-windows-msvc.zip")), "the zip from relative paths lands under the PowerShell location")
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc", "-WovenBundle", $bundle) @{ REQUIRE_SIGNED_BUNDLE = "1" }) -ne 0), "an unsigned bundle fails when a signed one is required")
 	Set-Content -LiteralPath (Join-Path $bundle "woven.zip") -Value "tampered"
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc", "-WovenBundle", $bundle) @{}) -ne 0), "a bundle file that differs from its manifest entry fails")

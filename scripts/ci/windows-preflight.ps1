@@ -586,7 +586,8 @@ try {
 		$base = $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $env:USERPROFILE })
 		$ToolsDir = Join-Path $base "gameweaver-ci\tools"
 	}
-	$ToolsDir = [System.IO.Path]::GetFullPath($ToolsDir)
+	$ToolsDir = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ToolsDir)
+	$ManifestPath = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ManifestPath)
 	$env:GW_TOOLS_DIR = $ToolsDir
 
 	$preflight = [Preflight]::new($root, $ToolsDir, $ManifestPath, $Check.IsPresent)
