@@ -158,7 +158,10 @@ build:windows-tls-smoke:
   stage: build
   needs: []
   timeout: 60m
-  resource_group: windows-build
+  resource_group: windows-build-$TARGET
+  parallel:
+    matrix:
+      - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
   variables:
     PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"
     AWS_LC_SYS_USE_SYSTEM: "0"
@@ -173,7 +176,7 @@ build:windows-tls-smoke:
       when: manual
       allow_failure: true
   script:
-    - ./scripts/ci/tls-smoke.ps1
+    - ./scripts/ci/tls-smoke.ps1 -Target $env:TARGET
 #endregion
 
 #region nsis

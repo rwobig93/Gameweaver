@@ -11,8 +11,9 @@
 #   - maintenance:windows-sweep: scheduled pipelines only
 #   - build:windows, package:woven-windows-zip: develop and main pushes and the release dry run (release section)
 #
-# The jobs share the runner's checkout between runs, so GIT_CLEAN_FLAGS keeps .cache/ and
-# target/ and resource_group serializes jobs that write the same target/ directory.
+# The jobs share the runner's checkout between runs, so GIT_CLEAN_FLAGS (.windows in templates.yml)
+# keeps .cache/ and target/, and a resource group per Rust target serializes jobs that write the same
+# target/ subtree while the two targets build at the same time on different runners.
 # Timeouts are initial estimates for a cold build; record the healthy duration here once
 # the first pipelines have run.
 
@@ -25,7 +26,6 @@
   variables:
     PREFLIGHT_TOOLS: ""
     CARGO_INCREMENTAL: "0"
-    GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/
   before_script:
     - ./scripts/ci/windows-preflight.ps1
 #endregion
@@ -36,7 +36,7 @@ build:windows-smoke:
   stage: build
   needs: []
   timeout: 45m
-  resource_group: windows-build
+  resource_group: windows-build-x86_64-pc-windows-msvc
   variables:
     PREFLIGHT_TOOLS: "rust msvc-x64"
   rules:
@@ -55,7 +55,7 @@ build:windows-arm64-smoke:
   stage: build
   needs: []
   timeout: 45m
-  resource_group: windows-build
+  resource_group: windows-build-aarch64-pc-windows-msvc
   variables:
     PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"
     AWS_LC_SYS_USE_SYSTEM: "0"
@@ -133,7 +133,10 @@ maintenance:windows-sweep:
   stage: build
   needs: []
   timeout: 30m
-  resource_group: windows-build
+  resource_group: windows-build-$TARGET
+  parallel:
+    matrix:
+      - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
   script:
     - ./scripts/ci/rust-windows.ps1 -Task sweep
 #endregion
@@ -190,7 +193,7 @@ build:windows:
       artifacts: true
       optional: true
   timeout: 90m
-  resource_group: windows-build
+  resource_group: windows-build-$TARGET
   parallel:
     matrix:
       - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]

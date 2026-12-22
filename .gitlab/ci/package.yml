@@ -351,7 +351,7 @@ package:server-windows-zip:
   stage: package
   interruptible: false
   timeout: 15m
-  resource_group: windows-build
+  resource_group: windows-build-$TARGET
   needs:
     - job: release:prepare
       artifacts: true
