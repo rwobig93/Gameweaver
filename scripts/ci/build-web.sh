@@ -35,6 +35,6 @@ readonly ID_FILE="dist/build-id.txt"
 [[ -f "$ID_FILE" ]] || die "web/$ID_FILE was not written"
 build_id="$(tr -d '[:space:]' <"$ID_FILE")"
 [[ "$build_id" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "web/$ID_FILE holds an invalid build id: '$build_id'"
-grep -rqF --include='*.js' -- "$build_id" dist/assets || die "build id $build_id is not in the bundle"
+grep -qF -- "$build_id" dist/assets/*.js || die "build id $build_id is not in the bundle"
 
 log_ok "web build $build_id ($(du -sh dist | cut -f1), $(find dist -type f | wc -l) files)"
