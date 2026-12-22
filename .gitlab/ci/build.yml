@@ -1,28 +1,90 @@
-# Build stage: toolchain smoke builds for the four release targets. Release builds replace
-# the smoke section later.
+# Build stage: the web bundle, the static Linux release binaries and the Windows smoke builds.
 #
 # Runs:
-#   - build:linux-smoke: merge requests, main and develop pushes, web runs; one job per musl
-#     target through parallel:matrix, the x86_64 binary is also run
+#   - web:build: merge requests, main and develop pushes, web runs; builds web/dist once and
+#     passes it on as an artifact (gw-server embeds it, so every Linux build needs it)
+#   - build:linux-smoke: merge requests; x86_64 musl only, without cargo-auditable
+#   - build:linux: develop pushes and web runs (not the release dry run); both musl targets with
+#     cargo-auditable
+#   - build:linux-release: main pushes and the release dry run (release.yml); both musl targets on
+#     the pinned image, no cache
 #   - build:windows-tls-smoke: develop pushes; manual on merge requests and web runs;
 #     builds both Windows MSVC targets and runs the x64 binary
+#   - package:nsis-woven: develop and main pushes and the release dry run; the Woven setup
+#     executables for both Windows architectures, built with makensis from the build:windows
+#     artifacts (stage package)
 #
-# Both build gw-testkit's tls_smoke binary, which pins the aws-lc-rs crypto provider, completes
-# an in-process mutual TLS handshake and opens a bundled in-memory SQLite database (see
+# web:build and the Linux jobs take VERSION from release:prepare (main pushes only, see release.yml)
+# through an optional `needs`; other pipelines have no VERSION file and stamp a dev version.
+#
+# The Linux jobs run scripts/ci/build-linux.sh, which stamps the version
+# (scripts/ci/set-version.sh), builds gw-server, gw-woven, gw-shim, gw-update-helper and
+# gw-verify with the dist profile and leaves them in dist/<target>/. Only x86_64 is validated;
+# the aarch64 build is best effort and does not block a release. The Windows smoke build
+# compiles gw-testkit's tls_smoke binary, which pins the aws-lc-rs crypto provider, completes an
+# in-process mutual TLS handshake and opens a bundled in-memory SQLite database (see
 # docs/dev/adr/0001-tls-crypto-provider.md). AWS_LC_SYS_USE_SYSTEM=0 keeps aws-lc-sys from
 # linking an AWS-LC it finds on the runner. Timeouts are initial estimates for a cold build.
 
-#region smoke
-build:linux-smoke:
-  extends: [.rust-host-toolchain, .interruptible]
+#region linux
+web:build:
+  extends: [.linux, .pnpm-cache, .interruptible]
   stage: build
-  needs: []
-  timeout: 45m
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+  timeout: 15m
   variables:
-    PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild"
+    PREFLIGHT_TOOLS: "node pnpm git"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        PNPM_CACHE_POLICY: pull-push
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/build-web.sh
+  artifacts:
+    name: web-dist
+    paths:
+      - web/dist/
+    expire_in: 1 day
+
+# Shared by the Linux build jobs. The target cache holds third-party crates only
+# (ci-cache.sh drops the workspace outputs); the key follows the target and profile settings.
+.build-linux:
+  extends: [.rust-host-toolchain]
+  stage: build
+  needs:
+    - web:build
+    - job: release:prepare
+      artifacts: true
+      optional: true
+  timeout: 60m
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild cargo-auditable git"
     RUST_COMPONENTS: ""
-    CARGO_TARGET_KEY: smoke-$TARGET
-    AWS_LC_SYS_USE_SYSTEM: "0"
+    CARGO_TARGET_KEY: dist-$TARGET
+    # Fat LTO links are memory hungry and the runner shares memory between jobs.
+    CARGO_BUILD_JOBS: "4"
+  artifacts:
+    name: dist-$TARGET
+    paths:
+      - dist/
+    expire_in: 1 week
+
+build:linux-smoke:
+  extends: [.build-linux, .interruptible]
+  variables:
+    TARGET: x86_64-unknown-linux-musl
+    PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild git"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - bash scripts/ci/build-linux.sh "$TARGET" --smoke
+
+build:linux:
+  extends: [.build-linux, .interruptible]
   parallel:
     matrix:
       - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
@@ -30,10 +92,33 @@ build:linux-smoke:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
       variables:
         CARGO_CACHE_POLICY: pull-push
-    - !reference [.mr-and-protected, rules]
+    # A release dry run builds with build:linux-release instead (release.yml).
+    - if: $CI_PIPELINE_SOURCE == "web" && ($CI_COMMIT_BRANCH != "develop" || $RELEASE_DRY_RUN != "1")
   script:
-    - bash scripts/ci/tls-smoke.sh "$TARGET"
+    - bash scripts/ci/build-linux.sh "$TARGET"
 
+# Clean build for releases: pinned image, no cache in or out, never cancelled by a new commit.
+build:linux-release:
+  extends: [.build-linux]
+  image: $PIPELINE_IMAGE_DIGEST
+  cache: []
+  after_script: []
+  variables:
+    # Default update check URL (release.yml); release:assemble checks every release gw-server.
+    GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
+  parallel:
+    matrix:
+      - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+      variables:
+        GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
+  script:
+    - bash scripts/ci/build-linux.sh "$TARGET"
+#endregion
+
+#region windows-smoke
 # Manual on merge requests because the cold build compiles AWS-LC and SQLite twice on the shared
 # windows runner; it runs on every main and develop push.
 # AWS_LC_SYS_PREBUILT_NASM=0 makes a missing NASM fail the x64 build instead of falling back to
@@ -60,4 +145,40 @@ build:windows-tls-smoke:
       allow_failure: true
   script:
     - ./scripts/ci/tls-smoke.ps1
+#endregion
+
+#region nsis
+# The Woven setup executables (scripts/ci/package-nsis.sh) for both Windows architectures: inputs
+# of the signed Woven bundle, so they are built before the server packages (package.yml). The
+# version is the one build:windows stamped (dist/windows-version.txt, like package:woven-windows-zip),
+# with "+" read as "."; a pre-release builds nothing. linux-preflight.sh fails the job on every
+# pipeline when makensis is older than NSIS_MIN_VERSION (ci/tool-versions.env). The fixture tests
+# of the script run first and build real setups around stand-in binaries.
+package:nsis-woven:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  needs:
+    - job: package:licenses
+      artifacts: true
+    - job: build:windows
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+  timeout: 15m
+  variables:
+    PREFLIGHT_TOOLS: "makensis git"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+  script:
+    - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+    - bash scripts/ci/tests/package-nsis.sh
+    - bash scripts/ci/package-nsis.sh woven "$(head -n 1 dist/windows-version.txt | tr -d '[:space:]')"
+  artifacts:
+    name: woven-nsis
+    expire_in: 1 week
+    paths:
+      - dist/packages/gameweaver-woven-*-setup.exe
 #endregion

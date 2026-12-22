@@ -11,14 +11,20 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/lint.yml` | Lint stage jobs |
 | `.gitlab/ci/guards.yml` | Merge request guards (commit lint, main source) |
 | `.gitlab/ci/test.yml` | Test stage jobs (see Rust test jobs) |
-| `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit |
-| `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, maintenance sweep |
-| `.gitlab/ci/build.yml` | Build stage: TLS and SQLite toolchain smoke builds for the four release targets (see Build) |
+| `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit, container scans |
+| `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, the Windows packaging test, release builds and Woven zips, maintenance sweep |
+| `.gitlab/ci/build.yml` | Build stage: web bundle, static Linux release binaries and Windows smoke builds (see Build) |
+| `.gitlab/ci/release.yml` | Release preparation (`release:prepare`), publishing (`release:publish`, `release:snapshot`, `release:cleanup`), the release dry run (`dryrun:*`) and the tests of their scripts (see Release preparation, Publishing, Release dry run) |
+| `.gitlab/ci/package.yml` | Release packaging in two waves around the Woven bundle, the server image, SBOMs, assembly and signing (see Packaging and signing) and the package tests (see Package tests) |
+| `.gitlab/ci/docs.yml` | `docs:rustdoc`, the rustdoc reference (see Rustdoc) |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
+| `ci/image-pins.env` | Digest pins of the release job images (see Image pinning) |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
+| `scripts/ci/check-docs.sh` | Offline link, image and anchor check of the Markdown docs, and the external link report (see Documentation links) |
 | `scripts/ci/ci-cache.sh` | Keeps the cargo and pnpm caches bounded (see Runner storage) |
+| `scripts/ci/fuzz.sh` | Builds, runs and reproduces the cargo-fuzz targets of `fuzz/` (see Security jobs) |
 
 The package and release stages are added to the `include:` list by the change that creates them; see [release.md](release.md) for the release flow.
 
@@ -33,6 +39,7 @@ Stages in order: `lint`, `test`, `build`, `package`, `publish`. Jobs use `needs`
 | Push to any other branch with no open merge request | None |
 | Schedule | Scheduled pipeline; only jobs using `.schedule-only` run |
 | Run pipeline button (`web`) | Pipeline on the chosen branch |
+| Run pipeline button on `develop` with `RELEASE_DRY_RUN=1` | The release dry run: the `main` release path with a throwaway key, no tag, release or `gameweaver` package ([Release dry run](#release-dry-run)) |
 
 Notes:
 
@@ -51,7 +58,8 @@ Notes:
 | `CARGO_HOME` | `$CI_PROJECT_DIR/.cache/cargo` | Project-local registry so it can be cached; installed cargo tools stay on `PATH` from the image |
 | `PNPM_STORE_DIR`, `pnpm_config_store_dir` | `$CI_PROJECT_DIR/.cache/pnpm` | Project-local pnpm store so it can be cached |
 | `GIT_DEPTH` | `20` | Shallow clones; jobs that need history (versioning, commit lint) fetch more |
-| `PIPELINE_IMAGE` | `registry.gitlab.wobig.tech/public-registry/pipeline-web:latest` | Build image; release jobs pin a version tag or digest |
+| `PIPELINE_IMAGE` | `registry.gitlab.wobig.tech/public-registry/pipeline-web:latest` | Build image for MR and develop jobs |
+| `PIPELINE_IMAGE_DIGEST`, `DIND_IMAGE`, `TRIVY_IMAGE` | `name:tag@sha256:...` | Digest pins for release jobs, the dind service and the Trivy scans; generated from `ci/image-pins.env` (see Image pinning) |
 
 No secrets are defined in YAML. Signing variables are protected, masked and scoped to the `production` environment, and only the consuming release job references them.
 
@@ -80,6 +88,7 @@ A job that overrides `before_script` drops the preflight; include it again with 
 
 - Missing tool: fails and names the tool and `$PIPELINE_IMAGE`
 - Version mismatch: warns on merge request and `develop` pipelines, fails on the `main` pipeline (override with `GW_PREFLIGHT_STRICT=1` or `0`)
+- Minimum version: `makensis` below `NSIS_MIN_VERSION` (`ci/tool-versions.env`, 3.11) or with an unreadable version fails on every pipeline, whatever `GW_PREFLIGHT_STRICT` says; older NSIS creates its plugins temp dir under `%WINDIR%\Temp`, where a local user can win a race against an elevated installer (CVE-2025-43715). `scripts/ci/tests/package-nsis.sh` checks it with a fake `makensis` reporting 3.10
 - Pins: `ci/tool-versions.env`, `rust-toolchain.toml`, `.node-version` (major only) and the `packageManager` field in `web/package.json`
 - The cargo tool pins in `ci/tool-versions.env` must equal those in `scripts/setup-dev.sh`
 
@@ -121,7 +130,7 @@ Retarget the merge request to `develop`. Only `develop` merges into `main`.
 
 ## Project settings script
 
-`scripts/setup-gitlab-project.sh` applies settings YAML cannot enforce. It is human-run and idempotent.
+`scripts/setup-gitlab-project.sh` applies settings YAML cannot enforce, including the generic package duplicate exception `^gameweaver(-dryrun)?-latest$` on the parent group (GraphQL `updateNamespacePackageSettings`). It is human-run and idempotent.
 
 ```bash
 GITLAB_TOKEN=... scripts/setup-gitlab-project.sh --dry-run   # print intended changes
@@ -138,7 +147,7 @@ Run record: not yet run.
 
 The pipeline image ships rustup with a different stable release than `rust-toolchain.toml` pins, and the file lists four cross targets. Linux Rust jobs extend `.rust-host-toolchain` (in `lint.yml`), which exports `RUSTUP_TOOLCHAIN` to the pinned channel and runs `rustup toolchain install` for the host target and the components in `RUST_COMPONENTS` only. This avoids downloading the cross targets on every job and is a no-op once the image ships the pinned release. Build jobs that need a cross target run `rustup target add` themselves.
 
-Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`), `build:linux-smoke` (keys `smoke-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see Runner storage).
+Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`), `build:linux` (keys `dist-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see Runner storage).
 
 ## Rust test jobs
 
@@ -182,7 +191,7 @@ Cache keys are stable, without a lockfile hash, ref or commit, so each save repl
 | Key | Contents | Written by (`develop` pushes only) | Expected size |
 | --- | --- | --- | --- |
 | `cargo-registry` | `.cache/cargo/registry/index`, `registry/cache` (the `.crate` files `Cargo.lock` lists), `git/db` | every saving Rust job | Estimate 0.1 to 0.3 GB (76 MB for the gw-db dependency graph alone, 2026-12-20); extracted sources, about four times that, are not saved |
-| `cargo-target-<kind>` | `target/` of `clippy`, `codegen`, `test`, `coverage`, `smoke-<target>` | the job of that kind | Estimate 1 to 2 GB per kind, third-party crates only (0.6 GB for the gw-db dependency graph alone); the workspace outputs it drops were about 2.2 GB of test binaries in `test` |
+| `cargo-target-<kind>` | `target/` of `clippy`, `codegen`, `test`, `coverage`, `dist-<target>` | the job of that kind | Estimate 1 to 2 GB per kind, third-party crates only (0.6 GB for the gw-db dependency graph alone); the workspace outputs it drops were about 2.2 GB of test binaries in `test` |
 | `pnpm-store` | `.cache/pnpm` | `lint:web` | the packages `web/pnpm-lock.yaml` uses |
 
 GitLab appends `-protected` or `-non_protected` to each key and stores it per runner and concurrent slot, so the most a runner holds is one entry per key, protection suffix and slot.
@@ -222,6 +231,21 @@ The compiling Rust test jobs, `test:rust` and `test:rust-coverage`, extend `.rus
 
 The job builds `gw-server`, so it uses the Rust toolchain template with its own cargo target cache key (`codegen`) and pulls the cache only.
 
+## Documentation links
+
+`lint:docs-links` (`.gitlab/ci/lint.yml`) runs `bash scripts/ci/check-docs.sh links` on merge requests that change `docs/**`, a root Markdown file, `web/src/**` or the script itself, and on every `main` and `develop` push and web run. It is offline and needs only bash, git, find, grep and awk, so it runs in the pipeline image. It fails on a relative link or image that does not resolve, an anchor that is not a heading of the target file and a `docs/...` page named in `web/src` that does not exist. A change outside those paths that breaks a docs link (a moved script, say) is caught on the next `develop` push. Reproduce a failure locally with `bash scripts/ci/check-docs.sh`.
+
+`lint:docs-external-links` runs only in scheduled pipelines, may fail without failing the pipeline, and reports external links that no longer answer. It sends a HEAD request per URL and no credentials, so merge request content never triggers requests to third parties. What the check covers and the known documentation gaps are in [docs-coverage.md](docs-coverage.md).
+
+## Rustdoc
+
+`docs:rustdoc` (`.gitlab/ci/docs.yml`, stage `build`, `develop` pushes and web runs) runs `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, so a broken intra-doc link, an invalid HTML tag in a doc comment or a link from public docs to a private item fails the job. Its artifact `rustdoc` holds `target/doc/` for one week.
+
+- Read it by downloading the artifact from the job page and opening `target/doc/gw_server/index.html` in a browser; the other crates sit beside it. No docs site is published: GitLab Pages availability on this instance is unverified
+- Locally: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --open` writes the same tree to `target/doc/`
+- The job extends `.rust-host-toolchain` and only reads the `clippy` target cache that `lint:rust` refreshes on `develop`: documenting needs the same dependency metadata, and no cache entry of its own is added to the runners. The linux image only, so `cfg(windows)` items are not documented
+- Merge requests do not run it; run the local command before merging a change that touches doc comments
+
 ## Security jobs
 
 Defined in `.gitlab/ci/security.yml`, stage `test`. Details and coverage: [security.md](security.md).
@@ -231,10 +255,27 @@ Defined in `.gitlab/ci/security.yml`, stage `test`. Details and coverage: [secur
 | `semgrep-sast` | MR, main and develop pushes, web | GitLab SAST template, JSON report artifact `gl-sast-report.json` |
 | `secret_detection` | MR, main and develop pushes, web | GitLab Secret Detection template, `gl-secret-detection-report.json` |
 | `security:gate` | MR, main and develop pushes, web | `scripts/ci/gate-report.sh`; fails on SAST findings at High or above and on any secret |
-| `audit:cargo-deny` | schedule only | `scripts/ci/audit.sh deny` |
-| `audit:osv` | schedule only | `scripts/ci/audit.sh osv` |
+| `audit:cargo-deny` | schedule, `main` pushes, release dry run; `develop` pushes with `allow_failure` | `scripts/ci/audit.sh deny`; on the digest-pinned pipeline image; needed by `release:publish` and `dryrun:publish` |
+| `audit:osv` | schedule, `main` pushes, release dry run; `develop` pushes with `allow_failure` | `scripts/ci/audit.sh osv`; same image and needs |
+| `fuzz:run` | schedule only | `scripts/ci/fuzz.sh run`: every cargo-fuzz target in `fuzz/` for `FUZZ_SECONDS` (120) each on the pinned nightly; a crash fails the job and keeps `fuzz/artifacts/` for a week |
+| `container:config-scan` | MR, main and develop pushes, web | `trivy config packaging/docker`; fails on High or Critical misconfigurations |
+| `container:scan` | main and develop pushes, stage `publish` | Trivy on the image `package:docker` pushed, by digest, for `linux/amd64` and `linux/arm64`; fails on High or Critical findings that have a fix |
+| `container:rescan` | schedule only | the same scan of `:develop` and every `:latest-v<major>` tag |
 
 Run the audit locally with `bash scripts/ci/audit.sh [deny|osv|all]`.
+
+`fuzz:run` runs on `FUZZ_IMAGE` (`rust:1.100.1-bookworm`, pinned by digest in `ci/image-pins.env`, see Image pinning) and not on the pipeline image: libFuzzer crashes on its first mutation on musl hosts, which the pipeline image is, and `scripts/ci/fuzz.sh` refuses to run there. The job builds with the nightly pinned in `fuzz/rust-toolchain.toml` and a cargo-fuzz version pinned in `scripts/ci/fuzz.sh`, both installed in the job, and uses the address sanitizer. The first build compiles the whole server dependency tree with instrumentation (about 30 to 40 minutes on a shared runner at `opt-level = 1`; there is no cache), which the 90 minute timeout allows for next to 13 targets of `FUZZ_SECONDS` each. Bump the nightly by changing the channel in `fuzz/rust-toolchain.toml` and refreshing `fuzz/Cargo.lock` (`cargo +<nightly> update --manifest-path fuzz/Cargo.toml`). Running and reproducing targets locally: [testing.md](testing.md#fuzzing-and-property-tests). The job runs on every scheduled pipeline, so it follows the schedule of the advisory audit.
+
+### Container scans
+
+The `container:*` jobs run `scripts/ci/container-scan.sh` on `$TRIVY_IMAGE` (Trivy 0.77.0, pinned by digest; POSIX `sh` because the image has no bash). Free has no Container Scanning widget, so the direct Trivy scan is used instead of the `Jobs/Container-Scanning` template: it fails the job and keeps the reports.
+
+- `container:scan` reads `image-digest.txt` from `package:docker` and scans `<registry>/server@sha256:...`, the image that pipeline just built (`:develop` on develop; `:X.Y.Z` and `:latest-vX` on main), never a moving tag. It uses `--ignore-unfixed --severity HIGH,CRITICAL --image-src remote` (no daemon, nothing is pulled to the runner) with the job's registry credentials in `TRIVY_USERNAME` and `TRIVY_PASSWORD`. Artifacts for one week: `container-scan-<arch>.json` and the CycloneDX `container-scan-<arch>.cdx.json`
+- The scan runs after the push, so a failing main pipeline means the released image needs a fixed rebuild or a base bump; it does not stop the image push, but `release:publish` needs it, so no release is published with a failing scan. On a main push without `VERSION`, or a develop pipeline that did not push because develop moved on, the job skips
+- `container:rescan` lists the repository tags through the registry API with the job token and scans `develop` and each `latest-v<major>`, so a CVE published after the release still fails the daily schedule
+- Findings that cannot be fixed go in `.trivyignore` at the repository root as `CVE-... exp:YYYY-MM-DD` with a comment saying why; pick an expiry a few months out
+- The vulnerability database is downloaded for each run from the public mirrors Trivy defaults to (`mirror.gcr.io/aquasec/trivy-db`, then `ghcr.io/aquasecurity/trivy-db`), so the runners need outbound access to both
+- Locally: `docker run --rm -v "$PWD:/repo:ro" -w /repo --entrypoint sh <TRIVY_IMAGE> scripts/ci/container-scan.sh config`
 
 ### Adding an ignore with an expiry
 
@@ -271,7 +312,7 @@ Recommended owner action, not enforced here: place the privileged linux runner o
 ### Variable policy
 
 - Every secret is Protected, Masked and hidden, never echoed, and used only in jobs on protected refs.
-- Release secrets (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`) are additionally scoped to environment `production`.
+- Release secrets (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE`) are additionally scoped to environment `production`. Only `release:sign-woven-bundle`, `release:sign`, `release:rpm-woven` and `release:rpm-server` declare it, automatically and on `main` pushes only; `scripts/ci/check-environment-scope.sh` (in `lint:ci-config`) fails any other job or template that names it, a variable environment name, a manual or extra rule on those jobs, a reuse of them through `extends`, `!reference` or anchors, and remote or project includes.
 - Generated secrets use hex so the value fits the masking charset.
 
 ### Accepted residual risks
@@ -296,14 +337,88 @@ Offline signing is the stronger option (`temp/backlog.md`, "Offline release sign
 
 ## Build
 
-Defined in `.gitlab/ci/build.yml`, stage `build`. Both jobs build the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database. Provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md).
+Defined in `.gitlab/ci/build.yml`, stage `build`. The web bundle is built once and passed to the Linux builds as an artifact because `gw-server` embeds `web/dist`. The release binaries are static musl builds made with `cargo zigbuild`.
 
 | Job | Runs | Notes |
 | --- | --- | --- |
-| `build:linux-smoke` | MR, `main` and `develop` pushes, web | `parallel:matrix` over `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`; `scripts/ci/tls-smoke.sh <target>` adds the target, runs `cargo zigbuild` and runs the x86_64 binary. Target cache key `smoke-<target>`, refreshed on `develop` |
+| `web:build` | MR, `main` and `develop` pushes, web | `scripts/ci/build-web.sh`: `pnpm install --frozen-lockfile`, `pnpm build`, then checks that `build-id.txt` is valid and its id is in the bundle. Artifact `web/dist/` for 1 day; pnpm cache refreshed on `develop` |
+| `build:linux-smoke` | MR | `scripts/ci/build-linux.sh x86_64-unknown-linux-musl --smoke`: plain `cargo zigbuild` (no `cargo auditable`), x86_64 only. `needs: [web:build]` |
+| `build:linux` | `develop` pushes, web | `parallel:matrix` over both musl targets, `cargo auditable zigbuild`. Target cache key `dist-<target>`, refreshed on `develop`. Artifact `dist/<target>/` for 1 week |
+| `build:linux-release` | `main` pushes | Same matrix on `$PIPELINE_IMAGE_DIGEST` with `cache: []` and no `after_script`: nothing is read from or saved to a cache, and a new commit does not cancel it |
 | `build:windows-tls-smoke` | `develop` pushes; manual on MR and web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; shares `resource_group: windows-build` |
 
-Both jobs set `AWS_LC_SYS_USE_SYSTEM=0` so aws-lc-sys never links an AWS-LC found on the runner; the Windows job also sets `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
+`scripts/ci/build-linux.sh <target> [--smoke]` builds `gw-server`, `gw-woven`, `gw-shim`, `gw-update-helper` and `gw-verify` with `--profile dist --locked` and leaves them in `dist/<target>/`. It also:
+
+- stamps the version first (`scripts/ci/set-version.sh`, see [release.md](release.md#linux-release-builds))
+- sets `RUSTFLAGS=--remap-path-prefix=<checkout>=/build` (plus cargo and rustup home), `SOURCE_DATE_EPOCH` from the commit time, `CARGO_INCREMENTAL=0`, `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_NO_JITTER_ENTROPY=1`
+- fails when a binary is not static, when aws-lc was built with jitterentropy objects, or when `web/dist/build-id.txt` is missing
+- prints every file's size and SHA-256 and, on an x86_64 runner, checks `gw-server version` against the stamped version and prints `gw-verify keys`
+
+`CARGO_BUILD_JOBS=4` bounds the fat-LTO builds on the shared runner. Only x86_64 is validated; the aarch64 build is best effort. The release job's image variable `PIPELINE_IMAGE_DIGEST` is pinned in the root variables (see Image pinning). The Windows smoke build compiles the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database; provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md). The job sets `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
+
+## Windows installers
+
+`package:nsis-woven` (end of `.gitlab/ci/build.yml`, stage `package`, `develop` and `main` pushes, `$PIPELINE_IMAGE_DIGEST`) needs both `build:windows` jobs, runs `scripts/ci/tests/package-nsis.sh` and then `scripts/ci/package-nsis.sh woven <version>` with `PREFLIGHT_TOOLS: "makensis git"`. The version is the first line of `dist/windows-version.txt` (what `build:windows` stamped, so a release on `main` and `0.0.0-dev.<commit>` elsewhere); a pre-release builds nothing. The artifact is `dist/packages/gameweaver-woven-<version>-<x86_64|aarch64>-setup.exe` for one week; the server setups come from a job in `package.yml` that has the signed Woven bundle. Details: [windows-packaging.md](windows-packaging.md#nsis-installers), NSIS version: [release.md](release.md#windows-installers-nsis).
+
+## Packaging and signing
+
+Defined in `.gitlab/ci/package.yml`, stage `package`, `develop` and `main` pushes only. The order comes from `needs`; every job is `interruptible: false`, uncached and, except the Windows zips and the validation job, on `$PIPELINE_IMAGE_DIGEST`. On a `main` push without `VERSION` every job here succeeds without output. Files and verification: [release.md](release.md#packaging-signing-and-sbom)
+
+| Job | Runs | Needs | Does |
+| --- | --- | --- | --- |
+| `package:licenses` | `develop`, `main` | - | `licenses.sh`: `THIRD_PARTY_LICENSES.md` (artifact for one day), an input of every package job below; fails on a licence outside the `deny.toml` allow list ([release.md](release.md#third-party-licences)) |
+| `package:woven-linux` | `develop`, `main` | `package:licenses`, Linux builds | Woven tarballs and Woven/helper debs; rpms too on `develop` (unsigned) |
+| `release:rpm-woven` | `main`, `production` | Linux builds | GPG-signed Woven and helper rpms (`REQUIRE_SIGNED_RPM=1`) |
+| `package:woven-bundle` | `develop`, `main` | every wave 1 job, Linux and Windows builds | `make-woven-bundle.sh` |
+| `release:sign-woven-bundle` | `main`, `production` | the bundle | `sign.sh woven-bundle/woven-bundle.json` |
+| `dev:sign-woven-bundle` | `develop` with `DEV_SIGNING=1` | the bundle | the same with a throwaway key |
+| `package:server-linux` | `develop`, `main` | bundle, signatures (optional), Linux builds | server tarballs and debs (rpms on `develop`) |
+| `release:rpm-server` | `main`, `production` | bundle, signature, Linux builds | GPG-signed server rpms |
+| `package:server-windows-zip` | `develop`, `main` | bundle, signatures (optional), Windows builds | `package-zip.ps1 -Component server` per target on the windows runner |
+| `package:nsis-server` | `develop`, `main` | bundle, signatures (optional), Windows builds | `package-nsis.sh server` |
+| `package:docker` | `develop`, `main` | bundle, signatures (optional), Linux builds | `docker-build.sh` against the dind service |
+| `release:sbom`, `release:sbom-validate` | `develop`, `main` | x86_64 Linux build | feature assertion, SBOMs, schema check |
+| `release:assemble` | `develop`, `main` | every job above | `dist/release/` with `manifest.json` and `SHA256SUMS` (1 month) |
+| `release:sign` | `main`, `production` | the assembly only | `sign.sh` on `SHA256SUMS` and `manifest.json` |
+| `dev:sign` | `develop` with `DEV_SIGNING=1` | the assembly | the same with a throwaway key |
+
+- Wave 2 jobs also list `dryrun:sign-woven-bundle` as an optional need for the release dry run; an optional need of a job that is not in the pipeline is ignored (checked with the lint API dry run on `develop` and `main`). On `main` the server jobs set `REQUIRE_SIGNED_BUNDLE=1`
+- `RUNNER_GENERATE_ARTIFACTS_METADATA` is set globally in `package.yml`, so every job with artifacts gets a `<artifact name>-metadata.json` provenance statement; `release:assemble` collects the ones it downloads and warns when there are none (the runner version that writes them is unverified)
+- `package:docker` uses the `docker:29.5.2-dind` service pinned by digest over TLS (`DOCKER_TLS_CERTDIR=/certs`). The runner must be privileged and share `/certs/client` (`volumes = ["/certs/client"]` in its `config.toml`)
+- Artifact size: the Woven bundle holds every Woven and helper package, and each server package carries it, so the bundle, server and release artifacts exceed GitLab's 100 MB default. Raise the project's maximum artifact size before the first full pipeline (Settings > CI/CD > General pipelines > Maximum artifacts size, or the instance limit as admin)
+
+## Package tests
+
+The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge requests, `main` and `develop` pushes and web runs, never scheduled, interruptible, uncached) runs the behavioural tests of the install and packaging scripts with stand-in binaries. They are the only tests of CA pinning before the enrollment token is sent, of the checker hash comparison and of the package scripts.
+
+| Job | Image | Runs |
+| --- | --- | --- |
+| `test:install-scripts` | Ubuntu 24.04 (index digest) with `curl` and `openssl` installed | `scripts/ci/test-install-scripts.sh` with `GW_REQUIRE_TLS_CASES=1` |
+| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh` |
+| `test:nfpm-keys` | Fedora 44 (index digest) | `test-nfpm-packages.sh keys`: throwaway rpm signing keys, artifact `dist/nfpm-test/keys/` |
+| `test:nfpm-build` | `$PIPELINE_IMAGE_DIGEST` | `test-nfpm-packages.sh build`: the deb and rpm packages of three versions, artifact for the two install jobs |
+| `test:nfpm-deb` | Ubuntu 24.04 | `test-nfpm-packages.sh deb`: apt install, upgrade, downgrade, remove and purge as root |
+| `test:nfpm-rpm` | Fedora 44 | `test-nfpm-packages.sh rpm`: dnf and rpm with signature checks, foreign key refused |
+| `test:windows-packaging` (`.gitlab/ci/windows.yml`) | windows runner | `scripts/ci/test-windows-packaging.ps1` with `GW_REQUIRE_TLS_CASES=1` |
+
+- No docker-in-docker: every job is a plain container on the linux runner; the package chain passes files through 1 hour artifacts
+- The Ubuntu and Fedora images carry `@sha256:` index digests so `pin-images.sh check` accepts them; refresh a tag and its digest together (`docker buildx imagetools inspect <name:tag>`), they are not in `ci/image-pins.env`
+- The Windows job needs openssl (the Git for Windows copy under `%ProgramFiles%\Git\usr\bin` is found); with `GW_REQUIRE_TLS_CASES=1` a runner without it fails the job loudly
+- The containers run no systemd, so the scripts' systemd branches, polkit and real rollbacks stay owner checks ([hardening report](security/hardening-report.md#owner-checks))
+
+## Image pinning
+
+Release-producing jobs, the dind service, the Trivy jobs and the fuzz job use images pinned by digest (`name:tag@sha256:...`, the tag is for readers). `ci/image-pins.env` is the source with five entries: `PIPELINE_IMAGE_DIGEST` (the pipeline-web release), `DIND_IMAGE`, `TRIVY_IMAGE`, `DISTROLESS_IMAGE` (the server image base) and `FUZZ_IMAGE` (the glibc Rust image of `fuzz:run`). GitLab resolves `image:` before any script runs, so a dotenv file cannot feed it; `scripts/ci/pin-images.sh` therefore copies the values into the block between the `image-pins` markers of the root `variables:` (a root variable replaces the same name from an included file) and into the `FROM` line of `packaging/docker/Dockerfile.server`.
+
+- `bash scripts/ci/pin-images.sh check` runs in `lint:ci-config` and is offline: entries are well formed, the root block and the Dockerfile equal the env file, and in `package.yml` and `release.yml` every `image:` and service `name:` is a pinned variable or an `@sha256:` literal, and a job that extends `.linux` directly sets its own image (`release:test-scripts` is exempt)
+- `bash scripts/ci/pin-images.sh update [--dry-run] [NAME=name:tag ...]` resolves each entry with `docker buildx imagetools inspect` (or `skopeo`; nothing is pulled) and rewrites the three places. Without arguments it refreshes every entry at its current tag; `NAME=name:tag` moves one entry, for example `PIPELINE_IMAGE_DIGEST=registry.gitlab.wobig.tech/public-registry/pipeline-web:1.5.0` after a new pipeline-web release. Commit the result and check that `develop` still builds
+- A tag may move (security rebuilds), so the owner refreshes the pins deliberately; a scheduled job that opens the MR is not set up
+- MR and develop jobs keep the moving `$PIPELINE_IMAGE` (`:latest`)
+- `CYCLONEDX_CLI_IMAGE` (`package.yml`) and the BuildKit and syft images in `docker-build.sh` carry their own digests
+
+## Release preparation
+
+Defined in `.gitlab/ci/release.yml`. `release:prepare` runs in stage `.pre` on `main` pushes only, on `$PIPELINE_IMAGE_DIGEST` with `GIT_DEPTH: 0` and `interruptible: false`, and runs `scripts/ci/release-prepare.sh`. Its artifact (`VERSION`, `RELEASE_NOTES.md`, `CHANGELOG.md`, 1 week) is read by `web:build` and the Linux build jobs through an optional `needs`, so they stamp the release version on `main` and `0.0.0-dev+<commit>` elsewhere. `release:test-scripts` (MR, `main` and `develop` pushes) runs `scripts/ci/tests/release-versioning.sh` on throwaway repositories. Version rules, files and the optional `GITLAB_TOKEN` variable: [release.md](release.md#versioning-and-release-notes).
 
 ## Windows runner
 
@@ -315,6 +430,8 @@ Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell e
 | `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
 | `build:windows-smoke` | MR, `develop` pushes, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc` |
 | `build:windows-arm64-smoke` | `develop` pushes; manual on MR | Same build for `aarch64-pc-windows-msvc`; best effort (build only, the binary is not run or validated) |
+| `build:windows` | `develop` and `main` pushes | Release build, matrix over both MSVC targets (`scripts/ci/build-windows.ps1`); `needs: [web:build]`; `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"`; artifact `dist/<target>/` for 1 week; on `main` `GIT_CLEAN_FLAGS: -ffdx`; not cancelled by new commits. Details: [release.md](release.md#windows-release-builds) |
+| `package:woven-windows-zip` | `develop` and `main` pushes | `scripts/ci/package-zip.ps1 -Component woven -VerifierDir dist` per target; `needs` both `build:windows` jobs; artifact `dist/packages/*.zip` for 1 week |
 | `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
 
 All jobs use `GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/` and `CARGO_INCREMENTAL=0`; the build and check jobs use `resource_group` (`windows-build`, `windows-rust-checks`) so jobs sharing a `target/` directory run one at a time. `scripts/ci/rust-windows.ps1 -Task lint|test|build|sweep` holds the cargo commands; it lints and tests the whole workspace and has a switch to narrow both to the crates with `cfg(windows)` code.
@@ -363,3 +480,27 @@ Run once on each Windows runner machine, as an administrator (the preflight cann
 1. Change the pin: `ci/tool-versions.env` (nextest, auditable), `.node-version`, the `packageManager` field in `web/package.json`, or the `Version` field in `scripts/ci/windows-tools.psd1` (`pwsh`, `llvm`, `cmake`, `nasm`).
 2. Add the new version to that tool's `Sha256` table in `windows-tools.psd1`, using the hash the publisher lists (the `Source` comment on each tool says where) and never a hash computed from an untrusted mirror.
 3. Run `./scripts/ci/windows-preflight.ps1 -Require <tool> -Check` locally to confirm the entry is found, then let the first job install it. Remove the old `Sha256` entry once nothing references it; `maintenance:windows-sweep` deletes the old cached version.
+
+## Publishing
+
+Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE_IMAGE_DIGEST`, are `interruptible: false` and uncached, declare no environment and use only the job token. Flow, registry layout, the GitLab settings they need and how to retry: [release.md](release.md#publishing)
+
+| Job | Runs | Needs | Does |
+| --- | --- | --- | --- |
+| `release:publish` | `main` pushes, `resource_group: release` | `release:prepare`, `release:assemble`, `release:sign` (artifacts), every packaging and signing job and the audits and container scan, and the lint, test and security jobs listed in `.publish-gate` (no artifacts) | `upload-generic.sh release`, `create-tag.sh`, `create-release.sh`, `upload-generic.sh latest` |
+| `release:snapshot` | `develop` pushes | `release:assemble`, `dev:sign` (optional) | `upload-generic.sh release` to `gameweaver-dev` |
+| `release:cleanup` | scheduled pipelines | none | `cleanup-snapshots.sh`: snapshots and dry-run uploads older than 7 days, superseded pointer copies |
+| `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab |
+
+- `needs` ignores stage order, so a job that is not listed does not hold publishing back. `.publish-gate` (hidden job in `release.yml`) lists every lint, test and security job that runs in both a `main` push and the release dry run (`lint:*`, `test:*`, `security:gate`, `container:config-scan`, `release:test-*`); `release:publish` and `dryrun:publish` both take it with `!reference`, so a failing test or SAST finding blocks publishing. A need on a job the pipeline does not contain fails pipeline creation, so a new lint, test or security job with `.mr-and-protected` rules must be added to the list, and merge-request-only or develop-only jobs must not be
+- `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is the latest pointer manifest URL; `build:linux-release` and the `main` rule of `build:windows` pass it as `GW_UPDATE_MANIFEST_URL`, and `release:assemble` checks every release `gw-server` carries it
+- `release:cleanup` runs in every scheduled pipeline, so the schedule owner needs the Maintainer role to delete packages
+- The tag push does not start a pipeline: GitLab starts none for job token pushes, and `workflow:rules` has no tag rule
+
+## Release dry run
+
+A web pipeline on `develop` with the variable `RELEASE_DRY_RUN=1` runs the `main` release path without publishing a release. Procedure, isolation and checks: [release.md](release.md#release-dry-run); the gate before the first release: [first-release-checklist.md](first-release-checklist.md)
+
+- Rules: the jobs of the `main` path (`release:prepare`, `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan`) carry one extra rule, `$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"`, with variables that point every stamp, manifest URL and upload at `gameweaver-dryrun` (`GW_REGISTRY_PACKAGE`, `GW_RELEASE_MANIFEST_URL`, `PACKAGE_NAME`); `build:linux` leaves the run
+- Own jobs (`release.yml`, region `dryrun`, `$PIPELINE_IMAGE_DIGEST`, no environment): `dryrun:sign-woven-bundle`, `dryrun:sign`, `dryrun:publish` (`resource_group: dryrun`) and `dryrun:verify` (with the dind service); all call `scripts/ci/dryrun.sh`
+- Secrets: none of the production-scoped variables reach these jobs; `dryrun.sh guard` fails when one is set

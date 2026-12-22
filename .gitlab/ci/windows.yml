@@ -6,7 +6,9 @@
 #   - lint:rust-windows, test:rust-windows: required, merge requests and main/develop pushes
 #   - build:windows-smoke: merge requests, develop pushes and web runs
 #   - build:windows-arm64-smoke: develop pushes; manual on merge requests
+#   - test:windows-packaging: merge requests, main and develop pushes and web runs
 #   - maintenance:windows-sweep: scheduled pipelines only
+#   - build:windows, package:woven-windows-zip: develop and main pushes and the release dry run (release section)
 #
 # The jobs share the runner's checkout between runs, so GIT_CLEAN_FLAGS keeps .cache/ and
 # target/ and resource_group serializes jobs that write the same target/ directory.
@@ -105,6 +107,24 @@ test:rust-windows:
       junit: target/nextest/ci/junit.xml
 #endregion
 
+#region package-tests
+# The Windows install script helpers and the zip packaging script, without elevation. It needs
+# openssl (Git for Windows ships it) for the pinned TLS client cases; GW_REQUIRE_TLS_CASES makes a
+# missing openssl a failure instead of a skipped case. The Linux package tests are in package.yml.
+test:windows-packaging:
+  extends: [.windows-preflight, .interruptible]
+  stage: test
+  needs: []
+  timeout: 15m
+  variables:
+    GW_REQUIRE_TLS_CASES: "1"
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - !reference [.mr-and-protected, rules]
+  script:
+    - ./scripts/ci/test-windows-packaging.ps1
+#endregion
+
 #region maintenance
 # Scheduled housekeeping: cargo sweep when installed, old target/ subtrees in this checkout
 # and tool versions the manifest no longer references.
@@ -119,6 +139,92 @@ maintenance:windows-sweep:
 #endregion
 
 #region release
-# Windows release and packaging jobs are added here by the release pipeline work. They
-# extend .windows-preflight and must not use .interruptible.
+# Release builds on the windows runner, on develop and main pushes only. The jobs never use
+# .interruptible, so a new commit does not cancel them. On main the workspace is cleaned
+# completely (no target/ from earlier runs); on develop target/ is kept to save build time.
+#
+# build:windows builds the x64 and arm64 binaries (the arm64 build is best effort) and
+# package:woven-windows-zip packs the Woven zips, which are inputs of the signed Woven bundle;
+# the server zips are packaged after the bundle is signed. Both Woven zips need both checkers
+# because each install.ps1 carries the hashes of both Windows gw-verify.exe files.
+# The version comes from the VERSION file in the repository root (written by the release
+# preparation job on main) and is 0.0.0-dev+<commit> without one; the zips carry it with `+`
+# replaced by `.` because the zip name allows no build metadata.
+# Timeouts are initial estimates for a cold fat-LTO build of five binaries per target.
+.windows-release-rules:
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+      variables:
+        GIT_CLEAN_FLAGS: -ffdx
+        PACKAGE_NAME: gameweaver
+        # Default update check URL of release builds (release.yml)
+        GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        PACKAGE_NAME: gameweaver-dev
+    # Release dry run (web run on develop with RELEASE_DRY_RUN=1): the main path, stamped for gameweaver-dryrun.
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+      variables:
+        GIT_CLEAN_FLAGS: -ffdx
+        PACKAGE_NAME: gameweaver-dryrun
+        REQUIRE_SIGNED_BUNDLE: "1"
+        GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
+        GW_UPDATE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
+
+# aws-lc-sys assembles with NASM on x64 and clang-cl on arm64 (the aws-lc-rs preflight
+# feature); AWS_LC_SYS_PREBUILT_NASM=0 makes a missing NASM fail instead of falling back to
+# prebuilt objects.
+build:windows:
+  extends: [.windows-preflight, .windows-release-rules]
+  stage: build
+  needs:
+    - job: web:build
+      artifacts: true
+    - job: release:prepare
+      artifacts: true
+      optional: true
+  timeout: 90m
+  resource_group: windows-build
+  parallel:
+    matrix:
+      - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+  variables:
+    PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"
+    AWS_LC_SYS_USE_SYSTEM: "0"
+    AWS_LC_SYS_PREBUILT_NASM: "0"
+  script:
+    - ./scripts/ci/build-windows.ps1 -Target $env:TARGET
+  artifacts:
+    name: dist-$TARGET
+    expire_in: 1 week
+    paths:
+      - dist/$TARGET/
+      - dist/gw-verify-$TARGET.exe
+      - dist/windows-version.txt
+
+package:woven-windows-zip:
+  extends: [.windows, .windows-release-rules]
+  stage: package
+  needs:
+    - job: package:licenses
+      artifacts: true
+    - job: build:windows
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+  timeout: 15m
+  parallel:
+    matrix:
+      - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+  script:
+    - $env:SOURCE_DATE_EPOCH = (git log -1 --format=%ct)
+    - $version = (Get-Content dist/windows-version.txt -TotalCount 1).Trim().Replace("+", ".")
+    - ./scripts/ci/package-zip.ps1 -Component woven -Target $env:TARGET -Version $version -Package $env:PACKAGE_NAME -BinDir "dist/$env:TARGET" -VerifierDir dist -OutDir dist/packages
+  artifacts:
+    name: woven-zip-$TARGET
+    expire_in: 1 week
+    paths:
+      - dist/packages/gameweaver-woven-*.zip
 #endregion

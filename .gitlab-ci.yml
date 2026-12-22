@@ -35,8 +35,16 @@ variables:
   PNPM_STORE_DIR: $CI_PROJECT_DIR/.cache/pnpm
   pnpm_config_store_dir: $CI_PROJECT_DIR/.cache/pnpm
   GIT_DEPTH: "20"
-  # MR and develop jobs use the moving tag; release jobs pin a digest or version tag.
+  # MR and develop jobs use the moving tag; release jobs use the digest pins below.
   PIPELINE_IMAGE: registry.gitlab.wobig.tech/public-registry/pipeline-web:latest
+  # Digest pins for release jobs, the dind service and the Trivy scans. Generated from
+  # ci/image-pins.env; refresh with scripts/ci/pin-images.sh (docs/dev/ci.md#image-pinning).
+  # image-pins:begin (generated from ci/image-pins.env by scripts/ci/pin-images.sh)
+  PIPELINE_IMAGE_DIGEST: registry.gitlab.wobig.tech/public-registry/pipeline-web:1.4.0@sha256:153a9f53de06f9c950d8b350426c8156894aba612ee561668f4dc50191652ed3
+  DIND_IMAGE: docker:29.5.2-dind@sha256:6b9cd914eb9c6b342c040a49a27a5eb3804453bae6ecc90f7ff96133595a95e8
+  TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  FUZZ_IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+  # image-pins:end
 
 default:
   retry:
@@ -54,3 +62,6 @@ include:
   - local: .gitlab/ci/security.yml
   - local: .gitlab/ci/windows.yml
   - local: .gitlab/ci/build.yml
+  - local: .gitlab/ci/release.yml
+  - local: .gitlab/ci/package.yml
+  - local: .gitlab/ci/docs.yml

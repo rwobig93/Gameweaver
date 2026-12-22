@@ -51,9 +51,9 @@ hooks:
 lint-commits base="origin/develop" head="HEAD":
     bash scripts/ci/lint-commits.sh {{ base }} {{ head }}
 
-# Regenerate documentation screenshots (placeholder)
-screenshots:
-    echo "screenshots: not implemented yet"
+# Regenerate the documentation screenshots from seeded demo data (needs Bash; Windows runs it through Git Bash)
+screenshots *args:
+    {{ if os_family() == "windows" { "./scripts/screenshots.ps1" } else { "bash scripts/screenshots.sh" } }} {{ args }}
 
 # Lint and test
 verify: lint test
@@ -65,6 +65,10 @@ check-structure:
 # Build, start a real gw-server on a throwaway data directory and run the Playwright smoke specs against it
 e2e-smoke *args:
     bash scripts/e2e-smoke.sh {{ args }}
+
+# Test the next-version and release-notes scripts on throwaway repositories (needs git-cliff)
+test-release-scripts:
+    bash scripts/ci/tests/release-versioning.sh
 
 # Prove the branch is ready for the pipeline: lint and repeated no-retry tests in the pipeline image on a constrained container (see --help)
 ci-ready *args:
