@@ -47,13 +47,24 @@ A `!` before the colon marks a breaking change.
 
 ### Release notes
 
-Add a `Release-Note:` footer to a commit when its change is user-facing. The footer text is the wording shown in the changelog.
+The release version and notes are generated from the commits on `main` ([docs/dev/release.md](docs/dev/release.md#versioning-and-release-notes)). A `feat` makes a minor release and a `fix`, `perf` or `revert` a patch release; `docs`, `chore`, `ci`, `build`, `test` and `refactor` commits are not released or listed. While the major version is 0, a breaking change (`!` before the colon) also makes a minor release.
+
+Each entry shows the commit subject with a capital first letter, so write it for users. Add a `Release-Note:` footer when the subject is too technical; its text is shown instead.
 
 ```text
 feat(web): add free-game filter to the Steam browser
 
 Release-Note: Steam server browser can now filter to free games
 ```
+
+Add an `Upgrade-Note:` footer when the change needs action when upgrading, such as a changed default or a manual step. The text is listed under "Upgrade notes" at the top of the release notes, whatever the commit type.
+
+```text
+fix(server): bind to loopback by default
+
+Upgrade-Note: The server now listens on 127.0.0.1 only; set http.bind to expose it
+```
+
 
 ## Local hooks
 

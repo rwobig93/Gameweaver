@@ -1,0 +1,419 @@
+# Release stage: preparation of the next release.
+#
+# Runs:
+#   - release:prepare: main pushes only; computes the next version from the conventional commits
+#     since the latest vX.Y.Z tag and writes VERSION, RELEASE_NOTES.md and CHANGELOG.md
+#
+# release:prepare runs first (stage .pre) because the build jobs read VERSION from its artifact
+# through an optional `needs`: the file exists only in pipelines where this job ran and holds a
+# version, so develop and merge request builds stamp 0.0.0-dev+<commit> (scripts/ci/set-version.sh).
+# Without releasable changes the job succeeds and writes no VERSION.
+#
+# Publishing (stage publish), after every packaging and signing job of the pipeline passed:
+#   - release:publish: main pushes; uploads dist/release to the generic package gameweaver/<version>,
+#     pushes the annotated tag v<version>, creates the GitLab release with notes and links, then
+#     moves the gameweaver-latest pointer (scripts/ci/{upload-generic,create-tag,create-release}.sh)
+#   - release:snapshot: develop pushes; uploads the develop release to gameweaver-dev/0.0.0-dev.<commit>
+#   - release:cleanup: scheduled pipelines; deletes gameweaver-dev and gameweaver-dryrun versions
+#     older than 7 days and superseded pointer copies (scripts/ci/cleanup-snapshots.sh)
+#   - release:test-publish: MR, main and develop pushes; the publishing scripts against a stub
+# Every publishing script skips on a main pipeline without VERSION and is safe to rerun.
+# Dry run: GW_DRY_RUN=1 makes every publishing script print its requests instead of sending them,
+# and GW_REGISTRY_PACKAGE=gameweaver-dryrun diverts uploads (and the pointer, to
+# gameweaver-dryrun-latest) to throwaway packages that release:cleanup removes after 7 days.
+#
+# Release dry run (region dryrun below): a "Run pipeline" on develop with RELEASE_DRY_RUN=1 runs the
+# main path - release:prepare, the release builds, both packaging waves, the signing steps with a
+# throwaway key, the publishing scripts and the checks - without a tag, a release, the gameweaver
+# package, the real pointer or a protected variable. docs/dev/release.md#release-dry-run.
+
+variables:
+  # The default update check URL of release builds: the manifest in the latest pointer package.
+  # build:linux-release and build:windows on main pass it as GW_UPDATE_MANIFEST_URL, and
+  # release:assemble fails when a release gw-server does not carry it (scripts/lib/publish.sh).
+  GW_RELEASE_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-latest/stable/manifest.json
+  # The same pointer in the throwaway package of the dry run; its builds and publishing use it instead.
+  GW_DRYRUN_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-dryrun-latest/stable/manifest.json
+
+#region prepare
+# Needs the full history and the tags (GIT_DEPTH 0), never cancelled by a newer commit, and runs
+# on the digest-pinned image. GITLAB_TOKEN is an optional masked read-only variable that makes
+# the notes link their merge requests; without it no API call is made.
+release:prepare:
+  extends: [.linux]
+  stage: .pre
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  needs: []
+  timeout: 10m
+  variables:
+    GIT_DEPTH: "0"
+    PREFLIGHT_TOOLS: "git-cliff git"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+  script:
+    - bash scripts/ci/release-prepare.sh
+    - if [ "$CI_PIPELINE_SOURCE" = web ]; then bash scripts/ci/dryrun.sh guard prepare; fi
+  artifacts:
+    name: release-prepare
+    paths:
+      - VERSION
+      - RELEASE_NOTES.md
+      - CHANGELOG.md
+    expire_in: 1 week
+#endregion
+
+#region test
+# Fixture tests of the version and release notes scripts, on throwaway repositories.
+release:test-scripts:
+  extends: [.linux, .interruptible]
+  stage: test
+  needs: []
+  timeout: 5m
+  variables:
+    PREFLIGHT_TOOLS: "git-cliff git"
+  rules:
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/tests/release-versioning.sh
+#endregion
+
+#region publish
+# Publishing jobs: pinned image, no cache, never cancelled. They hold no signing variable; uploads,
+# the tag push and the release use the job token, which acts as the user who started the pipeline.
+# GitLab settings they rely on (job token push, protected tag v*, generic duplicates for the
+# pointer, Maintainer for deletions): docs/dev/release.md#publishing.
+.publish:
+  extends: [.linux]
+  stage: publish
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  variables:
+    PREFLIGHT_TOOLS: "curl node git minisign"
+
+# Every lint, test and security job that runs in both a main push and the release dry run (web run on
+# develop). release:publish and dryrun:publish need them with no artifacts, so a failing test,
+# lint or SAST finding stops publishing even though `needs` ignores stage order. Each job is
+# present in both pipelines through .mr-and-protected rules (main push, web run) and none is
+# conditional, so none is optional; a need on a job a pipeline lacks would fail pipeline creation.
+# Add every new lint, test or security job with those rules here. security:gate stands for
+# semgrep-sast and secret_detection, which it needs itself. Jobs left out on purpose: the
+# merge request only guards and lint:commits, the develop-only jobs (test:rust-coverage,
+# docs:rustdoc, the Windows smoke builds) and the scheduled jobs.
+.publish-gate:
+  needs:
+    - job: lint:ci-config
+      artifacts: false
+    - job: lint:rust
+      artifacts: false
+    - job: lint:web
+      artifacts: false
+    - job: lint:structure
+      artifacts: false
+    - job: lint:codegen-drift
+      artifacts: false
+    - job: lint:docs-links
+      artifacts: false
+    - job: lint:rust-windows
+      artifacts: false
+    - job: test:rust
+      artifacts: false
+    - job: test:web
+      artifacts: false
+    - job: test:rust-windows
+      artifacts: false
+    - job: test:windows-packaging
+      artifacts: false
+    - job: security:gate
+      artifacts: false
+    - job: container:config-scan
+      artifacts: false
+    - job: test:install-scripts
+      artifacts: false
+    - job: test:ci-script-fixtures
+      artifacts: false
+    - job: test:nfpm-keys
+      artifacts: false
+    - job: test:nfpm-build
+      artifacts: false
+    - job: test:nfpm-deb
+      artifacts: false
+    - job: test:nfpm-rpm
+      artifacts: false
+    - job: release:test-scripts
+      artifacts: false
+    - job: release:test-publish
+      artifacts: false
+
+# Needs every packaging and signing job of the main pipeline, so nothing is published unless all
+# of them and the jobs of .publish-gate passed; only the prepared notes, the assembled release and
+# its signatures are downloaded.
+# One release at a time (resource_group). Retrying the job is safe: uploaded files, the tag, the
+# release and its links are checked and only what is missing is written.
+release:publish:
+  extends: [.publish]
+  resource_group: release
+  timeout: 30m
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: release:assemble
+      artifacts: true
+    - job: release:sign
+      artifacts: true
+    - job: release:sign-woven-bundle
+      artifacts: false
+    - job: package:woven-linux
+      artifacts: false
+    - job: release:rpm-woven
+      artifacts: false
+    - job: package:woven-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: false
+    - job: package:nsis-woven
+      artifacts: false
+    - job: package:woven-bundle
+      artifacts: false
+    - job: package:server-linux
+      artifacts: false
+    - job: release:rpm-server
+      artifacts: false
+    - job: package:server-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: false
+    - job: package:nsis-server
+      artifacts: false
+    - job: package:docker
+      artifacts: false
+    - job: release:sbom-validate
+      artifacts: false
+    - job: container:scan
+      artifacts: false
+    - job: audit:cargo-deny
+      artifacts: false
+    - job: audit:osv
+      artifacts: false
+    - !reference [.publish-gate, needs]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+  script:
+    - bash scripts/ci/upload-generic.sh release dist/release CHANGELOG.md
+    - bash scripts/ci/create-tag.sh
+    - bash scripts/ci/create-release.sh dist/release CHANGELOG.md
+    - bash scripts/ci/upload-generic.sh latest dist/release
+
+# Develop snapshots for test installs, signed only when dev:sign ran (DEV_SIGNING=1).
+release:snapshot:
+  extends: [.publish]
+  timeout: 20m
+  needs:
+    - job: release:assemble
+      artifacts: true
+    - job: dev:sign
+      artifacts: true
+      optional: true
+  variables:
+    PREFLIGHT_TOOLS: "curl node"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+  script:
+    - bash scripts/ci/upload-generic.sh release dist/release
+
+# Deleting packages needs the Maintainer role: the job token acts as the schedule owner.
+release:cleanup:
+  extends: [.publish, .schedule-only]
+  needs: []
+  timeout: 10m
+  variables:
+    PREFLIGHT_TOOLS: "curl node"
+  script:
+    - bash scripts/ci/cleanup-snapshots.sh
+#endregion
+
+#region publish-test
+release:test-publish:
+  extends: [.linux, .interruptible]
+  stage: test
+  image: $PIPELINE_IMAGE_DIGEST
+  needs: []
+  timeout: 5m
+  variables:
+    PREFLIGHT_TOOLS: "node git curl minisign"
+  rules:
+    - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/tests/publish-release.sh
+#endregion
+
+#region dryrun
+# Release dry run: a "Run pipeline" on develop with the variable RELEASE_DRY_RUN=1. Only a web
+# pipeline on develop matches (other refs and every push, merge request and schedule pipeline do
+# not), so it can create no tag or release, never moves the real latest pointer and writes only to
+# the gameweaver-dryrun packages. The jobs of the main path take part through the rules added to
+# build.yml, windows.yml, package.yml and security.yml. No dry-run job has an environment, so none
+# can read the signing variables; scripts/ci/dryrun.sh asserts they are unset and signs with a
+# key generated in dryrun:sign-woven-bundle, which only the dry-run jobs receive (1 day artifact).
+# Release binaries embed only the real keys, so servers from the dry run report the test-key bundle
+# invalid: dryrun:verify checks the signatures with the test key instead.
+# docs/dev/release.md#release-dry-run, docs/dev/first-release-checklist.md.
+.dryrun-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+
+.dryrun:
+  extends: [.linux]
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  rules: !reference [.dryrun-rules, rules]
+
+# Signing point 1: the Woven bundle manifest, before any server package starts. Creates the test
+# key and passes it on in dryrun-signing/ together with the signature.
+dryrun:sign-woven-bundle:
+  extends: [.dryrun]
+  stage: package
+  timeout: 10m
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "minisign"
+    GW_REGISTRY_PACKAGE: gameweaver-dryrun
+  script:
+    - bash scripts/ci/dryrun.sh guard
+    - bash scripts/ci/sign.sh --test-key dryrun-signing woven-bundle/woven-bundle.json
+  artifacts:
+    name: dryrun-woven-bundle-signature
+    expire_in: 1 day
+    paths:
+      - woven-bundle/woven-bundle.json.minisig2
+      - dryrun-signing/
+
+# Signing point 2: SHA256SUMS and manifest.json with the same test key.
+dryrun:sign:
+  extends: [.dryrun]
+  stage: package
+  timeout: 10m
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: release:assemble
+      artifacts: true
+    - job: dryrun:sign-woven-bundle
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "minisign"
+    GW_REGISTRY_PACKAGE: gameweaver-dryrun
+  script:
+    - bash scripts/ci/dryrun.sh guard
+    - bash scripts/ci/sign.sh --test-key dryrun-signing dist/release/SHA256SUMS dist/release/manifest.json
+  artifacts:
+    name: dryrun-release-signatures
+    expire_in: 1 day
+    paths:
+      - dist/release/SHA256SUMS.minisig2
+      - dist/release/manifest.json.minisig2
+      - dryrun-signing/test.pub
+
+# Real uploads to gameweaver-dryrun and the dry-run pointer; tag and release in print-only mode.
+# Needs the same jobs as release:publish (minus the main-only signing and rpm jobs), so it runs only
+# when the whole main path passed.
+dryrun:publish:
+  extends: [.dryrun]
+  stage: publish
+  resource_group: dryrun
+  timeout: 30m
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: release:assemble
+      artifacts: true
+    - job: dryrun:sign
+      artifacts: true
+    - job: dryrun:sign-woven-bundle
+      artifacts: false
+    - job: package:woven-linux
+      artifacts: false
+    - job: package:woven-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: false
+    - job: package:nsis-woven
+      artifacts: false
+    - job: package:woven-bundle
+      artifacts: false
+    - job: package:server-linux
+      artifacts: false
+    - job: package:server-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: false
+    - job: package:nsis-server
+      artifacts: false
+    - job: package:docker
+      artifacts: false
+    - job: release:sbom-validate
+      artifacts: false
+    - job: container:scan
+      artifacts: false
+    - job: audit:cargo-deny
+      artifacts: false
+    - job: audit:osv
+      artifacts: false
+    - !reference [.publish-gate, needs]
+  variables:
+    PREFLIGHT_TOOLS: "curl node git minisign"
+    GW_REGISTRY_PACKAGE: gameweaver-dryrun
+  script:
+    - bash scripts/ci/dryrun.sh publish
+  artifacts:
+    name: dryrun-publish
+    when: always
+    expire_in: 1 day
+    paths:
+      - dryrun-publish.log
+
+# Reads back what the dry run produced: signatures, bundle copies, signing order, the print-only
+# calls, the uploaded checkers and the isolation from the real release.
+dryrun:verify:
+  extends: [.dryrun]
+  stage: publish
+  timeout: 30m
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: release:assemble
+      artifacts: true
+    - job: dryrun:sign
+      artifacts: true
+    - job: dryrun:publish
+      artifacts: true
+  services:
+    - name: $DIND_IMAGE
+      alias: docker
+  variables:
+    PREFLIGHT_TOOLS: "curl node git minisign docker"
+    GW_REGISTRY_PACKAGE: gameweaver-dryrun
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - bash scripts/ci/dryrun.sh verify
+  artifacts:
+    name: dryrun-report
+    when: always
+    expire_in: 1 week
+    paths:
+      - dryrun-report.txt
+#endregion
