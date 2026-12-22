@@ -180,7 +180,7 @@ check_conflicts_free() { # package-file...
 }
 
 run_deb() {
-    local dir="$1"
+    local dir; dir="$(realpath -- "$1")"
     pkg() { printf '%s/gameweaver-%s-%s-amd64.deb' "$dir" "$1" "$2"; }
     export DEBIAN_FRONTEND=noninteractive
     # The Ubuntu container image excludes /usr/share/doc from every install; drop that so the
@@ -249,7 +249,7 @@ run_rpm() {
     # Fedora enforces them by default). A package signed with the "other" key must be refused.
     # --replacepkgs lets the helper package, already at the new version after a Woven update, be
     # passed again: without it rpm refuses the whole transaction as "already installed".
-    local dir="$1"
+    local dir; dir="$(realpath -- "$1")"
     pkg() { printf '%s/gameweaver-%s-%s-x86_64.rpm' "$dir" "$1" "$2"; }
     check_not "a signed package does not verify before its key is imported" rpm -K "$(pkg update-helper "$OLD")"
     dnf install -y -q "$(pkg update-helper "$OLD")" "$(pkg woven "$OLD")" "$(pkg server "$OLD")" >/dev/null ||
