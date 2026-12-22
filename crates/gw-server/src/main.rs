@@ -88,6 +88,8 @@ async fn execute(command: Command) -> anyhow::Result<()> {
             run(config, gw_server::service::HostHooks::default()).await
         }
         Command::Service { action } => gw_server::service::manage(action),
+        #[cfg(feature = "demo")]
+        Command::Demo { action } => gw_server::demo::run(action).await,
     }
 }
 

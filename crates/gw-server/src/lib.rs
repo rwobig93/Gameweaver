@@ -13,6 +13,8 @@ pub mod config;
 pub mod crypto;
 pub mod currency;
 pub mod database;
+#[cfg(feature = "demo")]
+pub mod demo;
 pub mod email;
 pub mod error;
 pub mod events;

@@ -76,6 +76,13 @@ pub enum Command {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// Seed demo data for the documentation screenshots; built only with the `demo` feature.
+    #[cfg(feature = "demo")]
+    Demo {
+        /// The demo action.
+        #[command(subcommand)]
+        action: crate::demo::DemoAction,
+    },
     /// Print the version.
     Version,
 }
