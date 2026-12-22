@@ -30,12 +30,13 @@ pub struct IpNet {
 impl IpNet {
     /// Whether `ip` falls inside the range; IPv4-mapped IPv6 addresses compare as IPv4.
     pub fn contains(&self, ip: IpAddr) -> bool {
-        match (self.addr, ip.to_canonical()) {
+        let range = self.normalised();
+        match (range.addr, ip.to_canonical()) {
             (IpAddr::V4(net), IpAddr::V4(ip)) => {
-                mask_v4(self.prefix).is_some_and(|m| u32::from(net) & m == u32::from(ip) & m)
+                mask_v4(range.prefix).is_some_and(|m| u32::from(net) & m == u32::from(ip) & m)
             }
             (IpAddr::V6(net), IpAddr::V6(ip)) => {
-                mask_v6(self.prefix).is_some_and(|m| u128::from(net) & m == u128::from(ip) & m)
+                mask_v6(range.prefix).is_some_and(|m| u128::from(net) & m == u128::from(ip) & m)
             }
             _ => false,
         }
@@ -403,6 +404,14 @@ mod tests {
         assert!(!net.contains("192.169.0.1".parse().unwrap()));
         let all: IpNet = "0.0.0.0/0".parse().unwrap();
         assert!(all.contains("8.8.8.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn unnormalised_mapped_range_still_matches() {
+        let net: IpNet = "::ffff:192.0.2.0/120".parse().unwrap();
+        assert!(net.contains(net.addr()));
+        assert!(net.contains("192.0.2.9".parse().unwrap()));
+        assert!(!net.contains("192.0.3.9".parse().unwrap()));
     }
 
     #[test]
