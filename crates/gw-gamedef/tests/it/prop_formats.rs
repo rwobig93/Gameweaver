@@ -105,44 +105,23 @@ fn xml_items() -> impl Strategy<Value = Vec<RenderedItem>> {
     )
 }
 
-/// Line sets, or insert and delete edits, or a whole-file replacement. Mixing `line:N` with
-/// `insert:N` on the same file is left out because an insert shifts the line a set targets, and
-/// Empty values are covered; an empty delete is refused, which the test accepts.
+/// Any mix of line sets, inserts, deletes and whole-file content, with empty values and values
+/// that often equal existing lines. Combinations the engine refuses are skipped by the test.
 fn raw_items() -> impl Strategy<Value = Vec<RenderedItem>> {
-    let sets = proptest::collection::btree_map(1_u8..6, "[a-z ]{0,5}", 0..4).prop_map(|map| {
-        map.into_iter()
-            .map(|(n, value)| {
-                rendered(
-                    format!("line:{n}"),
-                    String::new(),
-                    String::new(),
-                    value,
-                    false,
-                )
-            })
-            .collect::<Vec<_>>()
-    });
-    let edits = proptest::collection::vec(
-        (
-            proptest::sample::select(&["insert", "delete"][..]),
-            1_u8..6,
-            "[a-z]{0,5}",
-        ),
-        0..4,
-    )
-    .prop_map(|edits| {
-        edits
-            .into_iter()
-            .map(|(kind, n, value)| {
-                rendered(
-                    format!("{kind}:{n}"),
-                    String::new(),
-                    String::new(),
-                    value,
-                    false,
-                )
-            })
-            .collect::<Vec<_>>()
+    let kind = prop_oneof![
+        3 => Just("line"),
+        3 => Just("insert"),
+        3 => Just("delete"),
+        1 => Just("content"),
+    ];
+    let value = prop_oneof!["[ab ]{0,3}", "[a-z ]{0,5}"];
+    let edit = (kind, 1_u8..7, value, any::<bool>()).prop_map(|(kind, n, value, dup)| {
+        let path = if kind == "content" {
+            kind.to_owned()
+        } else {
+            format!("{kind}:{n}")
+        };
+        rendered(path, String::new(), String::new(), value, dup)
     });
     let whole = "[a-z \n]{0,8}".prop_map(|value| {
         vec![rendered(
@@ -153,7 +132,7 @@ fn raw_items() -> impl Strategy<Value = Vec<RenderedItem>> {
             false,
         )]
     });
-    prop_oneof![sets, edits, whole]
+    prop_oneof![6 => proptest::collection::vec(edit, 0..7), 1 => whole]
 }
 
 /// The merge is a fixed point after one application, in both modes.
@@ -208,6 +187,17 @@ proptest! {
     #[test]
     fn raw_merge_is_idempotent(existing in text("ab \n\r"), items in raw_items()) {
         assert_idempotent(ContentType::Raw, &existing, &items)?;
+        if let Ok(merged) = formats::apply(ContentType::Raw, Some(&existing), &items, Mode::Merge) {
+            let lines: Vec<&str> = merged.split(['\r', '\n']).collect();
+            for item in &items {
+                if item.id.path.starts_with("insert:") {
+                    prop_assert!(lines.contains(&item.value.as_str()), "insert missing");
+                }
+                if item.id.path.starts_with("delete:") && !item.value.is_empty() {
+                    prop_assert!(!lines.contains(&item.value.as_str()), "delete left a line");
+                }
+            }
+        }
     }
 
     #[test]

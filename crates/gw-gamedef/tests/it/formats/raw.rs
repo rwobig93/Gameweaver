@@ -18,7 +18,7 @@ fn insert_and_delete_test_the_line_content() {
     let items = vec![
         item("delete:3", "", "", "third line"),
         item("insert:1", "", "", "header"),
-        item("insert:5", "", "", "footer"),
+        item("insert:4", "", "", "footer"),
     ];
     golden(
         Raw,
@@ -29,11 +29,15 @@ fn insert_and_delete_test_the_line_content() {
 }
 
 #[test]
-fn delete_leaves_other_content_and_insert_is_not_repeated() {
+fn delete_removes_every_equal_line_and_insert_is_not_repeated() {
     let existing = "a\nb\n";
     assert_eq!(
-        merge(Raw, existing, &[item("delete:1", "", "", "b")]).unwrap(),
+        merge(Raw, existing, &[item("delete:1", "", "", "z")]).unwrap(),
         existing
+    );
+    assert_eq!(
+        merge(Raw, existing, &[item("delete:1", "", "", "b")]).unwrap(),
+        "a\n"
     );
     let once = merge(Raw, existing, &[item("insert:2", "", "", "x")]).unwrap();
     assert_eq!(once, "a\nx\nb\n");
@@ -101,10 +105,79 @@ fn empty_values_apply_the_same_way_twice() {
     );
 }
 
+/// Applies `items` twice and returns the first result after checking the second matches it.
+fn apply_twice(existing: &str, items: &[gw_gamedef::RenderedItem]) -> String {
+    let first = merge(Raw, existing, items).unwrap();
+    let second = merge(Raw, &first, items).unwrap();
+    assert_eq!(second, first, "second apply changed {existing:?}");
+    first
+}
+
 #[test]
-fn deleting_an_empty_line_is_refused() {
-    assert!(matches!(
-        merge(Raw, "a\n\n\n", &[item("delete:2", "", "", "")]),
-        Err(FormatError::Value { .. })
-    ));
+fn deleting_empty_lines_removes_every_one() {
+    let items = [item("delete:2", "", "", "")];
+    assert_eq!(apply_twice("a\n\n\nb\n\n", &items), "a\nb\n");
+    assert_eq!(apply_twice("a\r\r\n\rb", &items), "a\rb");
+}
+
+#[test]
+fn an_insert_does_not_move_a_delete() {
+    let items = [item("insert:1", "", "", "c"), item("delete:4", "", "", "b")];
+    assert_eq!(apply_twice("\n\nb\na", &items), "c\n\n\na");
+}
+
+#[test]
+fn deleting_repeated_lines_removes_them_all() {
+    let items = [item("delete:1", "", "", "v")];
+    assert_eq!(apply_twice("v\nv\nx\nv\n", &items), "x\n");
+}
+
+#[test]
+fn numbered_lines_skip_the_lines_inserts_and_deletes_manage() {
+    assert_eq!(
+        apply_twice(
+            "a\nb\nc\n",
+            &[item("insert:1", "", "", "h"), item("line:2", "", "", "B")]
+        ),
+        "h\na\nB\nc\n"
+    );
+    assert_eq!(
+        apply_twice(
+            "h\na\nb\n",
+            &[item("insert:1", "", "", "h"), item("line:1", "", "", "A")]
+        ),
+        "h\nA\nb\n"
+    );
+    assert_eq!(
+        apply_twice(
+            "a\nx\nb\nc\n",
+            &[item("delete:1", "", "", "x"), item("line:3", "", "", "C")]
+        ),
+        "a\nb\nC\n"
+    );
+    assert_eq!(
+        apply_twice(
+            "a\nx\n",
+            &[
+                item("delete:9", "", "", "x"),
+                item("insert:2", "", "", "y"),
+                item("line:2", "", "", "z"),
+            ]
+        ),
+        "a\ny\nz\n"
+    );
+}
+
+#[test]
+fn edits_without_a_single_result_are_refused() {
+    for items in [
+        vec![item("insert:1", "", "", "x"), item("delete:2", "", "", "x")],
+        vec![item("insert:1", "", "", "x"), item("line:2", "", "", "x")],
+        vec![item("delete:1", "", "", ""), item("line:1", "", "", "")],
+    ] {
+        assert!(matches!(
+            merge(Raw, "a\nb\n", &items),
+            Err(FormatError::Conflict { .. })
+        ));
+    }
 }

@@ -4,14 +4,18 @@
 //!
 //! | Locator | Effect |
 //! | --- | --- |
-//! | `line:N` | Sets line `N` (counted from 1) to the value; `N` one past the end appends |
-//! | `insert:N` | Makes sure a line equal to the value exists, inserting it before line `N` if no such line does |
-//! | `delete:N` | Removes line `N` when it equals the value; any other content there is left alone; an empty value is refused |
+//! | `line:N` | Sets line `N` to the value; `N` one past the end appends |
+//! | `insert:N` | Makes sure a line equal to the value exists, inserting it before line `N` (one past the end appends) if no such line does |
+//! | `delete:N` | Removes every line equal to the value, an empty value every empty line; `N` only tells delete items apart |
 //! | `content` | Replaces the whole file with the value; it cannot be combined with line edits |
 //!
-//! All line numbers refer to the file as it was before the edits, so the order of items does not
-//! matter. Insert and delete test the line content, which makes applying twice a no-op. Line
-//! endings and an unterminated last line are kept.
+//! Line numbers count from 1 and skip the lines that insert and delete items manage, that is
+//! every line equal to an insert or delete value. Those lines are the only ones the inserts and
+//! deletes add or remove, so the numbering is the same before and after an apply, and applying
+//! the result again changes nothing. Without insert and delete items the numbering is the plain
+//! one. A value cannot be both inserted and deleted, and a `line:N` value cannot equal an insert
+//! or delete value, because the line would then leave the numbering. The order of items does not
+//! matter. Line endings and an unterminated last line are kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,10 +28,11 @@ use crate::placeholders::RenderedItem;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Raw;
 
+#[derive(Clone, Copy)]
 enum Op {
     Set(usize),
     Insert(usize),
-    Delete(usize),
+    Delete,
     Content,
 }
 
@@ -55,10 +60,70 @@ fn parse_locator(item: &RenderedItem) -> Result<Op, FormatError> {
     match op {
         "line" => Ok(Op::Set(n)),
         "insert" => Ok(Op::Insert(n)),
-        "delete" => Ok(Op::Delete(n)),
+        "delete" => Ok(Op::Delete),
         _ => Err(bad(
             "expected `line:N`, `insert:N`, `delete:N` or `content`",
         )),
+    }
+}
+
+fn conflict(item: &RenderedItem, reason: &str) -> FormatError {
+    FormatError::Conflict {
+        item: item.id.to_string(),
+        reason: reason.to_owned(),
+    }
+}
+
+/// The line edits of one apply, checked against each other before the file is read.
+#[derive(Default)]
+struct Edits<'a> {
+    sets: Vec<(usize, &'a RenderedItem)>,
+    inserts: Vec<(usize, &'a RenderedItem)>,
+    deletes: BTreeSet<&'a str>,
+    /// Every insert and delete value: the lines these items add or remove.
+    managed: BTreeSet<&'a str>,
+}
+
+impl<'a> Edits<'a> {
+    fn add(&mut self, op: Op, item: &'a RenderedItem) {
+        match op {
+            Op::Set(at) => self.sets.push((at, item)),
+            Op::Insert(at) => {
+                self.inserts.push((at, item));
+                self.managed.insert(&item.value);
+            }
+            Op::Delete => {
+                self.deletes.insert(&item.value);
+                self.managed.insert(&item.value);
+            }
+            Op::Content => {}
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.sets.is_empty() && self.managed.is_empty()
+    }
+
+    /// Refuses the combinations that have no single result to settle on.
+    fn check(&self) -> Result<(), FormatError> {
+        if let Some((_, item)) = self
+            .inserts
+            .iter()
+            .find(|(_, i)| self.deletes.contains(i.value.as_str()))
+        {
+            return Err(conflict(item, "the line is both inserted and deleted"));
+        }
+        if let Some((_, item)) = self
+            .sets
+            .iter()
+            .find(|(_, i)| self.managed.contains(i.value.as_str()))
+        {
+            return Err(conflict(
+                item,
+                "a numbered line cannot equal an insert or delete value",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -70,65 +135,23 @@ impl Format for Raw {
         mode: Mode,
     ) -> Result<String, FormatError> {
         let existing = prepare(existing, items, mode)?;
-        let lines = split_lines(existing);
-        let eol = detect_eol(&lines);
-        let n = lines.len();
 
         let mut whole: Option<&str> = None;
-        let mut set: BTreeMap<usize, &str> = BTreeMap::new();
-        let mut appended: Vec<&str> = Vec::new();
-        let mut deletes: BTreeSet<usize> = BTreeSet::new();
-        let mut inserts: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
-        let mut edited = false;
-
+        let mut edits = Edits::default();
         for item in items {
             let op = parse_locator(item)?;
-            let line_op = !matches!(op, Op::Content);
-            edited |= line_op;
-            let id = || item.id.to_string();
-            if line_op && item.value.contains(['\r', '\n']) {
+            if matches!(op, Op::Content) {
+                whole = Some(&item.value);
+            } else if item.value.contains(['\r', '\n']) {
                 return Err(FormatError::Value {
-                    item: id(),
+                    item: item.id.to_string(),
                     reason: "a line edit holds one line".to_owned(),
                 });
             }
-            let out_of_range = |what: &str| FormatError::Conflict {
-                item: id(),
-                reason: what.to_owned(),
-            };
-            match op {
-                Op::Content => whole = Some(&item.value),
-                Op::Set(at) if at <= n => {
-                    set.insert(at, &item.value);
-                }
-                Op::Set(at) if at == n + 1 => appended.push(&item.value),
-                Op::Set(_) => return Err(out_of_range("the line is beyond the end of the file")),
-                Op::Insert(at) if at <= n + 1 => {
-                    let present = lines.iter().any(|l| l.text == item.value)
-                        || inserts.values().any(|q| q.contains(&item.value.as_str()));
-                    if !present {
-                        inserts.entry(at).or_default().push(&item.value);
-                    }
-                }
-                Op::Insert(_) => {
-                    return Err(out_of_range("the line is beyond the end of the file"));
-                }
-                Op::Delete(_) if item.value.is_empty() => {
-                    return Err(FormatError::Value {
-                        item: id(),
-                        reason: "a delete names the line content; an empty line cannot be told from the next one after a delete".to_owned(),
-                    });
-                }
-                Op::Delete(at) => {
-                    if lines.get(at - 1).is_some_and(|l| l.text == item.value) {
-                        deletes.insert(at);
-                    }
-                }
-            }
+            edits.add(op, item);
         }
-
         if let Some(content) = whole {
-            if edited {
+            if !edits.is_empty() {
                 return Err(FormatError::Conflict {
                     item: "content".to_owned(),
                     reason: "whole-file content cannot be combined with line edits".to_owned(),
@@ -137,24 +160,54 @@ impl Format for Raw {
             check_size(content.len())?;
             return Ok(content.to_owned());
         }
-        if let Some(at) = set.keys().find(|at| deletes.contains(at)) {
-            return Err(FormatError::Conflict {
-                item: format!("line:{at}"),
-                reason: "the line is both set and deleted".to_owned(),
-            });
+        edits.check()?;
+
+        let lines = split_lines(existing);
+        let eol = detect_eol(&lines);
+        let numbered = lines
+            .iter()
+            .filter(|l| !edits.managed.contains(l.text.as_str()))
+            .count();
+        let end = numbered + 1;
+
+        let mut set: BTreeMap<usize, &str> = BTreeMap::new();
+        for (at, item) in &edits.sets {
+            if *at > end {
+                return Err(conflict(item, "the line is beyond the end of the file"));
+            }
+            set.insert(*at, &item.value);
+        }
+        // An insert value named twice goes to the lower position, whatever the item order.
+        edits.inserts.sort_by_key(|(at, _)| *at);
+        let present: BTreeSet<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        let mut queued: BTreeSet<&str> = BTreeSet::new();
+        let mut inserts: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+        for (at, item) in &edits.inserts {
+            if *at > end {
+                return Err(conflict(item, "the line is beyond the end of the file"));
+            }
+            let value = item.value.as_str();
+            if !present.contains(value) && queued.insert(value) {
+                inserts.entry(*at).or_default().push(value);
+            }
         }
 
         let fresh = |text: &str| Line {
             text: text.to_owned(),
             eol: eol.clone(),
         };
-        let mut out: Vec<Line> = Vec::with_capacity(n + appended.len());
-        for (i, line) in lines.iter().enumerate() {
-            let number = i + 1;
-            out.extend(inserts.get(&number).into_iter().flatten().map(|t| fresh(t)));
-            if deletes.contains(&number) {
+        let mut out: Vec<Line> = Vec::with_capacity(lines.len() + inserts.len() + 1);
+        let mut number = 0;
+        for line in &lines {
+            if edits.deletes.contains(line.text.as_str()) {
                 continue;
             }
+            if edits.managed.contains(line.text.as_str()) {
+                out.push(line.clone());
+                continue;
+            }
+            number += 1;
+            out.extend(inserts.get(&number).into_iter().flatten().map(|t| fresh(t)));
             match set.get(&number) {
                 Some(text) => out.push(Line {
                     text: (*text).to_owned(),
@@ -163,14 +216,8 @@ impl Format for Raw {
                 None => out.push(line.clone()),
             }
         }
-        out.extend(
-            inserts
-                .get(&(n + 1))
-                .into_iter()
-                .flatten()
-                .map(|t| fresh(t)),
-        );
-        out.extend(appended.iter().map(|t| fresh(t)));
+        out.extend(inserts.get(&end).into_iter().flatten().map(|t| fresh(t)));
+        out.extend(set.get(&end).map(|t| fresh(t)));
         let last = out.len().saturating_sub(1);
         for line in &mut out[..last] {
             if line.eol.is_empty() {

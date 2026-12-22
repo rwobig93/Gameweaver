@@ -70,7 +70,7 @@ When a server's configuration is applied, Gameweaver changes only the settings y
 | INI | The value of an existing key is replaced in place. A missing key is added to the end of its section and a missing section to the end of the file. Section and key names are matched without regard to case. A setting marked as repeatable owns the whole list of that key in its section. Unreal-style values such as `(A=1,B=2)` are merged entry by entry, so entries you did not set stay |
 | XML | Element text and attributes are set where the path points; missing elements are created. Comments and the rest of the document stay as written. A document that declares a DTD is refused |
 | JSON | Values are set at their path (a JSON Pointer such as `/server/name`); other members keep their order and numbers |
-| Raw text | A setting replaces a numbered line, adds a line that is not there yet, or removes a line whose text matches |
+| Raw text | A setting replaces a numbered line, adds a line that is not there yet, or removes every line whose text matches. Line numbers skip the lines that settings add or remove, so applying again changes nothing |
 
 If a resource has `load_existing` turned off, the file is written from the profile alone and everything else in it is lost. A file that cannot be merged (invalid JSON or XML, a setting that would overwrite a nested element) is left untouched and the apply fails with the reason. Changes to a running server are written immediately; settings marked `restart_required` take effect after the next restart.
 
