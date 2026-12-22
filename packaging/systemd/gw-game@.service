@@ -78,7 +78,11 @@ RestrictRealtime=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # Cloud instance metadata often carries host credentials.
 IPAddressDeny=169.254.169.254
+# Only call groups that need a capability the unit lacks anyway are filtered; they fail with EPERM
+# either way.
+SystemCallFilter=~@clock @module @mount @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
 # Not used, for game compatibility: MemoryDenyWriteExecute= (JIT runtimes such as the JVM,
 # Mono and .NET need writable executable pages), SystemCallArchitectures=native (32-bit
-# servers), SystemCallFilter= and LockPersonality= (Wine-based servers), and RemoveIPC=
+# servers), a wider SystemCallFilter= and LockPersonality= (Wine-based servers), and RemoveIPC=
 # (all servers share the account, so stopping one would remove another's SysV IPC).

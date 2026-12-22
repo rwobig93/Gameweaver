@@ -29,3 +29,25 @@ NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
 UMask=0077
+
+# Hardening for what the helper and the package scripts (dpkg, rpm, useradd, systemd-tmpfiles,
+# systemctl over D-Bus) never do: no network (the artifact is already in the spool), no kernel
+# tunables, modules, log, clock, hostname or cgroup writes, no raw devices. The bounding set is
+# what the package scripts use to create accounts, own files and signal units; the package
+# tests pass with exactly these capabilities and without network. Not used: ProtectSystem=
+# (it replaces binaries and config), RestrictSUIDSGID= (setgid directories of the package),
+# RestrictNamespaces= and SystemCallFilter= (rpm and package scripts are not audited for them),
+# MemoryDenyWriteExecute=, ProtectProc= and PrivateUsers=.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FSETID CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_SETPCAP CAP_SETFCAP CAP_SYS_CHROOT CAP_AUDIT_WRITE
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateDevices=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any

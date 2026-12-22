@@ -81,3 +81,82 @@ fn each_rule_grants_start_of_one_instance_to_one_account() {
         "gameweaver-update@server.service",
     );
 }
+
+/// The helper runs as root, so its unit drops what the helper and the package scripts never use:
+/// the network, the kernel interfaces and every capability outside the set below.
+#[test]
+fn the_unit_is_confined_to_what_the_helper_and_package_scripts_need() {
+    let unit = packaging("systemd/gameweaver-update@.service");
+    let settings = settings(&unit);
+    let get = |key: &str| {
+        settings
+            .iter()
+            .filter(|(k, _)| k == key)
+            .flat_map(|(_, v)| v.split_whitespace())
+            .collect::<Vec<_>>()
+    };
+    for key in [
+        "ProtectKernelTunables",
+        "ProtectKernelModules",
+        "ProtectKernelLogs",
+        "ProtectControlGroups",
+        "ProtectClock",
+        "ProtectHostname",
+        "PrivateDevices",
+        "RestrictRealtime",
+        "LockPersonality",
+    ] {
+        assert_eq!(get(key), ["yes"], "{key}");
+    }
+    assert_eq!(get("SystemCallArchitectures"), ["native"]);
+    assert_eq!(
+        get("IPAddressDeny"),
+        ["any"],
+        "the helper has no network use"
+    );
+    assert_eq!(
+        get("RestrictAddressFamilies"),
+        ["AF_UNIX", "AF_NETLINK"],
+        "no Internet sockets"
+    );
+    let caps = get("CapabilityBoundingSet");
+    assert!(
+        !caps.is_empty(),
+        "an empty set would stop the package scripts"
+    );
+    for cap in [
+        "CAP_SYS_ADMIN",
+        "CAP_SYS_PTRACE",
+        "CAP_SYS_MODULE",
+        "CAP_SYS_RAWIO",
+        "CAP_SYS_TIME",
+        "CAP_SYS_BOOT",
+        "CAP_NET_ADMIN",
+        "CAP_NET_RAW",
+        "CAP_NET_BIND_SERVICE",
+        "CAP_BPF",
+        "CAP_MKNOD",
+        "CAP_SYSLOG",
+        "CAP_IPC_LOCK",
+        "CAP_LINUX_IMMUTABLE",
+        "CAP_MAC_ADMIN",
+        "CAP_MAC_OVERRIDE",
+    ] {
+        assert!(
+            !caps.contains(&cap),
+            "{cap} must stay out of the bounding set"
+        );
+    }
+    for cap in [
+        "CAP_CHOWN",
+        "CAP_DAC_OVERRIDE",
+        "CAP_FOWNER",
+        "CAP_SETUID",
+        "CAP_SETGID",
+    ] {
+        assert!(
+            caps.contains(&cap),
+            "{cap} is needed to replace and own files"
+        );
+    }
+}

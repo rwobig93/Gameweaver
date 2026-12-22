@@ -168,9 +168,19 @@ fn ambient_fs(line: &str) -> bool {
         || (line.contains("use std::{") && line.contains("fs,"))
 }
 
-/// Process creation.
+/// Process creation. A name that merely ends in `Command` (such as `NewCommand::new(`) is not one.
 fn spawns_process(line: &str) -> bool {
-    line.contains("Command::new(")
+    line.match_indices("Command::new(").any(|(at, _)| {
+        !line[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// The checker program: no service may name it, so none can run it.
+fn names_the_checker(line: &str) -> bool {
+    line.contains("gw-verify") || line.contains("gw_verify")
 }
 
 /// A shell as a program or a shell command line.
@@ -397,6 +407,60 @@ fn the_shim_spawns_only_the_game() {
 }
 
 #[test]
+fn the_server_and_the_update_helper_start_only_the_audited_programs() {
+    check(
+        "gw-server Command::new",
+        &sources("gw-server"),
+        spawns_process,
+        &[
+            (
+                "src/service/windows.rs",
+                "runs the update helper to register its Windows service, with fixed arguments",
+            ),
+            (
+                "src/updates/pg_tools.rs",
+                "runs the PostgreSQL client tools found in owner-checked directories, with a cleared environment and an argument list",
+            ),
+        ],
+    );
+    check(
+        "gw-update-helper Command::new",
+        &sources("gw-update-helper"),
+        spawns_process,
+        &[
+            (
+                "src/launch.rs",
+                "starts the component's update unit through the fixed systemctl program",
+            ),
+            (
+                "src/platform.rs",
+                "runs systemctl and the package manager with argv lists built by the helper, never a shell",
+            ),
+            (
+                "src/service_windows.rs",
+                "runs sc.exe for the service DACL and the verified installer",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn neither_the_server_nor_the_update_helper_can_run_the_checker() {
+    check(
+        "checker named in gw-server",
+        &sources("gw-server"),
+        names_the_checker,
+        &[],
+    );
+    check(
+        "checker named in gw-update-helper",
+        &sources("gw-update-helper"),
+        names_the_checker,
+        &[],
+    );
+}
+
+#[test]
 fn no_shell_is_named_as_a_program_or_command_line() {
     check(
         "shell literal (woven)",
@@ -503,6 +567,18 @@ fn a_planted_pattern_fails_each_guard() {
         spawns_process,
         &[]
     )));
+    assert!(fails(|| check(
+        "checker",
+        &planted("Command::new(dir.join(\"gw-verify\"))"),
+        names_the_checker,
+        &[]
+    )));
+    check(
+        "spawn",
+        &planted("let c = NewCommand::new(host, kind);"),
+        spawns_process,
+        &[],
+    );
     assert!(fails(|| check(
         "shell",
         &planted("Command::new(\"sh\")"),

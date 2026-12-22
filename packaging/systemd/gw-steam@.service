@@ -66,5 +66,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 LockPersonality=yes
 # Cloud instance metadata often carries host credentials.
 IPAddressDeny=169.254.169.254
+# Only call groups that need a capability the unit lacks anyway are filtered; they fail with EPERM
+# either way.
+SystemCallFilter=~@clock @module @mount @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
 # Not used: SystemCallArchitectures=native (SteamCMD is a 32-bit program) and
 # MemoryDenyWriteExecute= (the Steam client runtime).

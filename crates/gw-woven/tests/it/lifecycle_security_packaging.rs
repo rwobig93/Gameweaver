@@ -210,3 +210,63 @@ fn woven_runs_as_its_own_account_with_a_private_state_directory() {
         );
     }
 }
+
+#[test]
+fn the_game_and_steam_units_bound_resources_and_never_dump_core() {
+    let game = settings(&packaging("systemd/gw-game@.service"));
+    assert_eq!(one(&game, "MemoryMax"), "80%");
+    assert_eq!(one(&game, "TasksMax"), "4096");
+    assert_eq!(one(&game, "LimitNOFILE"), "65536");
+    assert_eq!(one(&game, "LimitCORE"), "0");
+    assert_eq!(one(&game, "OOMPolicy"), "continue");
+    assert_eq!(one(&game, "CPUQuota"), "", "no CPU cap by default");
+    assert_eq!(one(&game, "UMask"), "0007");
+
+    let steam = settings(&packaging("systemd/gw-steam@.service"));
+    assert_eq!(one(&steam, "MemoryMax"), "4G");
+    assert_eq!(one(&steam, "TasksMax"), "512");
+    assert_eq!(one(&steam, "RuntimeMaxSec"), "6h");
+    assert_eq!(one(&steam, "LimitCORE"), "0");
+}
+
+#[test]
+fn the_service_units_hold_no_capability_and_dump_no_core() {
+    for file in [
+        "systemd/gameweaver-server.service",
+        "systemd/gameweaver-woven.service",
+        "systemd/gw-game@.service",
+        "systemd/gw-steam@.service",
+    ] {
+        let unit = settings(&packaging(file));
+        assert_eq!(one(&unit, "CapabilityBoundingSet"), "", "{file}");
+        assert_eq!(one(&unit, "AmbientCapabilities"), "", "{file}");
+        assert_eq!(one(&unit, "NoNewPrivileges"), "yes", "{file}");
+        assert_eq!(one(&unit, "LimitCORE"), "0", "{file}");
+    }
+    for file in [
+        "systemd/gameweaver-server.service",
+        "systemd/gameweaver-woven.service",
+    ] {
+        assert_eq!(one(&settings(&packaging(file)), "UMask"), "0077", "{file}");
+    }
+}
+
+/// Call groups that need a capability the game and `SteamCMD` units lack anyway are filtered;
+/// groups that games and Wine use (privileged, resources, debug, CPU emulation) stay open.
+#[test]
+fn the_game_and_steam_syscall_filters_deny_only_capability_gated_groups() {
+    for file in ["systemd/gw-game@.service", "systemd/gw-steam@.service"] {
+        let unit = settings(&packaging(file));
+        let mut denied = words(&unit, "SystemCallFilter");
+        denied.sort();
+        assert_eq!(
+            denied,
+            [
+                "@module", "@mount", "@raw-io", "@reboot", "@swap", "~@clock"
+            ]
+            .map(str::to_owned),
+            "{file}"
+        );
+        assert_eq!(one(&unit, "SystemCallErrorNumber"), "EPERM", "{file}");
+    }
+}

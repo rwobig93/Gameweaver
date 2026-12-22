@@ -68,6 +68,23 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_PENDING_HANDSHAKES: usize = 256;
 /// Established connections at once; further connections are dropped after the handshake.
 pub const MAX_CONNECTIONS: usize = 4096;
+/// How many connections the listener holds at once.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// TLS handshakes in progress at once; further connections are dropped.
+    pub pending_handshakes: usize,
+    /// Established connections at once; further connections are dropped after the handshake.
+    pub connections: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            pending_handshakes: MAX_PENDING_HANDSHAKES,
+            connections: MAX_CONNECTIONS,
+        }
+    }
+}
 /// A connection that neither sends nor receives anything for this long is closed. Woven sends
 /// a heartbeat every 15 seconds and a download in progress keeps moving, so only dead or
 /// stalled clients reach it.
@@ -118,11 +135,20 @@ pub async fn bind(state: AppState) -> Result<ListenerHandle> {
 /// hub's revocation watch, the command dispatcher and the renewal of the listener
 /// certificate.
 pub fn start(state: AppState, tcp: TcpListener) -> Result<ListenerHandle> {
+    start_with_limits(state, tcp, Limits::default())
+}
+
+/// [`start`] with other connection limits.
+pub fn start_with_limits(
+    state: AppState,
+    tcp: TcpListener,
+    limits: Limits,
+) -> Result<ListenerHandle> {
     let woven = Arc::clone(state.woven.as_ref().context("no Woven state is attached")?);
     let hub = Arc::clone(woven.hub());
     let config = tls_config(&woven)?;
     let local = tcp.local_addr()?;
-    let listener = WovenListener::new(tcp, config, Arc::clone(&hub));
+    let listener = WovenListener::new(tcp, config, Arc::clone(&hub), limits);
     let shutdown = state.shutdown.clone();
     let app = router(state).into_make_service_with_connect_info::<WovenConnection>();
     // Subscribed before the first session can start, so no answer from Woven is missed.
@@ -479,12 +505,17 @@ pub struct WovenListener {
 }
 
 impl WovenListener {
-    fn new(tcp: TcpListener, config: Arc<rustls::ServerConfig>, hub: Arc<WovenHub>) -> Self {
+    fn new(
+        tcp: TcpListener,
+        config: Arc<rustls::ServerConfig>,
+        hub: Arc<WovenHub>,
+        limits: Limits,
+    ) -> Self {
         let local = tcp
             .local_addr()
             .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
         let (tx, accepted) = mpsc::channel(64);
-        let task = tokio::spawn(accept_loop(tcp, TlsAcceptor::from(config), hub, tx));
+        let task = tokio::spawn(accept_loop(tcp, TlsAcceptor::from(config), hub, tx, limits));
         Self {
             accepted,
             local,
@@ -520,9 +551,10 @@ async fn accept_loop(
     acceptor: TlsAcceptor,
     hub: Arc<WovenHub>,
     tx: mpsc::Sender<(WovenIo, SocketAddr)>,
+    limits: Limits,
 ) {
-    let pending = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
-    let established = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let pending = Arc::new(Semaphore::new(limits.pending_handshakes));
+    let established = Arc::new(Semaphore::new(limits.connections));
     loop {
         let (stream, peer) = match tcp.accept().await {
             Ok(accepted) => accepted,
