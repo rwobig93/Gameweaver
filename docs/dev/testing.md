@@ -79,10 +79,10 @@ just ci-ready --full [--runs N] [--cpus N] [--memory SIZE] [--codegen] [--window
 | Root `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` or `.config/` | Clippy for the whole workspace; fmt for the whole workspace only when `rustfmt.toml` or `rust-toolchain.toml` changed; cargo-deny when a manifest, the lockfile or `deny.toml` changed. Tests run only for crates that changed themselves: a whole-workspace test run is far over the budget and the pipeline covers it |
 | Anything | The structure check (`check-structure.sh`), on the host |
 | Markdown, `docs/` or `web/` | The docs link check (`check-docs.sh`), on the host |
-| `docs/` | The `docs_sync` tests of `gw-server` and `gw-woven`, which compare the docs tables with the code |
-| `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume) |
+| A docs file a `docs_sync` test reads (`docs/dev/protocol.md`, `realtime.md`, `database.md`, `docs/user/configuration.md`, `permissions.md` for `gw-server`; `docs/dev/woven.md` for `gw-woven`) | That crate's `docs_sync` tests alone, unless the crate itself changed (its full test run covers them). Other docs changes build no test binary. The mapping is `docs_sync_files` in `ci-ready.sh`; keep it in step with the tests |
+| `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume); they run in the background while the Rust stages run, so a slow Rust stage cannot hide the web result |
 
-Dependants of a changed crate are not tested; the pipeline does that. The structure and docs checks run on the host because reading every file through the container's bind mount is several times slower.
+An interrupt (Ctrl+C, `timeout`, SIGTERM, SIGHUP) removes the container, and with `--postgres` the PostgreSQL container and network, before the script exits with 128 plus the signal number. Dependants of a changed crate are not tested; the pipeline does that. The structure and docs checks run on the host because reading every file through the container's bind mount is several times slower.
 
 Every stage prints its duration and the run ends with `ci-ready PASS` or `ci-ready FAIL` (exit code 0 or 1). Measured on a 16 core Docker Desktop host with warm caches while another build ran on the same machine:
 

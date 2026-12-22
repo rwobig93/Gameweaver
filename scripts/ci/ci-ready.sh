@@ -12,10 +12,12 @@
 #     deny.toml changed
 #   - one nextest run (ready profile: no retries, no stress, SQLite only) and the doc tests of the
 #     changed crates; a workspace-wide change tests no crate beyond those it touched, because the
-#     whole-workspace test run costs far more than the budget (the pipeline runs it); when docs/
-#     changed, the docs_sync tests of gw-server and gw-woven run
+#     whole-workspace test run costs far more than the budget (the pipeline runs it); the docs_sync
+#     tests of gw-server and gw-woven run alone, and only when a docs file they read changed (see
+#     docs_sync_files) and the crate itself did not change (its full test run covers them)
 #   - structure check when anything changed; docs link check when Markdown, docs/ or web/ changed
-#   - web typecheck, lint and unit tests only when web/ changed
+#   - web typecheck, lint and unit tests only when web/ changed; they run in the background while
+#     the Rust stages run, so a slow Rust stage cannot hide the web result
 # Nothing changed: nothing runs. A missing base ref falls back to develop, origin/main, main; with
 # none of them every crate counts as changed and the check is slow.
 #
@@ -233,7 +235,7 @@ classify_changes() {
 
 run_inside_fast() {
     local -a changed=() changed_crates=() pkg_args=()
-    local wide manifests rust docs web fmt_all name
+    local wide manifests rust docs web fmt_all name sync_crates web_pid="" web_log="" web_start=0 web_rc=0
     [[ -f "$changed_file" ]] || die "--changed-file needs a readable file"
     mapfile -t changed <"$changed_file"
     if ((${#changed[@]} == 0)); then
@@ -248,6 +250,7 @@ run_inside_fast() {
     stage "toolchain" rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
         --component rustfmt --component clippy
     classify_changes
+    docs_sync_crates
     stage "preflight" bash scripts/ci/linux-preflight.sh rust cargo cargo-nextest node
     log_info "changed files: ${#changed[@]}; crates: ${changed_crates[*]:-none}; workspace-wide: $wide; docs: $docs; web: $web"
     for name in "${changed_crates[@]}"; do pkg_args+=(-p "$name"); done
@@ -269,14 +272,32 @@ run_inside_fast() {
         ((manifests)) && stage "cargo-deny" cargo deny check licenses bans sources
     fi
 
+    if ((web && skip_web == 0)); then
+        web_log="$(mktemp)"
+        web_start=$SECONDS
+        log_info "stage: web (typecheck, lint, test), in the background"
+        run_web_fast >"$web_log" 2>&1 &
+        web_pid=$!
+    fi
     if ((${#changed_crates[@]})); then
         stage "test:rust (${#changed_crates[@]} crates)" run_fast_tests "${changed_crates[*]}" "$filter" 0
     fi
-    if ((docs)); then
-        stage "test:docs-sync" run_fast_tests "gw-server gw-woven" "test(/docs_sync::/)" 1
+    if [[ -n "$sync_crates" ]]; then
+        stage "test:docs-sync" run_fast_tests "$sync_crates" "test(/docs_sync::/)" 1
     fi
-    if ((web && skip_web == 0)); then
-        stage "web (typecheck, lint, test)" run_web_fast
+    if [[ -n "$web_pid" ]]; then
+        wait "$web_pid" || web_rc=$?
+        cat "$web_log"
+        rm -f "$web_log"
+        stage_names+=("web (typecheck, lint, test)")
+        stage_secs+=("$((SECONDS - web_start))")
+        if ((web_rc == 0)); then
+            stage_results+=(PASS)
+        else
+            stage_results+=(FAIL)
+            failed=1
+            log_error "web failed"
+        fi
     fi
     print_stage_table
     return "$failed"
@@ -311,6 +332,33 @@ run_web_fast() {
     done
     cd "$GW_ROOT" || return 1
     return "$rc"
+}
+
+# The docs files each docs_sync test reads (see crates/*/tests/it/docs_sync.rs); the one place the
+# mapping lives. Keep it in step with the tests.
+docs_sync_files() {
+    case "$1" in
+        gw-server) echo "docs/dev/protocol.md docs/dev/realtime.md docs/user/configuration.md docs/user/permissions.md docs/dev/database.md" ;;
+        gw-woven) echo "docs/dev/woven.md" ;;
+    esac
+}
+
+# Sets sync_crates to the crates whose docs_sync tests must run on their own: a file the test reads
+# changed and the crate is not already tested in full.
+docs_sync_crates() {
+    local crate doc file
+    sync_crates=""
+    for crate in gw-server gw-woven; do
+        [[ " ${changed_crates[*]-} " == *" $crate "* ]] && continue
+        for doc in $(docs_sync_files "$crate"); do
+            for file in "${changed[@]}"; do
+                if [[ "$file" == "$doc" ]]; then
+                    sync_crates="${sync_crates:+$sync_crates }$crate"
+                    break 2
+                fi
+            done
+        done
+    done
 }
 
 # run_fast_tests <packages> <filterset> <skip doc tests>: one SQLite nextest run, no retries.
@@ -418,7 +466,8 @@ network="gw-ci-ready-$$"
 # Stops the test container and removes the PostgreSQL container (with its data volume) and
 # network on every exit, including an interrupt or a timeout kill.
 cleanup() {
-    docker kill "$container_name" >/dev/null 2>&1 || true
+    trap '' INT TERM HUP
+    docker rm -f "$container_name" >/dev/null 2>&1 || true
     ((${#scratch_files[@]})) && rm -f "${scratch_files[@]}"
     if ((postgres)); then
         docker rm -f -v "$pg_name" >/dev/null 2>&1 || true
@@ -426,7 +475,11 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+# Exit codes follow 128 + signal. The container runs in the background and the script waits for
+# it, because bash defers a trap until a foreground command ends.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # Waits until PostgreSQL accepts TCP connections. The image's first-start initialisation runs a
 # temporary server on the unix socket only, so a TCP probe does not pass early.
@@ -467,7 +520,7 @@ else
     log_info "docker run $image (fast, no limits)"
 fi
 container_rc=0
-MSYS_NO_PATHCONV=1 docker run --rm --name "$container_name" ${pg_env[@]+"${pg_env[@]}"} \
+MSYS_NO_PATHCONV=1 docker run --rm --init --name "$container_name" ${pg_env[@]+"${pg_env[@]}"} \
     ${limit_args[@]+"${limit_args[@]}"} ${git_mounts[@]+"${git_mounts[@]}"} \
     -v "$GW_ROOT:/work" -w /work \
     -v gw-ci-ready-target:/cache/target \
@@ -478,7 +531,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --name "$container_name" ${pg_env[@]+"${pg_en
     -e CARGO_PROFILE_DEV_DEBUG=0 \
     -e CARGO_PROFILE_TEST_DEBUG=0 \
     -e CI=true \
-    "$image" bash scripts/ci/ci-ready.sh "${args[@]}" || container_rc=$?
+    "$image" bash scripts/ci/ci-ready.sh "${args[@]}" &
+wait "$!" || container_rc=$?
 
 windows_rc=0
 if ((full && windows)); then
