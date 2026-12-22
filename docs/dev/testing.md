@@ -13,7 +13,7 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | `just check-structure` | `scripts/ci/check-structure.sh` (repository layout rules from [conventions](conventions.md)) |
 | `just gen` | `scripts/ci/gen.sh`: regenerates the OpenAPI document and web types; CI checks for drift (see [api](api.md)) |
 | `just verify` | `just lint` then `just test` |
-| `just ci-ready` | `scripts/ci/ci-ready.sh`: the pre-push readiness check (see below) |
+| `just ci-ready` | `scripts/ci/ci-ready.sh`: the fast pre-push check of what changed (see below); `--full` is the one-off worst case |
 | `just e2e-smoke` | `scripts/e2e-smoke.sh`: builds `web/dist` and a debug `gw-server`, starts it on a throwaway data directory and runs the Playwright smoke specs (see [web.md](web.md#sign-in-and-setup-pages)) |
 
 ## Test pyramid
@@ -61,19 +61,48 @@ Defined in `.config/nextest.toml`.
 
 ## Check readiness before pushing
 
-Merge request pipelines can pass while the `develop` pipeline fails on timing-sensitive tests: the linux runner is a shared 16 CPU host running several cargo jobs at once, and the `ci` profile retries a failing test once. `just ci-ready` reproduces that locally:
+`just ci-ready` is the check to run before every push: it proves the change against the pipeline toolchain in about 2 to 5 minutes, and the pipeline stays the full gate.
 
 ```sh
-just ci-ready [--runs N] [--cpus N] [--memory SIZE] [--filter EXPR] [--skip-lint] [--skip-web] [--codegen] [--windows] [--postgres] [--pull]
+just ci-ready [--base REF] [--filter EXPR] [--skip-lint] [--skip-web] [--pull]
+just ci-ready --full [--runs N] [--cpus N] [--memory SIZE] [--codegen] [--windows] [--postgres] [--filter EXPR] [--skip-lint] [--skip-web] [--pull]
 ```
 
-It runs `scripts/ci/ci-ready.sh`, which starts the pipeline image (`PIPELINE_IMAGE` in `.gitlab-ci.yml`, pulled when missing) with `--cpus 4 --memory 8g` and the `.rust-test-memory` variables, and runs the existing CI scripts inside it:
+### Fast check (default)
+
+`scripts/ci/ci-ready.sh` lists the files changed against the merge base with `origin/develop` (committed, staged, unstaged and untracked). `--base REF` picks another ref and `--base HEAD` checks only uncommitted work; when the ref is missing it falls back to `develop`, `origin/main` and `main`, and with none of them every file counts as changed. Git runs on the host, so a git worktree works: the container receives the file list, and in a worktree the repository's git directory is mounted and a replacement `.git` file points at it. The script then starts the pipeline image (`PIPELINE_IMAGE` in `.gitlab-ci.yml`, pulled when missing) without CPU or memory limits and runs the existing CI scripts for what changed. Changed paths map to workspace crates through `cargo metadata`, so a new crate needs no configuration.
+
+| Changed | Runs |
+| --- | --- |
+| Nothing | Nothing |
+| Files of one or more crates | `cargo fmt --check` and `clippy --all-targets --locked -D warnings` for those crates (`-p` each), then one nextest run (`ready` profile: no retries, no stress, SQLite only) and the doc tests of those crates |
+| Root `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` or `.config/` | Clippy for the whole workspace; fmt for the whole workspace only when `rustfmt.toml` or `rust-toolchain.toml` changed; cargo-deny when a manifest, the lockfile or `deny.toml` changed. Tests run only for crates that changed themselves: a whole-workspace test run is far over the budget and the pipeline covers it |
+| Anything | The structure check (`check-structure.sh`), on the host |
+| Markdown, `docs/` or `web/` | The docs link check (`check-docs.sh`), on the host |
+| `docs/` | The `docs_sync` tests of `gw-server` and `gw-woven`, which compare the docs tables with the code |
+| `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume) |
+
+Dependants of a changed crate are not tested; the pipeline does that. The structure and docs checks run on the host because reading every file through the container's bind mount is several times slower.
+
+Every stage prints its duration and the run ends with `ci-ready PASS` or `ci-ready FAIL` (exit code 0 or 1). Measured on a 16 core Docker Desktop host with warm caches while another build ran on the same machine:
+
+| Change | Time |
+| --- | --- |
+| A comment in one crate | 107 s (clippy 36 s, tests 45 s) |
+| A comment in one `web/src` file | 225 s (typecheck, lint and tests in parallel, 197 s) |
+| No changes | 8 s |
+
+A cold cargo cache, or a change that rebuilds the dependency graph (a changed profile or feature set, or the first `docs/` change, which builds the `gw-server` and `gw-woven` test binaries with a different feature set), takes several minutes to well over ten; later runs are warm.
+
+### Full check (one-off)
+
+Use `--full` as a one-off to hunt a flaky test or before a release, never as a pre-push routine: a full pass takes about an hour (the Rust tests, three times through nextest stress mode, took 3620 s of 4138 s in the last pass). It starts the container with `--cpus 4 --memory 8g` and the `.rust-test-memory` variables, like the shared linux runner, and runs the CI scripts for the whole workspace:
 
 1. Rust lint: `check-rust.sh` (fmt, clippy `-D warnings`, cargo-deny) and `check-structure.sh`; `--codegen` adds `check-codegen.sh`
 2. Rust tests: `test-rust.sh pipeline`, like the pipeline's `test:rust` job (one build, the doc tests, then the SQLite run), with the `ready` profile (no retries) and nextest `--stress-count N` (default 3), so the whole suite runs N times per backend; doc tests run once when no `--filter` is given
 3. Web tests: `test-web.sh`, once
 
-Every stage prints its duration. Any failing stage or test run fails the check; it lists the failing tests with their run numbers and ends with `ci-ready PASS` or `ci-ready FAIL` (exit code 0 or 1). `--windows` also runs the Rust tests natively on a Windows host with the same profile and repetition.
+Any failing stage or test run fails the check; it lists the failing tests with their run numbers. `--windows` also runs the Rust tests natively on a Windows host with the same profile and repetition.
 
 `--postgres` adds the PostgreSQL run after the SQLite run, as `test:rust` does on merge requests targeting `develop`: it starts a throwaway PostgreSQL container with the CI service's image digest and flags and trust auth, on a private docker network shared only with the test container (no published port), and removes the container, its data volume and the network on exit, including on an interrupt. The failing-test list names the backend of each failure.
 
@@ -274,7 +303,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 | `lint:rust`, `lint:web`, `lint:structure` | Merge requests, `main` and `develop` | none |
 | `test:rust` | Merge requests, `main` and `develop` | Doc tests, then JUnit per run in the merge request test widget: `junit-sqlite.xml` (not on `develop`) and `junit-postgres.xml` (merge requests targeting `develop`, `develop`; names prefixed `postgres/`) |
 | `test:web` | Merge requests, `main` and `develop` | JUnit in the merge request test widget |
-| `test:rust-coverage` | `develop` only | JUnit and Cobertura coverage in the merge request diff; the SQLite run on `develop` |
+| `test:rust-coverage` | scheduled pipelines only | Cobertura coverage of the SQLite run; a second, instrumented build kept out of push and merge request pipelines |
 | `fuzz:run` | Schedule only | `fuzz/artifacts/` when a target crashes (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |
 
 Reports expire after one week. Tests must not need network access or secrets.
@@ -285,7 +314,7 @@ The Linux test binaries compile once per job. `scripts/ci/test-rust.sh` takes a 
 | --- | --- | --- |
 | `all` (default) | `just test` | Builds and runs nextest, then the doc tests; with `GW_TEST_PG_URL` set each dual-backend test runs both backends in one process |
 | `pipeline` | `test:rust`, `just ci-ready` | One build, then the doc tests and one nextest run per backend in `GW_TEST_BACKENDS` (`sqlite`, `postgres`; default `sqlite`, plus `postgres` when `GW_TEST_PG_URL` is set). Every step runs even after a failure and the exit code reports any failure |
-| `coverage` | `test:rust-coverage` | `cargo llvm-cov nextest` with the `ci` profile; on `develop` it is the SQLite run, so `test:rust` skips its SQLite run there |
+| `coverage` | `test:rust-coverage` | `cargo llvm-cov nextest` with the `ci` profile; `test:rust` still runs SQLite and PostgreSQL in every pipeline |
 
 `GW_TEST_PACKAGES` (space-separated packages) and `GW_NEXTEST_FILTER` (a nextest filterset) narrow any mode, for example `GW_TEST_PACKAGES=gw-db GW_NEXTEST_FILTER='test(/^settings_repo::/)' bash scripts/ci/test-rust.sh pipeline`. Job graph, caches and runner storage: [ci.md](ci.md#rust-test-jobs).
 

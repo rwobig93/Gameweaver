@@ -1,32 +1,55 @@
 #!/usr/bin/env bash
-# Proves a branch is ready for the pipeline before it is pushed: runs the CI lint and test
-# scripts inside the pipeline image on a constrained docker container, with no test retries and
-# the Rust tests repeated, so timing-sensitive tests fail here instead of on the shared runner.
+# Proves a branch is ready for the pipeline before it is pushed, in the pipeline image on docker.
+#
+# Default (fast, run before every push; target 5 minutes or less with warm caches): checks only
+# what changed against the merge base with origin/develop, in an uncapped container using every
+# host core. Changed paths map to crates through cargo metadata.
+#   - cargo fmt --check of the changed crates (the whole workspace when rustfmt.toml or
+#     rust-toolchain.toml changed or a Rust file lies outside every crate)
+#   - clippy (all targets, -D warnings, --locked) for the changed crates; the whole workspace when
+#     a workspace-wide file changed (root Cargo.toml, Cargo.lock, .cargo/, rust-toolchain.toml,
+#     rustfmt.toml, clippy.toml, deny.toml, .config/); cargo-deny when a manifest, the lockfile or
+#     deny.toml changed
+#   - one nextest run (ready profile: no retries, no stress, SQLite only) and the doc tests of the
+#     changed crates; a workspace-wide change tests no crate beyond those it touched, because the
+#     whole-workspace test run costs far more than the budget (the pipeline runs it); when docs/
+#     changed, the docs_sync tests of gw-server and gw-woven run
+#   - structure check when anything changed; docs link check when Markdown, docs/ or web/ changed
+#   - web typecheck, lint and unit tests only when web/ changed
+# Nothing changed: nothing runs. A missing base ref falls back to develop, origin/main, main; with
+# none of them every crate counts as changed and the check is slow.
 #
 # Usage: scripts/ci/ci-ready.sh [options]      (or: just ci-ready [options])
-#   --runs N          Rust test repetitions through nextest stress mode (default 3)
-#   --cpus N          container CPU limit (default 4)
-#   --memory SIZE     container memory limit, docker syntax (default 8g)
-#   --filter EXPR     nextest filterset passed as -E (for example 'package(gw-protocol)')
+#   --base REF        compare against the merge base with REF (default origin/develop); HEAD checks
+#                     only uncommitted changes
+#   --paths FILE      check the paths listed in FILE (one per line) instead of the git changes
 #   --skip-lint       skip fmt, clippy, cargo-deny and the structure check
-#   --skip-web        skip the web tests
-#   --codegen         also run the generated-files drift check (builds gw-server)
-#   --windows         also run the Rust tests natively on this Windows host (ready profile)
-#   --postgres        also run the PostgreSQL half like the pipeline's test:rust job: a throwaway
-#                     PostgreSQL container (the CI service image and flags, trust auth, on a
-#                     private docker network with no published port) is removed on exit
+#   --skip-web        skip the web checks and tests
+#   --filter EXPR     nextest filterset passed as -E (for example "package(gw-protocol)")
 #   --pull            pull the pipeline image before running
+#   --full            the one-off worst-case check, for flaky tests and release preparation (about
+#                     an hour): the whole workspace in a constrained container, Rust tests
+#                     repeated through nextest stress mode, no retries. Enables these options:
+#     --runs N          Rust test repetitions (default 3)
+#     --cpus N          container CPU limit (default 4)
+#     --memory SIZE     container memory limit, docker syntax (default 8g)
+#     --codegen         also run the generated-files drift check (builds gw-server)
+#     --windows         also run the Rust tests natively on this Windows host (ready profile)
+#     --postgres        also run the PostgreSQL half like the pipeline test:rust job: a throwaway
+#                       PostgreSQL container (the CI service image and flags, trust auth, on a
+#                       private docker network with no published port) is removed on exit
 #   -h, --help        show this help
 #
 # Env: PIPELINE_IMAGE overrides the image (default: the one in .gitlab-ci.yml).
 #
-# The Rust tests run like the pipeline's test:rust job (test-rust.sh pipeline): one build, the
+# The full Rust tests run like the pipeline test:rust job (test-rust.sh pipeline): one build, the
 # doc tests, the SQLite run and, with --postgres, the PostgreSQL run.
 #
-# The repository is mounted into the container; cargo target, cargo registry
-# and web/node_modules live in named docker volumes (gw-ci-ready-*), so the host
-# target/ and node_modules stay untouched and reruns are warm. Remove them with
-# `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`.
+# The repository is mounted into the container; cargo target, cargo registry and web/node_modules
+# live in named docker volumes (gw-ci-ready-*), so the host target/ and node_modules stay
+# untouched and reruns are warm. Remove them with
+# `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`. In a git worktree the git
+# directories are mounted so git works inside the container.
 #
 # Exit: 0 every stage passed (final line PASS); 1 any stage or run failed (final line FAIL).
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
@@ -34,21 +57,26 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 cd "$GW_ROOT"
 
 runs=3 cpus=4 memory=8g filter="" skip_lint=0 skip_web=0 codegen=0 windows=0 postgres=0 pull=0 inside=0
+full=0 base="origin/develop" changed_file="" paths_file="" full_only=()
 log_file="${GW_CI_READY_LOG:-/tmp/ci-ready-tests.log}"
 
 usage() { sed -n '2,/^# Exit:/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
 while (($#)); do
     case "$1" in
-        --runs) runs="${2:?--runs needs a value}"; shift 2 ;;
-        --cpus) cpus="${2:?--cpus needs a value}"; shift 2 ;;
-        --memory) memory="${2:?--memory needs a value}"; shift 2 ;;
+        --full) full=1; shift ;;
+        --base) base="${2:?--base needs a value}"; shift 2 ;;
+        --paths) paths_file="${2:?--paths needs a value}"; shift 2 ;;
+        --changed-file) changed_file="${2:?--changed-file needs a value}"; shift 2 ;;
+        --runs) runs="${2:?--runs needs a value}"; full_only+=("$1"); shift 2 ;;
+        --cpus) cpus="${2:?--cpus needs a value}"; full_only+=("$1"); shift 2 ;;
+        --memory) memory="${2:?--memory needs a value}"; full_only+=("$1"); shift 2 ;;
         --filter) filter="${2:?--filter needs a value}"; shift 2 ;;
         --skip-lint) skip_lint=1; shift ;;
         --skip-web) skip_web=1; shift ;;
-        --codegen) codegen=1; shift ;;
-        --windows) windows=1; shift ;;
-        --postgres) postgres=1; shift ;;
+        --codegen) codegen=1; full_only+=("$1"); shift ;;
+        --windows) windows=1; full_only+=("$1"); shift ;;
+        --postgres) postgres=1; full_only+=("$1"); shift ;;
         --pull) pull=1; shift ;;
         --inside) inside=1; shift ;;
         -h | --help) usage; exit 0 ;;
@@ -56,6 +84,7 @@ while (($#)); do
     esac
 done
 [[ "$runs" =~ ^[1-9][0-9]*$ ]] || die "--runs must be a positive integer"
+((full == 0 && ${#full_only[@]} > 0)) && die "${full_only[*]} need --full (see --help)"
 
 # --- stage helpers (both modes) ---------------------------------------------------------
 
@@ -157,8 +186,144 @@ run_inside() {
     return "$failed"
 }
 
+# --- inside the container: fast mode -----------------------------------------------------
+
+# Prints "<crate name> <directory relative to the repository>" for every workspace crate.
+workspace_crates() {
+    cargo metadata --no-deps --format-version 1 --locked | node -e '
+        const root = process.argv[1] + "/";
+        const meta = JSON.parse(require("fs").readFileSync(0, "utf8"));
+        for (const pkg of meta.packages) {
+            const dir = pkg.manifest_path.replace(/[\\/]Cargo\.toml$/, "").replace(/\\/g, "/");
+            if (dir.startsWith(root)) console.log(pkg.name + " " + dir.slice(root.length));
+        }' "$GW_ROOT"
+}
+
+# Splits the changed files into the fast-mode scope: sets changed_crates (names), wide (1 when a
+# workspace-wide Rust file changed), manifests (1 when dependencies or deny rules may have
+# changed), rust, docs and web (1 when that area changed).
+classify_changes() {
+    local file name dir crate_list in_crate
+    changed_crates=() wide=0 manifests=0 rust=0 docs=0 web=0 fmt_all=0
+    crate_list="$(workspace_crates)"
+    for file in "${changed[@]}"; do
+        case "$file" in
+            Cargo.toml | Cargo.lock | rust-toolchain.toml | rustfmt.toml | clippy.toml | deny.toml | .cargo/* | .config/*)
+                wide=1 rust=1 ;;
+        esac
+        case "$file" in
+            rustfmt.toml | rust-toolchain.toml) fmt_all=1 ;;
+        esac
+        case "$file" in
+            Cargo.toml | Cargo.lock | deny.toml | */Cargo.toml) manifests=1 ;;
+            docs/* | *.md) docs=1 ;;
+            web/*) web=1 ;;
+            *.rs) rust=1 ;;
+        esac
+        in_crate=0
+        while read -r name dir; do
+            if [[ "$file" == "$dir"/* ]]; then
+                rust=1 in_crate=1
+                [[ " ${changed_crates[*]-} " == *" $name "* ]] || changed_crates+=("$name")
+            fi
+        done <<<"$crate_list"
+        if [[ "$file" == *.rs && $in_crate == 0 ]]; then fmt_all=1; fi
+    done
+}
+
+run_inside_fast() {
+    local -a changed=() changed_crates=() pkg_args=()
+    local wide manifests rust docs web fmt_all name
+    [[ -f "$changed_file" ]] || die "--changed-file needs a readable file"
+    mapfile -t changed <"$changed_file"
+    if ((${#changed[@]} == 0)); then
+        log_ok "no changes against $base: nothing to check"
+        return 0
+    fi
+
+    RUSTUP_TOOLCHAIN="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+    export RUSTUP_TOOLCHAIN
+    git config --global --add safe.directory "$GW_ROOT"
+    git config --global --add safe.directory "$GW_ROOT/.git"
+    stage "toolchain" rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
+        --component rustfmt --component clippy
+    classify_changes
+    stage "preflight" bash scripts/ci/linux-preflight.sh rust cargo cargo-nextest node
+    log_info "changed files: ${#changed[@]}; crates: ${changed_crates[*]:-none}; workspace-wide: $wide; docs: $docs; web: $web"
+    for name in "${changed_crates[@]}"; do pkg_args+=(-p "$name"); done
+
+    if ((skip_lint == 0)); then
+        if ((rust)); then
+            # Formatting reads every source file through the bind mount, so it stays on the changed crates.
+            if ((fmt_all)); then
+                stage "fmt" cargo fmt --all -- --check
+            elif ((${#changed_crates[@]})); then
+                stage "fmt" cargo fmt "${pkg_args[@]}" -- --check
+            fi
+            if ((wide)); then
+                stage "clippy (workspace)" cargo clippy --workspace --all-targets --locked -- -D warnings
+            elif ((${#changed_crates[@]})); then
+                stage "clippy (${#changed_crates[@]} crates)" cargo clippy "${pkg_args[@]}" --all-targets --locked -- -D warnings
+            fi
+        fi
+        ((manifests)) && stage "cargo-deny" cargo deny check licenses bans sources
+    fi
+
+    if ((${#changed_crates[@]})); then
+        stage "test:rust (${#changed_crates[@]} crates)" run_fast_tests "${changed_crates[*]}" "$filter" 0
+    fi
+    if ((docs)); then
+        stage "test:docs-sync" run_fast_tests "gw-server gw-woven" "test(/docs_sync::/)" 1
+    fi
+    if ((web && skip_web == 0)); then
+        stage "web (typecheck, lint, test)" run_web_fast
+    fi
+    print_stage_table
+    return "$failed"
+}
+
+# The web typecheck, lint and unit tests, the same pnpm scripts as check-web.sh and test-web.sh,
+# run side by side on a copy of web/ in the container filesystem: the bind mounted checkout makes
+# every file read several times slower. node_modules stays on its volume.
+run_web_fast() {
+    local work=/tmp/web-ci logs job rc=0 start
+    local -a jobs=(typecheck lint test) pids=()
+    (cd web && pnpm install --frozen-lockfile) || return 1
+    rm -rf "$work"
+    mkdir -p "$work"
+    tar -C web --exclude=node_modules --exclude=dist -cf - . | tar -C "$work" -xf -
+    ln -s "$GW_ROOT/web/node_modules" "$work/node_modules"
+    logs="$(mktemp -d)"
+    cd "$work" || return 1
+    for job in "${jobs[@]}"; do
+        (start=$SECONDS; rc=0; pnpm "$job" >"$logs/$job.log" 2>&1 || rc=$?; echo "$((SECONDS - start))" >"$logs/$job.secs"; exit "$rc") &
+        pids+=("$!")
+    done
+    for i in "${!jobs[@]}"; do
+        job="${jobs[$i]}"
+        if wait "${pids[$i]}"; then
+            log_ok "web $job ($(cat "$logs/$job.secs")s)"
+        else
+            rc=1
+            log_error "web $job failed; output:"
+            cat "$logs/$job.log" >&2
+        fi
+    done
+    cd "$GW_ROOT" || return 1
+    return "$rc"
+}
+
+# run_fast_tests <packages> <filterset> <skip doc tests>: one SQLite nextest run, no retries.
+run_fast_tests() {
+    local skip_doc="$3"
+    [[ -n "$2" ]] && skip_doc=1
+    GW_NEXTEST_PROFILE=ready GW_TEST_BACKENDS=sqlite GW_TEST_PACKAGES="$1" \
+        GW_NEXTEST_FILTER="$2" GW_SKIP_DOCTESTS="$skip_doc" \
+        bash scripts/ci/test-rust.sh pipeline
+}
+
 if ((inside)); then
-    run_inside
+    if ((full)); then run_inside; else run_inside_fast; fi
     exit $?
 fi
 
@@ -175,12 +340,67 @@ if ((pull == 1)) || ! docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 start_all=$SECONDS
-args=(--inside --runs "$runs")
+scratch_files=()
+args=(--inside --base "$base")
 [[ -n "$filter" ]] && args+=(--filter "$filter")
 ((skip_lint)) && args+=(--skip-lint)
 ((skip_web)) && args+=(--skip-web)
-((codegen)) && args+=(--codegen)
-((postgres)) && args+=(--postgres)
+if ((full)); then
+    args+=(--full --runs "$runs")
+    ((codegen)) && args+=(--codegen)
+    ((postgres)) && args+=(--postgres)
+fi
+
+# Prints the files changed against the merge base with the first existing ref of the candidates
+# (committed, staged, unstaged and untracked; one path per line, NUL-safe paths are not expected
+# in this repository). With no usable ref every tracked file counts as changed.
+changed_files() {
+    local ref merge_base=""
+    for ref in "$base" develop origin/main main; do
+        if merge_base="$(git merge-base HEAD "$ref" 2>/dev/null)"; then
+            [[ "$ref" == "$base" ]] || log_warn "base $base not found; comparing against $ref" >&2
+            break
+        fi
+        merge_base=""
+    done
+    if [[ -z "$merge_base" ]]; then
+        log_warn "no base ref found (tried $base, develop, origin/main, main); treating every file as changed" >&2
+        git ls-files --cached --others --exclude-standard
+        return
+    fi
+    { git diff --name-only --no-renames "$merge_base" --; git ls-files --others --exclude-standard; } | sort -u
+}
+
+# Fast mode: the changed set is computed here, where git works, and handed to the container.
+if ((full == 0)); then
+    mkdir -p "$GW_ROOT/temp"
+    changed_list="$GW_ROOT/temp/ci-ready-changed.$$"
+    scratch_files+=("$changed_list")
+    if [[ -n "$paths_file" ]]; then cp "$paths_file" "$changed_list"; else changed_files >"$changed_list"; fi
+    log_info "changed files against $base: $(wc -l <"$changed_list")"
+    # The structure and docs link checks read every file of the tree, which is far slower through
+    # the container bind mount than on the host, and need only git, grep and awk.
+    if [[ -s "$changed_list" ]]; then
+        ((skip_lint)) || stage "check-structure" sh scripts/ci/check-structure.sh
+        if grep -qE '(\.md|^docs/.*|^web/.*)$' "$changed_list"; then
+            stage "check-docs" bash scripts/ci/check-docs.sh
+        fi
+    fi
+    args+=(--changed-file "/work/temp/ci-ready-changed.$$")
+fi
+
+# A git worktree has a .git file naming a host path that does not exist in the container. Mount
+# the repository git directory, and a replacement .git file that points at it, so git works inside.
+git_mounts=()
+if [[ -f .git ]]; then
+    git_common="$(git rev-parse --path-format=absolute --git-common-dir)"
+    git_dir="$(git rev-parse --path-format=absolute --absolute-git-dir)"
+    mkdir -p "$GW_ROOT/temp"
+    git_file="$GW_ROOT/temp/ci-ready-gitfile.$$"
+    scratch_files+=("$git_file")
+    printf "gitdir: /gitcommon/%s\n" "${git_dir#"$git_common"/}" >"$git_file"
+    git_mounts=(-v "$git_common:/gitcommon:ro" -v "$git_file:/work/.git:ro" -e GIT_OPTIONAL_LOCKS=0)
+fi
 
 # Fresh named volumes are root-owned; hand them to the image user once.
 MSYS_NO_PATHCONV=1 docker run --rm --user 0 \
@@ -188,8 +408,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --user 0 \
     -v gw-ci-ready-cargo-registry:/home/pipeline/.cargo/registry \
     -v gw-ci-ready-cargo-git:/home/pipeline/.cargo/git \
     -v gw-ci-ready-node-modules:/work/web/node_modules \
-    -v gw-ci-ready-pnpm-store:/pnpm/store \
-    --entrypoint sh "$image" -c 'for d in /cache/target /home/pipeline/.cargo/registry /home/pipeline/.cargo/git /work/web/node_modules /pnpm/store; do [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"; done' ||
+    --entrypoint sh "$image" -c 'for d in /cache/target /home/pipeline/.cargo/registry /home/pipeline/.cargo/git /work/web/node_modules; do [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"; done' ||
     die "cannot prepare the docker volumes"
 
 container_name="gw-ci-ready-$$"
@@ -200,6 +419,7 @@ network="gw-ci-ready-$$"
 # network on every exit, including an interrupt or a timeout kill.
 cleanup() {
     docker kill "$container_name" >/dev/null 2>&1 || true
+    ((${#scratch_files[@]})) && rm -f "${scratch_files[@]}"
     if ((postgres)); then
         docker rm -f -v "$pg_name" >/dev/null 2>&1 || true
         docker network rm "$network" >/dev/null 2>&1 || true
@@ -237,26 +457,31 @@ fi
 # user with its home on a volume-backed cargo registry; the repository is mounted read-write
 # because the web and nextest steps write under it.
 # MSYS_NO_PATHCONV stops Git Bash rewriting the container paths below.
-log_info "docker run $image (cpus $cpus, memory $memory, runs $runs)"
+# Fast mode sets no CPU or memory limit and lets cargo use every core; --full constrains the
+# container like the pipeline runner.
+if ((full)); then
+    limit_args=(--cpus "$cpus" --memory "$memory" -e CARGO_BUILD_JOBS=4)
+    log_info "docker run $image --full (cpus $cpus, memory $memory, runs $runs)"
+else
+    limit_args=()
+    log_info "docker run $image (fast, no limits)"
+fi
 container_rc=0
 MSYS_NO_PATHCONV=1 docker run --rm --name "$container_name" ${pg_env[@]+"${pg_env[@]}"} \
-    --cpus "$cpus" --memory "$memory" \
+    ${limit_args[@]+"${limit_args[@]}"} ${git_mounts[@]+"${git_mounts[@]}"} \
     -v "$GW_ROOT:/work" -w /work \
     -v gw-ci-ready-target:/cache/target \
     -v gw-ci-ready-cargo-registry:/home/pipeline/.cargo/registry \
     -v gw-ci-ready-cargo-git:/home/pipeline/.cargo/git \
     -v gw-ci-ready-node-modules:/work/web/node_modules \
-    -v gw-ci-ready-pnpm-store:/pnpm/store \
     -e CARGO_TARGET_DIR=/cache/target \
-    -e CARGO_BUILD_JOBS=4 \
     -e CARGO_PROFILE_DEV_DEBUG=0 \
     -e CARGO_PROFILE_TEST_DEBUG=0 \
-    -e npm_config_store_dir=/pnpm/store \
     -e CI=true \
     "$image" bash scripts/ci/ci-ready.sh "${args[@]}" || container_rc=$?
 
 windows_rc=0
-if ((windows)); then
+if ((full && windows)); then
     log_info "native rust tests (ready profile, x$runs)"
     GW_NEXTEST_PROFILE=ready \
         GW_NEXTEST_ARGS="--stress-count $runs" GW_NEXTEST_FILTER="$filter" \
@@ -265,9 +490,11 @@ if ((windows)); then
 fi
 
 elapsed=$((SECONDS - start_all))
-if ((container_rc == 0 && windows_rc == 0)); then
+((${#stage_names[@]})) && { log_info "host stages"; print_stage_table; }
+if ((container_rc == 0 && windows_rc == 0 && failed == 0)); then
     log_ok "ci-ready PASS (${elapsed}s): ready to push"
 else
+    ((failed != 0)) && log_error "host checks failed"
     ((container_rc != 0)) && log_error "linux container checks failed (exit $container_rc)"
     ((windows_rc != 0)) && log_error "native windows tests failed (exit $windows_rc)"
     log_error "ci-ready FAIL (${elapsed}s): not ready to push"

@@ -70,7 +70,7 @@ e2e-smoke *args:
 test-release-scripts:
     bash scripts/ci/tests/release-versioning.sh
 
-# Prove the branch is ready for the pipeline: lint and repeated no-retry tests in the pipeline image on a constrained container (see --help)
+# Fast pre-push check of what changed against origin/develop in the pipeline image; --full is the one-off worst-case run (see --help)
 ci-ready *args:
     bash scripts/ci/ci-ready.sh {{ args }}
 

@@ -121,7 +121,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, uninstall.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
 - scripts/ - development, setup and human-run scripts (setup-dev, dev, screenshots, e2e-smoke, docker-build-local, setup-gitlab-project)
-- scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release, codegen (gen.sh, check-codegen.sh)); ci-ready.sh is the pre-push readiness check (`just ci-ready`)
+- scripts/ci/ - pipeline scripts shared with local runs (check, test, build, package, sign, release, codegen (gen.sh, check-codegen.sh)); ci-ready.sh is the fast changed-only pre-push check (`just ci-ready`; `--full` is the one-off worst case)
 - scripts/lib/ - shared shell and PowerShell helpers
 - .gitlab-ci.yml, .gitlab/ci/ - pipeline split by concern: templates.yml (hidden templates), lint.yml, guards.yml (MR guards), test.yml, security.yml, windows.yml, build.yml, release.yml, package.yml, docs.yml (docs:rustdoc); docs/dev/ci.md
 - scripts/ci/{check-rust,check-web,check-yaml,check-structure,test-rust,test-web,lint-commits,gate-report,audit}.sh, scripts/ci/ci-cache.sh, scripts/ci/linux-preflight.sh, scripts/ci/{windows-preflight,rust-windows}.ps1, scripts/ci/windows-tools.psd1, scripts/ci/tls-smoke.{sh,ps1} - checks, test runners, cache bounding and runner preflights called by the pipeline and the justfile; docs/dev/ci.md, docs/dev/testing.md

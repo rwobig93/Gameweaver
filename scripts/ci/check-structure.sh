@@ -62,12 +62,7 @@ check_temp_committed() {
 
 check_em_dash() {
     dash="$(printf '\342\200\224')"
-    printf '%s\n' "$files" | grep -E '^docs/.*\.md$' | while IFS= read -r doc; do
-        [ -f "$doc" ] || continue
-        if grep -Fq -- "$dash" "$doc"; then
-            printf '%s\n' "$doc"
-        fi
-    done
+    printf '%s\n' "$files" | grep -E '^docs/.*\.md$' | tr '\n' '\0' | xargs -0 -r grep -slF -- "$dash" || true
 }
 
 check_crate_names() {
@@ -75,15 +70,8 @@ check_crate_names() {
 }
 
 check_unsafe_allow() {
-    printf '%s\n' "$files" | grep -E '\.rs$' | while IFS= read -r source; do
-        [ -f "$source" ] || continue
-        case "$source" in
-        crates/gw-woven/* | crates/gw-shim/* | crates/gw-common/*) continue ;;
-        esac
-        if grep -Eq '#!?\[allow\([^]]*unsafe_code' "$source"; then
-            printf '%s\n' "$source"
-        fi
-    done
+    printf '%s\n' "$files" | grep -E '\.rs$' | grep -vE '^crates/(gw-woven|gw-shim|gw-common)/' | tr '\n' '\0' |
+        xargs -0 -r grep -slE '#!?\[allow\([^]]*unsafe_code' || true
 }
 
 # Each crate links one integration test binary: every test file is a module of tests/it/main.rs.
