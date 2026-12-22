@@ -25,6 +25,7 @@ use gw_server::auth::session::{ClientInfo, Sessions};
 use gw_server::auth::tokens::TokenSecret;
 use gw_server::auth::{now, timestamp};
 use gw_server::client_ip::ClientIp;
+use gw_server::config::ServerConfig;
 use gw_server::rbac::catalog::{Level, Verb};
 use gw_server::rbac::manage::owner_row;
 use gw_server::rbac::scope::{EntityLookup, LookupFuture, Scope, ScopeKind};
@@ -218,7 +219,12 @@ fn random_id() -> String {
 impl World {
     /// Seed the world on a migrated database.
     pub async fn new(db: Db) -> Self {
-        let app = TestApp::new(db.clone());
+        Self::with_config(db, |_| {}).await
+    }
+
+    /// Seed the world on a migrated database, with `adjust` applied to the test configuration.
+    pub async fn with_config(db: Db, adjust: impl FnOnce(&mut ServerConfig)) -> Self {
+        let app = TestApp::with_config(db.clone(), adjust);
         let entities = Entities {
             host_own: random_id(),
             host_other: random_id(),

@@ -162,11 +162,10 @@ impl<'a> Accounts<'a> {
                 .and_then(|u| u.password_hash.as_deref());
             let verified = self.auth.passwords.verify(password, stored).await?;
             // A self-registered account whose address is unconfirmed is refused like a wrong
-            // password, after the same hash work.
-            let unconfirmed = match &user {
-                Some(user) => self.users().is_pending_registration(&user.id).await?,
-                None => false,
-            };
+            // password, after the same hash work. The lookup also runs for unknown accounts,
+            // with an id no account has, so both paths make the same database round trips.
+            let pending_id = user.as_ref().map_or("", |u| u.id.as_str());
+            let unconfirmed = self.users().is_pending_registration(pending_id).await?;
             Ok::<_, AuthError>((user, verified, unconfirmed))
         }
         .await;
