@@ -1,7 +1,7 @@
 //! Game definitions, profile layering and placeholder rendering for supported game servers.
 //!
 //! - [`model`]: the definition ([`Definition`]) and overlay ([`ProfileOverlay`]) types.
-//! - [`resolve`]: game default, then shared profile, then server override, with provenance.
+//! - [`mod@resolve`]: game default, then shared profile, then server override, with provenance.
 //! - [`placeholders`]: `{{gw.<name>}}` templates and per-format escaping.
 //! - [`formats`]: the INI, XML, JSON and raw config merge engine.
 //! - [`launch`]: argv construction for launch steps; no shell is ever involved.

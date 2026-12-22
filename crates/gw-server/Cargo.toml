@@ -15,6 +15,10 @@ workspace = true
 # be signed for them. Never enabled in release builds; the tests enable it below.
 test-support = []
 
+# Seed data and fake hosts for the documentation screenshots (`gw-server demo seed`). Never
+# enabled in release or dist builds; the release feature assertion checks it.
+demo = ["dep:gw-testkit"]
+
 [dependencies]
 anyhow.workspace = true
 argon2.workspace = true
@@ -31,6 +35,7 @@ gw-db.workspace = true
 gw-gamedef.workspace = true
 gw-protocol = { workspace = true, features = ["openapi"] }
 gw-query.workspace = true
+gw-testkit = { workspace = true, optional = true }
 gw-update = { workspace = true, features = ["net"] }
 # Shares the helper's paths, install-kind check and launcher; never runs privileged code.
 gw-update-helper.workspace = true
@@ -75,6 +80,7 @@ gw-common.workspace = true
 windows-service.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 # Swaps in the test-only release keys so the signed fixtures verify.
 gw-update = { workspace = true, features = ["test-keys", "net"] }
 gw-server = { path = ".", features = ["test-support"] }

@@ -362,7 +362,7 @@ impl Artifact {
     }
 }
 
-/// A manifest that passed the schema check. Only [`crate::verify`] hands one out, wrapped in
+/// A manifest that passed the schema check. Only [`crate::verify()`] hands one out, wrapped in
 /// [`crate::Verified`], so its content is always signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {

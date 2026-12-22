@@ -16,6 +16,22 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | `just ci-ready` | `scripts/ci/ci-ready.sh`: the pre-push readiness check (see below) |
 | `just e2e-smoke` | `scripts/e2e-smoke.sh`: builds `web/dist` and a debug `gw-server`, starts it on a throwaway data directory and runs the Playwright smoke specs (see [web.md](web.md#sign-in-and-setup-pages)) |
 
+## Test pyramid
+
+| Layer | Where | Runs in | Details |
+| --- | --- | --- | --- |
+| Unit | `#[cfg(test)]` modules next to the Rust code; Vitest files (`*.test.ts`, `*.test.tsx`) next to the web code | `just test`, `test:rust`, `test:web` | [Web tests](#web-tests) |
+| Integration on both databases | `crates/<crate>/tests/it/`; repository suites and API tests run each body on SQLite, then on PostgreSQL | `just test` (PostgreSQL when `GW_TEST_PG_URL` is set), `test:rust` | [Integration test layout](#integration-test-layout), [PostgreSQL tests](#postgresql-tests) |
+| Authorization | One allow, deny and not-found row per route through `authz_cases`, plus the route by principal matrix | `test:rust` | [Authorization tests](#authorization-tests) |
+| Woven and shim | The fake Woven of `gw-testkit` against the real server listener, and Woven against the real server | `test:rust` | [Woven and shim tests](#woven-and-shim-tests) |
+| Packaging and install scripts | Shell and PowerShell tests of the install scripts, NSIS, nfpm packages and release scripts | Pipeline: `test:install-scripts`, `test:nfpm-keys`, `test:nfpm-build`, `test:nfpm-deb`, `test:nfpm-rpm`, `test:windows-packaging`, `test:ci-script-fixtures`, `release:test-scripts` (version and release notes scripts only), `release:test-publish`, `package:nsis-woven` (NSIS tests). Locally: `scripts/ci/test-install-scripts.sh`, `scripts/ci/test-nfpm-packages.sh` (usage in its header), `just test-windows-packaging` | [Linux](#linux-packaging-tests) and [Windows](#windows-packaging-tests) packaging tests |
+| Property and fuzz | `crates/<crate>/tests/it/prop_<area>.rs` (proptest) and `fuzz/` (cargo-fuzz) over every parser of untrusted input | Property tests: `just test`, `test:rust`. Fuzz targets: `fuzz:run`, schedule only | [Fuzzing and property tests](#fuzzing-and-property-tests) |
+| Playwright end to end | `web/e2e/`: mocked specs on the Vite dev server, real-server smoke specs | Locally: `pnpm test:e2e`, `just e2e-smoke` | [End-to-end specs](#end-to-end-specs) |
+| Accessibility | `web/e2e/a11y.spec.ts`: axe over every route and theme | Locally | [accessibility.md](accessibility.md) |
+| Screenshots | `web/e2e/docs-screenshots.spec.ts` over seeded demo data | Locally: `just screenshots` | [Documentation screenshots](#documentation-screenshots) |
+
+The Playwright layers are not pipeline jobs; run them before a merge request that changes pages. A test never needs network access or secrets.
+
 ## Integration test layout
 
 Each crate builds one integration test binary, so the crate and its dependencies link once instead of once per test file:
@@ -146,6 +162,20 @@ async fn start_allow_deny_and_hide() {
 - Rows use a fresh session per row and distinct client addresses, so sign-in throttling and session revocation in one row do not affect the next
 - `tests/it/authz_routes.rs` fails when a route has no policy or a public route is added without updating its list; update `PUBLIC` there only for routes that must work without signing in
 
+### Authorization matrix
+
+`tests/it/authz_matrix.rs` calls every route of the server API as eight principals (anonymous, Woven, disabled, unrelated, owner, service account with a narrow token, Operator and Admin) against the caller's own, another and a nonexistent entity, about 2,000 requests per backend, and checks each answer against what the route is meant to need. It audits the feature rows above and does not replace them: the seeded entities have no rows behind them, so an allowed caller usually reaches a handler answer such as 404 or a validation error, and the feature modules assert the exact allowed answers with real data.
+
+- `tests/support/authz_expected.rs` holds one row per route with its `Need` (`Public`, `PublicBySetting`, `Session`, `Mine`, `Global(verbs)` or `Scoped(verbs)`), written independently of the router's own policy table
+- What each principal must get is derived from the `Need`, the verbs the principal's roles hold (read from the database) and the relation: signed-out callers get 401, callers without the verb 403 or 404, scoped routes hide entities from callers without access (404, or 400, 415 and 422 when body validation runs first), and a caller the guard lets through gets anything but 401, 403 and 500
+- A success body for an unrelated or owning caller must not name entities that caller cannot see, and a mutating or reading route must not succeed for an id that does not exist
+- The answer check is split into ten shards (`every_route_answers_every_principal_as_declared_shard_0` to `_9`): shard `n` calls the routes whose position in `EXPECTED` modulo ten is `n`, each in its own world, so nextest runs them concurrently and each takes about 15 to 20 s on SQLite instead of one 150 s test. A request keeps its position in the whole matrix, so client addresses stay unique across shards. `the_shards_cover_every_route_exactly_once` fails when a shard test is missing or a route is in no shard or two; the two coverage checks below still read the whole table
+- Missing rows are detected two ways: `every_router_route_has_a_matrix_row_and_the_same_policy` compares the router's routes and policies with the table (a new route, a removed route or a changed policy fails it), and `every_route_has_deny_allow_and_hidden_rows` fails when a route produces no deny, allow, unknown-entity or hidden row
+- To add a route: add its row to `EXPECTED`, run `cargo nextest run -p gw-server authz_matrix::`, and fix the route or, for an id that legitimately succeeds, name it in `SUCCEEDS_FOR_UNKNOWN_IDS` with the reason. Path parameters bind by name: `{id}` after `users`, `roles`, `grants`, `hosts`, `servers`, `profiles`, `service-accounts` or `tokens` takes the world's entities, any other parameter a fixed unknown id
+- `tests/it/authz_woven.rs` is the same audit for the Woven listener: one table over every listener route with no client certificate, another host's certificate and the right host's certificate over real TLS, failing when the listener serves a path the table does not name
+- `tests/it/setup_race.rs` races eight first-run setup requests from separate tasks: exactly one creates the Admin and no loser leaves an account
+- Edge cases live with their features: the grant ceiling and superset rule, the last-admin guard and live revocation in `rbac_api.rs`, disabled accounts in `users_admin.rs`, socket topics and live revocation in `ws_browser.rs`, backup restore and orphaned backups in `backups_api.rs`, Steam accounts in `steam_accounts_api.rs`, mods in `mods_api.rs` and Woven update pushes in `woven_updates.rs`
+
 ## Woven and shim tests
 
 - `gw-testkit` holds the configurable fake Woven (`fake_woven.rs`: any certificate, raw frames, spoofed `hello`) and throwaway CAs and forged certificates (`pki.rs`). Server tests drive it through `crates/gw-server/tests/support/woven_session.rs`; `gw-woven` tests (`tests/it/conn.rs`, `tests/it/exec.rs`) run Woven against the real server listener.
@@ -156,11 +186,13 @@ async fn start_allow_deny_and_hide() {
 
 ## Windows packaging tests
 
-`just test-windows-packaging` runs `scripts/ci/test-windows-packaging.ps1` on Windows without elevation: the install script helpers, the zip packaging against a fake release and, when `openssl` is available, the pinned HTTPS client against a local TLS 1.3 server. See [windows-packaging.md](windows-packaging.md). Service registration, ACLs and real installs are owner checks because they need an elevated session.
+`just test-windows-packaging` runs `scripts/ci/test-windows-packaging.ps1` on Windows without elevation: the install script helpers, the zip packaging against a fake release and, when `openssl` is available, the pinned HTTPS client against a local TLS 1.3 server. The `test:windows-packaging` job runs it on merge requests and protected branches with `GW_REQUIRE_TLS_CASES=1`, so a runner without openssl fails the job instead of skipping the pinned client cases. See [windows-packaging.md](windows-packaging.md). Service registration, ACLs and real installs are owner checks because they need an elevated session.
 
 ## Linux packaging tests
 
-`scripts/ci/test-install-scripts.sh` tests `install.sh`, `uninstall.sh` and `package-tarball.sh` without root, systemd or a network (installs go under a prefix, the registry download is stubbed and server mode runs against a local `openssl s_server`). Run it on Ubuntu 24.04 (dash, mawk) as shown in [linux-packaging.md](linux-packaging.md#tests). Real installs, updates and rollbacks are owner checks because they need root and systemd.
+`scripts/ci/test-install-scripts.sh` tests `install.sh`, `uninstall.sh` and `package-tarball.sh` without root, systemd or a network (installs go under a prefix, the registry download is stubbed and server mode runs against a local `openssl s_server`). Run it on Ubuntu 24.04 (dash, mawk) as shown in [linux-packaging.md](linux-packaging.md#tests). The pipeline runs it as `test:install-scripts` in a pinned Ubuntu 24.04 container with openssl and curl installed and `GW_REQUIRE_TLS_CASES=1` (a missing tool fails the job instead of skipping the CA pinning cases). `scripts/ci/test-nfpm-packages.sh` runs as a chain of plain-container jobs: `test:nfpm-keys` (Fedora, throwaway rpm keys), `test:nfpm-build` (pipeline image, nfpm), `test:nfpm-deb` (Ubuntu) and `test:nfpm-rpm` (Fedora); the packages travel as 1 hour artifacts. `scripts/ci/tests/check-environment-scope.sh` (job `test:ci-script-fixtures`) breaks one rule of the production environment guard per case and expects the guard to refuse it. Real installs, updates and rollbacks are owner checks because they need root and systemd.
+
+`scripts/ci/tests/package-nsis.sh` tests `package-nsis.sh` and the `makensis` minimum of `linux-preflight.sh` (input checks, fake `makensis` 3.10, and real builds of the four setups from stand-in binaries when `makensis` 3.11 or newer is on `PATH`); `package:nsis-woven` runs it first. Details: [windows-packaging.md](windows-packaging.md#nsis-installers). Installing, upgrading and uninstalling on Windows are manual checks.
 
 ## Web tests
 
@@ -174,6 +206,17 @@ Two kinds of Playwright spec live in `web/e2e/`:
 - Real-server specs (`smoke-*.spec.ts`, `bash scripts/e2e-smoke.sh`): `fixtures/smoke.ts` creates or signs in the shared admin (`SmokeApi`), runs a plain SMTP listener (`SmtpStub`) so invitations arrive, creates people through the invitation flow and computes TOTP codes. Sign-ins are limited to five in a burst and then one every twelve seconds per address, so specs sign in once per person through `SmokeApi.signIn` and hand the session to a browser with `browserContext`; the script forces `commands.retention_days` through `GW_SETTING__COMMANDS__RETENTION_DAYS` so the settings page can be checked for a read-only field. The ten minute step-up freshness window cannot elapse in a test, so the step-up spec injects the first refusal and runs the real code verification.
 
 Run the mocked specs with `pnpm test:e2e` and the real-server specs from Git Bash with `bash scripts/e2e-smoke.sh` (`just e2e-smoke` fails from pwsh); pass a spec name to run one file. Both configs use long timeouts because the dev server compiles routes on first visit and the debug server hashes passwords slowly. Specs wait on conditions with bounded deadlines, never fixed sleeps.
+
+### Documentation screenshots
+
+`web/e2e/docs-screenshots.spec.ts` (Playwright project `docs-screenshots`) takes every image on the [screenshots page](../screenshots.md) from a server seeded by `gw-server demo seed`; run it with `just screenshots`, see [setup.md](setup.md#regenerate-the-screenshots).
+
+- The `demo` cargo feature of `gw-server` (`crates/gw-server/src/demo/`) holds the seed. It is not a default feature and no release or dist build enables it: `cargo tree -p gw-server -e features` must not list `feature "demo"` for a release build. Never enable it in a packaging job.
+- `demo seed` needs a running server on an empty database. It creates an admin and a viewer account with passwords generated for each run (written to the `--credentials-out` JSON file, never stored in the source), enrolls three fake hosts through the real Woven listener with the fake Woven of `gw-testkit`, and inserts games with versions and files, six servers in mixed states, backups, activity, notifications, audit entries and six hours of metric history. It then stays running so the hosts report as online and send inventory, server states, console lines and metrics, and it exits on Ctrl+C or SIGTERM. `--ready-file` is created once the data is in place.
+- The spec signs in as the demo admin and points SMTP at the local stub (`SmtpStub`) so the settings count as verified and no setup banner shows. It uses the Dark theme at 1440x900 with reduced motion, animations disabled and the caret hidden; relative times and chart lines are masked because they change on every run.
+- Dates, relative times, progress bars, live host figures and charts are masked; pages behind a dialog are hidden instead, so no mask covers the dialog.
+- Two consecutive runs produce byte-identical images except for a few pixels in some of them: when measured on Windows, three of 22 images differed in at most 23 pixels (0.002 %), from a status badge and a sticky bar. The tolerance is 0.1 % of the pixels per image.
+- A feature that adds a page adds a test to the spec and a row to the screenshots page.
 
 ## Doc-sync test
 
@@ -190,6 +233,40 @@ Run the mocked specs with `pnpm test:e2e` and the real-server specs from Git Bas
 
 When you add a command kind, topic, setting, verb, table or handler, add its row to the matching table in the same change. A new table needs the same marker pair; the reader is `gw_testkit::docs_sync`.
 
+## Fuzzing and property tests
+
+Parsers and validators that take untrusted input are covered twice: property tests that run with every `test:rust`, and cargo-fuzz targets that run on the schedule. Both assert intent where an oracle exists (round trips, confinement, rejection of hostile input, idempotence) and not only that nothing panics.
+
+| Target | Property tests | Fuzz targets |
+| --- | --- | --- |
+| Woven frames (`gw-protocol`) | `gw-protocol` `roundtrip::` (round trips, arbitrary text) | `protocol_decode` |
+| Runtime IPC frames (`gw-shim::protocol`, used by Woven and the shim) | `gw-shim` `prop_ipc::` (round trip, truncation, size cap, handshake proofs) | `shim_ipc_frame` |
+| Definitions, overlays, layer resolution (`gw-gamedef`) | `prop_definitions::` (confined paths in validated documents, highest layer wins) | `gamedef_parse_validate` |
+| Placeholders (`gw-gamedef`) | `placeholders::` (escaping per format) | `placeholder_render` |
+| INI, XML, JSON and raw merge (`gw-gamedef`) | `prop_formats::` (applying twice equals applying once) | `config_merge` |
+| `validate_relative`, `Confined` (`gw-common`) | `prop_paths::` (oracle on accepted paths, nothing created outside a root with a planted link) | `paths_validate` |
+| Archive extraction (`gw-common`) | `prop_archive::` (entry names confined, nothing left behind on failure) | `archive_extract` |
+| Update manifest, `keys.json`, signatures (`gw-update`, `gw-verify`) | `gw-update` `prop_manifest::`, `gw-verify` `prop_signature::` (no unsigned input is trusted, the checker agrees with the library) | `manifest_parse`, `update_verify` |
+| CSR parsing (`gw-server`) | `prop_csr::` (damaged requests keep the requester key or are refused, only plain client requests pass) | `csr_parse` |
+| Forwarding headers and CIDR ranges (`gw-server`) | `prop_client_ip::` (mask oracle, untrusted peers cannot be spoofed) | `client_ip` |
+| A2S and Minecraft query replies (`gw-query`) | `prop_parsers::` | `a2s_parse`, `slp_parse` |
+
+Run the property tests of a crate with `cargo nextest run -p <crate> prop_`. proptest keeps a failing case in a `*.proptest-regressions` file next to the test; commit it together with the fix.
+
+The fuzz targets live in `fuzz/`, a separate cargo workspace (the root workspace excludes it) because libFuzzer needs a nightly toolchain. `fuzz/rust-toolchain.toml` pins the nightly, `fuzz/Cargo.lock` the dependencies and `scripts/ci/fuzz.sh` the cargo-fuzz version.
+
+```bash
+bash scripts/ci/fuzz.sh list                       # the targets
+FUZZ_SECONDS=60 bash scripts/ci/fuzz.sh run csr_parse   # one target for a minute (default 120 s)
+bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
+```
+
+- Seeds are committed in `fuzz/corpus/<target>/` (small files built from the test fixtures); a run writes new inputs to `fuzz/work/`, which is not committed. Add a seed when a target needs a shape it cannot reach on its own.
+- The run uses the address sanitizer and needs a glibc host with a C++ compiler: libFuzzer crashes on musl, so `fuzz.sh` refuses to run on the default pipeline image or on Alpine. The pipeline job uses `FUZZ_IMAGE`; locally use a Linux or WSL host with `build-essential`, or `docker run --rm -it -v "$PWD":/src -w /src rust:1.100.1-bookworm bash scripts/ci/fuzz.sh run csr_parse`.
+- `fuzz:run` runs every target for 120 s on the scheduled pipeline, fails on the first crash and keeps `fuzz/artifacts/` for a week. Fuzz artifacts can hold hostile input: do not commit them. Minimise a crash with `cargo fuzz tmin`, fix the code and add the minimised input as a regression case in a unit or property test of the owning crate.
+- `gw-update` has a `fuzzing` feature that exposes the unsigned manifest parser to the targets and property tests. It is enabled only through a dev-dependency and the fuzz crate, and `scripts/ci/assert-release-features.sh` fails a dist build that enables it.
+- A new parser of untrusted input needs a property test, and a fuzz target when it can run on arbitrary bytes: add `fuzz/fuzz_targets/<name>.rs`, a `[[bin]]` entry in `fuzz/Cargo.toml` and seeds.
+
 ## Pipeline jobs
 
 | Job | Runs | Report |
@@ -198,6 +275,7 @@ When you add a command kind, topic, setting, verb, table or handler, add its row
 | `test:rust` | Merge requests, `main` and `develop` | Doc tests, then JUnit per run in the merge request test widget: `junit-sqlite.xml` (not on `develop`) and `junit-postgres.xml` (merge requests targeting `develop`, `develop`; names prefixed `postgres/`) |
 | `test:web` | Merge requests, `main` and `develop` | JUnit in the merge request test widget |
 | `test:rust-coverage` | `develop` only | JUnit and Cobertura coverage in the merge request diff; the SQLite run on `develop` |
+| `fuzz:run` | Schedule only | `fuzz/artifacts/` when a target crashes (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |
 
 Reports expire after one week. Tests must not need network access or secrets.
 
@@ -210,3 +288,7 @@ The Linux test binaries compile once per job. `scripts/ci/test-rust.sh` takes a 
 | `coverage` | `test:rust-coverage` | `cargo llvm-cov nextest` with the `ci` profile; on `develop` it is the SQLite run, so `test:rust` skips its SQLite run there |
 
 `GW_TEST_PACKAGES` (space-separated packages) and `GW_NEXTEST_FILTER` (a nextest filterset) narrow any mode, for example `GW_TEST_PACKAGES=gw-db GW_NEXTEST_FILTER='test(/^settings_repo::/)' bash scripts/ci/test-rust.sh pipeline`. Job graph, caches and runner storage: [ci.md](ci.md#rust-test-jobs).
+
+## Update security tests
+
+`crates/gw-update/tests/it/adversarial.rs` and `crates/gw-server/tests/it/update_security.rs` hold the cross-cutting security cases of the update channel and first installs (what each covers is listed in [release-keys.md](release-keys.md#tests)). Run them with `cargo nextest run -p gw-update adversarial::` and `cargo nextest run -p gw-server update_security::`. They also hold static guards that read the install scripts, `ci/tool-versions.env` and every `Cargo.toml` (`test-keys` only in dev-dependencies). No fixture is signed for them: signature cases use the committed fixtures, and the end-to-end Woven update from a signed release is covered by the release dry run.

@@ -5,3 +5,4 @@
 
 mod a2s;
 mod minecraft;
+mod prop_parsers;

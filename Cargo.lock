@@ -1032,6 +1032,7 @@ dependencies = [
  "cap-std",
  "flate2",
  "gw-common",
+ "proptest",
  "reqwest",
  "rustix",
  "rustls",
@@ -1094,6 +1095,7 @@ dependencies = [
 name = "gw-query"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "serde_json",
  "thiserror",
  "tokio",
@@ -1127,6 +1129,7 @@ dependencies = [
  "jsonwebtoken",
  "lettre",
  "minisign-verify",
+ "proptest",
  "qrcode",
  "rcgen",
  "rust-embed",
@@ -1174,6 +1177,7 @@ dependencies = [
  "gw-gamedef",
  "gw-shim",
  "gw-woven",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",
@@ -1213,6 +1217,7 @@ dependencies = [
  "gw-update",
  "jiff",
  "minisign-verify",
+ "proptest",
  "semver",
  "serde",
  "serde_json",
@@ -1249,6 +1254,7 @@ dependencies = [
  "gw-update",
  "gw-verify",
  "minisign-verify",
+ "proptest",
  "tempfile",
 ]
 

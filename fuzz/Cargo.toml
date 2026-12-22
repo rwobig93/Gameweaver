@@ -1,0 +1,111 @@
+[package]
+name = "gw-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Separate workspace: the fuzz targets need a nightly toolchain and are never built with the
+# product (the root workspace excludes this directory).
+[workspace]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false }
+gw-common = { path = "../crates/gw-common", features = ["fs"] }
+gw-gamedef = { path = "../crates/gw-gamedef" }
+gw-protocol = { path = "../crates/gw-protocol" }
+gw-query = { path = "../crates/gw-query" }
+gw-server = { path = "../crates/gw-server" }
+gw-shim = { path = "../crates/gw-shim", default-features = false }
+gw-update = { path = "../crates/gw-update", features = ["fuzzing"] }
+libfuzzer-sys = "0.4.13"
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", default-features = false, features = ["rt"] }
+
+# Low optimisation keeps the build of the large crates (gw-server) short; the targets still run
+# fast enough, and cargo-fuzz adds debug assertions and coverage instrumentation.
+[profile.release]
+opt-level = 1
+debug = 0
+
+[[bin]]
+name = "protocol_decode"
+path = "fuzz_targets/protocol_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "shim_ipc_frame"
+path = "fuzz_targets/shim_ipc_frame.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "gamedef_parse_validate"
+path = "fuzz_targets/gamedef_parse_validate.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "placeholder_render"
+path = "fuzz_targets/placeholder_render.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "config_merge"
+path = "fuzz_targets/config_merge.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "paths_validate"
+path = "fuzz_targets/paths_validate.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "archive_extract"
+path = "fuzz_targets/archive_extract.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "manifest_parse"
+path = "fuzz_targets/manifest_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "update_verify"
+path = "fuzz_targets/update_verify.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "csr_parse"
+path = "fuzz_targets/csr_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "client_ip"
+path = "fuzz_targets/client_ip.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "a2s_parse"
+path = "fuzz_targets/a2s_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "slp_parse"
+path = "fuzz_targets/slp_parse.rs"
+test = false
+doc = false

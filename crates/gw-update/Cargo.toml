@@ -17,6 +17,9 @@ net = ["gw-common/net"]
 # Swaps the embedded release keys for the test-only keys in tests/fixtures/keys. Never
 # enabled in release builds; the crate's own tests enable it through the dev-dependency below.
 test-keys = []
+# Exposes the unsigned manifest parser to the fuzz targets and property tests. Never enabled in
+# release builds: it skips the signature check that makes a manifest trusted.
+fuzzing = []
 
 [dependencies]
 gw-common = { workspace = true, features = ["fs"] }
@@ -28,6 +31,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-gw-update = { path = ".", features = ["test-keys", "net"] }
+gw-update = { path = ".", features = ["test-keys", "net", "fuzzing"] }
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }

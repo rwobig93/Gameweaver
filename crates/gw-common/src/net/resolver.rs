@@ -3,7 +3,7 @@
 //! The HTTP client asks [`GuardedResolver`] for the addresses of a host and connects to
 //! exactly what it returns. Filtering here, at connect time, means there is no second lookup
 //! an attacker could answer differently (DNS rebinding): an address that fails
-//! [`HostAllowlist::vet`] never reaches the connector. IP-literal URLs skip resolution and
+//! [`super::ssrf::HostAllowlist::vet`] never reaches the connector. IP-literal URLs skip resolution and
 //! are checked by [`super::ssrf::check_url`] instead.
 
 use std::future::Future;

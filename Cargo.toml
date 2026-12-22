@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.0"
@@ -161,7 +162,3 @@ overflow-checks = true
 [profile.dist]
 inherits = "release"
 lto = "fat"
-
-[workspace.lints.cargo]
-# Dependencies are pinned centrally ahead of the crates that use them.
-unused_workspace_dependencies = "allow"

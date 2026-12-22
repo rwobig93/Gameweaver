@@ -5,3 +5,5 @@
 
 mod archive;
 mod paths;
+mod prop_archive;
+mod prop_paths;

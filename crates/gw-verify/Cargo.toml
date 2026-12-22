@@ -25,6 +25,7 @@ path = "src/main.rs"
 minisign-verify.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 gw-verify = { path = ".", features = ["test-keys"] }
 gw-update = { workspace = true, features = ["test-keys"] }
 tempfile.workspace = true

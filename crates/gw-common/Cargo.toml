@@ -47,6 +47,7 @@ windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_F
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+proptest.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 tempfile.workspace = true
 # Enables `fs` for the crate's own unit and integration tests.

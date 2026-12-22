@@ -9,5 +9,7 @@ mod hostile_definitions;
 mod launch_steps;
 mod minecraft;
 mod placeholders;
+mod prop_definitions;
+mod prop_formats;
 mod resolve;
 mod validate;

@@ -60,3 +60,18 @@ desktop.ini
 .cache/
 # Test reports
 junit.xml
+
+# Release preparation output (scripts/ci/release-prepare.sh)
+/VERSION
+/RELEASE_NOTES.md
+/CHANGELOG.md
+
+# The committed release version floor; the rest of release/ is packaging output
+!/release/
+/release/*
+!/release/min-version
+
+# Fuzzing output (scripts/ci/fuzz.sh); the committed seeds are fuzz/corpus
+/fuzz/artifacts/
+/fuzz/work/
+/fuzz/coverage/

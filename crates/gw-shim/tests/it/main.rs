@@ -8,6 +8,7 @@
 mod support;
 
 mod lifecycle;
+mod prop_ipc;
 mod restart;
 mod shim;
 mod systemd;
