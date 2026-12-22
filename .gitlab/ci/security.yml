@@ -1,9 +1,13 @@
 # Security stage jobs.
 #   - merge request, main and develop pushes, web runs: SAST, secret detection and the
 #     severity gate (GitLab Free has no merge request security widget)
-#   - schedule only: advisory audits (cargo-deny, osv-scanner); the daily schedule
-#     fails when a security update is needed
-# Jobs here run in the `test` stage, which the GitLab templates also use.
+#   - schedule and main pushes: advisory audits (cargo-deny, osv-scanner), blocking; the daily
+#     schedule fails when a security update is needed and release:publish needs them; develop
+#     pushes run them as a warning
+#   - container scans (Trivy): Dockerfile misconfigurations, the pushed server image and a scheduled
+#     re-scan of its develop and latest-v tags (section below)
+# Jobs here run in the `test` stage, which the GitLab templates also use; container:scan runs in
+# `publish` after package:docker.
 
 include:
   - template: Jobs/SAST.gitlab-ci.yml
@@ -57,16 +61,28 @@ security:gate:
     - bash scripts/ci/gate-report.sh gl-sast-report.json High
     - bash scripts/ci/gate-report.sh gl-secret-detection-report.json Info
 
-# --- Scheduled advisory audits ---------------------------------------------------
-# cargo-deny only needs cargo metadata, so the pinned host toolchain is used without
-# extra components or the cross targets listed in rust-toolchain.toml.
+# --- Advisory audits --------------------------------------------------------------
+# Advisories change without a commit, so the audits run on the daily schedule and on every main
+# push, where release:publish needs them: a release is never published with a known advisory.
+# Develop pushes run them too, as a warning (allow_failure) that shows a new advisory before the
+# develop to main merge, and the release dry run runs them. Merge requests skip them.
+# cargo-deny only needs cargo metadata, so the pinned host toolchain is used without extra
+# components or the cross targets listed in rust-toolchain.toml. The image is the digest pin
+# the release jobs use.
 
 .audit:
-  extends: [.rust-host-toolchain, .schedule-only]
+  extends: [.rust-host-toolchain]
   stage: test
+  image: $PIPELINE_IMAGE_DIGEST
   needs: []
   allow_failure: false
   timeout: 15m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      allow_failure: true
   variables:
     RUST_COMPONENTS: ""
 
@@ -84,4 +100,95 @@ audit:osv:
   script:
     - bash scripts/ci/audit.sh osv
 
-# --- Fuzzing and property tests (added with the fuzzing work) --------------------
+# --- Container scans -------------------------------------------------------------
+# Trivy on the digest-pinned image TRIVY_IMAGE (ci/image-pins.env), driven by
+# scripts/ci/container-scan.sh (POSIX sh: the Trivy image has no bash). Container Scanning
+# on GitLab Free has no security widget, so the jobs fail on High and Critical findings that
+# have a fix and keep the JSON and CycloneDX reports as artifacts.
+#   - container:config-scan: Dockerfile misconfigurations, MR, main and develop pushes, web
+#   - container:scan: the image package:docker just pushed, scanned by digest, develop and main
+#     pushes and the release dry run; the image is already in the registry when it runs, so a
+#     failure flags a release to fix, it does not stop the push
+#   - container:rescan: schedule only, :develop and every :latest-v<major> tag
+
+.trivy:
+  tags: [linux]
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: [""]
+
+container:config-scan:
+  extends: [.trivy, .interruptible, .mr-and-protected]
+  stage: test
+  needs: []
+  timeout: 5m
+  script:
+    - sh scripts/ci/container-scan.sh config
+
+container:scan:
+  extends: [.trivy]
+  stage: publish
+  interruptible: false
+  needs:
+    - job: package:docker
+      artifacts: true
+    - job: release:prepare
+      artifacts: true
+      optional: true
+  timeout: 20m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+  script:
+    - sh scripts/ci/container-scan.sh image
+  artifacts:
+    name: container-scan
+    expire_in: 1 week
+    when: always
+    paths:
+      - container-scan-*.json
+      - container-scan-*.cdx.json
+
+container:rescan:
+  extends: [.trivy, .schedule-only]
+  stage: test
+  needs: []
+  allow_failure: false
+  timeout: 20m
+  script:
+    - sh scripts/ci/container-scan.sh rescan
+  artifacts:
+    name: container-rescan
+    expire_in: 1 week
+    when: always
+    paths:
+      - container-rescan-*.json
+      - container-rescan-*.cdx.json
+
+# --- Fuzzing ---------------------------------------------------------------------
+# cargo-fuzz targets in fuzz/ (a separate workspace), run on the schedule only. Each target gets
+# FUZZ_SECONDS from the committed seeds in fuzz/corpus. The job runs on FUZZ_IMAGE (a glibc Rust
+# image pinned by digest in ci/image-pins.env): libFuzzer crashes on musl, which the default
+# pipeline image is. The pinned nightly of fuzz/rust-toolchain.toml and cargo-fuzz (CARGO_FUZZ_VERSION
+# in scripts/ci/fuzz.sh) are installed per job. A crash fails the job and keeps the input as an
+# artifact for a week. Property tests are ordinary tests and run in test:rust.
+
+fuzz:run:
+  extends: [.schedule-only]
+  tags: [linux]
+  image: $FUZZ_IMAGE
+  stage: test
+  needs: []
+  allow_failure: false
+  timeout: 90m
+  variables:
+    FUZZ_SECONDS: "120"
+    CARGO_BUILD_JOBS: "4"
+  script:
+    - bash scripts/ci/fuzz.sh run
+  artifacts:
+    name: fuzz-crashes
+    expire_in: 1 week
+    when: on_failure
+    paths:
+      - fuzz/artifacts/

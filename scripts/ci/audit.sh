@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Advisory audit of Rust and web dependencies. Time-dependent, so it runs in the daily
-# scheduled pipeline (see docs/dev/security.md), not on merge requests.
+# scheduled pipeline and in main (blocking release:publish) and develop pipelines, not on merge
+# requests (see docs/dev/security.md).
 #
 # Usage: scripts/ci/audit.sh [deny|osv|all]      (default: all)
 #   deny  cargo deny check advisories bans licenses sources (policy: deny.toml)

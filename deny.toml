@@ -12,8 +12,9 @@ unmaintained = "all"
 unused-ignored-advisory = "deny"
 
 [licenses]
-# MPL-2.0 is file-level copyleft and acceptable for MIT distribution. 0BSD is a public-domain
-# style permissive licence (quoted_printable, used by lettre to encode outgoing mail).
+# 0BSD is a public-domain style permissive licence (quoted_printable, used by lettre to encode
+# outgoing mail). MPL-2.0 (file-level copyleft, acceptable for MIT distribution) is not listed
+# while no dependency uses it; add it with a review when one does.
 allow = [
   "MIT",
   "Apache-2.0",
@@ -22,7 +23,6 @@ allow = [
   "ISC",
   "Unicode-3.0",
   "Zlib",
-  "MPL-2.0",
   "CDLA-Permissive-2.0",
   "0BSD",
 ]
@@ -51,10 +51,11 @@ interpreted = "deny"
 crate = "aws-lc-sys"
 allow-globs = ["aws-lc/crypto/**/*.pl", "builder/prebuilt-nasm.sh"]
 
-# Maintainer scripts packaged with aws-lc-rs; not used by its build script.
+# Maintainer scripts packaged with aws-lc-rs (integration and valgrind runners, a benchmark CSV
+# helper); not used by its build script.
 [[bans.build.bypass]]
 crate = "aws-lc-rs"
-allow-globs = ["scripts/*.sh", "util/*.rs"]
+allow-globs = ["scripts/run-*.sh", "util/process-criterion-csv.rs"]
 
 # Maintainer and CI scripts packaged with zerocopy (via axum ws -> tungstenite -> rand);
 # its build script only runs `rustc --version`.

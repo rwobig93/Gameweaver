@@ -15,6 +15,8 @@
 #                  and squash never are unchanged
 #   hardening      fork pipelines disabled, job logs members-only, job token allowlist limited
 #                  to this project, container registry cleanup policy, keep latest artifact
+#   packages       generic duplicates refused in the parent group except the latest-pointer
+#                  names (gameweaver-latest, gameweaver-dryrun-latest), through GraphQL
 #
 # Exit: 0 settings match or were applied; 1 an API error, missing input or a verified
 #   setting has drifted. The token is never printed or placed on a command line.
@@ -52,6 +54,20 @@ api() {
         args+=(--header "Content-Type: application/json" --data "$body")
     fi
     printf 'header = "PRIVATE-TOKEN: %s"\n' "$GITLAB_TOKEN" | curl "${args[@]}"
+}
+
+# Calls the GraphQL API with the same token handling as api and fails on GraphQL errors.
+# Usage: graphql <query> [variables-json]
+graphql() {
+    local query="$1" vars="${2:-}" body response
+    [[ -n "$vars" ]] || vars='{}'
+    body="$(jq -nc --arg q "$query" --argjson v "$vars" '{query: $q, variables: $v}')"
+    response="$(printf 'header = "PRIVATE-TOKEN: %s"\n' "$GITLAB_TOKEN" |
+        curl --fail --silent --show-error --request POST --config - \
+            --header "Content-Type: application/json" --data "$body" \
+            "${GITLAB_URL%/}/api/graphql")" || return 1
+    jq -e '(.errors // []) | length == 0' <<<"$response" >/dev/null || return 1
+    printf '%s\n' "$response"
 }
 
 # Current value of a project field as plain text.
@@ -167,11 +183,48 @@ ensure_job_token_scope() {
     done
     [[ -n "$groups" ]] || log_skip "job token group allowlist is empty"
 }
+
+# ---- section: packages ----
+# The latest pointers are replaced by name on every release, so the parent group refuses
+# generic duplicates except for those names. Without the exception the upload deletes the old
+# pointer file first, which needs the Maintainer role. The current value is read first and the
+# mutation is sent only on a difference.
+section_packages() {
+    log_info "section: packages"
+    local group="${PROJECT_PATH%/*}" want_re='^gameweaver(-dryrun)?-latest$' have
+    # shellcheck disable=SC2016 # $p and $i are GraphQL variables
+    local read_q='query($p: ID!) { group(fullPath: $p) { packageSettings {
+            genericDuplicatesAllowed genericDuplicateExceptionRegex } } }'
+    # shellcheck disable=SC2016
+    local write_q='mutation($i: UpdateNamespacePackageSettingsInput!) {
+            updateNamespacePackageSettings(input: $i) { errors } }'
+    [[ "$group" != "$PROJECT_PATH" ]] || die "project path $PROJECT_PATH has no parent group"
+    have="$(graphql "$read_q" \
+        "$(jq -nc --arg p "$group" '{p: $p}')" |
+        jq -c '.data.group.packageSettings | {genericDuplicatesAllowed, genericDuplicateExceptionRegex}')" ||
+        die "cannot read the package settings of group $group"
+    [[ "$have" != "null" ]] || die "group $group not found or its package settings are not readable"
+    local want
+    want="$(jq -nc --arg re "$want_re" \
+        '{genericDuplicatesAllowed: false, genericDuplicateExceptionRegex: $re}')"
+    if [[ "$have" == "$want" ]]; then
+        log_skip "group $group generic duplicates already $have"
+    elif ((DRY_RUN)); then
+        log_info "dry run, would set group $group generic duplicates: $have -> $want"
+    else
+        log_info "group $group generic duplicates: $have -> $want"
+        graphql "$write_q" \
+            "$(jq -nc --arg p "$group" --argjson w "$want" '{i: ({namespacePath: $p} + $w)}')" |
+            jq -e '.data.updateNamespacePackageSettings.errors | length == 0' >/dev/null ||
+            die "cannot update the package settings of group $group"
+    fi
+}
 # ---- end sections ----
 
 PROJECT_JSON="$(api GET)" || die "cannot read project $PROJECT_PATH at $GITLAB_URL"
 section_merge_checks
 section_hardening
+section_packages
 
 if [[ "$PENDING" == "{}" ]]; then
     log_ok "no changes needed"
