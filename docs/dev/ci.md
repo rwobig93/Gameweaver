@@ -48,6 +48,49 @@ Notes:
 - Tags do not start pipelines; the release flow tags from a job on `main`
 - `workflow:auto_cancel:on_new_commit: interruptible` cancels running pipelines on a new commit, but only jobs marked `interruptible: true`; release and secret-holding jobs are never cancelled
 
+## Pipeline time budget
+
+Every pipeline that gates a merge or a release - merge request, `develop` push, `main` push and the release dry run - has a budget of 20 minutes wall clock. Checks that take longer and need not gate every change (coverage, fuzzing, the Windows TLS smoke test, re-scans, external links) run in the scheduled pipeline or as manual jobs; the scheduled pipeline has no budget.
+
+Times are measured on the linux docker runners (16 CPUs and 15.5 GB per host, several jobs at once) and the two Windows runners; "est." marks an estimate. The local times come from the pipeline image on a 16 CPU workstation with `CARGO_BUILD_JOBS=4`, where the third-party crates took about twice as long as on the runner.
+
+| Pipeline | Critical path | Wall clock |
+| --- | --- | --- |
+| Merge request, before | `web:build` (78 s), then `build:linux-smoke` with the `dist` profile on a cold cache (1725 s: third-party crates 5.5 min, `gw-server` with fat LTO 23 min) | 1812 s (pipeline 1489) |
+| Merge request | `test:rust`: build 13 to 14 min on a cold cache, doc tests, SQLite run (131 s), PostgreSQL run (79 s). Windows in parallel: `lint:rust-windows` (169 to 194 s), then `test:rust-windows` (515 to 604 s) | 852 s (1486) to 1103 s (1489, beside the smoke build) |
+| Merge request that changes a build input | `test:rust` as above, beside `web:build` and `build:linux-smoke` with the `smoke` profile (915 s locally on a cold cache) | est. 15 to 18 min |
+| `develop` push, before | Windows (resource group `windows-build`, one job at a time): `build:windows-smoke` (211 to 278 s), `build:windows-arm64-smoke` (242 to 372 s), `build:windows-tls-smoke` (329 s), then `build:windows` x64 and arm64 with fat LTO (est. 25 to 30 min each), then packaging. Linux: `build:linux` with fat LTO (est. 29 min, the profile of the 1725 s smoke build); `test:rust-coverage` 725 to 1100 s | est. over 60 min |
+| `develop` push | `web:build`, `build:windows` x64 then arm64 with the `snapshot` profile (est. 5 to 8 min each with the `target/` the runner keeps), then the Woven zips, `package:woven-bundle`, wave 2, `release:assemble` and `release:snapshot` (est. 6 to 8 min together). Linux in parallel: `build:linux` with the `snapshot` profile (est. 11 to 15 min on a cold cache, 5 to 7 min when the third-party crates come from the cache) | est. 18 to 25 min |
+| `main` push and release dry run | `release:prepare`, `web:build`, then `build:windows` x64 and arm64 one after the other with fat LTO on a clean workspace (est. 25 to 30 min each) and `build:linux-release` with fat LTO and no cache (est. 29 min), then packaging, signing and publishing (est. 8 to 10 min) | est. 70 to 80 min, over budget |
+
+Changes made for the budget:
+
+- `build:linux-smoke` runs only when a merge request changes a build input, and with the unoptimised `smoke` profile: `test:rust` already compiles and links every workspace binary natively for the musl host of the pipeline image ([Build](#build))
+- `develop` snapshots use the `snapshot` profile instead of `dist`; the release dry run still builds with `dist`, so the release path keeps its rehearsal
+- `test:rust-coverage` runs in the scheduled pipeline, and `test:rust` runs both backends on `develop` pushes
+- `build:windows-smoke` and `build:windows-arm64-smoke` no longer run on `develop` pushes, where `build:windows` builds the same binaries for both targets; `build:windows-tls-smoke` runs in the scheduled pipeline (manual on merge requests and web runs), and `test:rust-windows` runs the TLS tests on every pipeline
+
+Open, for the owner to decide: the release pipelines (`main` push and the release dry run) do not fit while `dist` uses fat LTO, and `develop` is at the edge while the two Windows targets build one after the other on the `windows-build` resource group. The single-threaded fat-LTO step of `gw-server` alone took 23 minutes, and the `gw-server` crate is the largest single compile step of every Rust job. Options:
+
+1. `dist` with thin LTO, 16 codegen units and `CARGO_BUILD_JOBS` 8 to 16 on the release build jobs: a local cold build at `opt-level = 3` with 16 codegen units and 4 build jobs was still compiling the `gw-server` library after 27 minutes (about 13 runner minutes), so est. 10 to 15 min per target with more build jobs instead of 29 min; larger and possibly slightly slower binaries
+2. Build the two Windows targets in parallel on both Windows runners (a resource group per target instead of the shared `windows-build`): the Windows chain of `develop` and `main` halves, if the runners are separate hosts
+3. Keep fat LTO and accept a longer release pipeline: releases are rare, started on purpose and never cancelled
+4. Split the `gw-server` crate so cargo compiles its parts in parallel: shortens every Rust job, including the `test:rust` critical path of merge requests, but is a code change
+
+Options 1 and 2 together are expected to bring a release pipeline near 20 minutes; option 2 alone brings `develop` within it.
+
+Not run on every pipeline:
+
+| Job | Runs | Why |
+| --- | --- | --- |
+| `test:rust-coverage` | Schedule | A second, instrumented build (725 to 1100 s) |
+| `fuzz:run` | Schedule | 13 targets of 120 s each, plus a nightly build |
+| `build:windows-tls-smoke` | Schedule; manual on MR and web | Builds aws-lc for both Windows targets; `build:windows` and `test:rust-windows` cover the build and the handshake on `develop` |
+| `build:windows-arm64-smoke` | Manual on MR | `build:windows` builds arm64 on `develop` |
+| `build:linux-smoke` | MR that changes a build input; manual on other MRs | See above |
+| `lint:docs-external-links`, `container:rescan`, `release:cleanup`, `maintenance:windows-sweep` | Schedule | Third-party requests, re-scans of published images and housekeeping |
+| `audit:cargo-deny`, `audit:osv` | Schedule, `main` push, release dry run; a warning on `develop` | Advisories change without a commit |
+
 ## Global variables
 
 | Variable | Value | Purpose |
@@ -147,7 +190,7 @@ Run record: not yet run.
 
 The pipeline image ships rustup with a different stable release than `rust-toolchain.toml` pins, and the file lists four cross targets. Linux Rust jobs extend `.rust-host-toolchain` (in `lint.yml`), which exports `RUSTUP_TOOLCHAIN` to the pinned channel and runs `rustup toolchain install` for the host target and the components in `RUST_COMPONENTS` only. This avoids downloading the cross targets on every job and is a no-op once the image ships the pinned release. Build jobs that need a cross target run `rustup target add` themselves.
 
-Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `test:rust-coverage` (key `coverage`), `build:linux` (keys `dist-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see Runner storage).
+Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `build:linux` (keys `snapshot-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`, and the scheduled `test:rust-coverage` refreshes key `coverage`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see Runner storage).
 
 ## Rust test jobs
 
@@ -155,21 +198,21 @@ The Linux test binaries compile once per pipeline: `test:rust` (`.gitlab/ci/test
 
 | Job | Runs | Does |
 | --- | --- | --- |
-| `test:rust` | MR, `main` and `develop` pushes, web | One build, then the doc tests and one nextest run per backend in `GW_TEST_BACKENDS`: `sqlite postgres` on MRs targeting `develop`, `postgres` on `develop` pushes, `sqlite` elsewhere |
-| `test:rust-coverage` | `develop` pushes | `test-rust.sh coverage`: instrumented build and run with the `ci` profile (JUnit, Cobertura); the SQLite run on `develop` |
+| `test:rust` | MR, `main` and `develop` pushes, web | One build, then the doc tests and one nextest run per backend in `GW_TEST_BACKENDS`: `sqlite postgres` on MRs targeting `develop` and on `develop` pushes, `sqlite` elsewhere |
+| `test:rust-coverage` | Schedule only | `test-rust.sh coverage`: instrumented build and SQLite run with the `ci` profile (JUnit, Cobertura) |
 
 Behaviour:
 
 - The doc tests, the SQLite run and the PostgreSQL run all execute even when an earlier one fails; the job prints a summary line per step and fails at the end. A failed build stops the job
 - The SQLite run unsets `GW_TEST_PG_URL`; the PostgreSQL run sets `GW_TEST_SKIP_SQLITE=1` against the job's PostgreSQL service (durability off, `max_connections=300`), so each dual-backend test body runs once per backend across the two runs
 - Each run keeps its own JUnit report, `target/nextest/ci/junit-sqlite.xml` and `junit-postgres.xml`; the PostgreSQL report's suite and class names start with `postgres/` so the merge request test widget keeps both. Both runs use the `ci` profile (one retry) and list every test that passed only on a retry
-- On `develop` pushes `test:rust-coverage` runs the SQLite tests with the same profile, so `test:rust` skips its SQLite run there and the SQLite suite runs once per pipeline. Merge requests into `main`, `main` pushes and web runs skip the PostgreSQL run, as before: `main` only receives `develop`, which already passed it
-- Coverage cannot reuse the `test:rust` build because `cargo llvm-cov` needs instrumented binaries, so `develop` compiles twice, in parallel, with separate target caches
+- Merge requests into `main`, `main` pushes and web runs skip the PostgreSQL run: `main` only receives `develop`, which already passed it
+- Coverage cannot reuse the `test:rust` build because `cargo llvm-cov` needs instrumented binaries. That second build (725 to 1100 s on `develop` in pipelines 1410 to 1418) runs in the scheduled pipeline only, so `develop` pushes compile the tests once ([Pipeline time budget](#pipeline-time-budget))
 - Filters in CI and docs use packages and nextest filtersets (`GW_TEST_PACKAGES`, `GW_NEXTEST_FILTER`, for example `package(gw-server) and test(/^servers_api::/)`), never per-file `--test` names, because each crate's integration tests build into one test binary
 
 Every job keeps `needs: []`. The merge request critical path is `test:rust`: the build (13 to 14 minutes on a cold cache with 4 build jobs in pipelines 1417 and 1418, expected lower with `CARGO_BUILD_JOBS=8` and one integration test binary per crate), the doc tests (about 15 s), the SQLite run (about 50 s) and the PostgreSQL run (423 s in pipeline 1417, before the template database harness). Before, `test:rust` and `test:rust-postgres` each compiled the same ~360 crates in parallel, and `test:rust-postgres` set the critical path at about 22 minutes.
 
-Reproduce locally with `just ci-ready --postgres` (see [testing.md](testing.md#check-readiness-before-pushing)), or on a host with `GW_TEST_PG_URL` set and `bash scripts/ci/test-rust.sh pipeline`.
+Reproduce locally with `just ci-ready --full --postgres`, a one-off check (see [testing.md](testing.md#check-readiness-before-pushing)), or on a host with `GW_TEST_PG_URL` set and `bash scripts/ci/test-rust.sh pipeline`.
 
 ### Cargo cache hits
 
@@ -191,7 +234,7 @@ Cache keys are stable, without a lockfile hash, ref or commit, so each save repl
 | Key | Contents | Written by (`develop` pushes only) | Expected size |
 | --- | --- | --- | --- |
 | `cargo-registry` | `.cache/cargo/registry/index`, `registry/cache` (the `.crate` files `Cargo.lock` lists), `git/db` | every saving Rust job | Estimate 0.1 to 0.3 GB (76 MB for the gw-db dependency graph alone, 2026-12-20); extracted sources, about four times that, are not saved |
-| `cargo-target-<kind>` | `target/` of `clippy`, `codegen`, `test`, `coverage`, `dist-<target>` | the job of that kind | Estimate 1 to 2 GB per kind, third-party crates only (0.6 GB for the gw-db dependency graph alone); the workspace outputs it drops were about 2.2 GB of test binaries in `test` |
+| `cargo-target-<kind>` | `target/` of `clippy`, `codegen`, `test`, `coverage`, `snapshot-<target>` | the job of that kind (`coverage`: the scheduled pipeline; `smoke-<target>`, read by `build:linux-smoke`, is never written) | Estimate 1 to 2 GB per kind, third-party crates only (0.6 GB for the gw-db dependency graph alone); the workspace outputs it drops were about 2.2 GB of test binaries in `test` |
 | `pnpm-store` | `.cache/pnpm` | `lint:web` | the packages `web/pnpm-lock.yaml` uses |
 
 GitLab appends `-protected` or `-non_protected` to each key and stores it per runner and concurrent slot, so the most a runner holds is one entry per key, protection suffix and slot.
@@ -221,7 +264,7 @@ The Windows runner needs no extra schedule beyond the `maintenance:windows-sweep
 
 ## Rust test memory
 
-Run `just ci-ready` to reproduce these limits locally before pushing (see [testing.md](testing.md)).
+`just ci-ready --full` reproduces these limits locally as a one-off; the default `just ci-ready` is the fast pre-push check and runs without them (warm: 107 s for a one-crate change, 225 s for a web-only change, 8 s without changes; see [testing.md](testing.md#check-readiness-before-pushing)).
 
 The compiling Rust test jobs, `test:rust` and `test:rust-coverage`, extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. The pipeline run of `test-rust.sh` ends with an `[info]` line giving the job cgroup's peak memory in MiB. `test:rust` alone trials `CARGO_BUILD_JOBS=8`: compare its peak memory with the other jobs' and revert to 4 if it nears the runner limit or any job is OOM-killed. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
 
@@ -342,19 +385,27 @@ Defined in `.gitlab/ci/build.yml`, stage `build`. The web bundle is built once a
 | Job | Runs | Notes |
 | --- | --- | --- |
 | `web:build` | MR, `main` and `develop` pushes, web | `scripts/ci/build-web.sh`: `pnpm install --frozen-lockfile`, `pnpm build`, then checks that `build-id.txt` is valid and its id is in the bundle. Artifact `web/dist/` for 1 day; pnpm cache refreshed on `develop` |
-| `build:linux-smoke` | MR | `scripts/ci/build-linux.sh x86_64-unknown-linux-musl --smoke`: plain `cargo zigbuild` (no `cargo auditable`), x86_64 only. `needs: [web:build]` |
-| `build:linux` | `develop` pushes, web | `parallel:matrix` over both musl targets, `cargo auditable zigbuild`. Target cache key `dist-<target>`, refreshed on `develop`. Artifact `dist/<target>/` for 1 week |
-| `build:linux-release` | `main` pushes | Same matrix on `$PIPELINE_IMAGE_DIGEST` with `cache: []` and no `after_script`: nothing is read from or saved to a cache, and a new commit does not cancel it |
-| `build:windows-tls-smoke` | `develop` pushes; manual on MR and web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; shares `resource_group: windows-build` |
+| `build:linux-smoke` | MR that changes a build input (Cargo manifests and lockfile, `build.rs` files, `.cargo/config.toml`, `rust-toolchain.toml`, `keys/`, `ci/tool-versions.env`, `build-linux.sh`, `set-version.sh`, `scripts/lib/common.sh`, the root CI file, `build.yml`, `lint.yml`, `templates.yml`); manual on other MRs | `scripts/ci/build-linux.sh x86_64-unknown-linux-musl --smoke`: the unoptimised `smoke` profile with plain `cargo zigbuild` (no `cargo auditable`), x86_64 only. `needs: [web:build]`. `test:rust` already compiles and links every workspace binary natively for the musl host, so this job adds only the zig toolchain and the script's checks |
+| `build:linux` | `develop` pushes, web | `parallel:matrix` over both musl targets, `cargo auditable zigbuild` with the `snapshot` profile. Target cache key `snapshot-<target>`, refreshed on `develop`. Artifact `dist/<target>/` for 1 week |
+| `build:linux-release` | `main` pushes, release dry run | Same matrix with the `dist` profile on `$PIPELINE_IMAGE_DIGEST` with `cache: []` and no `after_script`: nothing is read from or saved to a cache, and a new commit does not cancel it |
+| `build:windows-tls-smoke` | Schedule; manual on MR and web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; shares `resource_group: windows-build` |
 
-`scripts/ci/build-linux.sh <target> [--smoke]` builds `gw-server`, `gw-woven`, `gw-shim`, `gw-update-helper` and `gw-verify` with `--profile dist --locked` and leaves them in `dist/<target>/`. It also:
+`scripts/ci/build-linux.sh <target> [--smoke | --profile <dist|snapshot>]` builds `gw-server`, `gw-woven`, `gw-shim`, `gw-update-helper` and `gw-verify` with `--locked` and leaves them in `dist/<target>/`. Cargo profiles (root `Cargo.toml`):
+
+| Profile | Settings | Used by |
+| --- | --- | --- |
+| `dist` (default) | `release` (thin LTO, one codegen unit, stripped, overflow checks) with fat LTO | `build:linux-release` and the `main` and dry-run `build:windows`: every published release |
+| `snapshot` | `release` with third-party crates at `opt-level = 3` and the workspace crates at `opt-level = 1`, no LTO, 16 codegen units | `build:linux` and the `develop` `build:windows`: the `gameweaver-dev` snapshots. The target cache keeps the optimised third-party crates, so a warm build compiles only the workspace crates |
+| `smoke` | `release` with `opt-level = 0`, no LTO, 16 codegen units; debug assertions stay off, so `web/dist` is still embedded | `build:linux-smoke` (`--smoke`) |
+
+The script also:
 
 - stamps the version first (`scripts/ci/set-version.sh`, see [release.md](release.md#linux-release-builds))
 - sets `RUSTFLAGS=--remap-path-prefix=<checkout>=/build` (plus cargo and rustup home), `SOURCE_DATE_EPOCH` from the commit time, `CARGO_INCREMENTAL=0`, `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_NO_JITTER_ENTROPY=1`
 - fails when a binary is not static, when aws-lc was built with jitterentropy objects, or when `web/dist/build-id.txt` is missing
 - prints every file's size and SHA-256 and, on an x86_64 runner, checks `gw-server version` against the stamped version and prints `gw-verify keys`
 
-`CARGO_BUILD_JOBS=4` bounds the fat-LTO builds on the shared runner. Only x86_64 is validated; the aarch64 build is best effort. The release job's image variable `PIPELINE_IMAGE_DIGEST` is pinned in the root variables (see Image pinning). The Windows smoke build compiles the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database; provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md). The job sets `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
+`CARGO_BUILD_JOBS=4` bounds the Linux builds on the shared runner (fat-LTO links are memory hungry). Only x86_64 is validated; the aarch64 build is best effort. The release job's image variable `PIPELINE_IMAGE_DIGEST` is pinned in the root variables (see Image pinning). The Windows smoke build compiles the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database; provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md). The job sets `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
 
 ## Windows installers
 
@@ -428,9 +479,9 @@ Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell e
 | --- | --- | --- |
 | `lint:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo clippy --locked --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` |
 | `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
-| `build:windows-smoke` | MR, `develop` pushes, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc` |
-| `build:windows-arm64-smoke` | `develop` pushes; manual on MR | Same build for `aarch64-pc-windows-msvc`; best effort (build only, the binary is not run or validated) |
-| `build:windows` | `develop` and `main` pushes | Release build, matrix over both MSVC targets (`scripts/ci/build-windows.ps1`); `needs: [web:build]`; `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"`; artifact `dist/<target>/` for 1 week; on `main` `GIT_CLEAN_FLAGS: -ffdx`; not cancelled by new commits. Details: [release.md](release.md#windows-release-builds) |
+| `build:windows-smoke` | MR, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc`. Not on `develop` pushes, where `build:windows` builds the same binaries |
+| `build:windows-arm64-smoke` | Manual on MR | Same build for `aarch64-pc-windows-msvc`; best effort (build only, the binary is not run or validated) |
+| `build:windows` | `develop` and `main` pushes, release dry run | Release build, matrix over both MSVC targets (`scripts/ci/build-windows.ps1 -BuildProfile`: `snapshot` on `develop`, `dist` on `main` and in the dry run); `needs: [web:build]`; `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"`; artifact `dist/<target>/` for 1 week; on `main` `GIT_CLEAN_FLAGS: -ffdx`; not cancelled by new commits. Details: [release.md](release.md#windows-release-builds) |
 | `package:woven-windows-zip` | `develop` and `main` pushes | `scripts/ci/package-zip.ps1 -Component woven -VerifierDir dist` per target; `needs` both `build:windows` jobs; artifact `dist/packages/*.zip` for 1 week |
 | `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
 
