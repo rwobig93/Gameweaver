@@ -20,6 +20,8 @@
 #   GW_KEY_CURRENT_FILE     public key stamped as the current key; default keys/release-signing.pub
 #   GW_KEY_NEXT_FILE        public key stamped as the next key; default keys/release-signing-next.pub
 #   REQUIRE_SIGNED_BUNDLE   1 refuses a bundle dir without woven-bundle.json.minisig2
+#   GW_THIRD_PARTY_LICENSES licence inventory shipped as THIRD_PARTY_LICENSES.md; default
+#                           dist/THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh)
 #   SOURCE_DATE_EPOCH       timestamp of every file; default the HEAD commit time
 #
 # The x86_64 and aarch64 tarballs of a release carry byte-identical install.sh files, because the
@@ -27,6 +29,8 @@
 # Exit: 0 tarball written; 1 bad usage, missing input or failed check.
 # shellcheck source=../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+# shellcheck source=../lib/package.sh
+source "$GW_ROOT/scripts/lib/package.sh"
 
 cd "$GW_ROOT" || exit 1
 
@@ -121,6 +125,7 @@ install -m 0755 "$BIN_DIR/gw-update-helper" "$ROOT/libexec/gw-update-helper"
 install -m 0755 "$(verifier_file "$TARGET")" "$ROOT/gw-verify"
 install -m 0755 packaging/linux/uninstall.sh "$ROOT/uninstall.sh"
 install -m 0644 LICENSE "$ROOT/LICENSE"
+install -m 0644 "$(third_party_licenses)" "$ROOT/THIRD_PARTY_LICENSES.md"
 install -m 0644 "packaging/systemd/gameweaver-$COMPONENT.service" "$ROOT/systemd/"
 install -m 0644 packaging/systemd/gameweaver-update@.service "$ROOT/systemd/"
 install -m 0644 "packaging/linux/polkit/60-gameweaver-update-$COMPONENT.rules" "$ROOT/polkit/"

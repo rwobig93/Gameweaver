@@ -18,4 +18,4 @@ The key ID is the fingerprint minisign prints and the one in each file's `untrus
 
 Both use `include_str!`, so removing either file breaks the build. Changing a key here changes what every new build trusts
 
-Custody, rotation and compromise response are in [docs/dev/release.md](../docs/dev/release.md#release-keys)
+Custody, rotation and compromise response are in [docs/dev/release-keys.md](../docs/dev/release-keys.md)

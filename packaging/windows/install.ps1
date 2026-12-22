@@ -868,7 +868,7 @@ class Deployer {
 
 	# Files below the zip root that go next to the executable; the helper has its own folder.
 	[void] CopyRelease([string]$stage) {
-		$names = @("gw-$($this.Component).exe", "LICENSE", "README.txt", "$($this.Component).example.toml")
+		$names = @("gw-$($this.Component).exe", "LICENSE", "THIRD_PARTY_LICENSES.md", "README.txt", "$($this.Component).example.toml")
 		if ($this.Component -eq "woven") {
 			$names += "gw-shim.exe"
 		}
@@ -1156,13 +1156,28 @@ function Install-WovenFromServer {
 	[Manifest]::CheckFile($entry, $file)
 	Unblock-File -LiteralPath $file
 	[Logger]::Success("Size and SHA-256 match the signed manifest")
-	return [pscustomobject]@{ File = $file; Token = $token }
+	return [pscustomobject]@{ File = $file; Token = $token; Manifest = $manifestPath; Signature = $signaturePath }
+}
+
+# The setup's command line: silent, plus the verified listing for its rollback seed. The listing
+# is passed only when both files exist, and a path with a quote is refused.
+function Get-NsisArguments {
+	param([string]$Manifest, [string]$Signature)
+	$arguments = "/S"
+	if ($Manifest.Contains('"') -or $Signature.Contains('"')) {
+		throw "the verified manifest path contains a quote"
+	}
+	if ($Manifest -and $Signature -and (Test-Path -LiteralPath $Manifest) -and (Test-Path -LiteralPath $Signature)) {
+		$arguments += " /SEEDMANIFEST=`"$Manifest`" /SEEDSIG=`"$Signature`""
+	}
+	return $arguments
 }
 
 function Install-NsisSetup {
-	param([string]$Path)
+	param([string]$Path, [string]$Manifest = "", [string]$Signature = "")
 	[Logger]::Info("Running the Woven setup")
-	$process = Start-Process -FilePath $Path -ArgumentList "/S" -Wait -PassThru
+	$arguments = Get-NsisArguments -Manifest $Manifest -Signature $Signature
+	$process = Start-Process -FilePath $Path -ArgumentList $arguments -Wait -PassThru
 	if ($process.ExitCode -ne 0) {
 		throw "the Woven setup failed (exit code $($process.ExitCode))"
 	}
@@ -1210,6 +1225,8 @@ function Invoke-Main {
 		}
 		$zip = ""
 		$setup = ""
+		$seedManifest = ""
+		$seedSignature = ""
 		if ($Server) {
 			if ($InstallerPath -or $ZipPath) {
 				throw "-Server downloads the installer; use -ZipPath or -InstallerPath with -BundleManifest for an offline install"
@@ -1217,6 +1234,8 @@ function Invoke-Main {
 			$got = Install-WovenFromServer -Resolver $resolver -Work $work -Target $target
 			$token = $got.Token
 			if ($Kind -eq "zip") { $zip = $got.File } else { $setup = $got.File }
+			$seedManifest = $got.Manifest
+			$seedSignature = $got.Signature
 		} elseif ($InstallerPath) {
 			if (-not $BundleManifest) {
 				[Logger]::Warn("no signature was checked for $InstallerPath; it is installed as given")
@@ -1225,6 +1244,8 @@ function Invoke-Main {
 			Copy-Item -LiteralPath $InstallerPath -Destination $setup
 			if ($BundleManifest) {
 				Confirm-OfflineFile -Resolver $resolver -Work $work -Path $setup -Key "woven-nsis-$target"
+				$seedManifest = Join-Path $work "woven-bundle.json"
+				$seedSignature = Join-Path $work "woven-bundle.json.minisig2"
 			}
 			Unblock-File -LiteralPath $setup
 		} else {
@@ -1232,7 +1253,7 @@ function Invoke-Main {
 			Unblock-File -LiteralPath $zip
 		}
 		if ($setup) {
-			Install-NsisSetup -Path $setup
+			Install-NsisSetup -Path $setup -Manifest $seedManifest -Signature $seedSignature
 		} else {
 			$stage = Join-Path $work "stage"
 			[Native]::Extract($zip, $stage)

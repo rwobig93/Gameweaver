@@ -41,6 +41,21 @@ contents:
     dst: /usr/lib/gameweaver/install-kind
     file_info:
       mode: 0644
+  - dst: /usr/share/gameweaver
+    type: dir
+    packager: rpm
+    file_info:
+      mode: 0755
+  - dst: /usr/share/gameweaver/rpm-gpg
+    type: dir
+    packager: rpm
+    file_info:
+      mode: 0755
+  - src: ${GW_STAGE}/rpm-signing.asc
+    dst: /usr/share/gameweaver/rpm-gpg/gameweaver-update-helper.asc
+    packager: rpm
+    file_info:
+      mode: 0644
   - src: ${GW_STAGE}/license
     dst: /usr/share/doc/gameweaver-update-helper/copyright
     packager: deb
@@ -52,5 +67,10 @@ contents:
     packager: rpm
     file_info:
       mode: 0644
+  - src: ${GW_STAGE}/THIRD_PARTY_LICENSES.md
+    dst: /usr/share/doc/gameweaver-update-helper/THIRD_PARTY_LICENSES.md
+    file_info:
+      mode: 0644
 scripts:
+  postinstall: ${GW_STAGE}/scripts/update-helper-postinst.sh
   postremove: ${GW_STAGE}/scripts/postrm.sh

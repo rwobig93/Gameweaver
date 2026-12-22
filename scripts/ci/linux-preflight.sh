@@ -5,6 +5,8 @@
 #   Tools: rust cargo node pnpm just cargo-nextest cargo-deny cargo-llvm-cov git-cliff
 #          cargo-zigbuild zig cargo-auditable cargo-cyclonedx osv-scanner nfpm makensis
 #          minisign yq git
+#   makensis fails on every pipeline when it is older than NSIS_MIN_VERSION, regardless of
+#   GW_PREFLIGHT_STRICT.
 #   No arguments checks nothing and exits 0.
 #
 # Pins: ci/tool-versions.env (cargo tools, zig, just, ...), rust-toolchain.toml (rust),
@@ -32,12 +34,16 @@ fi
 # Memory visible to the job, to size CARGO_BUILD_JOBS from job logs.
 log_info "memory: $(awk '/MemTotal|MemAvailable/ {printf "%s %d MiB; ", $1, $2/1024}' /proc/meminfo 2>/dev/null)cgroup limit $(head -qn 1 /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null | head -n 1), cpus $(nproc 2>/dev/null)"
 
-first_version() { grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true; }
+first_version() { grep -Eo "${VERSION_RE:-[0-9]+\.[0-9]+\.[0-9]+}" | head -n 1 || true; }
 
-# Sets BIN (command that must exist), PROBE (command printing the version) and
-# WANT (expected version, empty when unpinned) for a tool name.
+# True when version $1 is at least $2 (dotted numbers, shorter ones padded by sort -V).
+version_at_least() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" == "$2" ]]; }
+
+# Sets BIN (command that must exist), PROBE (command printing the version), WANT (expected
+# version, empty when unpinned), MIN (lowest accepted version, empty when none; a lower or
+# unreadable version always fails) and VERSION_RE (the version pattern) for a tool name.
 describe_tool() {
-    BIN="$1" PROBE="" WANT=""
+    BIN="$1" PROBE="" WANT="" MIN="" VERSION_RE="[0-9]+\.[0-9]+\.[0-9]+"
     case "$1" in
         rust | rustc)
             BIN=rustc PROBE="rustc --version"
@@ -65,7 +71,12 @@ describe_tool() {
         cargo-cyclonedx) PROBE="cargo-cyclonedx cyclonedx --version" WANT="$CYCLONEDX_VERSION" ;;
         osv-scanner) PROBE="osv-scanner --version" WANT="$OSV_SCANNER_VERSION" ;;
         nfpm) PROBE="nfpm --version" WANT="$NFPM_VERSION" ;;
-        makensis) PROBE="makensis -VERSION" WANT="$NSIS_VERSION" ;;
+        # makensis prints "v3.13"; below NSIS_MIN_VERSION the installers would run elevated with the
+        # plugins temp dir race (CVE-2025-43715), so no pipeline may build with it.
+        makensis)
+            PROBE="makensis -VERSION" WANT="$NSIS_VERSION" MIN="$NSIS_MIN_VERSION"
+            VERSION_RE="[0-9]+\.[0-9]+(\.[0-9]+)?"
+            ;;
         minisign) PROBE="minisign -v" WANT="$MINISIGN_VERSION" ;;
         *) PROBE="" ;;
     esac
@@ -96,7 +107,18 @@ check_tool() {
             failures=$((failures + 1))
             return
         fi
+        if [[ -n "$MIN" ]]; then
+            log_error "tool '$tool' version could not be read; $MIN or newer is required"
+            failures=$((failures + 1))
+            return
+        fi
         log_warn "tool '$tool' present, version not detected"
+        return
+    fi
+
+    if [[ -n "$MIN" ]] && ! version_at_least "$got" "$MIN"; then
+        log_error "tool '$tool' is $got in $IMAGE, $MIN or newer is required"
+        failures=$((failures + 1))
         return
     fi
 

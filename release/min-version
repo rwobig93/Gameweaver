@@ -1,0 +1,7 @@
+# Lowest version a release still lets hosts and servers stay on: written into every release
+# manifest and Woven bundle manifest as min_version_allowed (scripts/lib/package.sh). Clients
+# never update to a version below the highest floor they have seen. Raise it when a release must
+# not be rolled back past (for example after a security fix or a one-way data migration); it may
+# never be above the version being released. One version per file; lines starting with # are
+# ignored.
+0.0.0

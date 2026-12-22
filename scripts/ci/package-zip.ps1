@@ -41,6 +41,11 @@ Directory with the release binaries; defaults to target\<Target>\release.
 .PARAMETER OutDir
 Where the zip is written; defaults to dist.
 
+.PARAMETER LicensesFile
+The generated THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh) shipped in the zip; defaults to
+GW_THIRD_PARTY_LICENSES or dist\THIRD_PARTY_LICENSES.md under the repository root. A missing or
+empty file fails the build.
+
 .PARAMETER Package
 Generic registry package name stamped into install.ps1: gameweaver, gameweaver-dev or
 gameweaver-dryrun.
@@ -61,7 +66,7 @@ The next release public key file; defaults to keys\release-signing-next.pub.
 .NOTES
 Author: Gameweaver contributors
 Source: scripts/ci/package-zip.ps1
-Env: SOURCE_DATE_EPOCH (entry timestamps), REQUIRE_SIGNED_BUNDLE, CI_API_V4_URL, CI_PROJECT_ID.
+Env: SOURCE_DATE_EPOCH (entry timestamps), REQUIRE_SIGNED_BUNDLE, GW_THIRD_PARTY_LICENSES, CI_API_V4_URL, CI_PROJECT_ID.
 #>
 [CmdletBinding()]
 param(
@@ -106,7 +111,11 @@ param(
 
 	[Parameter(Mandatory = $false)]
 	[ValidateNotNullOrEmpty()]
-	[string]$KeyNextFile
+	[string]$KeyNextFile,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$LicensesFile
 )
 
 Set-StrictMode -Version 2.0
@@ -264,6 +273,10 @@ try {
 	if (-not $BinDir) { $BinDir = Join-Path $root "target\$Target\release" }
 	if (-not $KeyCurrentFile) { $KeyCurrentFile = Join-Path $root "keys\release-signing.pub" }
 	if (-not $KeyNextFile) { $KeyNextFile = Join-Path $root "keys\release-signing-next.pub" }
+	if (-not $LicensesFile) { $LicensesFile = if ($env:GW_THIRD_PARTY_LICENSES) { $env:GW_THIRD_PARTY_LICENSES } else { Join-Path $root "dist\THIRD_PARTY_LICENSES.md" } }
+	if (-not (Test-Path -LiteralPath $LicensesFile -PathType Leaf) -or (Get-Item -LiteralPath $LicensesFile).Length -eq 0) {
+		throw "missing or empty $LicensesFile; generate it with scripts/ci/licenses.sh (the package:licenses job)"
+	}
 	if (-not $RegistryUrl -and $env:CI_API_V4_URL -and $env:CI_PROJECT_ID) {
 		$RegistryUrl = "$($env:CI_API_V4_URL)/projects/$($env:CI_PROJECT_ID)/packages/generic"
 	}
@@ -313,6 +326,7 @@ try {
 		$items.Add([pscustomobject]@{ Name = "install.ps1"; Source = $installer })
 		$items.Add([pscustomobject]@{ Name = "uninstall.ps1"; Source = (Join-Path $root "packaging\windows\uninstall.ps1") })
 		$items.Add([pscustomobject]@{ Name = "LICENSE"; Source = (Join-Path $root "LICENSE") })
+		$items.Add([pscustomobject]@{ Name = "THIRD_PARTY_LICENSES.md"; Source = (Resolve-Path -LiteralPath $LicensesFile).Path })
 		$example = if ($Component -eq "server") { "crates\gw-server\config\server.example.toml" } else { "crates\gw-woven\config\woven.example.toml" }
 		$items.Add([pscustomobject]@{ Name = "$Component.example.toml"; Source = (Join-Path $root $example) })
 

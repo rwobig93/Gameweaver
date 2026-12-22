@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared by the maintainer scripts. scripts/ci/package-nfpm.sh inlines this file at the
 # "# @COMMON@" line of each script, because a package carries its scripts as standalone files.
 # The helpers mirror packaging/linux/install.sh so a package and the tarball create the same
@@ -70,4 +71,29 @@ gw_rollback_hint() {
     # component
     gw_say "Updates from the web app roll back by reinstalling this package; unless install.sh installed it, keep a verified copy with:"
     gw_say "  sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component $1 --package <this package> --sums SHA256SUMS"
+}
+
+# rpm %post on a first install only (rpm passes 1, deb "configure"): trust the release rpm signing
+# key the package ships, so the update helper's later `rpm -U` runs verify package signatures. rpm
+# holds its keyring lock for the whole transaction (rpm 6 refuses an import from %post and
+# %posttrans), so one detached job per transaction (the /run marker directory) retries the import
+# every second for up to ten minutes and stops at the first success. Upgrades import nothing: a
+# release that changes the rpm key must say so in its upgrade notes.
+gw_import_rpm_key() {
+    # first-argument key-file
+    [ "$1" = 1 ] || return 0
+    [ -f "$2" ] && command -v rpmkeys >/dev/null 2>&1 || return 0
+    gw_say "The package signing key $2 is imported into the rpm keyring when this transaction ends; if updates later report NOKEY, run: rpm --import $2"
+    mkdir /run/gameweaver-rpm-key-import 2>/dev/null || return 0
+    gw_detach sh -c 'i=0; while [ "$i" -lt 600 ]; do rpmkeys --import "$1" && break; i=$((i + 1)); sleep 1; done; rmdir /run/gameweaver-rpm-key-import' gw-import-key "$2"
+}
+
+# Runs a command in its own session with no terminal or output, so the package manager does not
+# wait for it.
+gw_detach() {
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$@" </dev/null >/dev/null 2>&1 &
+    else
+        "$@" </dev/null >/dev/null 2>&1 &
+    fi
 }

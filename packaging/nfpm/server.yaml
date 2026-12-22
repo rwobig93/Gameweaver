@@ -52,6 +52,16 @@ contents:
   - src: ${GW_STAGE}/woven-bundle
     dst: /usr/share/gameweaver/woven-bundle
     type: tree
+  - dst: /usr/share/gameweaver/rpm-gpg
+    type: dir
+    packager: rpm
+    file_info:
+      mode: 0755
+  - src: ${GW_STAGE}/rpm-signing.asc
+    dst: /usr/share/gameweaver/rpm-gpg/gameweaver-server.asc
+    packager: rpm
+    file_info:
+      mode: 0644
   - src: ${GW_STAGE}/license
     dst: /usr/share/doc/gameweaver-server/copyright
     packager: deb
@@ -61,6 +71,10 @@ contents:
     dst: /usr/share/licenses/gameweaver-server/LICENSE
     type: license
     packager: rpm
+    file_info:
+      mode: 0644
+  - src: ${GW_STAGE}/THIRD_PARTY_LICENSES.md
+    dst: /usr/share/doc/gameweaver-server/THIRD_PARTY_LICENSES.md
     file_info:
       mode: 0644
 scripts:

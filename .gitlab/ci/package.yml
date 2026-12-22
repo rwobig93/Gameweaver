@@ -1,0 +1,733 @@
+# Package stage: the release packages, the Woven bundle, the server image, the SBOMs and the
+# signed release index. Runs on develop and main pushes only; layout and verification:
+# docs/dev/release.md, docs/dev/ci.md.
+#
+# Order (needs, not stages, drive it):
+#   - package:licenses: THIRD_PARTY_LICENSES.md, an input of every package job below
+#   Wave 1, Woven inputs
+#     - package:woven-linux: Woven tarballs, Woven and update-helper debs (and rpms on develop)
+#     - release:rpm-woven (main): the Woven and update-helper rpms, GPG-signed
+#     - package:woven-windows-zip (windows.yml), package:nsis-woven (build.yml)
+#   - package:woven-bundle: woven-bundle/ with woven-bundle.json, the install scripts, the four
+#     checkers and every wave 1 artifact
+#   - release:sign-woven-bundle (main), dev:sign-woven-bundle (develop with DEV_SIGNING=1)
+#   Wave 2, server packages, each carrying the bundle and its signature
+#     - package:server-linux, release:rpm-server (main), package:server-windows-zip,
+#       package:nsis-server, package:docker
+#   - release:sbom (+ release:sbom-validate), independent of the waves
+#   - release:assemble: dist/release/ with every file, manifest.json and SHA256SUMS
+#   - release:sign (main), dev:sign (develop with DEV_SIGNING=1): SHA256SUMS.minisig2 and
+#     manifest.json.minisig2
+#
+# Only release:sign-woven-bundle, release:sign, release:rpm-woven and release:rpm-server declare
+# environment production, the scope of the protected signing variables; they run automatically on
+# main pushes only (scripts/ci/check-environment-scope.sh in lint:ci-config enforces this). The
+# release dry run (release.yml, docs/dev/release.md#release-dry-run) signs with a throwaway key in
+# dryrun:sign-woven-bundle (an optional need of wave 2) and dryrun:sign instead.
+# On a main push without a VERSION file (release:prepare found nothing to release) every job
+# here succeeds without output. Packaging and signing jobs are never interruptible and never
+# cached. Timeouts are initial estimates.
+
+variables:
+  # The runner writes an SLSA provenance statement (<artifact name>-metadata.json) for every
+  # artifact; release:assemble collects them into the release.
+  RUNNER_GENERATE_ARTIFACTS_METADATA: "true"
+  # cyclonedx/cyclonedx-cli:0.30.0, pinned by index digest (resolved 2026-12-21).
+  CYCLONEDX_CLI_IMAGE: cyclonedx/cyclonedx-cli:0.30.0@sha256:8475ecf6c09d17dbb3b039d6999334d3ecf3aaed13395b3413007e568d52a9e3
+
+#region templates
+.package-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+      variables:
+        GW_LINUX_FORMATS: tarball,deb
+        REQUIRE_SIGNED_BUNDLE: "1"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      variables:
+        GW_LINUX_FORMATS: tarball,deb,rpm
+        REQUIRE_SIGNED_BUNDLE: "0"
+    # Release dry run (web run on develop with RELEASE_DRY_RUN=1): the main path with unsigned rpms,
+    # a test-key bundle signature and every upload and manifest URL under gameweaver-dryrun.
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+      variables:
+        GW_LINUX_FORMATS: tarball,deb,rpm
+        REQUIRE_SIGNED_BUNDLE: "1"
+        GW_REGISTRY_PACKAGE: gameweaver-dryrun
+        GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
+
+# Linux packaging on the pinned image, no cache, never cancelled.
+.package-linux:
+  extends: [.linux, .package-rules]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 20m
+  variables:
+    PREFLIGHT_TOOLS: "git"
+  before_script:
+    - !reference [.linux, before_script]
+    - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+#endregion
+
+#region licenses
+# THIRD_PARTY_LICENSES.md, generated once per pipeline (scripts/ci/licenses.sh: cargo-about for the
+# Rust crates, pnpm for the production web packages) and shipped by every package job below. The job
+# fails on a licence outside the deny.toml allow list. The cargo-about download is pinned by hash
+# (ci/tool-versions.env).
+package:licenses:
+  extends: [.package-linux]
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+  timeout: 15m
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo node pnpm git"
+  script:
+    - bash scripts/ci/licenses.sh
+  artifacts:
+    name: third-party-licenses
+    expire_in: 1 day
+    paths:
+      - dist/THIRD_PARTY_LICENSES.md
+#endregion
+
+#region wave-1
+package:woven-linux:
+  extends: [.package-linux]
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: package:licenses
+      artifacts: true
+    - job: build:linux
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+  variables:
+    PREFLIGHT_TOOLS: "nfpm git"
+  script:
+    - bash scripts/ci/package-linux.sh woven --formats "$GW_LINUX_FORMATS"
+  artifacts:
+    name: woven-linux
+    expire_in: 1 week
+    paths:
+      - dist/packages/
+
+# GPG-signed Woven and update-helper rpms. GW_RPM_SIGNING_KEY and GW_RPM_SIGNING_PASSPHRASE are
+# scoped to environment production; package-nfpm.sh decodes the key into a private temporary
+# directory and deletes it on exit.
+release:rpm-woven:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 20m
+  environment: production
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: package:licenses
+      artifacts: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "nfpm git"
+    REQUIRE_SIGNED_RPM: "1"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+  script:
+    - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+    - bash scripts/ci/package-linux.sh woven --formats rpm
+  artifacts:
+    name: woven-rpm
+    expire_in: 1 week
+    paths:
+      - dist/packages/*.rpm
+#endregion
+
+#region bundle
+package:woven-bundle:
+  extends: [.package-linux]
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: package:woven-linux
+      artifacts: true
+    - job: release:rpm-woven
+      artifacts: true
+      optional: true
+    - job: package:woven-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+    - job: package:nsis-woven
+      artifacts: true
+    - job: build:linux
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:windows
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+  timeout: 15m
+  script:
+    - bash scripts/ci/make-woven-bundle.sh
+  artifacts:
+    name: woven-bundle
+    expire_in: 1 week
+    paths:
+      - woven-bundle/
+
+# Signs woven-bundle.json with the release key and verifies it against keys/release-signing.pub.
+release:sign-woven-bundle:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 10m
+  environment: production
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "minisign"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+  script:
+    - if [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to sign"; exit 0; fi
+    - bash scripts/ci/sign.sh woven-bundle/woven-bundle.json
+  artifacts:
+    name: woven-bundle-signature
+    expire_in: 1 week
+    paths:
+      - woven-bundle/woven-bundle.json.minisig2
+
+# develop with DEV_SIGNING=1: a throwaway key per job, so the signing path runs end to end.
+# Release binaries never trust it; dist/dev-signing/woven-bundle.pub verifies the signature.
+dev:sign-woven-bundle:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 10m
+  needs:
+    - job: package:woven-bundle
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "minisign"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop" && $DEV_SIGNING == "1"
+  script:
+    - key_dir="$(mktemp -d)"
+    - bash scripts/ci/sign.sh --test-key "$key_dir" woven-bundle/woven-bundle.json
+    - install -D -m 0644 "$key_dir/test.pub" dist/dev-signing/woven-bundle.pub
+    - rm -rf "$key_dir"
+  artifacts:
+    name: woven-bundle-dev-signature
+    expire_in: 1 week
+    paths:
+      - woven-bundle/woven-bundle.json.minisig2
+      - dist/dev-signing/
+#endregion
+
+#region wave-2
+# Every server packaging job needs the bundle and, when one was made, its signature.
+.server-package:
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: package:licenses
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+    - job: release:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dryrun:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dev:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: build:linux
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+
+package:server-linux:
+  extends: [.package-linux]
+  needs: !reference [.server-package, needs]
+  variables:
+    PREFLIGHT_TOOLS: "nfpm git"
+  script:
+    - bash scripts/ci/package-linux.sh server --woven-bundle woven-bundle --formats "$GW_LINUX_FORMATS"
+  artifacts:
+    name: server-linux
+    expire_in: 1 week
+    paths:
+      - dist/packages/gameweaver-server-*
+
+# GPG-signed server rpms, carrying the signed bundle.
+release:rpm-server:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 20m
+  environment: production
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+    - job: release:sign-woven-bundle
+      artifacts: true
+    - job: package:licenses
+      artifacts: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "nfpm git"
+    REQUIRE_SIGNED_RPM: "1"
+    REQUIRE_SIGNED_BUNDLE: "1"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+  script:
+    - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+    - bash scripts/ci/package-linux.sh server --woven-bundle woven-bundle --formats rpm
+  artifacts:
+    name: server-rpm
+    expire_in: 1 week
+    paths:
+      - dist/packages/gameweaver-server-*.rpm
+
+# Like package:woven-windows-zip, with the bundle; the zip name takes the version with "+" read as ".".
+package:server-windows-zip:
+  extends: [.windows-preflight, .windows-release-rules]
+  stage: package
+  interruptible: false
+  timeout: 15m
+  resource_group: windows-build
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: package:licenses
+      artifacts: true
+    - job: build:windows
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+    - job: release:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dryrun:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dev:sign-woven-bundle
+      artifacts: true
+      optional: true
+  parallel:
+    matrix:
+      - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+  script:
+    - if ($env:CI_COMMIT_BRANCH -eq "main" -and -not (Test-Path VERSION)) { Write-Host "[skip] main pipeline without a VERSION file - nothing to release"; exit 0 }
+    - if ($env:CI_COMMIT_BRANCH -eq "main") { $env:REQUIRE_SIGNED_BUNDLE = "1" }
+    - $env:SOURCE_DATE_EPOCH = (git log -1 --format=%ct)
+    - $version = (Get-Content dist/windows-version.txt -TotalCount 1).Trim().Replace("+", ".")
+    - ./scripts/ci/package-zip.ps1 -Component server -Target $env:TARGET -Version $version -Package $env:PACKAGE_NAME -BinDir "dist/$env:TARGET" -VerifierDir dist -WovenBundle woven-bundle -OutDir dist/packages
+  artifacts:
+    name: server-zip-$TARGET
+    expire_in: 1 week
+    paths:
+      - dist/packages/gameweaver-server-*.zip
+
+# Server setup executables for X.Y.Z releases and develop snapshots (package-nsis.sh skips other
+# pre-releases). Develop snapshot setups carry the develop bundle, like every develop package.
+package:nsis-server:
+  extends: [.package-linux]
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: package:licenses
+      artifacts: true
+    - job: build:windows
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+    - job: release:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dryrun:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dev:sign-woven-bundle
+      artifacts: true
+      optional: true
+  variables:
+    PREFLIGHT_TOOLS: "makensis git"
+  script:
+    - if [ "$CI_COMMIT_BRANCH" = main ] && [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to release"; exit 0; fi
+    - bash scripts/ci/package-nsis.sh server "$(head -n 1 dist/windows-version.txt | tr -d '[:space:]')" --woven-bundle woven-bundle
+  artifacts:
+    name: server-nsis
+    expire_in: 1 week
+    paths:
+      - dist/packages/gameweaver-server-*-setup.exe
+
+# Multi-platform server image through a TLS dind service (the runner must be privileged and
+# share /certs/client). Tags: docs/dev/release.md.
+package:docker:
+  extends: [.package-linux]
+  needs: !reference [.server-package, needs]
+  timeout: 30m
+  services:
+    - name: $DIND_IMAGE
+      alias: docker
+  variables:
+    PREFLIGHT_TOOLS: "docker git"
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  script:
+    - bash scripts/ci/docker-build.sh
+  artifacts:
+    name: server-image
+    expire_in: 1 week
+    paths:
+      - image-digest.txt
+#endregion
+
+#region sbom
+# CycloneDX SBOMs of the Rust crates and the web app, and the dist feature assertion: no
+# test-keys or demo feature, and the x86_64 gw-verify embeds the release keys.
+release:sbom:
+  extends: [.package-linux]
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: build:linux
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo cargo-cyclonedx pnpm git"
+  script:
+    - if [ "$CI_COMMIT_BRANCH" = main ] && [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to release"; exit 0; fi
+    - bash scripts/ci/assert-release-features.sh dist/x86_64-unknown-linux-musl/gw-verify
+    - bash scripts/ci/sbom.sh generate dist/sbom
+  artifacts:
+    name: sbom
+    expire_in: 1 week
+    paths:
+      - dist/sbom/
+
+release:sbom-validate:
+  extends: [.package-rules]
+  stage: package
+  tags: [linux]
+  image:
+    name: $CYCLONEDX_CLI_IMAGE
+    entrypoint: [""]
+  interruptible: false
+  timeout: 10m
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: release:sbom
+      artifacts: true
+  script:
+    - if [ "$CI_COMMIT_BRANCH" = main ] && [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to validate"; exit 0; fi
+    - bash scripts/ci/sbom.sh validate dist/sbom
+#endregion
+
+#region assemble
+# dist/release/: every package of both waves, the bundle manifest and its signature, the
+# checkers, the SBOMs, the rpm key, the image digest and the provenance metadata, then
+# manifest.json and SHA256SUMS over all of it.
+release:assemble:
+  extends: [.package-linux]
+  needs:
+    - job: release:prepare
+      artifacts: true
+      optional: true
+    - job: build:linux
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:linux-release
+      parallel:
+        matrix:
+          - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+      artifacts: true
+      optional: true
+    - job: build:windows
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+    - job: package:woven-linux
+      artifacts: true
+    - job: release:rpm-woven
+      artifacts: true
+      optional: true
+    - job: package:woven-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+    - job: package:nsis-woven
+      artifacts: true
+    - job: package:woven-bundle
+      artifacts: true
+    - job: release:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dryrun:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: dev:sign-woven-bundle
+      artifacts: true
+      optional: true
+    - job: package:server-linux
+      artifacts: true
+    - job: release:rpm-server
+      artifacts: true
+      optional: true
+    - job: package:server-windows-zip
+      parallel:
+        matrix:
+          - TARGET: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+      artifacts: true
+    - job: package:nsis-server
+      artifacts: true
+    - job: package:docker
+      artifacts: true
+    - job: release:sbom
+      artifacts: true
+    - job: release:sbom-validate
+      artifacts: false
+  timeout: 15m
+  script:
+    - if [ "$CI_COMMIT_BRANCH" = main ] && [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to release"; exit 0; fi
+    - bash scripts/ci/collect-release.sh
+    - bash scripts/ci/make-manifest.sh dist/release
+    - bash scripts/ci/checksums.sh dist/release
+  artifacts:
+    name: release
+    expire_in: 1 month
+    paths:
+      - dist/release/
+#endregion
+
+#region sign
+# Signs SHA256SUMS and manifest.json with the release key; needs only the assembled release.
+release:sign:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 10m
+  environment: production
+  needs:
+    - job: release:prepare
+      artifacts: true
+    - job: release:assemble
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "minisign"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+  script:
+    - if [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to sign"; exit 0; fi
+    - bash scripts/ci/sign.sh dist/release/SHA256SUMS dist/release/manifest.json
+  artifacts:
+    name: release-signatures
+    expire_in: 1 month
+    paths:
+      - dist/release/SHA256SUMS.minisig2
+      - dist/release/manifest.json.minisig2
+
+dev:sign:
+  extends: [.linux]
+  stage: package
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  timeout: 10m
+  needs:
+    - job: release:assemble
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "minisign"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop" && $DEV_SIGNING == "1"
+  script:
+    - key_dir="$(mktemp -d)"
+    - bash scripts/ci/sign.sh --test-key "$key_dir" dist/release/SHA256SUMS dist/release/manifest.json
+    - install -D -m 0644 "$key_dir/test.pub" dist/dev-signing/release.pub
+    - rm -rf "$key_dir"
+  artifacts:
+    name: release-dev-signatures
+    expire_in: 1 week
+    paths:
+      - dist/release/SHA256SUMS.minisig2
+      - dist/release/manifest.json.minisig2
+      - dist/dev-signing/
+#endregion
+
+#region package-tests
+# Behavioural tests of the install scripts and the deb and rpm packages, with stand-in binaries.
+# They run on merge requests, main and develop pushes and web runs, and are the only tests of
+# CA pinning before the enrollment token is sent, of the checker hash comparison and of the
+# package scripts. Plain containers on the linux runner, no dind: the test images are pinned
+# below (index digests, resolved 2026-12-21; bump the tag and digest together) and the pipeline
+# image builds the packages. The Windows script test is test:windows-packaging in windows.yml.
+# GW_REQUIRE_TLS_CASES makes a missing openssl or curl a failure instead of a skipped case.
+.package-test:
+  extends: [.linux, .interruptible]
+  stage: test
+  image: $PIPELINE_IMAGE_DIGEST
+  cache: []
+  timeout: 15m
+  rules:
+    - !reference [.mr-and-protected, rules]
+
+# Ubuntu matches the install target: dash for sh and mawk for awk.
+test:install-scripts:
+  extends: [.package-test]
+  image: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+  needs: []
+  variables:
+    GW_REQUIRE_TLS_CASES: "1"
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends ca-certificates curl openssl
+  script:
+    - bash scripts/ci/test-install-scripts.sh
+
+# Fixture tests of CI guard scripts (the production environment scope guard).
+test:ci-script-fixtures:
+  extends: [.package-test]
+  needs: []
+  timeout: 5m
+  script:
+    - bash scripts/ci/tests/check-environment-scope.sh
+
+# The four jobs below form one chain: throwaway rpm signing keys (Fedora has gpg), the packages
+# (pipeline image, nfpm), then the deb install tests on Ubuntu and the rpm install tests on
+# Fedora, each in a plain container that installs the packages as root.
+test:nfpm-keys:
+  extends: [.package-test]
+  image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+  needs: []
+  timeout: 5m
+  before_script: []
+  script:
+    - bash scripts/ci/test-nfpm-packages.sh keys dist/nfpm-test
+  artifacts:
+    expire_in: 1 hour
+    paths:
+      - dist/nfpm-test/keys/
+
+test:nfpm-build:
+  extends: [.package-test]
+  needs:
+    - job: test:nfpm-keys
+      artifacts: true
+  variables:
+    PREFLIGHT_TOOLS: "nfpm"
+  script:
+    - bash scripts/ci/test-nfpm-packages.sh build dist/nfpm-test
+  artifacts:
+    expire_in: 1 hour
+    paths:
+      - dist/nfpm-test/*.deb
+      - dist/nfpm-test/*.rpm
+      - dist/nfpm-test/foreign/
+
+test:nfpm-deb:
+  extends: [.package-test]
+  image: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+  needs:
+    - job: test:nfpm-build
+      artifacts: true
+  before_script: []
+  script:
+    - bash scripts/ci/test-nfpm-packages.sh deb dist/nfpm-test
+
+test:nfpm-rpm:
+  extends: [.package-test]
+  image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+  needs:
+    - job: test:nfpm-build
+      artifacts: true
+  before_script: []
+  script:
+    - bash scripts/ci/test-nfpm-packages.sh rpm dist/nfpm-test
+#endregion

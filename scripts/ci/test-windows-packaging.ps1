@@ -10,6 +10,7 @@ openssl is on PATH it also starts a local TLS 1.3 server and checks that the pin
 accepts the pinned certificate authority, refuses another pin and refuses a wrong host name.
 
 Exit: 0 all checks passed; 1 a check failed.
+Set GW_REQUIRE_TLS_CASES=1 to fail instead of skipping the pinned client cases when openssl is missing.
 
 .EXAMPLE
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\ci\test-windows-packaging.ps1
@@ -91,6 +92,23 @@ try {
 	Set-Content -LiteralPath $file -Value "abc" -NoNewline
 	[Check]::Throws({ [Manifest]::CheckFile([Manifest]::Entry($manifest, "woven-zip-x"), $file) }, "does not match", "a file with another hash is refused")
 
+	# The NSIS setup gets the verified listing for its rollback seed, and only when both files exist.
+	$listing = Join-Path $work "seed dir"
+	New-Item -ItemType Directory -Path $listing | Out-Null
+	$listingManifest = Join-Path $listing "woven-bundle.json"
+	$listingSignature = Join-Path $listing "woven-bundle.json.minisig2"
+	Set-Content -LiteralPath $listingManifest -Value "{}"
+	Set-Content -LiteralPath $listingSignature -Value "sig"
+	[Check]::That(((Get-NsisArguments -Manifest "" -Signature "") -eq "/S"), "the setup gets no seed switches without a verified listing")
+	[Check]::That(((Get-NsisArguments -Manifest $listingManifest -Signature (Join-Path $listing "missing.minisig2")) -eq "/S"), "the setup gets no seed switches when the signature is missing")
+	[Check]::That(((Get-NsisArguments -Manifest $listingManifest -Signature $listingSignature) -ceq ("/S /SEEDMANIFEST=`"$listingManifest`" /SEEDSIG=`"$listingSignature`"")), "the setup gets the quoted manifest and signature")
+	$stub = Join-Path $work "stub setup.cmd"
+	$recorded = Join-Path $work "recorded.txt"
+	Set-Content -LiteralPath $stub -Value @("@echo off", "echo %*> `"$recorded`"", "exit /b 0")
+	Install-NsisSetup -Path $stub -Manifest $listingManifest -Signature $listingSignature
+	[Check]::That(((Get-Content -LiteralPath $recorded -Raw).Trim() -ceq ("/S /SEEDMANIFEST=`"$listingManifest`" /SEEDSIG=`"$listingSignature`"")), "the setup process receives the seed switches")
+	[Check]::Throws({ Get-NsisArguments -Manifest "$listingManifest`"x" -Signature $listingSignature }, "quote", "a path with a quote is refused")
+
 	# package-zip.ps1 against a fake release layout.
 	$bin = Join-Path $work "bin"
 	$verify = Join-Path $work "verify"
@@ -100,6 +118,8 @@ try {
 	foreach ($name in @("gw-server.exe", "gw-woven.exe", "gw-shim.exe", "gw-update-helper.exe")) { Set-Content -LiteralPath (Join-Path $bin $name) -Value "fake $name" }
 	Set-Content -LiteralPath (Join-Path $verify "gw-verify-x86_64-pc-windows-msvc.exe") -Value "checker x64"
 	Set-Content -LiteralPath (Join-Path $verify "gw-verify-aarch64-pc-windows-msvc.exe") -Value "checker arm64"
+	$licenses = Join-Path $work "THIRD_PARTY_LICENSES.md"
+	Set-Content -LiteralPath $licenses -Value "stand-in third-party licence inventory"
 	Set-Content -LiteralPath (Join-Path $bundle "woven.zip") -Value "woven"
 	$listed = @{ artifacts = @{ "woven-zip-x86_64-pc-windows-msvc" = @{ url = "woven.zip"; sha256 = ([Platform]::Sha256((Join-Path $bundle "woven.zip"))); size = (Get-Item (Join-Path $bundle "woven.zip")).Length } }; scope = "woven-bundle" }
 	$listed | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $bundle "woven-bundle.json")
@@ -108,7 +128,7 @@ try {
 		param([string[]]$extra, [hashtable]$environment)
 		foreach ($key in $environment.Keys) { Set-Item -Path "Env:$key" -Value $environment[$key] }
 		try {
-			$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $package -Version 1.2.3 -VerifierDir $verify -BinDir $bin -OutDir $out -RegistryUrl "https://registry.example.test/packages/generic" @extra 2>&1
+			$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $package -Version 1.2.3 -VerifierDir $verify -BinDir $bin -OutDir $out -RegistryUrl "https://registry.example.test/packages/generic" -LicensesFile $licenses @extra 2>&1
 			return $LASTEXITCODE
 		} finally {
 			foreach ($key in $environment.Keys) { Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue }
@@ -117,6 +137,10 @@ try {
 	[Check]::That(((& $run @("-Component", "woven", "-Target", "x86_64-pc-windows-msvc") @{}) -eq 0), "the Woven zip builds for x64")
 	[Check]::That(((& $run @("-Component", "woven", "-Target", "aarch64-pc-windows-msvc") @{}) -eq 0), "the Woven zip builds for arm64")
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc") @{}) -ne 0), "the server zip without a bundle fails")
+	$realLicenses = $licenses
+	$licenses = Join-Path $work "missing.md"
+	[Check]::That(((& $run @("-Component", "woven", "-Target", "x86_64-pc-windows-msvc") @{}) -ne 0), "a zip without the licence inventory fails")
+	$licenses = $realLicenses
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc", "-WovenBundle", $bundle) @{}) -eq 0), "the server zip builds with a bundle")
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc", "-WovenBundle", $bundle) @{ REQUIRE_SIGNED_BUNDLE = "1" }) -ne 0), "an unsigned bundle fails when a signed one is required")
 	Set-Content -LiteralPath (Join-Path $bundle "woven.zip") -Value "tampered"
@@ -125,7 +149,7 @@ try {
 	$entries = [IO.Compression.ZipFile]::OpenRead((Join-Path $out "gameweaver-server-1.2.3-x86_64-pc-windows-msvc.zip"))
 	$names = @($entries.Entries | ForEach-Object { $_.FullName })
 	$entries.Dispose()
-	foreach ($expected in @("gw-server.exe", "gw-update-helper.exe", "gw-verify.exe", "install.ps1", "uninstall.ps1", "LICENSE", "server.example.toml", "woven-bundle/woven-bundle.json", "woven-bundle/woven.zip")) {
+	foreach ($expected in @("gw-server.exe", "gw-update-helper.exe", "gw-verify.exe", "install.ps1", "uninstall.ps1", "LICENSE", "THIRD_PARTY_LICENSES.md", "server.example.toml", "woven-bundle/woven-bundle.json", "woven-bundle/woven.zip")) {
 		[Check]::That(($names -contains $expected), "the server zip holds $expected")
 	}
 	function Read-Installer([string]$zipPath) {

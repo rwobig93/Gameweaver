@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds the .deb and .rpm of one component for one architecture with nfpm: the binaries from an
 # existing build, the units (their ExecStart paths moved to /usr/bin and /usr/libexec/gameweaver),
-# the polkit rules, the example config and the maintainer scripts. Packages are not signed;
-# integrity comes from SHA256SUMS and its .minisig2. Repository signing is a later option.
+# the polkit rules, the example config and the maintainer scripts. deb packages are not signed;
+# integrity comes from SHA256SUMS and its .minisig2 (repository signing is a later option). rpm
+# packages are GPG-signed when GW_RPM_SIGNING_KEY is set (release pipelines) and every rpm ships
+# the public key, which its %post imports so the update helper's rpm -U checks signatures.
 #
 # Usage: scripts/ci/package-nfpm.sh <server|woven|update-helper> <x86_64|aarch64> <version>
 #                                   [--woven-bundle <dir>] [--out-dir <dir>] [--bin-dir <dir>]
@@ -24,11 +26,23 @@
 #   GW_MAINTAINER   package maintainer; default a placeholder address
 #   GW_HOMEPAGE     project URL (CI_PROJECT_URL in the pipeline); omitted when unset
 #   REQUIRE_SIGNED_BUNDLE   1 refuses a bundle dir without woven-bundle.json.minisig2
+#   GW_THIRD_PARTY_LICENSES licence inventory installed as /usr/share/doc/<package>/THIRD_PARTY_LICENSES.md;
+#                           default dist/THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh)
 #   SOURCE_DATE_EPOCH       timestamp of every file; default the HEAD commit time
+#   GW_RPM_SIGNING_KEY      base64 of the ASCII-armoured private GPG key that signs the rpm; unset
+#                           builds unsigned rpm packages (develop snapshots)
+#   GW_RPM_SIGNING_PASSPHRASE   passphrase of that key, handed to nfpm through its environment only
+#   REQUIRE_SIGNED_RPM      1 refuses to build an rpm without GW_RPM_SIGNING_KEY
+#   GW_RPM_PUBLIC_KEY_FILE  public key shipped in the rpm and imported by %post; default
+#                           keys/rpm-signing.asc (tests pass a throwaway key)
+# The private key is decoded into a private mktemp directory (0700, file 0600) that a trap
+# removes, is never printed and never reaches the output directory.
 #
 # Exit: 0 packages written; 1 bad usage, missing input or failed check.
 # shellcheck source=../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
+# shellcheck source=../lib/package.sh
+source "$GW_ROOT/scripts/lib/package.sh"
 
 cd "$GW_ROOT" || exit 1
 
@@ -94,7 +108,34 @@ export SOURCE_DATE_EPOCH="$EPOCH"
 
 export GW_MAINTAINER="${GW_MAINTAINER:-Gameweaver contributors <noreply@gameweaver.invalid>}"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+KEY_DIR=""
+RPM_KEY_FILE=""
+trap 'rm -rf "$WORK" ${KEY_DIR:+"$KEY_DIR"}' EXIT
+
+RPM_PUBLIC_KEY="${GW_RPM_PUBLIC_KEY_FILE:-keys/rpm-signing.asc}"
+[[ -f "$RPM_PUBLIC_KEY" ]] || die "missing rpm public key $RPM_PUBLIC_KEY"
+grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$RPM_PUBLIC_KEY" || die "$RPM_PUBLIC_KEY is not an ASCII-armoured public key"
+
+# Decodes GW_RPM_SIGNING_KEY into a private directory once and drops the variable, so no child
+# process (nfpm included) sees the encoded key; nfpm reads the file and the passphrase only.
+prepare_rpm_signing() {
+    RPM_KEY_FILE=""
+    if [[ -z "${GW_RPM_SIGNING_KEY:-}" ]]; then
+        [[ "${REQUIRE_SIGNED_RPM:-0}" != 1 ]] || die "REQUIRE_SIGNED_RPM=1 but GW_RPM_SIGNING_KEY is not set"
+        return 0
+    fi
+    [[ -n "${GW_RPM_SIGNING_PASSPHRASE:-}" ]] || die "GW_RPM_SIGNING_KEY is set but GW_RPM_SIGNING_PASSPHRASE is not"
+    KEY_DIR="$(mktemp -d)"
+    chmod 0700 "$KEY_DIR"
+    RPM_KEY_FILE="$KEY_DIR/rpm-signing.key"
+    (umask 0077 && printf '%s' "$GW_RPM_SIGNING_KEY" | base64 -d >"$RPM_KEY_FILE" 2>/dev/null) ||
+        die "GW_RPM_SIGNING_KEY is not valid base64"
+    chmod 0600 "$RPM_KEY_FILE"
+    unset GW_RPM_SIGNING_KEY
+    local dashes="-----" header="PGP PRIVATE"
+    grep -q "^${dashes}BEGIN ${header} KEY BLOCK${dashes}" "$RPM_KEY_FILE" ||
+        die "GW_RPM_SIGNING_KEY does not decode to an ASCII-armoured private key"
+}
 
 # The units are shared with the tarball, whose ExecStart lines name /opt/gameweaver; only those
 # lines change and nothing else may still point there.
@@ -106,7 +147,7 @@ stage_units() {
             -e '/^ExecStart=/ s|/opt/gameweaver/libexec/|/usr/libexec/gameweaver/|' \
             "$unit" >"$stage/units/$(basename "$unit")"
     done
-    if grep -v '^[[:space:]]*#' "$stage"/units/* | grep -q '/opt/gameweaver'; then
+    if grep -q '/opt/gameweaver' < <(grep -hv '^[[:space:]]*#' "$stage"/units/*); then
         die "a unit still names /opt/gameweaver outside a comment"
     fi
 }
@@ -164,9 +205,11 @@ build() {
     stage_units "$stage"
     stage_scripts "$stage"
     install -m 0644 LICENSE "$stage/license"
+    install -m 0644 "$(third_party_licenses)" "$stage/THIRD_PARTY_LICENSES.md"
     stage_changelog "$stage"
     [[ "$COMPONENT" != server ]] || stage_bundle "$stage"
     printf '%s\n' "$fmt" >"$stage/install-kind"
+    install -m 0644 "$RPM_PUBLIC_KEY" "$stage/rpm-signing.asc"
 
     name="gameweaver-$COMPONENT"
     export GW_VERSION="$PKG_VERSION" GW_STAGE="$stage" GW_BIN_DIR="$BIN_DIR"
@@ -195,9 +238,19 @@ build() {
     out="$OUT_DIR/$name-$VERSION-$arch.$fmt"
     mkdir -p "$OUT_DIR"
     render_config "packaging/nfpm/$COMPONENT.yaml" >"$stage/nfpm.yaml"
-    nfpm package --packager "$fmt" --config "$stage/nfpm.yaml" --target "$out" >/dev/null
-    log_ok "$out ($(wc -c <"$out" | tr -d ' ') bytes, sha256 $(sha256sum "$out" | cut -d' ' -f1))"
+    local signed=unsigned
+    if [[ "$fmt" == rpm && -n "$RPM_KEY_FILE" ]]; then
+        printf 'rpm:\n  signature:\n    key_file: %s\n' "$RPM_KEY_FILE" >>"$stage/nfpm.yaml"
+        NFPM_RPM_PASSPHRASE="$GW_RPM_SIGNING_PASSPHRASE" nfpm package --packager "$fmt" --config "$stage/nfpm.yaml" --target "$out" >/dev/null
+        signed="signed"
+    else
+        nfpm package --packager "$fmt" --config "$stage/nfpm.yaml" --target "$out" >/dev/null
+    fi
+    log_ok "$out ($(wc -c <"$out" | tr -d ' ') bytes, sha256 $(sha256sum "$out" | cut -d' ' -f1), $signed)"
 }
 
 if [[ "$FORMAT" == deb || "$FORMAT" == both ]]; then build deb; fi
-if [[ "$FORMAT" == rpm || "$FORMAT" == both ]]; then build rpm; fi
+if [[ "$FORMAT" == rpm || "$FORMAT" == both ]]; then
+    prepare_rpm_signing
+    build rpm
+fi

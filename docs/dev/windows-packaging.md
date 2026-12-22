@@ -2,7 +2,7 @@
 
 Audience: contributors and maintainers.
 
-The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` plus the `gw-server service` and `gw-woven service` commands. This page describes the layout they create, how the scripts verify what they install and how to test them. The guided installer (NSIS) shares the layout.
+The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` plus the `gw-server service` and `gw-woven service` commands. This page describes the layout they create, how the scripts verify what they install and how to test them. The guided installer (NSIS, [below](#nsis-installers)) shares the layout.
 
 ## Files
 
@@ -10,7 +10,9 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 | --- | --- |
 | `packaging/windows/install.ps1` | Install, upgrade and server mode for Woven (`-Server`); also forwards `-Uninstall` to `uninstall.ps1` |
 | `packaging/windows/uninstall.ps1` | Stops game servers (Woven), removes services and program files, `-Purge` for data |
-| `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1` |
+| `packaging/windows/nsis/` | NSIS installer sources: `woven.nsi`, `server.nsi`, shared `common.nsh`, and `gw-setup.ps1` (accounts, config and game server steps NSIS cannot do) |
+| `scripts/ci/package-nsis.sh` | Builds `gameweaver-<component>-<version>-<arch>-setup.exe` with `makensis` |
+| `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1`; the zip carries `THIRD_PARTY_LICENSES.md` ([release.md](release.md#third-party-licences)) |
 | `scripts/ci/test-windows-packaging.ps1` (`just test-windows-packaging`) | Unelevated tests of the script helpers, the pinned client and the packaging |
 | `crates/gw-server/src/service/windows.rs` | SCM entry point and `gw-server service install\|uninstall\|start\|stop\|status` |
 | `crates/gw-woven/src/service/windows.rs` | The same for Woven, plus `service prepare` |
@@ -53,3 +55,35 @@ Server mode pins the certificate authority with a `System.Net.Http.HttpClient` w
 - Elevated runs (service registration, ACLs, SCM, real upgrade with a running game server, server mode against a test server) are owner checks, because they need an elevated session and, for signed paths, test-key builds
 
 PSScriptAnalyzer is not installed on the development machine; run it on `packaging/windows` and `scripts/ci` before a release.
+
+## NSIS installers
+
+`packaging/windows/nsis/{woven.nsi,server.nsi,common.nsh,gw-setup.ps1}` build `gameweaver-<component>-<version>-<x86_64|aarch64>-setup.exe` with `makensis` on the Linux runner; no Windows host is needed to compile. `scripts/ci/package-nsis.sh <server|woven> <version> [--woven-bundle <dir>]` stages the binaries of `build:windows` (`dist/<target>/`), computes the service SID and runs `makensis -WX` per architecture. The setup layout is the zip layout above (the generated `THIRD_PARTY_LICENSES.md` is installed next to the binaries; the build fails without it), and `install-kind` holds `nsis`. The installer and uninstaller icon (`MUI_ICON`, `MUI_UNICON` in `common.nsh`) is `assets/brand/gameweaver-transparent.ico`. The icon is not embedded in `gw-server.exe` and `gw-woven.exe`, so Explorer shows the default executable icon for them.
+
+| Input | Role |
+| --- | --- |
+| `-DVERSION`, `-DVERSION_NUM` | Release (`1.2.3`) or develop snapshot (`0.0.0-dev.<commit>`, `+` read as `.`); `VERSION_NUM` feeds the file version and the downgrade check. Any other pre-release builds nothing and exits 0 |
+| `-DARCH`, `-DSTAGE`, `-DOUTFILE` | `x86_64` or `aarch64`, the staged files, the output path |
+| `-DSERVICE_SID` | `S-1-5-80-...` of `Gameweaver<Component>` (what `sc showsid` prints), computed by `service_sid` in `package-nsis.sh`; used in the install dir DACL and the Woven privilege grants |
+| `-DBUNDLE_DIR` | Server only: the signed Woven bundle, with the same checks as `package-tarball.sh` and `package-nfpm.sh` (`woven-bundle.json`, every listed file, with `REQUIRE_SIGNED_BUNDLE=1` its `.minisig2`); the server setup cannot be built without it |
+
+Plugins are the ones NSIS ships (`nsExec`, `System`, `nsDialogs` through MUI2, `x64.nsh`, `FileFunc.nsh`, `WordFunc.nsh`); nothing third-party is pinned. The x86 stub runs on x64 and arm64 Windows (arm64 under emulation); the setup refuses a Windows of the other architecture (exit 3).
+
+**Install flow** (`common.nsh`, `Section` bodies in the `.nsi` files):
+
+1. `GwInit`: reads `/ALLOWDOWNGRADE=`, `/FIREWALL=`, `/SEED*=`; an existing install is found through `HKLM\Software\Gameweaver\<Component>` (`InstallDir`, `Version`, `VersionNumber`), a registered folder wins over the default, `/D=` elsewhere is refused (exit 6), and a binary without that key (a zip install) is refused (exit 6). A `VersionNumber` older than the installed one is refused (exit 2) unless `/ALLOWDOWNGRADE=1`, the only switch that lifts it (the update helper's rollback passes it)
+2. `GwBegin`: on upgrade runs `gw-<component>.exe service stop`; creates the install dir and sets its DACL (`O:BAD:PAI` with SYSTEM and Administrators full, Users and the service read and execute) with a one-off Windows PowerShell command that receives the folder and the SDDL through environment variables, before any file is copied; installs `Setup\gw-setup.ps1` (run only from that protected folder) and writes `install-kind`
+3. The component's files; the server removes `woven-bundle\` completely on upgrade (service stopped) and extracts the new one. `GwInstallHelper` adds `UpdateHelper\bin\<version>\gw-update-helper.exe` unless that folder exists, so the folder of a running helper is never touched
+4. First install: Woven runs `gw-setup.ps1 -Action PrepareWoven` (accounts, `SeBatchLogonRight`, the service SID's two privileges, `service install`, `service prepare` with the passwords on standard input, as `install.ps1` does); the server runs `WriteServerConfig` (only without a `server.toml`) and `gw-server.exe service install --helper <path>`, which also secures the data directories, creates the key-encryption key when absent and registers the helper service. Upgrade: `gw-update-helper.exe service install --component <c>` from the new folder repoints the helper service
+5. `GwFinish`: `uninstall.exe`, the registry keys (including Apps and features), `GwSeed`, `service start`. A start failure exits 7
+6. Optional server section (`/FIREWALL=1` in silent mode, off by default): `netsh advfirewall firewall add rule` for the listener port read by `gw-setup.ps1 -Action ListenPort`, program-scoped to `gw-server.exe`. Silent runs without the switch create no rule
+
+**Rollback seed** (`GwSeed`): the setup runs `gw-update-helper.exe seed-package --component <c> --package <this setup>` with `--sums <SHA256SUMS next to the setup>` (or `--bundle-manifest woven-bundle.json` next to a Woven setup), or the files named by `/SEEDSUMS=`, `/SEEDMANIFEST=` and `/SEEDSIG=`. The helper verifies the signature and the listing and caches the setup in its work dir ([ADR 0004](adr/0004-privileged-update-helper.md#seeding-the-installed-package)). Nothing next to the setup, or a failed seed, only warns and names the command. A setup started from the helper's own work dir (`%ProgramData%\Gameweaver\UpdateHelper`, which is what self-update and rollback do) skips the seed because the helper keeps the package of a confirmed update itself. `install.ps1 -Kind nsis` runs the setup from a private folder without the manifest next to it, so it passes `/SEEDMANIFEST=` and `/SEEDSIG=` (quoted) with the `woven-bundle.json` and signature it verified with the checker (downloaded from the server, or given with `-BundleManifest`); the files stay in the private folder until the setup exits. An unverified `-InstallerPath` (no `-BundleManifest`) gets no seed switches.
+
+**Uninstaller** (`uninstall.exe`, the same `common.nsh`): refuses a folder other than the registered one (exit 6). Woven lists the game server supervisors below `%ProgramData%\Gameweaver\Woven` (`gw-setup.ps1 -Action ListGames`) and stops them only after a confirmation; silent runs need `/STOPSERVERS=1` (exit 4 otherwise). It stops both services, runs `service uninstall` of the helper and the component, removes the server's firewall rule and the install dir including every helper version folder, and the registry keys. Configuration and data are kept unless the user agrees or `/PURGE=1` is given (the paths `uninstall.ps1 -Purge` deletes, plus the Woven accounts).
+
+**Exit codes**: 0 done, 1 cancelled, 2 downgrade refused, 3 wrong architecture, 4 game servers running, 5 a step failed, 6 another install or folder, 7 service did not start.
+
+**Tests**: `scripts/ci/tests/package-nsis.sh` runs the input checks (no bundle for the server, a bundle for Woven, invalid version, missing listed file, unsigned bundle with `REQUIRE_SIGNED_BUNDLE=1`, pre-release skipped), the preflight with fake `makensis` 3.10 (refused) and 3.11 and 3.13 (accepted), the service SID values, and, with `makensis` 3.11 or newer on `PATH`, real builds of all four setups from stand-in binaries (identical inputs give identical bytes). It runs in `package:nsis-woven` first. Run it locally in the pipeline image if `makensis` is not installed. Installing, upgrading and uninstalling are checked by hand on Windows 11 x64 in an elevated session; the pipeline cannot run them.
+
+The server setup is built by a job in `package.yml` after the Woven bundle is signed; `package:nsis-woven` in `build.yml` builds the Woven setups that are bundle inputs ([ci.md](ci.md#windows-installers)).

@@ -2,7 +2,8 @@
 # Tests of the Linux install scripts (packaging/linux/install.sh and uninstall.sh) and of
 # scripts/ci/package-tarball.sh, with stand-in binaries and a stand-in checker. Installs go
 # under a prefix (GW_INSTALL_ROOT), so no root, systemd or network is needed; the server-mode
-# cases need openssl and curl and are skipped without them.
+# cases need openssl and curl and are skipped without them. GW_REQUIRE_TLS_CASES=1 fails
+# instead of skipping them (CI sets it: they test CA pinning before the enrollment token is sent).
 #
 # Usage: scripts/ci/test-install-scripts.sh
 # Run it on Ubuntu to match the install target: dash for sh and mawk for awk.
@@ -101,6 +102,8 @@ printf 'untrusted comment: test next\nRWTESTKEYNEXT0123456789abcdefghijklmnopqrs
 export SOURCE_DATE_EPOCH=1700000000
 export GW_KEY_CURRENT_FILE="$WORK/current.pub" GW_KEY_NEXT_FILE="$WORK/next.pub"
 export GW_REGISTRY_PACKAGE=gameweaver GW_REGISTRY_BASE=https://registry.invalid/packages/generic
+printf 'stand-in third-party licence inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
+export GW_THIRD_PARTY_LICENSES="$WORK/THIRD_PARTY_LICENSES.md"
 
 # Manifest in the strict one-entry-per-line format the release writes.
 make_manifest() { # out scope version key=file...
@@ -143,7 +146,7 @@ check "the woven tarball is written" test -f "$WOVEN_TGZ"
 mkdir -p "$WORK/unpack-w"
 tar -xzf "$WOVEN_TGZ" -C "$WORK/unpack-w"
 WOVEN_DIR="$WORK/unpack-w/gameweaver-woven-$VERSION-$TARGET"
-for f in bin/gw-woven libexec/gw-update-helper libexec/gw-shim gw-verify install.sh uninstall.sh LICENSE README.txt \
+for f in bin/gw-woven libexec/gw-update-helper libexec/gw-shim gw-verify install.sh uninstall.sh LICENSE THIRD_PARTY_LICENSES.md README.txt \
     systemd/gameweaver-woven.service systemd/gw-game@.service systemd/gameweaver-update@.service \
     polkit/50-gameweaver-woven.rules polkit/60-gameweaver-update-woven.rules \
     tmpfiles.d/gameweaver-steam.conf config/woven.example.toml; do
@@ -186,6 +189,11 @@ SERVER_TGZ="$WORK/dist-s/gameweaver-server-$VERSION-$TARGET.tar.gz"
 check "the server tarball is written" test -f "$SERVER_TGZ"
 check "the server tarball carries the bundle manifest and signature" bash -c \
     "tar -tzf '$SERVER_TGZ' | grep -q 'share/woven-bundle/woven-bundle.json.minisig2'"
+check "the server tarball carries the licence inventory" bash -c \
+    "tar -xzOf '$SERVER_TGZ' gameweaver-server-$VERSION-$TARGET/THIRD_PARTY_LICENSES.md | cmp -s - '$GW_THIRD_PARTY_LICENSES'"
+check "the woven tarball carries the licence inventory unchanged" cmp "$WOVEN_DIR/THIRD_PARTY_LICENSES.md" "$GW_THIRD_PARTY_LICENSES"
+check_not "a tarball without the licence inventory is refused" env GW_THIRD_PARTY_LICENSES="$WORK/missing.md" \
+    bash "$PACKAGE" woven "$TARGET" "$VERSION" --verifier-dir "$WORK/verifiers" --bin-dir "$BIN" --out-dir "$WORK/dist-nolic"
 
 # --- install.sh from a file, into a prefix ------------------------------------------------------
 
@@ -542,6 +550,8 @@ if command -v openssl >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     cp "$WORK/manifest.keep" "$FILES/woven-bundle.json"
 
     server_case "--server without a port is refused" 1 "must include the port" --ca-sha256 "$PIN" --server https://127.0.0.1
+elif [[ "${GW_REQUIRE_TLS_CASES:-0}" == 1 ]]; then
+    fail "the server mode cases need openssl and curl, and GW_REQUIRE_TLS_CASES=1 forbids skipping them"
 else
     log_skip "server mode cases need openssl and curl"
 fi

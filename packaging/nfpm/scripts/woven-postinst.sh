@@ -4,6 +4,7 @@ set -eu
 # @COMMON@
 
 gw_is_configure "$1" || exit 0
+gw_import_rpm_key "$1" /usr/share/gameweaver/rpm-gpg/gameweaver-woven.asc
 
 gw_add_account gameweaver-woven
 gw_add_account gameweaver-game
