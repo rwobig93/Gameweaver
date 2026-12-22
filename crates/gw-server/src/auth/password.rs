@@ -329,4 +329,76 @@ mod tests {
             .is_err()
         );
     }
+
+    /// Runs `tasks` blocking jobs through `passwords`; each waits at the gate until opened.
+    /// Returns the most jobs seen running at once.
+    async fn peak_concurrency(
+        passwords: Arc<Passwords>,
+        tasks: usize,
+        expected_peak: usize,
+    ) -> usize {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(AtomicBool::new(false));
+        let jobs: Vec<_> = (0..tasks)
+            .map(|_| {
+                let (passwords, running, peak, gate) = (
+                    Arc::clone(&passwords),
+                    Arc::clone(&running),
+                    Arc::clone(&peak),
+                    Arc::clone(&gate),
+                );
+                tokio::spawn(async move {
+                    passwords
+                        .blocking(move || {
+                            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                            peak.fetch_max(now, Ordering::SeqCst);
+                            let deadline = Instant::now() + Duration::from_secs(20);
+                            while !gate.load(Ordering::SeqCst) && Instant::now() < deadline {
+                                std::thread::yield_now();
+                            }
+                            running.fetch_sub(1, Ordering::SeqCst);
+                            Ok(())
+                        })
+                        .await
+                })
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while running.load(Ordering::SeqCst) < expected_peak && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(running.load(Ordering::SeqCst), expected_peak);
+        assert_eq!(passwords.permits.available_permits(), 0);
+        gate.store(true, Ordering::SeqCst);
+        for job in jobs {
+            job.await.unwrap().unwrap();
+        }
+        peak.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn no_more_hashes_run_at_once_than_the_configured_concurrency() {
+        let passwords = Arc::new(Passwords::new(CHEAP, 2));
+        assert_eq!(peak_concurrency(Arc::clone(&passwords), 8, 2).await, 2);
+        assert_eq!(passwords.permits.available_permits(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_concurrency_of_zero_still_allows_one_hash_at_a_time() {
+        let passwords = Arc::new(Passwords::new(CHEAP, 0));
+        assert_eq!(peak_concurrency(Arc::clone(&passwords), 3, 1).await, 1);
+    }
+
+    #[tokio::test]
+    async fn hashing_and_verifying_return_their_permit() {
+        let passwords = Passwords::new(CHEAP, 1);
+        let pw = sample();
+        let hash = passwords.hash(&secret(&pw)).await.unwrap();
+        passwords.verify(&secret(&pw), Some(&hash)).await.unwrap();
+        assert_eq!(passwords.permits.available_permits(), 1);
+    }
 }

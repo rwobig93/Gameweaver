@@ -670,7 +670,7 @@ pub async fn set_owner(db: &Db, scope: &Scope, user_id: &str) {
 
 /// Path patterns the router serves, read from its `Debug` output (axum offers no route
 /// listing). Fails when the format changes so the coverage check never passes vacuously.
-pub fn router_paths(router: &axum::Router<gw_server::app::AppState>) -> BTreeSet<String> {
+pub fn router_paths<S>(router: &axum::Router<S>) -> BTreeSet<String> {
     let text = format!("{router:?}");
     // The first `paths: {...}` map is the path router's; the fallback router follows it.
     let start = text
