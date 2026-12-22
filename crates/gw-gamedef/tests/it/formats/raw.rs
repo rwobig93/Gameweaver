@@ -81,3 +81,30 @@ fn bad_locators_and_ranges_fail() {
         assert!(merge(Raw, "a\n", &[bad]).is_err());
     }
 }
+
+#[test]
+fn empty_values_apply_the_same_way_twice() {
+    for (existing, items) in [
+        ("b", vec![item("line:1", "", "", "")]),
+        ("a\nb", vec![item("line:2", "", "", "")]),
+        ("a\n", vec![item("line:2", "", "", "")]),
+        ("a", vec![item("insert:2", "", "", "")]),
+        ("", vec![item("line:1", "", "", "")]),
+        ("\n\raaa", vec![item("line:3", "", "", "")]),
+    ] {
+        let first = merge(Raw, existing, &items).unwrap();
+        assert_eq!(merge(Raw, &first, &items).unwrap(), first, "{existing:?}");
+    }
+    assert_eq!(
+        merge(Raw, "a\nb", &[item("line:2", "", "", "")]).unwrap(),
+        "a\n\n"
+    );
+}
+
+#[test]
+fn deleting_an_empty_line_is_refused() {
+    assert!(matches!(
+        merge(Raw, "a\n\n\n", &[item("delete:2", "", "", "")]),
+        Err(FormatError::Value { .. })
+    ));
+}

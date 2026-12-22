@@ -72,9 +72,14 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
             reason: reason.to_owned(),
         };
         let ItemParts { category, key, sub } = ItemParts::of(item);
-        if key.is_empty() || key.contains(['=', '\r', '\n']) || key.trim() != key {
+        let reads_back_as_other_line = key.starts_with(['[', ';', '#']);
+        if key.is_empty()
+            || key.contains(['=', '\r', '\n'])
+            || key.trim() != key
+            || reads_back_as_other_line
+        {
             return Err(locator_err(
-                "INI keys are non-empty and without `=` or line breaks",
+                "INI keys are non-empty, without `=` or line breaks and do not start with `[`, `;` or `#`",
             ));
         }
         if category.contains(['[', ']', '\r', '\n']) {
@@ -337,7 +342,9 @@ fn set_value(line: &mut Line, new: &str) {
     let Kind::Pair { value_start, .. } = classify(&line.text) else {
         return;
     };
-    if line.text[value_start..].trim_end() != new {
+    // The blanks around a value are not part of what a reader sees, so a value written with
+    // leading or trailing blanks reads back without them and must not be written again.
+    if line.text[value_start..].trim_end() != new.trim_start_matches([' ', '\t']).trim_end() {
         line.text.truncate(value_start);
         line.text.push_str(new);
     }

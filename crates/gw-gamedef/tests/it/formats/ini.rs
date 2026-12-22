@@ -109,6 +109,14 @@ fn keys_before_the_first_section_belong_to_the_empty_category() {
 }
 
 #[test]
+fn keys_that_would_read_back_as_sections_or_comments_are_refused() {
+    for key in ["[S", ";k", "#k"] {
+        let err = merge(Ini, "[SC]\n", &[item("", "SC", key, "")]).unwrap_err();
+        assert!(matches!(err, FormatError::Locator { .. }), "{key}: {err:?}");
+    }
+}
+
+#[test]
 fn overwrite_ignores_the_existing_file() {
     let out = formats::apply(
         Ini,
@@ -130,5 +138,17 @@ fn malformed_locators_and_values_are_refused() {
         item("", "S", "A", "1\nB=2"),
     ] {
         assert!(merge(Ini, "", &[bad]).is_err());
+    }
+}
+
+#[test]
+fn values_with_leading_blanks_do_not_grow_on_every_apply() {
+    for value in [" a", "  a", "\ta", " ", " a ", "a "] {
+        let items = [item("", "S", "K", value)];
+        let first = merge(Ini, "[S]\nK=old\n", &items).unwrap();
+        let second = merge(Ini, &first, &items).unwrap();
+        assert_eq!(first, second, "{value:?}");
+        let created = merge(Ini, "", &items).unwrap();
+        assert_eq!(merge(Ini, &created, &items).unwrap(), created, "{value:?}");
     }
 }

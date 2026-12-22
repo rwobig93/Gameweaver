@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `line:N` | Sets line `N` (counted from 1) to the value; `N` one past the end appends |
 //! | `insert:N` | Makes sure a line equal to the value exists, inserting it before line `N` if no such line does |
-//! | `delete:N` | Removes line `N` when it equals the value; any other content there is left alone |
+//! | `delete:N` | Removes line `N` when it equals the value; any other content there is left alone; an empty value is refused |
 //! | `content` | Replaces the whole file with the value; it cannot be combined with line edits |
 //!
 //! All line numbers refer to the file as it was before the edits, so the order of items does not
@@ -113,6 +113,12 @@ impl Format for Raw {
                 Op::Insert(_) => {
                     return Err(out_of_range("the line is beyond the end of the file"));
                 }
+                Op::Delete(_) if item.value.is_empty() => {
+                    return Err(FormatError::Value {
+                        item: id(),
+                        reason: "a delete names the line content; an empty line cannot be told from the next one after a delete".to_owned(),
+                    });
+                }
                 Op::Delete(at) => {
                     if lines.get(at - 1).is_some_and(|l| l.text == item.value) {
                         deletes.insert(at);
@@ -169,6 +175,19 @@ impl Format for Raw {
         for line in &mut out[..last] {
             if line.eol.is_empty() {
                 line.eol.clone_from(&eol);
+            }
+        }
+        // An empty last line without a terminator would read back as no line at all.
+        if let Some(line) = out
+            .last_mut()
+            .filter(|l| l.text.is_empty() && l.eol.is_empty())
+        {
+            line.eol.clone_from(&eol);
+        }
+        // A bare CR followed by an empty line ending in LF would read back as one CRLF.
+        for i in 1..out.len() {
+            if out[i - 1].eol == "\r" && out[i].text.is_empty() && out[i].eol == "\n" {
+                "\r".clone_into(&mut out[i].eol);
             }
         }
         let text = join_lines(&out);
