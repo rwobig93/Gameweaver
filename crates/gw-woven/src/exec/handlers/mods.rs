@@ -3,7 +3,7 @@
 //! The install plan travels in the command: a workshop item (downloaded anonymously with
 //! `SteamCMD` as its own account) or a file verified by its hash (from the server's file store
 //! over this host's client certificate, or an allowlisted vendor host through the SSRF-guarded
-//! client). [`ModInstaller`](crate::mods::ModInstaller) places and records the files;
+//! client). [`ModInstaller`] places and records the files;
 //! uninstall removes exactly what was recorded.
 
 use std::sync::Arc;

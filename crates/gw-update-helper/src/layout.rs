@@ -5,7 +5,7 @@
 //! | --- | --- | --- |
 //! | state root | `/var/lib/gameweaver-update/` (root, 0755) | `%ProgramData%\Gameweaver\UpdateHelper\` (SYSTEM and Administrators) |
 //! | work dir | `<root>/<component>/` (root, 0700) | `<root>\<component>\` (SYSTEM and Administrators) |
-//! | status | `<root>/status/<component>.json` (root:<component group>, 0640) | `<root>\status\<component>.json` (+ read for the component's service SID) |
+//! | status | `<root>/status/<component>.json` (root:`<component group>`, 0640) | `<root>\status\<component>.json` (+ read for the component's service SID) |
 //! | spool | `/var/lib/gameweaver/updates/`, `/var/lib/gameweaver-woven/updates/` | `%ProgramData%\Gameweaver\<Component>\updates\` |
 
 use std::fs::File;

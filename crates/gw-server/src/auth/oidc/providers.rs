@@ -1,7 +1,7 @@
 //! Provider kinds, their presets, and the Admin operations that configure providers.
 //!
 //! Providers live in `identity_providers`. Client secrets are sealed through the
-//! [`SecretStore`] bound to the provider row, never returned by the API and redacted in the
+//! [`SecretStore`](crate::crypto::SecretStore) bound to the provider row, never returned by the API and redacted in the
 //! audit trail. Changing credentials (client id, client secret, issuer or endpoints) needs a
 //! fresh second factor (`auth.stepup.secrets`); changing the group-to-role mapping needs one
 //! for `auth.stepup.users_roles`. Every change notifies the Admins.

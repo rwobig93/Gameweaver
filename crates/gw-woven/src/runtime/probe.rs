@@ -2,7 +2,7 @@
 //! and the player count reported in metrics.
 //!
 //! The probe only reads: it never changes server state. The definition's
-//! [`QuerySpec`](gw_gamedef::QuerySpec) is the only description of the query; the supervisor
+//! [`gw_gamedef::QuerySpec`] is the only description of the query; the supervisor
 //! resolves its port role to a port, runs [`QueryProbe::run`] on its own cadence and maps the
 //! [`ProbeOutcome`] to readiness and the unresponsive condition.
 

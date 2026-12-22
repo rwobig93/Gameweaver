@@ -284,7 +284,7 @@ impl CommandJournal {
         rows.iter().map(JournalEntry::from_row).collect()
     }
 
-    /// Delete finished commands older than [`RETENTION_SECS`]; returns how many.
+    /// Delete finished commands older than `RETENTION_SECS`; returns how many.
     pub async fn prune(&self, now: i64) -> Result<u64, StateError> {
         let mut tx = self.pool.begin().await?;
         let removed = sqlx::query(

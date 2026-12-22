@@ -8,7 +8,7 @@
 //! carries the complete set, so a value that is gone is removed on the host.
 //!
 //! Woven reports a hash of the set it holds with its inventory; [`super::launch_drift`] pushes
-//! the set again when that hash differs from [`ServerService::launch_hash`].
+//! the set again when that hash differs from `ServerService::launch_hash`.
 
 use std::sync::Arc;
 

@@ -59,7 +59,7 @@ pub trait Securer: Send + Sync {
     fn secure_work_dir(&self, path: &Path) -> Result<(), StateError>;
     /// The status dir (root 0755, or SYSTEM and Administrators).
     fn secure_status_dir(&self, path: &Path) -> Result<(), StateError>;
-    /// The status file (root:<component group> 0640, or plus read for the component's
+    /// The status file (root:`<component group>` 0640, or plus read for the component's
     /// service SID).
     fn secure_status_file(&self, path: &Path) -> Result<(), StateError>;
 }

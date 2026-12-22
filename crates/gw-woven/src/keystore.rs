@@ -566,7 +566,7 @@ mod platform {
 }
 
 /// Windows security descriptor policy shared by the keystore and `service install`. All FFI
-/// goes through [`crate::keystore_windows_ffi`].
+/// goes through `crate::keystore_windows_ffi`.
 #[cfg(windows)]
 pub mod windows_acl {
     use std::fs::{File, OpenOptions};

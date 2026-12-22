@@ -7,6 +7,8 @@ lint:ci-config:
   timeout: 5m
   script:
     - bash scripts/ci/check-yaml.sh
+    - bash scripts/ci/check-environment-scope.sh
+    - bash scripts/ci/pin-images.sh check
 
 # Linux Rust jobs install the toolchain pinned in rust-toolchain.toml for the host
 # target only. The pipeline image ships rustup with a different stable release, so
@@ -84,3 +86,38 @@ lint:codegen-drift:
     - !reference [.mr-and-protected, rules]
   script:
     - bash scripts/ci/check-codegen.sh
+
+# Documentation links: every relative link, image and anchor in the Markdown docs, and the docs
+# pages the web app names, resolve offline (scripts/ci/check-docs.sh). Merge requests run it when
+# documentation or web sources change; protected branches and web runs always run it.
+lint:docs-links:
+  extends: [.linux, .not-schedule, .interruptible]
+  stage: lint
+  needs: []
+  timeout: 5m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - docs/**/*
+        - README.md
+        - CONTRIBUTING.md
+        - AGENTS.md
+        - SECURITY.md
+        - web/src/**/*
+        - scripts/ci/check-docs.sh
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    - bash scripts/ci/check-docs.sh links
+
+# Reports external documentation links that no longer answer. Scheduled pipelines only, so
+# merge request content never triggers requests to third parties; it sends only the URL and
+# never fails the pipeline.
+lint:docs-external-links:
+  extends: [.linux, .schedule-only]
+  stage: lint
+  needs: []
+  allow_failure: true
+  timeout: 10m
+  script:
+    - bash scripts/ci/check-docs.sh external

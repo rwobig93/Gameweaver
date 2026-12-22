@@ -2,7 +2,7 @@
 //! executable and configuration candidates the server turns into profile suggestions.
 //!
 //! The directory is untrusted: the walk never follows links, is bounded in depth and entries,
-//! reads at most [`SNIFF_BYTES`] of a file of at most [`MAX_CONFIG_BYTES`] and only from files
+//! reads at most `SNIFF_BYTES` of a file of at most `MAX_CONFIG_BYTES` and only from files
 //! owned by a [`TrustedOwners`] account (others are counted as skipped). Nothing is executed.
 
 use std::collections::VecDeque;

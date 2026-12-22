@@ -1,0 +1,81 @@
+# Documentation coverage
+
+Audience: contributors and maintainers.
+
+This page maps every user-visible feature to the user guide section that explains it and to the screenshot that shows it, and lists the known gaps. Update the table in the same merge request that adds or changes a feature ([conventions](conventions.md)); the merge request template asks for it.
+
+## Link check
+
+`scripts/ci/check-docs.sh` keeps the docs correct and runs as the `lint:docs-links` job ([CI](ci.md#documentation-links)). It needs no network and checks:
+
+- Every relative link and image in `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md` and `docs/**/*.md` points at an existing file or directory
+- Every `#anchor` is a heading of the target Markdown file, using GitLab heading ids (lowercase, spaces become hyphens, punctuation is dropped, repeated headings get `-1`, `-2`)
+- Every `docs/user/...` or `docs/dev/...` page that the web sources in `web/src` name exists, with a valid anchor
+
+```bash
+bash scripts/ci/check-docs.sh            # offline link, image and anchor check
+bash scripts/ci/check-docs.sh external   # report external links that do not answer; never fails
+```
+
+The external check runs only in scheduled pipelines (`lint:docs-external-links`, allowed to fail). The offline check is a small awk program instead of lychee because the pipeline image ships neither lychee nor a way to install it without network access; it covers the same internal links and anchors. Links in code blocks and inline code are examples and are not checked.
+
+## Feature map
+
+Cells that say `none` point at a numbered gap below. Command-line installs have no screen, so they have no screenshot.
+
+| Feature | User guide section | Screenshot |
+| --- | --- | --- |
+| Sign in and first-run setup | [Sign in](../user/getting-started.md#sign-in), [Create the first admin](../user/getting-started.md#create-the-first-admin) | ![Sign in](../images/screenshots/login.png) |
+| Password reset | [Reset a forgotten password](../user/accounts.md#reset-a-forgotten-password) | ![Forgot password](../images/screenshots/forgot-password.png) |
+| Second factor | [Second factor](../user/security.md#second-factor) | none (gap 1) |
+| Single sign-on | [Add a provider](../user/sso.md#add-a-provider) | none (gap 1) |
+| App shell and navigation | [Layout](../user/getting-around.md#layout) | ![Dashboard](../images/screenshots/dashboard.png) |
+| Small screens | [Small screens](../user/getting-around.md#small-screens) | ![Dashboard on a phone](../images/screenshots/dashboard-mobile.png) |
+| Searching, filtering and sorting lists | [Searching, filtering and sorting lists](../user/getting-around.md#searching-filtering-and-sorting-lists) | ![Servers list](../images/screenshots/servers-list.png) |
+| Keyboard and screen readers | [Keyboard and screen readers](../user/getting-around.md#keyboard-and-screen-readers) | none (gap 1) |
+| Themes, Gamer Mode and motion | [Choose a theme](../user/themes.md#choose-a-theme) | ![Account themes](../images/screenshots/account-themes.png) |
+| Account settings and avatar | [Display options](../user/accounts.md#display-options), [Avatar](../user/themes.md#avatar) | ![Account themes](../images/screenshots/account-themes.png) |
+| Dashboard | [Dashboard](../user/getting-around.md#dashboard) | ![Dashboard in the Bright theme](../images/screenshots/dashboard-bright.png) |
+| Hosts list and enrollment | [The hosts pages](../user/hosts.md#the-hosts-pages), [Enroll a host](../user/install-woven.md#enroll-a-host) | ![Add host dialog](../images/screenshots/host-add.png) |
+| Host inventory and live metrics | [What a host reports](../user/hosts.md#what-a-host-reports), [Live metrics](../user/hosts.md#live-metrics) | ![Host detail](../images/screenshots/host-detail.png) |
+| Host sharing, visibility and limits | [Sharing and limits](../user/hosts.md#sharing-and-limits) | none (gap 1) |
+| Woven install and update | [Install Woven from the server](../user/install-woven.md#install-woven-from-the-server), [Woven updates for hosts](../user/updates.md#woven-updates-for-hosts) | none (gap 1) |
+| Activities and Steam Guard codes | [States](../user/activity.md#states), [Steam Guard codes](../user/activity.md#steam-guard-codes) | none (gap 1) |
+| Game catalogue and Steam sync | [Find games](../user/games.md#find-games), [Steam sync](../user/games.md#steam-sync) | ![Games grid](../images/screenshots/games-grid.png) |
+| Game detail and versions | [Manage versions](../user/manual-games.md#manage-versions) | ![Version files dialog](../images/screenshots/game-version-files.png) |
+| Manual games and URL version checks | [Check for new versions from a URL](../user/manual-games.md#check-for-new-versions-from-a-url) | ![Game detail](../images/screenshots/game-detail.png) |
+| Profiles and effective configuration | [Manage profiles](../user/profiles.md#manage-profiles) | ![Profile editor](../images/screenshots/profile-editor.png) |
+| Profile import and export | [Import and export](../user/profiles.md#import-and-export) | none (gap 1) |
+| Create-server wizard | [The steps](../user/first-game-server.md#the-steps) | ![Create server, game step](../images/screenshots/wizard-game.png) |
+| Server lifecycle and detail page | [Actions](../user/game-servers.md#actions) | ![Server overview](../images/screenshots/server-overview.png) |
+| Server settings and launch values | [Settings and passwords](../user/game-servers.md#settings-and-passwords) | ![Server configuration](../images/screenshots/server-config.png) |
+| Ports and reachability | [Ports and firewall](../user/game-servers.md#ports-and-firewall) | none (gap 1) |
+| Console and RCON | [Console and RCON](../user/game-servers.md#console-and-rcon) | ![Server console](../images/screenshots/server-console.png) |
+| Metrics and logs | [Metrics and logs](../user/game-servers.md#metrics-and-logs) | ![Server metrics](../images/screenshots/server-metrics.png) |
+| Backups and restore | [Take a backup](../user/backups.md#take-a-backup), [Restore](../user/backups.md#restore) | ![Server backups](../images/screenshots/server-backups.png) |
+| File manager | [File manager](../user/game-servers.md#file-manager) | none (gap 1) |
+| Mods | [Add a mod](../user/mods.md#add-a-mod) | none (gap 1) |
+| Scheduled tasks | [Scheduled tasks](../user/game-servers.md#scheduled-tasks) | none (gap 1) |
+| Admin settings and banners | [Settings](../user/admin.md#settings) | ![Admin settings](../images/screenshots/admin-settings.png) |
+| Users and roles | [Users](../user/admin.md#users), [Manage roles in the web interface](../user/permissions.md#manage-roles-in-the-web-interface) | none (gap 1) |
+| Audit log | [Browse the log in the web interface](../user/audit.md#browse-the-log-in-the-web-interface) | none (gap 1) |
+| Background jobs | [Background jobs](../user/admin.md#background-jobs) | none (gap 1) |
+| IP allow and deny lists | [IP rules](../user/admin.md#ip-rules) | none (gap 1) |
+| Email (SMTP) | [Configure SMTP](../user/email.md#configure-smtp) | none (gap 1) |
+| Notifications and channels | [The notification centre](../user/notifications.md#the-notification-centre), [Send alerts to a webhook or Discord](../user/notifications.md#send-alerts-to-a-webhook-or-discord) | none (gap 1) |
+| Currency and server costs | [What a server costs](../user/currency.md#what-a-server-costs) | none (gap 1) |
+| API tokens and service accounts | [Create an API token](../user/api.md#create-an-api-token), [Service accounts](../user/api.md#service-accounts) | none (gap 1) |
+| Server self-update and rollback | [Update the server from the web UI](../user/updates.md#update-the-server-from-the-web-ui) | none (gap 1) |
+| Docker install | [Start the server](../user/install-server-docker.md#start-the-server) | none (command-line install) |
+| Linux install (tarball, deb, rpm) | [Install](../user/install-server-linux.md#install) | none (command-line install) |
+| Windows install (zip, setup program) | [Install](../user/install-server-windows.md#install) | none (command-line install) |
+| Reverse proxy | [Requirements for every proxy](../user/reverse-proxy.md#requirements-for-every-proxy) | none (configuration files) |
+
+## Gaps
+
+| Gap | What is missing | Next step |
+| --- | --- | --- |
+| 1 | Screenshots for the features marked `none`: the generator in `web/e2e/docs-screenshots.spec.ts` covers 21 screens ([gallery](../screenshots.md)) | Add the screens to the generator and the gallery, then link them from the guides |
+| 2 | No screen of the web app links to the user guide: `EmptyState` supports `docsHref`, but no page passes it, and the proxy hint in the admin settings banners names `docs/user/reverse-proxy.md` in plain text | Pass `docsHref` from the empty states of the list pages once the docs are published at a stable address; the link check already validates any `docs/...` page named in `web/src` |
+| 3 | The Minecraft walkthrough in [first-game-server](../user/first-game-server.md#walkthrough-a-minecraft-java-server) has not been followed from scratch by a reviewer | A human runs the walkthrough on a clean install and notes the result in the merge request |
+| 4 | Adding a built-in game, such as Minecraft, has no web UI; the guide uses the API | Document the web steps when the UI exists |

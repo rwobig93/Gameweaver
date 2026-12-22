@@ -589,7 +589,7 @@ fn reply_line(error: &lettre::transport::smtp::Error) -> Option<String> {
     Some(sanitize_line(&format!("{code} {text}")))
 }
 
-/// One printable line of at most [`MAX_LINE`] characters.
+/// One printable line of at most `MAX_LINE` characters.
 pub fn sanitize_line(text: &str) -> String {
     let line: String = text
         .chars()

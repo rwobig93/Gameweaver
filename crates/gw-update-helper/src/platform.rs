@@ -1,7 +1,7 @@
 //! The privileged effects of an update, behind a trait so the apply, rollback and recover
 //! logic is tested without privileges: stopping and starting the component, the package
 //! manager, installers and the Windows helper service. The OS implementations are
-//! [`SystemdPlatform`] (Linux) and `ScmPlatform` (Windows).
+//! `SystemdPlatform` (Linux) and `ScmPlatform` (Windows).
 
 use std::path::Path;
 use std::process::{Command, Stdio};

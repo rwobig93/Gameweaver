@@ -180,13 +180,13 @@ impl Topic {
         TOPICS.get(self.spec).unwrap_or(&TOPICS[0])
     }
 
-    /// The id part of the key, without a sub-id ([`SUB_ID_TOPICS`]).
+    /// The id part of the key, without a sub-id (`SUB_ID_TOPICS`).
     pub fn id(&self) -> Option<&str> {
         let (_, id) = self.key.split_once(':')?;
         Some(id.split_once(':').map_or(id, |(id, _)| id))
     }
 
-    /// The sub-id after the id, for the topics in [`SUB_ID_TOPICS`] that carry one.
+    /// The sub-id after the id, for the topics in `SUB_ID_TOPICS` that carry one.
     pub fn sub_id(&self) -> Option<&str> {
         self.key.splitn(3, ':').nth(2)
     }
@@ -197,8 +197,8 @@ impl Topic {
     }
 
     /// The entity whose view permission governs the topic, when it is an entity topic.
-    /// The scope carries no host; callers that know it pass a resolved scope to
-    /// [`Self::check`].
+    /// The scope carries no host; callers that know it pass a resolved scope to the
+    /// access check.
     pub fn entity(&self) -> Option<Scope> {
         match self.spec().access {
             Access::Entity(kind) | Access::EntityVerb(kind, _) => {

@@ -6,7 +6,7 @@
 //!   per-launch IPC secrets, the command journal, the host boot record and the reconciler's
 //!   crash-loop counters. It is never
 //!   restored, snapshotted or replaced, because game servers keep running while Woven is
-//!   rolled back. Its schema only grows (see [`runtime_db`]).
+//!   rolled back. Its schema only grows (see `runtime_db`).
 //!
 //! Both files are created and verified as owner-only before SQLite opens them, run in WAL
 //! mode with one writer connection, and apply their embedded migrations on open. Secrets are
