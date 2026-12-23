@@ -152,6 +152,46 @@ keep_report() {
     mv -f "$report" "$report_dir/junit-$backend.xml"
 }
 
+# Logs the kernel's dirty and writeback page totals and the disks' in-flight and busy counters
+# (/proc/meminfo, /proc/diskstats; a missing file is skipped), so a stall right after a cold build
+# can be matched against disk pressure in the job log.
+log_disk_sample() {
+    local mem disks
+    mem="$(grep -E '^(Dirty|Writeback):' /proc/meminfo 2>/dev/null | tr -s ' ' | tr '\n' ' ' || true)"
+    # diskstats fields: name (3), I/Os in flight (12), milliseconds spent on I/O (13)
+    disks="$(awk '$3 ~ /^(sd[a-z]+|vd[a-z]+|nvme[0-9]+n[0-9]+|xvd[a-z]+|dm-[0-9]+)$/ { printf "%s inflight=%s io_ms=%s ", $3, $12, $13 }' /proc/diskstats 2>/dev/null || true)"
+    log_info "disk $1: ${mem}${disks:-}"
+}
+
+# Flushes the build's dirty pages before the SQLite run so its fsyncs do not queue behind them,
+# then samples the disk every 5 s while the run lasts (the caller stops the sampler).
+sampler_pid=""
+sqlite_run_prepare() {
+    log_disk_sample "before sync"
+    sync
+    log_disk_sample "after sync"
+    (while sleep 5; do log_disk_sample "during run"; done) &
+    sampler_pid=$!
+}
+
+# The SQLite run's databases live in TMPDIR; a memory-backed directory makes their fsyncs free.
+# Used only when /dev/shm has room (the 64 MiB default of a container does not).
+sqlite_tmpdir=""
+sqlite_tmpdir_setup() {
+    local free_kib
+    sqlite_tmpdir=""
+    free_kib="$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')"
+    free_kib="${free_kib:-0}"
+    if [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge 1048576 ]]; then
+        sqlite_tmpdir="$(mktemp -d /dev/shm/gw-sqlite-XXXXXX)" || sqlite_tmpdir=""
+    fi
+    if [[ -n "$sqlite_tmpdir" ]]; then
+        log_info "sqlite run: TMPDIR is $sqlite_tmpdir ($((free_kib / 1024)) MiB free in /dev/shm)"
+    else
+        log_info "sqlite run: TMPDIR unchanged (/dev/shm: ${free_kib} KiB free, 1048576 needed, and writable)"
+    fi
+}
+
 # One nextest run against one backend, reusing the binaries the build step compiled.
 backend_run() {
     local backend="$1" rc=0
@@ -159,7 +199,15 @@ backend_run() {
         ${run_args[@]+"${run_args[@]}"})
     log_info "nextest: $backend run (profile $profile)"
     case "$backend" in
-        sqlite) nextest env -u GW_TEST_PG_URL -u GW_TEST_SKIP_SQLITE "${cmd[@]}" || rc=$? ;;
+        sqlite)
+            sqlite_tmpdir_setup
+            sqlite_run_prepare
+            nextest env -u GW_TEST_PG_URL -u GW_TEST_SKIP_SQLITE ${sqlite_tmpdir:+TMPDIR="$sqlite_tmpdir"} "${cmd[@]}" || rc=$?
+            [[ -z "$sampler_pid" ]] || kill "$sampler_pid" 2>/dev/null || true
+            sampler_pid=""
+            log_disk_sample "after run"
+            [[ -z "$sqlite_tmpdir" ]] || rm -rf "$sqlite_tmpdir"
+            ;;
         postgres) GW_TEST_SKIP_SQLITE=1 nextest "${cmd[@]}" || rc=$? ;;
     esac
     keep_report "$backend"
