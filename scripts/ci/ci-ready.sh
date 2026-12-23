@@ -49,7 +49,10 @@
 #
 # The repository is mounted into the container; cargo target, cargo registry and web/node_modules
 # live in named docker volumes (gw-ci-ready-*), so the host target/ and node_modules stay
-# untouched and reruns are warm. Remove them with
+# untouched and reruns are warm. The target volume is gw-ci-ready-target-<toolchain channel>, shared
+# by every branch and worktree; the run prints whether it started with a cold or warm cargo cache
+# (a cold gw-server run compiles every dependency and takes several times the warm time).
+# Remove them with
 # `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`. In a git worktree the git
 # directories are mounted so git works inside the container.
 #
@@ -143,6 +146,10 @@ summarize_failures() {
 
 # --- inside the container ---------------------------------------------------------------
 
+# Marks the cargo target volume as filled, so the next run reports a warm cache. Called only after
+# a passing run that compiled Rust.
+mark_cache_warm() { touch "${CARGO_TARGET_DIR:?}/.gw-ci-ready-warm" 2>/dev/null || true; }
+
 # Doc tests run once, never with --filter.
 skip_doctests() { [[ -n "$filter" ]] && echo 1 || echo 0; }
 
@@ -185,6 +192,7 @@ run_inside() {
         stage "test:web" bash scripts/ci/test-web.sh
     fi
     print_stage_table
+    ((failed == 0)) && mark_cache_warm
     return "$failed"
 }
 
@@ -300,6 +308,7 @@ run_inside_fast() {
         fi
     fi
     print_stage_table
+    if ((failed == 0 && (wide || ${#changed_crates[@]} > 0))); then mark_cache_warm; fi
     return "$failed"
 }
 
@@ -450,14 +459,34 @@ if [[ -f .git ]]; then
     git_mounts=(-v "$git_common:/gitcommon:ro" -v "$git_file:/work/.git:ro" -e GIT_OPTIONAL_LOCKS=0)
 fi
 
-# Fresh named volumes are root-owned; hand them to the image user once.
-MSYS_NO_PATHCONV=1 docker run --rm --user 0 \
-    -v gw-ci-ready-target:/cache/target \
+# One cargo target volume per toolchain, shared by every branch and worktree: the container always
+# builds at /work with the same flags, so cargo reuses the artifacts across checkouts. A toolchain
+# change starts a new volume; the volumes of other toolchains (and the former unkeyed
+# gw-ci-ready-target) are removed, unless a running ci-ready still holds them.
+toolchain="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+[[ "$toolchain" =~ ^[A-Za-z0-9._-]+$ ]] || die "cannot read a valid toolchain channel from rust-toolchain.toml"
+target_volume="gw-ci-ready-target-$toolchain"
+while read -r old_volume; do
+    [[ "$old_volume" == "$target_volume" ]] && continue
+    docker volume rm "$old_volume" >/dev/null 2>&1 && log_info "removed obsolete cache volume $old_volume"
+done < <(docker volume ls -q -f name=gw-ci-ready-target)
+
+# Fresh named volumes are root-owned; hand them to the image user once. The same container reports
+# whether the target volume was filled by an earlier completed run (the marker is written at the end
+# of a run).
+cache_state="$(MSYS_NO_PATHCONV=1 docker run --rm --user 0 \
+    -v "$target_volume":/cache/target \
     -v gw-ci-ready-cargo-registry:/home/pipeline/.cargo/registry \
     -v gw-ci-ready-cargo-git:/home/pipeline/.cargo/git \
     -v gw-ci-ready-node-modules:/work/web/node_modules \
-    --entrypoint sh "$image" -c 'for d in /cache/target /home/pipeline/.cargo/registry /home/pipeline/.cargo/git /work/web/node_modules; do [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"; done' ||
+    --entrypoint sh "$image" -c 'for d in /cache/target /home/pipeline/.cargo/registry /home/pipeline/.cargo/git /work/web/node_modules; do [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"; done; [ -f /cache/target/.gw-ci-ready-warm ] && echo warm || echo cold')" ||
     die "cannot prepare the docker volumes"
+if [[ "$cache_state" == warm ]]; then
+    log_info "cargo cache: warm ($target_volume)"
+else
+    cache_state=cold
+    log_warn "cargo cache: cold ($target_volume): the first Rust build compiles every dependency (about 10 minutes for a small crate, over 20 for gw-server); every later run, on any branch, reuses the volume"
+fi
 
 container_name="gw-ci-ready-$$"
 pg_name="gw-ci-ready-pg-$$"
@@ -523,7 +552,7 @@ container_rc=0
 MSYS_NO_PATHCONV=1 docker run --rm --init --name "$container_name" ${pg_env[@]+"${pg_env[@]}"} \
     ${limit_args[@]+"${limit_args[@]}"} ${git_mounts[@]+"${git_mounts[@]}"} \
     -v "$GW_ROOT:/work" -w /work \
-    -v gw-ci-ready-target:/cache/target \
+    -v "$target_volume":/cache/target \
     -v gw-ci-ready-cargo-registry:/home/pipeline/.cargo/registry \
     -v gw-ci-ready-cargo-git:/home/pipeline/.cargo/git \
     -v gw-ci-ready-node-modules:/work/web/node_modules \
@@ -546,11 +575,11 @@ fi
 elapsed=$((SECONDS - start_all))
 ((${#stage_names[@]})) && { log_info "host stages"; print_stage_table; }
 if ((container_rc == 0 && windows_rc == 0 && failed == 0)); then
-    log_ok "ci-ready PASS (${elapsed}s): ready to push"
+    log_ok "ci-ready PASS (${elapsed}s, cargo cache $cache_state): ready to push"
 else
     ((failed != 0)) && log_error "host checks failed"
     ((container_rc != 0)) && log_error "linux container checks failed (exit $container_rc)"
     ((windows_rc != 0)) && log_error "native windows tests failed (exit $windows_rc)"
-    log_error "ci-ready FAIL (${elapsed}s): not ready to push"
+    log_error "ci-ready FAIL (${elapsed}s, cargo cache $cache_state): not ready to push"
     exit 1
 fi

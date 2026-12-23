@@ -94,6 +94,8 @@ Every stage prints its duration and the run ends with `ci-ready PASS` or `ci-rea
 
 A cold cargo cache, or a change that rebuilds the dependency graph (a changed profile or feature set, or the first `docs/` change, which builds the `gw-server` and `gw-woven` test binaries with a different feature set), takes several minutes to well over ten; later runs are warm.
 
+Measured on the same host with another build running: a cold cache with a `gw-server` comment change did not finish in 20 minutes (the clippy stage alone took 1001 s); the next run, with the dependencies cached, still did not finish the `gw-server` test build in 20 minutes (the crate compiles single-threaded for most of that time, so extra cores do not help); a one-line change in `gw-common` on the filled cache took 179 s (clippy 58 s, tests 69 s). The 5 minute target holds for small crates; a `gw-server` change is not reliably under it, so rely on the pipeline for that crate or narrow the run with `--filter` after the first build. The run prints `cargo cache: cold` with a hint at the start when the cargo target volume has not yet seen a passing Rust run, and `cargo cache cold|warm` in the final `PASS` or `FAIL` line.
+
 ### Full check (one-off)
 
 Use `--full` as a one-off to hunt a flaky test or before a release, never as a pre-push routine: a full pass takes about an hour (the Rust tests, three times through nextest stress mode, took 3620 s of 4138 s in the last pass). It starts the container with `--cpus 4 --memory 8g` and the `.rust-test-memory` variables, like the shared linux runner, and runs the CI scripts for the whole workspace:
@@ -106,7 +108,7 @@ Any failing stage or test run fails the check; it lists the failing tests with t
 
 `--postgres` adds the PostgreSQL run after the SQLite run, as `test:rust` does on merge requests targeting `develop`: it starts a throwaway PostgreSQL container with the CI service's image digest and flags and trust auth, on a private docker network shared only with the test container (no published port), and removes the container, its data volume and the network on exit, including on an interrupt. The failing-test list names the backend of each failure.
 
-The repository is mounted into the container, while the cargo target, cargo registry and `web/node_modules` live in docker volumes named `gw-ci-ready-*`, so the host `target/` is untouched and reruns are warm. The first run builds everything from scratch. Remove the cache with `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`.
+The repository is mounted into the container, while the cargo target, cargo registry and `web/node_modules` live in docker volumes named `gw-ci-ready-*`, so the host `target/` is untouched and reruns are warm. The target volume is `gw-ci-ready-target-<toolchain channel>`, one per toolchain and shared by every branch and worktree (the container always builds at `/work`, so cargo reuses the artifacts); a toolchain change creates a new volume and removes the old ones. The first run builds everything from scratch. Remove the cache with `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`.
 
 Quote a filter that contains parentheses so PowerShell passes it on: `just ci-ready --filter "'package(gw-protocol)'"`. A single failure in any repetition is a real flake to fix, not to retry.
 
