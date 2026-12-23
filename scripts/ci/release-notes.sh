@@ -33,6 +33,33 @@ upgrade_notes() {
         sed -e '/^[[:space:]]*$/d' -e 's/</\&lt;/g' -e 's/^/- /'
 }
 
+# Runs a command with stderr captured; on failure sets CLIFF_ERR to its last lines on one line
+# with the GitLab token masked.
+cliff_capture() {
+    local err rc=0
+    err="$(mktemp)"
+    "$@" 2>"$err" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        CLIFF_ERR="$(tail -n 20 "$err")"
+        if [[ -n "${GITLAB_TOKEN:-}" ]]; then
+            CLIFF_ERR="${CLIFF_ERR//"$GITLAB_TOKEN"/***}"
+        fi
+        CLIFF_ERR="${CLIFF_ERR//$'\n'/ | }"
+    fi
+    rm -f "$err"
+    return "$rc"
+}
+
+# run_cliffs <version> <notes-file> <out-dir>: writes the notes and the changelog; on failure sets
+# CLIFF_STEP and CLIFF_ERR.
+run_cliffs() {
+    local version="$1" notes="$2" out_dir="$3"
+    GW_NOTES_HEADING=0 cliff_capture "${cliff[@]}" --unreleased --tag "v$version" --strip all -o "$notes" ||
+        { CLIFF_STEP="release notes"; return 1; }
+    cliff_capture "${cliff[@]}" --tag "v$version" -o "$out_dir/CHANGELOG.md" ||
+        { CLIFF_STEP="changelog"; return 1; }
+}
+
 release_notes() {
     local version="${1:-}" out_dir notes
     REPO="${GW_REPO:-$GW_ROOT}"
@@ -44,7 +71,7 @@ release_notes() {
     [[ "$version" =~ $SEMVER_PATTERN ]] || die "not a vX.Y.Z version: '$version'"
     git cliff --version >/dev/null 2>&1 || die "missing required command: git-cliff"
 
-    local -a cliff=(git -C "$REPO" cliff --config "$GW_ROOT/cliff.toml")
+    cliff=(git -C "$REPO" cliff --config "$GW_ROOT/cliff.toml")
     if [[ -n "${GITLAB_TOKEN:-}" && -n "${CI_PROJECT_NAMESPACE:-}" && -n "${CI_PROJECT_NAME:-}" && -n "${CI_API_V4_URL:-}" ]]; then
         export GIT_CLIFF__REMOTE__GITLAB__OWNER="$CI_PROJECT_NAMESPACE" GIT_CLIFF__REMOTE__GITLAB__REPO="$CI_PROJECT_NAME" GIT_CLIFF__REMOTE__GITLAB__API_URL="$CI_API_V4_URL"
         log_info "linking merge requests through the GitLab API" >&2
@@ -56,10 +83,17 @@ release_notes() {
     notes="$(mktemp)"
     trap 'rm -f "$notes"; trap - RETURN' RETURN
 
-    GW_NOTES_HEADING=0 "${cliff[@]}" --unreleased --tag "v$version" --strip all -o "$notes" 2>/dev/null ||
-        die "git cliff failed for the release notes"
-    "${cliff[@]}" --tag "v$version" -o "$out_dir/CHANGELOG.md" 2>/dev/null ||
-        die "git cliff failed for the changelog"
+    local remote=0
+    [[ -n "${GITLAB_TOKEN:-}" ]] && remote=1
+    if ! run_cliffs "$version" "$notes" "$out_dir"; then
+        if [[ "$remote" -eq 1 ]]; then
+            log_warn "merge request links are skipped, the GitLab remote run failed: $CLIFF_ERR"
+            unset GITLAB_TOKEN GIT_CLIFF__REMOTE__GITLAB__OWNER GIT_CLIFF__REMOTE__GITLAB__REPO GIT_CLIFF__REMOTE__GITLAB__API_URL
+            run_cliffs "$version" "$notes" "$out_dir" || die "git cliff failed for the $CLIFF_STEP: $CLIFF_ERR"
+        else
+            die "git cliff failed for the $CLIFF_STEP: $CLIFF_ERR"
+        fi
+    fi
 
     local upgrade
     upgrade="$(upgrade_notes)"

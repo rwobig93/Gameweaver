@@ -167,6 +167,18 @@ expect_in "upgrade note is listed and escaped" "$text" "- Set data_dir before up
 head_line="$(head -n 1 <<<"$text")"
 expect_eq "upgrade notes come first" "$head_line" "## Upgrade notes"
 
+# a failing GitLab remote falls back to notes without merge request links
+repo="$(new_repo remote-fail)"
+commit "$repo" "feat: first"
+git -C "$repo" tag v0.1.0
+commit "$repo" "feat: linked change"
+if warn_log="$(GITLAB_TOKEN=dummy-token-value CI_PROJECT_NAMESPACE=o CI_PROJECT_NAME=r CI_API_V4_URL=http://127.0.0.1:9/api/v4 \
+    GW_REPO="$repo" GW_OUT_DIR="$repo/.out" bash "$NOTES" 0.2.0 2>&1)"; then pass; else fail "remote failure must not fail the notes"; fi
+expect_in "remote failure is warned" "$warn_log" "merge request links are skipped"
+expect_not_in "token is not logged" "$warn_log" "dummy-token-value"
+expect_in "notes are written without the remote" "$(cat "$repo/.out/RELEASE_NOTES.md" 2>/dev/null)" "- Linked change"
+expect_in "changelog is written without the remote" "$(cat "$repo/.out/CHANGELOG.md" 2>/dev/null)" "Linked change"
+
 # a shallow clone is refused
 repo="$(new_repo shallow-src)"
 commit "$repo" "feat: one"
