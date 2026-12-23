@@ -85,7 +85,8 @@ impl IpNet {
     /// than the address.
     pub fn with_prefix(ip: IpAddr, prefix: u8) -> Option<Self> {
         let max = if ip.is_ipv4() { 32 } else { 128 };
-        (prefix <= max).then(|| Self { addr: ip, prefix }.normalised())
+        (prefix <= max && !is_short_mapped(ip, prefix))
+            .then(|| Self { addr: ip, prefix }.normalised())
     }
 
     /// Whether every address of `other` is inside this range.
@@ -104,6 +105,12 @@ impl std::fmt::Display for IpNet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}/{}", self.addr, self.prefix)
     }
+}
+
+/// An IPv4-mapped IPv6 address with a prefix shorter than 96 bits: such a range would be an IPv6
+/// range, yet peers inside it are compared as IPv4, so it could never match its own address.
+fn is_short_mapped(ip: IpAddr, prefix: u8) -> bool {
+    matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some()) && prefix < 96
 }
 
 fn mask_v4(prefix: u8) -> Option<u32> {
@@ -136,6 +143,11 @@ impl FromStr for IpNet {
                 .ok_or_else(|| format!("`{s}` has an invalid prefix length"))?,
             None => max,
         };
+        if is_short_mapped(addr, prefix) {
+            return Err(format!(
+                "`{s}` is an IPv4-mapped IPv6 address with a prefix shorter than 96; write the IPv4 range instead"
+            ));
+        }
         Ok(Self { addr, prefix })
     }
 }
@@ -412,6 +424,43 @@ mod tests {
         assert!(net.contains(net.addr()));
         assert!(net.contains("192.0.2.9".parse().unwrap()));
         assert!(!net.contains("192.0.3.9".parse().unwrap()));
+    }
+
+    #[test]
+    fn short_mapped_prefix_is_rejected() {
+        for p in [0, 1, 8, 95] {
+            assert!(
+                format!("::ffff:19.22.1.0/{p}").parse::<IpNet>().is_err(),
+                "/{p}"
+            );
+        }
+        assert!(IpNet::with_prefix("::ffff:19.22.1.0".parse().unwrap(), 1).is_none());
+    }
+
+    #[test]
+    fn parsable_ranges_contain_their_address_and_round_trip() {
+        for text in [
+            "::ffff:19.22.1.0/96",
+            "::ffff:19.22.1.0/104",
+            "::ffff:19.22.1.77/120",
+            "::ffff:19.22.1.77/128",
+            "::ffff:19.22.1.77",
+            "19.22.1.77/0",
+            "19.22.1.77/32",
+            "::/0",
+            "::1/128",
+            "2001:db8::1234/64",
+            "8000::/1",
+        ] {
+            let net: IpNet = text.parse().unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert!(net.contains(net.addr()), "{text}");
+            assert_eq!(net.to_string().parse::<IpNet>().unwrap(), net, "{text}");
+            let norm = net.normalised();
+            assert!(norm.contains(norm.addr()), "{text}");
+        }
+        let mapped: IpNet = "::ffff:19.22.1.0/96".parse().unwrap();
+        assert!(mapped.contains("19.22.200.1".parse().unwrap()));
+        assert_eq!(mapped.normalised().to_string(), "0.0.0.0/0");
     }
 
     #[test]
