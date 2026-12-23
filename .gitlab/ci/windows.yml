@@ -153,9 +153,9 @@ maintenance:windows-sweep:
 # The version comes from the VERSION file in the repository root (written by the release
 # preparation job on main) and is 0.0.0-dev+<commit> without one; the zips carry it with `+`
 # replaced by `.` because the zip name allows no build metadata.
-# GW_BUILD_PROFILE picks the cargo profile (Cargo.toml): dist (fat LTO) on main and in the release
+# GW_BUILD_PROFILE picks the cargo profile (Cargo.toml): dist (thin LTO) on main and in the release
 # dry run, snapshot (no LTO, workspace crates at opt-level 1) on develop.
-# Timeouts are initial estimates for a cold fat-LTO build of five binaries per target.
+# Timeouts are initial estimates for a cold thin-LTO build of five binaries per target.
 .windows-release-rules:
   rules:
     - !reference [.no-fork-mr, rules]

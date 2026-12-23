@@ -161,7 +161,8 @@ overflow-checks = true
 
 [profile.dist]
 inherits = "release"
-lto = "fat"
+lto = "thin"
+codegen-units = 16
 
 # Develop snapshot builds (scripts/ci/build-linux.sh, build-windows.ps1). Third-party crates are
 # fully optimised and cached between develop pipelines; the workspace crates, rebuilt by every

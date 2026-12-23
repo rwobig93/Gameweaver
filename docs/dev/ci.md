@@ -63,8 +63,8 @@ Times are measured on the linux docker runners (16 CPUs and 15.5 GB per host, se
 | `develop` push, before | Windows (resource group `windows-build`, one job at a time at that time): `build:windows-smoke` (211 to 278 s), `build:windows-arm64-smoke` (242 to 372 s), `build:windows-tls-smoke` (329 s), then `build:windows` x64 and arm64 with fat LTO (est. 25 to 30 min each), then packaging. Linux: `build:linux` with fat LTO (est. 29 min, the profile of the 1725 s smoke build); `test:rust-coverage` 725 to 1100 s | est. over 60 min |
 | `develop` push, measured | `web:build` (97 to 221 s), `build:linux` with the `snapshot` profile (998 to 1164 s on a cold cache, 723 s on the one warm cache), `package:woven-linux` (23 to 29 s), `package:woven-bundle` (18 to 23 s), `package:nsis-server` (187 to 214 s, the longest wave 2 job), `release:assemble` (106 s), `release:snapshot` (195 s: 29 s artifact download, 140 s of uploads). The Windows chain (`build:windows` 282 to 444 s, then the Woven zips and `package:nsis-woven`) ends 6 to 11 minutes before the Linux builds | 1834 s (pipeline 1567, the first green run); 1333 s (1561) and 1581 s (1565) failed at `package:docker` |
 | `develop` push, expected | The same path with `package:nsis-server` building both setups at once (est. 105 to 115 s); `build:linux` keeps 4 build jobs (998 to 1164 s cold, 723 s warm); wave 2 then ends with `package:nsis-server` or `package:server-linux` (81 s) | est. 27 min on a cold cache, 20 min on a warm one |
-| `main` push | `release:prepare` (est. 30 s), `web:build` (about 100 s), then `build:linux-release` x86_64 and aarch64 with fat LTO and no cache (est. 29 to 33 min: 1725 s for one target alone in pipeline 1489, two targets now share a host) beside `build:windows` with fat LTO on a clean workspace (est. 25 to 30 min each), then `package:woven-linux`, `package:woven-bundle`, `release:sign-woven-bundle`, wave 2 (est. 2 min), `release:assemble` (106 s), `release:sign` and `release:publish` (est. 3 to 4 min: the release is about 1.5 GB and `release:snapshot` uploads at about 13 MB/s) | est. 41 to 45 min, over budget |
-| Release dry run | As `main`, with `dryrun:sign-woven-bundle`, `dryrun:sign`, `dryrun:publish` and then `dryrun:verify` (est. 2 to 4 min) | est. 43 to 48 min, over budget |
+| `main` push | `release:prepare` (est. 30 s), `web:build` (about 100 s), then `build:linux-release` x86_64 and aarch64 with thin LTO, 16 codegen units, `CARGO_BUILD_JOBS=8` and no cache (to be measured) beside `build:windows` with thin LTO on a clean workspace (to be measured), then `package:woven-linux`, `package:woven-bundle`, `release:sign-woven-bundle`, wave 2 (est. 2 min), `release:assemble` (106 s), `release:sign` and `release:publish` (est. 3 to 4 min: the release is about 1.5 GB and `release:snapshot` uploads at about 13 MB/s) | to be measured, thin LTO |
+| Release dry run | As `main`, with `dryrun:sign-woven-bundle`, `dryrun:sign`, `dryrun:publish` and then `dryrun:verify` (est. 2 to 4 min) | to be measured, thin LTO |
 | Schedule | No budget: `test:rust-coverage` (725 to 1100 s), `fuzz:run`, `build:windows-tls-smoke` and the audits and re-scans run side by side | not measured |
 
 How the `develop` times were derived: job start and finish times of pipelines 1561, 1565 and 1567 (`/pipelines/<id>/jobs?include_retried=false`) along the `needs` chains of `.gitlab/ci/*.yml`. In pipeline 1567 the path was `web:build` 9851 (6 to 107 s after the pipeline was created), `build:linux` aarch64 9853 (110 to 1274 s), `package:woven-linux` 9859 (1276 to 1300 s), `package:woven-bundle` 9860 (1301 to 1323 s), `package:nsis-server` 9864 (1324 to 1539 s), `release:assemble` 9868 (1540 to 1647 s) and `release:snapshot` 9870 (1648 to 1844 s); `package:docker` (62 s) ran beside `package:nsis-server` and was not on it. Inside each `build:linux` job, `gw-server` compiles alone for 7.2 to 7.8 minutes, warm or cold, and a cold cache adds 5 to 7 minutes of third-party crates.
@@ -85,7 +85,7 @@ Remaining gaps, for the owner:
 - `develop` stays over budget on a cold cache. Runner caches are local to each host and concurrent slot, so 5 of the 6 `build:linux` jobs in pipelines 1561, 1565 and 1567 started with an empty `target/`; the one warm job took 723 s against 998 to 1164 s. A cache that every slot shares (a host directory mounted as the runner's cache directory, or an S3-compatible cache server in the runner configuration) would let the third-party crates hit on every `develop` build: a runner change
 - `gw-server` compiles alone for 7.2 to 7.8 minutes in every Linux build and is the largest step of `test:rust` too; splitting the crate is in the backlog
 - `release:snapshot` uploads about 1.5 GB at about 13 MB/s (140 s); every server package carries the 115 MB Woven bundle, and the upload rate is the GitLab server's
-- The release pipelines (`main` push and the release dry run) do not fit while `dist` uses fat LTO; see the options below
+- The release pipelines (`main` push and the release dry run) are not measured since `dist` moved to thin LTO; see the owner decision below
 
 Considered and not done:
 
@@ -93,14 +93,9 @@ Considered and not done:
 - Third-party crates at `opt-level = 1` in `snapshot`: it helps only cold caches and invalidates every cached snapshot target once, including the Windows `develop` `target/` the runner keeps
 - Parallel uploads in `release:snapshot`: `upload-generic.sh` is shared with `release:publish`, and concurrent first uploads to a new version risk two package records
 - Dropping the `develop` aarch64 or rpm packages: they are the only `develop` coverage of those packages
-- More build jobs for `build:linux-release`: fat-LTO memory beside `test:rust` on a shared host, on the release path
+- More than 8 build jobs for `build:linux-release`: both targets can share one 15.5 GB host
 
-The single-threaded fat-LTO step of `gw-server` alone took 23 minutes, and the `gw-server` crate is the largest single compile step of every Rust job. Options for the release pipelines:
-
-1. Keep fat LTO and accept a longer release pipeline: releases are rare, started on purpose and never cancelled
-2. Split the `gw-server` crate so cargo compiles its parts in parallel: shortens every Rust job, including the `test:rust` critical path of merge requests, but is a code change
-
-Thin LTO with 16 codegen units was measured and is not faster (2454 s locally against 1725 s with fat LTO on the runner), so release builds keep fat LTO. Building the two Windows targets in parallel halves the Windows chain; the Linux `build:linux-release` stays the longest release job.
+The single-threaded fat-LTO step of `gw-server` alone took 23 minutes (pipeline 1489), and the `gw-server` crate is the largest single compile step of every Rust job. Owner decision (2026-12-22, confirmed 2026-12-23 for v0.1.0): release builds use the `dist` profile with thin LTO and 16 codegen units, and `CARGO_BUILD_JOBS=8` on `build:linux-release` (8 is the conservative end of the owner's 8 to 16 range because both targets can share one host). An earlier local measurement of thin LTO with 16 codegen units (2454 s against 1725 s with fat LTO on the runner) did not show a gain; the runner measurement of the new setting is pending. Building the two Windows targets in parallel halves the Windows chain; nothing caps cargo jobs on the Windows builds, so they use every CPU of their VM. Splitting the `gw-server` crate is in the backlog.
 
 Not run on every pipeline:
 
@@ -418,7 +413,7 @@ Defined in `.gitlab/ci/build.yml`, stage `build`. The web bundle is built once a
 
 | Profile | Settings | Used by |
 | --- | --- | --- |
-| `dist` (default) | `release` (thin LTO, one codegen unit, stripped, overflow checks) with fat LTO | `build:linux-release` and the `main` and dry-run `build:windows`: every published release |
+| `dist` (default) | `release` (stripped, overflow checks) with thin LTO and 16 codegen units | `build:linux-release` and the `main` and dry-run `build:windows`: every published release |
 | `snapshot` | `release` with third-party crates at `opt-level = 3` and the workspace crates at `opt-level = 1`, no LTO, 16 codegen units | `build:linux` and the `develop` `build:windows`: the `gameweaver-dev` snapshots. The target cache keeps the optimised third-party crates, so a warm build compiles only the workspace crates |
 | `smoke` | `release` with `opt-level = 0`, no LTO, 16 codegen units; debug assertions stay off, so `web/dist` is still embedded | `build:linux-smoke` (`--smoke`) |
 
@@ -429,7 +424,7 @@ The script also:
 - fails when a binary is not static, when aws-lc was built with jitterentropy objects, or when `web/dist/build-id.txt` is missing
 - prints every file's size and SHA-256 and, on an x86_64 runner, checks `gw-server version` against the stamped version and prints `gw-verify keys`
 
-`CARGO_BUILD_JOBS=4` bounds the Linux release and smoke builds on the shared runner (fat-LTO links are memory hungry) ([Pipeline time budget](#pipeline-time-budget) lists a trial with 8 as the next lever). Only x86_64 is validated; the aarch64 build is best effort. The release job's image variable `PIPELINE_IMAGE_DIGEST` is pinned in the root variables (see Image pinning). The Windows smoke build compiles the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database; provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md). The job sets `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
+`CARGO_BUILD_JOBS=4` bounds the Linux smoke and snapshot builds on the shared runner and `CARGO_BUILD_JOBS=8` the Linux release builds (thin LTO links are far lighter than fat LTO ones); the Windows builds set no cap. Only x86_64 is validated; the aarch64 build is best effort. The release job's image variable `PIPELINE_IMAGE_DIGEST` is pinned in the root variables (see Image pinning). The Windows smoke build compiles the `tls_smoke` binary from `gw-testkit`, which pins the aws-lc-rs crypto provider, completes an in-process mutual TLS 1.3 handshake, checks that a client without a certificate is rejected and opens a bundled in-memory SQLite database; provider choice and per-runner prerequisites: [ADR 0001](adr/0001-tls-crypto-provider.md). The job sets `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_PREBUILT_NASM=0` so the x64 assembly is built with NASM. Run locally with `bash scripts/ci/tls-smoke.sh x86_64-unknown-linux-musl` (needs zig and cargo-zigbuild) or `./scripts/ci/tls-smoke.ps1` after the Windows preflight.
 
 ## Windows installers
 

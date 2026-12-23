@@ -6,7 +6,7 @@
 #   target     x86_64-unknown-linux-musl | aarch64-unknown-linux-musl
 #   --smoke    the unoptimised smoke profile with plain `cargo zigbuild` instead of
 #              `cargo auditable zigbuild` (merge request build check)
-#   --profile  cargo profile of the release binaries: dist (default, fat LTO, releases) or
+#   --profile  cargo profile of the release binaries: dist (default, thin LTO, 16 codegen units, releases) or
 #              snapshot (workspace crates at opt-level 1, no LTO, develop snapshots)
 #
 # Builds gw-server, gw-woven, gw-shim, gw-update-helper and gw-verify with that profile and

@@ -32,7 +32,7 @@ root, or 0.0.0-dev+<short commit>.
 Use plain cargo build instead of cargo auditable build.
 
 .PARAMETER BuildProfile
-Cargo profile: dist (default, fat LTO, releases) or snapshot (workspace crates at opt-level 1,
+Cargo profile: dist (default, thin LTO, 16 codegen units, releases) or snapshot (workspace crates at opt-level 1,
 no LTO, develop snapshots).
 
 .EXAMPLE
