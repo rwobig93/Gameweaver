@@ -60,8 +60,10 @@ usage() { die "usage: scripts/ci/docker-build.sh [--bundle <dir>] [--dist <dir>]
 
 LOGGED_IN=0
 BUILDER=""
+DOCKER_CONTEXT_NAME=""
 cleanup() {
     if [[ -n "$BUILDER" ]]; then docker buildx rm --force "$BUILDER" >/dev/null 2>&1 || true; fi
+    if [[ -n "$DOCKER_CONTEXT_NAME" ]]; then docker context rm --force "$DOCKER_CONTEXT_NAME" >/dev/null 2>&1 || true; fi
     if [[ "$LOGGED_IN" == 1 ]]; then docker logout "$CI_REGISTRY" >/dev/null 2>&1 || true; fi
     if [[ -n "${WORK:-}" ]]; then rm -rf "$WORK"; fi
 }
@@ -89,7 +91,18 @@ create_builder() {
     local opts=(--driver-opt "image=$BUILDKIT_IMAGE") opt
     for opt in ${GW_BUILDX_DRIVER_OPTS:-}; do opts+=(--driver-opt "$opt"); done
     BUILDER="gw-image-$$"
-    docker buildx create --name "$BUILDER" --driver docker-container "${opts[@]}" --bootstrap >/dev/null ||
+    # buildx refuses TLS settings that only come from the environment (DOCKER_TLS_VERIFY, DOCKER_CERT_PATH);
+    # a docker context carries them explicitly.
+    local endpoint=()
+    if [[ "${DOCKER_HOST:-}" == tcp://* && -n "${DOCKER_TLS_VERIFY:-}" ]]; then
+        local certs="${DOCKER_CERT_PATH:?DOCKER_CERT_PATH is required with DOCKER_TLS_VERIFY}"
+        DOCKER_CONTEXT_NAME="gw-dind-$$"
+        docker context create "$DOCKER_CONTEXT_NAME" \
+            --docker "host=$DOCKER_HOST,ca=$certs/ca.pem,cert=$certs/cert.pem,key=$certs/key.pem" >/dev/null ||
+            die "could not create the docker context for $DOCKER_HOST"
+        endpoint=("$DOCKER_CONTEXT_NAME")
+    fi
+    docker buildx create --name "$BUILDER" --driver docker-container "${opts[@]}" --bootstrap "${endpoint[@]}" >/dev/null ||
         die "could not create the buildx builder"
 }
 
