@@ -733,3 +733,52 @@ test:nfpm-rpm:
   script:
     - bash scripts/ci/test-nfpm-packages.sh rpm dist/nfpm-test
 #endregion
+
+#region docker-mr
+# No-push image build on merge requests that change the image build: the same dind service,
+# buildx builder, Dockerfile, build context and attestations as package:docker, with stand-in
+# inputs, so it needs no other job and compiles no Rust. The Dockerfile only copies files, so
+# the stand-in binaries and bundle exercise every build step; the real binaries, the signed
+# bundle, the registry login and the pushes are proven by package:docker on develop and main.
+test:docker-build:
+  extends: [.linux, .interruptible]
+  stage: test
+  image: $PIPELINE_IMAGE_DIGEST
+  cache: []
+  needs: []
+  timeout: 15m
+  services:
+    - name: $DIND_IMAGE
+      alias: docker
+      variables:
+        DOCKER_HOST: unix:///var/run/dind.sock
+  variables:
+    PREFLIGHT_TOOLS: "docker git"
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - scripts/ci/docker-build.sh
+        - scripts/lib/package.sh
+        - packaging/docker/**/*
+        - ci/tool-versions.env
+        - ci/image-pins.env
+        - .gitlab/ci/package.yml
+  before_script:
+    - !reference [.linux, before_script]
+    - export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+  script:
+    - stub="$(mktemp -d)"
+    - |
+      for arch in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+        mkdir -p "$stub/dist/$arch"
+        printf 'stand-in gw-server for %s\n' "$arch" >"$stub/dist/$arch/gw-server"
+      done
+    - mkdir -p "$stub/woven-bundle"
+    - printf '{}\n' >"$stub/woven-bundle/woven-bundle.json"
+    - printf 'stand-in licence inventory\n' >"$stub/THIRD_PARTY_LICENSES.md"
+    - GW_THIRD_PARTY_LICENSES="$stub/THIRD_PARTY_LICENSES.md" bash scripts/ci/docker-build.sh --no-push --bundle "$stub/woven-bundle" --dist "$stub/dist"
+#endregion

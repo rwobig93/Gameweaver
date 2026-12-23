@@ -3,7 +3,10 @@
 # prebuilt musl binaries and the signed Woven bundle, with BuildKit provenance and SBOM
 # attestations. Run by package:docker against the dind service.
 #
-# Usage: scripts/ci/docker-build.sh [--bundle <dir>] [--dist <dir>] [--out <file>]
+# Usage: scripts/ci/docker-build.sh [--no-push] [--bundle <dir>] [--dist <dir>] [--out <file>]
+#   --no-push  build both platforms with the same builder, context and attestations, but write an
+#              OCI archive into the work directory instead of pushing: no registry login, no tags,
+#              no digest file (merge request pipelines, test:docker-build)
 #   --bundle  the Woven bundle directory; default woven-bundle
 #   --dist    build outputs with <target>/gw-server for both musl targets; default dist
 #   --out     where the pushed digest is recorded; default image-digest.txt
@@ -56,7 +59,7 @@ readonly PLATFORMS="linux/amd64,linux/arm64"
 # docker driver cannot push by digest, so the job builds in its own docker-container builder.
 readonly BUILDKIT_IMAGE="moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
 
-usage() { die "usage: scripts/ci/docker-build.sh [--bundle <dir>] [--dist <dir>] [--out <file>]"; }
+usage() { die "usage: scripts/ci/docker-build.sh [--no-push] [--bundle <dir>] [--dist <dir>] [--out <file>]"; }
 
 LOGGED_IN=0
 BUILDER=""
@@ -161,8 +164,16 @@ build_push() { # output
         docker buildx build "${args[@]}" --provenance=false --sbom=false "$CONTEXT" || die "docker buildx build failed"
         log_warn "the image was pushed WITHOUT attestations"
     fi
+    if [[ "$NO_PUSH" == 1 ]]; then return 0; fi
     BUILT_DIGEST="$(sed -n 's/.*"containerimage.digest": *"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' "$metadata" | head -n 1)"
     [[ -n "$BUILT_DIGEST" ]] || die "the build metadata has no image digest"
+}
+
+# Builds without pushing; the archive proves the Dockerfile, the context and every platform build.
+build_only() {
+    build_push "type=oci,dest=$WORK/image.tar,rewrite-timestamp=true"
+    [[ -s "$WORK/image.tar" ]] || die "the build wrote no image archive"
+    log_ok "built $IMAGE for $PLATFORMS without pushing ($(wc -c <"$WORK/image.tar" | tr -d " ") bytes)"
 }
 
 push_develop() {
@@ -217,7 +228,9 @@ push_release() {
 main() {
     local bundle="woven-bundle" dist="dist"
     OUT="image-digest.txt"
+    NO_PUSH=0
     while [[ $# -gt 0 ]]; do
+        if [[ "$1" == --no-push ]]; then NO_PUSH=1; shift; continue; fi
         [[ $# -ge 2 ]] || usage
         case "$1" in
             --bundle) bundle="$2" ;;
@@ -244,10 +257,12 @@ main() {
     wait_for_docker
     WORK="$(mktemp -d)"
     stage_context "$bundle" "$dist"
-    login
+    if [[ "$NO_PUSH" == 0 ]]; then login; fi
     create_builder
     log_info "image $IMAGE, version $VERSION_PKG, platforms $PLATFORMS"
-    if [[ "${GW_REGISTRY_PACKAGE:-}" == gameweaver-dryrun ]]; then
+    if [[ "$NO_PUSH" == 1 ]]; then
+        build_only
+    elif [[ "${GW_REGISTRY_PACKAGE:-}" == gameweaver-dryrun ]]; then
         push_dryrun
     elif is_dev_snapshot "$VERSION_PKG"; then
         push_develop
