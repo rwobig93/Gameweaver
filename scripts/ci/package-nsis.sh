@@ -14,7 +14,7 @@
 #   --dist-dir      default dist; holds <target>/ per architecture with gw-server.exe or
 #                   gw-woven.exe and gw-shim.exe, and gw-update-helper.exe (build-windows.ps1)
 #   --out-dir       default dist/packages
-#   --arch          build one architecture only (default both)
+#   --arch          build one architecture only (default both, built in parallel)
 #
 # Output: <out-dir>/gameweaver-<component>-<version>-<x86_64|aarch64>-setup.exe
 #
@@ -153,8 +153,22 @@ main() {
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
 
-    if [[ -z "$only_arch" || "$only_arch" == x86_64 ]]; then build_arch x86_64 x86_64-pc-windows-msvc; fi
-    if [[ -z "$only_arch" || "$only_arch" == aarch64 ]]; then build_arch aarch64 aarch64-pc-windows-msvc; fi
+    case "$only_arch" in
+        x86_64) build_arch x86_64 x86_64-pc-windows-msvc ;;
+        aarch64) build_arch aarch64 aarch64-pc-windows-msvc ;;
+        *)
+            # Solid LZMA compression keeps makensis on few cores, so the two architectures build
+            # side by side; each has its own stage directory, log and output file.
+            local x64_pid arm64_pid failed=0
+            build_arch x86_64 x86_64-pc-windows-msvc &
+            x64_pid=$!
+            build_arch aarch64 aarch64-pc-windows-msvc &
+            arm64_pid=$!
+            wait "$x64_pid" || failed=1
+            wait "$arm64_pid" || failed=1
+            ((failed == 0)) || die "the $COMPONENT setup build failed for at least one architecture"
+            ;;
+    esac
 }
 
 # Sourced by the tests for service_sid; run as a script otherwise.
