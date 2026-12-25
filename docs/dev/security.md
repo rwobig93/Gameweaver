@@ -539,8 +539,36 @@ Every update is verified on the device that installs it, by the component (serve
 - First-install downloads (`/woven/v1/install/files/{name}`, see [protocol.md](protocol.md)) are gated by a live enrollment token, admitted without consuming it and capped at 32 requests per token in `enroll_token_downloads`; every refusal is byte-identical to a refused enrollment so the route reveals nothing about tokens
 - No update host is trusted or pinned: the signature decides, so the same rules hold for GitHub, GitLab and an address an admin sets. Every request is https, follows at most three redirects and checks each hop like the first address ([outbound policy](#outbound-http-ssrf-policy))
 - A signature that does not match the manifest is fetched again once, both files together, because a release published between the two requests pairs files of two releases. A second mismatch is refused and alerts; so does a second fetch that fails, so cutting the connection cannot turn a refusal into a mere failed check. Unverified bytes are never used
-- A server checks one address and never falls back to another by itself. Manifests do not expire, so an address that stopped being updated would look up to date
+- A release build checks GitHub first and asks GitLab only when GitHub gives no answer; a refused answer is final ([fallback address](#fallback-address-of-the-update-check)). An address set in `updates.manifest_url` is the only one asked
 - Unknown artifact keys, http URLs, URLs with credentials, queries, fragments or dot segments, upper-case or short hashes, zero sizes and versions with build metadata fail the schema check
+
+### Fallback address of the update check
+
+Release builds have two addresses built in: `GW_UPDATE_MANIFEST_URL` (GitHub) and `GW_UPDATE_FALLBACK_MANIFEST_URL` (GitLab). The fallback adds availability and must not turn a refusal into an offer, so every outcome of the first address is either "no answer" or "refused" (`Miss` in `crates/gw-server/src/updates/check.rs`). Only "no answer" leads to the fallback. The dividing question: did the first address supply anything that a security rule turned down? If so, asking elsewhere would hide it.
+
+| Outcome of the first address | Result | Why |
+| --- | --- | --- |
+| Name not found, connection refused or closed | No answer | Nothing was received |
+| TLS failure, such as an untrusted certificate | No answer | The connection ends before any data. Somebody in the middle gains what blocking gives |
+| Time limit reached (10 seconds per file while there is a fallback) | No answer | Nothing complete was received |
+| HTTP error status, whatever the size of its page | No answer | 404 is normal while a release is not on GitHub yet. The status is read before the size limit applies |
+| Body cut off | No answer | The part received is dropped unread. Same as blocking |
+| Manifest arrives, its signature gives no answer | No answer | A manifest without a signature claims nothing and is dropped. Alerting would add nothing, because whoever can hold back the signature can hold back both files |
+| Signature does not match, twice | Refused | The two files are fetched once more for a release published in between, from the same address |
+| Signature does not match, then the second fetch brings nothing, is cut off or is refused | Refused | The mismatch stands, so cutting the connection cannot turn a refusal into "no answer" |
+| Malformed or empty signature, unknown or revoked key, schema or scope error, replay, below the floor, major jump | Refused | Verification failed |
+| Redirect or name that the outbound guard refuses, or more than three redirects | Refused | The address led to a forbidden destination, which no release host does |
+| Manifest or signature over its size limit | Refused | It was an answer, and size is the first verification rule |
+| Verified, not newer | Up to date | An answer. A withheld release looks the same (R11) |
+
+- The fallback passes the same fetch rules, verification and trust state, and its refusals alert in the same way
+- Releases reach GitLab before GitHub, so a fallback manifest older than a release that a check has already verified is refused as a replay. Otherwise blocking GitHub could swap a known release for an older one from a stale GitLab copy. A known release whose key has been revoked since does not count
+- Somebody who blocks GitHub makes the server ask GitLab, which can offer only a signed release that passes every check. Somebody who alters its answers gets a refusal and an alert. Neither gains more than the withheld releases of R11, and withholding by blocking now takes both hosts
+- A network that answers GitHub's name with a private or reserved address (a DNS filter) counts as refused and alerts. Set `updates.manifest_url` to the GitLab address there
+- Never silent: the check result, the log and the API (`check.source`, `check.fallback_reason`) name the address that answered and why the first did not. When neither answers, one failure names both
+- One update never mixes the hosts: it keeps the manifest it was started with and downloads from the addresses in it. A failed download stops before anything is changed and says what to do; it never switches host by itself
+
+Tests: `crates/gw-server/tests/it/update_sources.rs`
 
 ### Trust state
 
@@ -574,4 +602,4 @@ Records only grow optional fields and readers ignore unknown fields and accept n
 
 ### Accepted risk
 
-Manifests do not expire, so an attacker who can intercept the update fetch could withhold newer releases (freeze attack). TLS to the release host (GitHub by default) with system roots and the latest-known release date in the UI mitigate it; the owner accepted the risk for a self-hosted home app. It is R11 in [residual-risks.md](security/residual-risks.md), with the other accepted risks of the update channel.
+Manifests do not expire, so an attacker who can intercept the update fetch could withhold newer releases (freeze attack). TLS to the release hosts (GitHub by default, GitLab as the fallback) with system roots and the latest-known release date in the UI mitigate it; the owner accepted the risk for a self-hosted home app and confirmed it on 2026-12-25 for GitHub as the default. It is R11 in [residual-risks.md](security/residual-risks.md), with the other accepted risks of the update channel.

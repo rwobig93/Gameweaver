@@ -38,7 +38,10 @@ use serde::Serialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::check::{Checked, LatestRelease, UpdateCheckResult, UpdateChecker};
+use super::check::{
+    Checked, LatestRelease, UpdateCheckResult, UpdateChecker, UpdateSource, UpdateSourceKind,
+    host_of,
+};
 use super::db_restore::{self, RestoreContext, RestoreOutcome, UndoneChange};
 use super::db_snapshot::{self, PgAccess};
 use super::helper_status::{self, Duty};
@@ -729,14 +732,34 @@ impl UpdateService {
     pub async fn run_check(self: &Arc<Self>) -> String {
         let status = self.published();
         let trust = helper_status::trust(status.as_ref());
-        match self.checker.check(&self.version, &trust).await {
+        let run = self.checker.check(&self.version, &trust).await;
+        let from = match (&run.source, &run.fallback_reason) {
+            (Some(source), Some(reason)) => {
+                format!(
+                    " (answered by the fallback {}, because {reason})",
+                    source.url
+                )
+            }
+            _ => String::new(),
+        };
+        let report = self.act_on(run.checked, run.source.as_ref(), &trust).await;
+        format!("{report}{from}")
+    }
+
+    async fn act_on(
+        self: &Arc<Self>,
+        checked: Checked,
+        source: Option<&UpdateSource>,
+        trust: &gw_update::TrustState,
+    ) -> String {
+        match checked {
             Checked::Skipped(UpdateCheckResult::Disabled) => "update check is off".into(),
             Checked::Skipped(_) => "no manifest URL is set".into(),
             Checked::UpToDate => format!("{} is up to date", self.version),
             Checked::Failed(error) => format!("the manifest could not be fetched: {error}"),
             Checked::Refused { error, alert } => {
                 if alert {
-                    self.alert_refused(&error).await;
+                    self.alert_refused(&error, source).await;
                 }
                 format!("the manifest was refused: {error}")
             }
@@ -830,7 +853,14 @@ impl UpdateService {
         dispatcher.dispatch(&event, &recipients).await;
     }
 
-    async fn alert_refused(&self, error: &str) {
+    async fn alert_refused(&self, error: &str, source: Option<&UpdateSource>) {
+        let from = match source {
+            Some(source) if source.kind == UpdateSourceKind::Fallback => {
+                format!("the fallback address {}", source.url)
+            }
+            Some(source) => source.url.clone(),
+            None => "the update address".to_owned(),
+        };
         let notifier = Notifier::new(self.db.clone(), Arc::clone(&self.events));
         for user in self.update_holders().await {
             let note = NewNotification::new(
@@ -839,7 +869,7 @@ impl UpdateService {
                 "The update manifest failed verification",
             )
             .body(format!(
-                "No update is offered. The manifest or its signature was refused: {error}"
+                "No update is offered. The answer of {from} was refused: {error}"
             ))
             .link("/admin/updates");
             if let Err(error) = notifier.notify(note).await {
@@ -1108,6 +1138,8 @@ impl UpdateService {
         let ack = ack.then_some(NoDbRollbackAck { by: actor_name, at });
         let job = ApplyJob {
             manifest,
+            manifest_text: cache.manifest.unwrap_or_default(),
+            signature_text: cache.signature.unwrap_or_default(),
             artifact,
             helper_package,
             kind,
@@ -1136,10 +1168,6 @@ impl UpdateService {
             .map_err(|e| format!("cannot create the update spool: {e}"))?;
         self.progress
             .phase(ServicePhase::Download, &format!("downloading {to}"));
-        let cache = self.checker.cached();
-        let (Some(manifest_text), Some(signature_text)) = (cache.manifest, cache.signature) else {
-            return Err("the verified manifest is no longer cached".into());
-        };
         let spool = Confined::open_root(&self.paths.spool).map_err(|e| e.to_string())?;
         // Files of an earlier attempt must not be taken for this one.
         for name in [
@@ -1152,9 +1180,9 @@ impl UpdateService {
         ] {
             let _ = spool.remove(name);
         }
-        gw_common::atomic::write(&spool, MANIFEST_FILE, manifest_text.as_bytes())
+        gw_common::atomic::write(&spool, MANIFEST_FILE, job.manifest_text.as_bytes())
             .map_err(|e| e.to_string())?;
-        gw_common::atomic::write(&spool, SIGNATURE_FILE, signature_text.as_bytes())
+        gw_common::atomic::write(&spool, SIGNATURE_FILE, job.signature_text.as_bytes())
             .map_err(|e| e.to_string())?;
         let artifact_path = self.stage(&job.artifact).await?;
         if let Some(helper) = &job.helper_package {
@@ -1249,7 +1277,17 @@ impl UpdateService {
     async fn stage(&self, artifact: &Artifact) -> Result<PathBuf, String> {
         self.progress
             .log(&format!("downloading {}", artifact.file_name()));
-        let path = self.fetch.artifact(artifact, &self.paths.spool).await?;
+        let path = self
+            .fetch
+            .artifact(artifact, &self.paths.spool)
+            .await
+            .map_err(|error| {
+                format!(
+                    "the download from {} failed: {error}. Nothing was changed. {}",
+                    host_of(artifact.url()),
+                    self.checker.download_advice(artifact.url())
+                )
+            })?;
         self.progress
             .log(&format!("{} verified", artifact.file_name()));
         Ok(path)
@@ -1513,6 +1551,8 @@ impl UpdateService {
                 result: cache.result,
                 checked_at: cache.checked_at,
                 error: cache.error,
+                source: cache.source,
+                fallback_reason: cache.fallback_reason,
                 previously_failed: latest_version.as_ref().is_some_and(|v| trust.is_failed(v)),
                 latest: cache.latest,
                 update_available,
@@ -1547,6 +1587,10 @@ impl UpdateService {
 
 struct ApplyJob {
     manifest: Manifest,
+    /// The bytes `manifest` was read from. The update keeps them, because a check that runs
+    /// meanwhile can replace the cached ones with the manifest of the other address.
+    manifest_text: String,
+    signature_text: String,
     artifact: Artifact,
     helper_package: Option<Artifact>,
     kind: InstallKind,
@@ -1728,6 +1772,12 @@ pub struct UpdateCheckView {
     /// Why it failed or was refused.
     #[schema(required = true)]
     pub error: Option<String>,
+    /// The address whose answer decided the result; `null` when no address answered.
+    #[schema(required = true)]
+    pub source: Option<UpdateSource>,
+    /// Why the default address gave no answer, when the fallback decided the result.
+    #[schema(required = true)]
+    pub fallback_reason: Option<String>,
     /// The latest release seen in a verified manifest.
     #[schema(required = true)]
     pub latest: Option<LatestRelease>,

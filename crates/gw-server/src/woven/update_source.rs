@@ -4,7 +4,9 @@
 //!
 //! [`SourceTargets`] replaces the default update-target provider. It never fetches anything:
 //! `release` and the fallback read only the manifest cache of the update check (which exists
-//! only while `updates.check_enabled` is on), re-verified for display. With the fallback off
+//! only while `updates.check_enabled` is on), re-verified for display. That manifest can come
+//! from the check's default or fallback address; the package then downloads from the host the
+//! same manifest names. With the release fallback off
 //! an unusable bundle never makes the server contact the release host, and an unusable
 //! release never offers the bundle.
 

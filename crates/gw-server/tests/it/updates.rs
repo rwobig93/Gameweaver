@@ -32,8 +32,8 @@ use gw_server::updates::db_restore::{self, RestoreContext};
 use gw_server::updates::db_snapshot::{self, PgAccess};
 use gw_server::updates::progress::{ServicePhase, UpdateState};
 use gw_server::updates::self_update::{
-    BootReport, Fetch, FetchFuture, HelperLauncher, NetFetch, PreviousPackage, UpdateRollbackMode,
-    UpdateService, prepare_boot_with,
+    ApplyOptions, BootReport, Fetch, FetchFuture, HelperLauncher, NetFetch, PreviousPackage,
+    UpdateRollbackMode, UpdateService, prepare_boot_with,
 };
 use gw_server::updates::{Install, UpdatePaths};
 use gw_update::records::{Attempt, HealthReport, PublishedStatus, RECORD_SCHEMA, UpdateAction};
@@ -66,6 +66,8 @@ type Published = Option<(Vec<u8>, Vec<u8>)>;
 /// A local server answering the manifest and its signature, counting requests.
 struct Mock {
     url: String,
+    /// The second address of the check; empty for none.
+    fallback: String,
     hits: Arc<AtomicUsize>,
 }
 
@@ -102,6 +104,7 @@ async fn serve(published: Vec<Published>) -> Mock {
         );
     Mock {
         url: format!("{}/latest.json", listen(app).await),
+        fallback: String::new(),
         hits,
     }
 }
@@ -127,6 +130,8 @@ impl HelperLauncher for FakeLauncher {
 /// can be read; every other URL is offline.
 #[derive(Default)]
 struct FakeFetch {
+    /// Refuses every artifact download.
+    down: AtomicBool,
     fetched: Mutex<Vec<String>>,
     files: Mutex<HashMap<String, Vec<u8>>>,
 }
@@ -156,6 +161,9 @@ impl FakeFetch {
 impl Fetch for FakeFetch {
     fn artifact<'a>(&'a self, artifact: &'a Artifact, dir: &'a Path) -> FetchFuture<'a, PathBuf> {
         Box::pin(async move {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(format!("{}: offline", artifact.file_name()));
+            }
             self.fetched
                 .lock()
                 .unwrap()
@@ -207,6 +215,8 @@ struct Options {
     tamper: bool,
     /// Served instead of `manifest`, one entry per fetch of the pair.
     published: Vec<Published>,
+    /// The fallback address; empty for none.
+    fallback: String,
     status: Option<PublishedStatus>,
     state: Option<UpdateState>,
 }
@@ -219,6 +229,7 @@ impl Default for Options {
             manifest: "release-1.3.0.json",
             tamper: false,
             published: Vec::new(),
+            fallback: String::new(),
             status: None,
             state: None,
         }
@@ -268,7 +279,8 @@ async fn rig_with(db: Db, options: Options) -> Rig {
     if published.is_empty() {
         published.push(Some((manifest, signature_of(options.manifest))));
     }
-    let mock = serve(published).await;
+    let mut mock = serve(published).await;
+    mock.fallback = options.fallback;
     let launcher = Arc::new(FakeLauncher::default());
     let fetch = Arc::new(FakeFetch::default());
     let service = service_for(
@@ -301,6 +313,7 @@ fn service_for(
     fetch: &Arc<FakeFetch>,
     install: Install,
 ) -> Arc<UpdateService> {
+    let fallback = mock.fallback.clone();
     let (list, _) = HostAllowlist::parse(&["127.0.0.0/8"]);
     let allow = SharedAllowlist::new(list);
     let checker = UpdateChecker::with_builder(
@@ -309,7 +322,7 @@ fn service_for(
         Some(Arc::clone(settings)),
         paths.check_cache(),
     )
-    .with_url(mock.url.clone());
+    .with_addresses(mock.url.clone(), fallback);
     let launcher: Arc<dyn HelperLauncher> = Arc::clone(launcher) as _;
     let fetch: Arc<dyn Fetch> = Arc::clone(fetch) as _;
     Arc::new(
@@ -639,18 +652,19 @@ async fn github_style_redirects_reach_the_manifest_and_the_packages() {
             },
         )
         .await;
-        let checked = rig
+        let run = rig
             .service
             .checker()
-            .check_url(
-                &format!("{host}/o/r/releases/latest/download/manifest-github.json"),
-                &v("1.2.0"),
-                &TrustState::default(),
+            .clone()
+            .with_addresses(
+                format!("{host}/o/r/releases/latest/download/manifest-github.json"),
+                "",
             )
+            .check(&v("1.2.0"), &TrustState::default())
             .await;
         assert!(
-            matches!(&checked, Checked::Available { release, .. } if release.version == "1.3.0"),
-            "{checked:?}"
+            matches!(&run.checked, Checked::Available { release, .. } if release.version == "1.3.0"),
+            "{run:?}"
         );
 
         // The length is the file's, not that of an empty redirect answer.
@@ -659,6 +673,230 @@ async fn github_style_redirects_reach_the_manifest_and_the_packages() {
         assert_eq!(fetch.content_length(&url).await.unwrap(), 4321);
         assert_eq!(fetch.bytes(&url, 4321).await.unwrap(), package);
         assert!(fetch.bytes(&url, 4320).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_and_the_alert_name_the_address_that_answered() {
+    with_each_backend(|db, _| async move {
+        let foreign = "release-1.3.0-foreign.json";
+        let good = serve(vec![Some((
+            fixture(RELEASE_1_3),
+            signature_of(RELEASE_1_3),
+        ))])
+        .await;
+        let bad = serve(vec![Some((fixture(foreign), signature_of(foreign)))]).await;
+
+        // The default address answers: no reason, and the fallback stays out of it.
+        let options = Options {
+            fallback: bad.url.clone(),
+            ..Options::default()
+        };
+        let rig = rig_with(db.clone(), options).await;
+        assert_eq!(rig.service.run_check().await, "1.3.0 is available");
+        let check = status(&rig.world).await["check"].clone();
+        assert_eq!(
+            check["source"],
+            json!({ "kind": "default", "url": rig.mock.url })
+        );
+        assert!(check["fallback_reason"].is_null());
+        assert_eq!(bad.hits.load(Ordering::SeqCst), 0);
+
+        // It is down: the fallback answers, first with a release and then with a refused one.
+        let mut mock = serve(vec![None]).await;
+        for (fallback, result) in [(&good.url, "available"), (&bad.url, "refused")] {
+            mock.fallback.clone_from(fallback);
+            let settings = rig.world.app.state.settings.as_ref().unwrap();
+            let install = Install::Managed(InstallKind::Tarball);
+            let service = service_for(
+                &rig.world,
+                &rig.paths,
+                settings,
+                &mock,
+                &rig.launcher,
+                &rig.fetch,
+                install,
+            );
+            let report = service.run_check().await;
+            assert!(
+                report.contains(&format!("answered by the fallback {fallback}"))
+                    && report.contains(&format!("{} answered 503", mock.url)),
+                "{report}"
+            );
+            let check = status(&rig.world).await["check"].clone();
+            assert_eq!(check["result"], result);
+            assert_eq!(
+                check["source"],
+                json!({ "kind": "fallback", "url": fallback })
+            );
+            assert_eq!(
+                check["fallback_reason"],
+                format!("{} answered 503", mock.url)
+            );
+        }
+        let alert = SqlNotificationRepo::new(db)
+            .list_for_user(&rig.world.admin.0.id, false, None, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|n| n.title == "The update manifest failed verification")
+            .unwrap();
+        assert!(
+            alert
+                .body
+                .contains(&format!("the fallback address {}", bad.url)),
+            "{}",
+            alert.body
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_outlives_the_request_that_started_it() {
+    with_each_backend(|db, _| async move {
+        let good = serve(vec![Some((
+            fixture(RELEASE_1_3),
+            signature_of(RELEASE_1_3),
+        ))])
+        .await;
+        let rig = rig_with(
+            db,
+            Options {
+                fallback: good.url.clone(),
+                ..Options::default()
+            },
+        )
+        .await;
+        // The default address accepts the connection and never answers.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let checker = rig
+            .service
+            .checker()
+            .clone()
+            .with_addresses(
+                format!("http://{}/latest.json", silent.local_addr().unwrap()),
+                good.url.clone(),
+            )
+            .with_default_timeout(Duration::from_secs(2));
+        let state = &rig.world.app.state;
+        let service = UpdateService::new(
+            state,
+            rig.paths.clone(),
+            BootReport::default(),
+            Arc::clone(&rig.launcher) as Arc<dyn HelperLauncher>,
+            Arc::clone(&rig.fetch) as Arc<dyn Fetch>,
+        )
+        .unwrap()
+        .with_install(Install::Unmanaged, Target::from_triple(LINUX))
+        .with_version(v("1.2.0"))
+        .with_checker(checker);
+        let mut rig = rig;
+        rig.world.app.state = rig.world.app.state.clone().with_updates(Arc::new(service));
+        let request = call(
+            &rig.world,
+            Who::Admin,
+            Method::POST,
+            "/api/v1/updates/check",
+            None,
+        );
+        // Long enough for the request to reach the check, shorter than the silent address.
+        tokio::select! {
+            _ = request => panic!("the silent address answered"),
+            accepted = silent.accept() => drop(accepted.map(std::mem::forget)),
+        }
+        eventually("the answer of the fallback", || {
+            rig.service
+                .checker()
+                .cached()
+                .source
+                .is_some_and(|source| source.url == good.url)
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_download_changes_nothing_and_says_what_to_do() {
+    const GITLAB: &str = "https://gitlab.example.invalid/latest/manifest.json";
+    // The packages of the fixture are on example.invalid.
+    const SAME_HOST: &str = "https://example.invalid/latest/manifest.json";
+    for (fallback, advice) in [
+        (GITLAB, format!("set updates.manifest_url to {GITLAB}")),
+        (SAME_HOST, "it asks 127.0.0.1 first".to_owned()),
+        (
+            "",
+            "or set updates.manifest_url to a release manifest".into(),
+        ),
+    ] {
+        with_each_backend(|db, _| {
+            let advice = advice.clone();
+            async move {
+                let ack = matches!(db, Db::Postgres(_));
+                let options = Options {
+                    fallback: fallback.into(),
+                    ..Options::default()
+                };
+                let rig = rig_with(db, options).await;
+                rig.fetch.down.store(true, Ordering::SeqCst);
+                rig.service.run_check().await;
+                let (code, reply) = call(
+                    &rig.world,
+                    Who::Admin,
+                    Method::POST,
+                    "/api/v1/updates/apply",
+                    Some(json!({ "version": "1.3.0", "ack_no_db_rollback": ack })),
+                )
+                .await;
+                assert_eq!(code, StatusCode::ACCEPTED, "{reply}");
+                let state = || read_json(&rig.paths.state_file());
+                eventually("the failure", || state()["phase"] == "failed").await;
+                let error = state()["error"].as_str().unwrap().to_owned();
+                assert!(
+                    error.contains("from example.invalid failed")
+                        && error.contains("Nothing was changed")
+                        && error.contains(&advice),
+                    "{error}"
+                );
+                assert_eq!(rig.launcher.starts.load(Ordering::SeqCst), 0);
+                assert!(!rig.service.maintenance().is_on());
+            }
+        })
+        .await;
+    }
+}
+
+/// Runs on one thread, so the started update waits until this test has replaced the cache.
+#[tokio::test]
+async fn an_update_keeps_the_manifest_it_was_started_with() {
+    with_each_backend(|db, _| async move {
+        let ack = matches!(db, Db::Postgres(_));
+        let rig = rig(db).await;
+        rig.service.run_check().await;
+        let options = ApplyOptions {
+            version: "1.3.0".into(),
+            ack_no_db_rollback: ack,
+            confirm_failed_version: false,
+        };
+        let actor = AuditActor::System { name: "test" };
+        Arc::clone(&rig.service)
+            .apply(actor, None, options)
+            .await
+            .unwrap();
+        // A check meanwhile found the manifest of the other address.
+        let mut cache = read_json(&rig.paths.check_cache());
+        cache["manifest"] = json!("another manifest");
+        cache["signature"] = json!("another signature");
+        std::fs::write(rig.paths.check_cache(), cache.to_string()).unwrap();
+        eventually("the helper start", || {
+            rig.launcher.starts.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        let staged = |name: &str| std::fs::read(rig.paths.spool.join(name)).unwrap();
+        assert_eq!(staged("manifest.json"), fixture(RELEASE_1_3));
+        assert_eq!(staged("manifest.json.minisig2"), signature_of(RELEASE_1_3));
     })
     .await;
 }

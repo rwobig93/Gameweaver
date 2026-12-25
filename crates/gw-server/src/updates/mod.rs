@@ -67,6 +67,12 @@ pub fn default_manifest_url() -> &'static str {
     option_env!("GW_UPDATE_MANIFEST_URL").unwrap_or("")
 }
 
+/// The address asked when the default one gives no answer, which release builds bake in from
+/// `GW_UPDATE_FALLBACK_MANIFEST_URL`; empty in other builds, which then have no fallback.
+pub fn fallback_manifest_url() -> &'static str {
+    option_env!("GW_UPDATE_FALLBACK_MANIFEST_URL").unwrap_or("")
+}
+
 fn check_manifest_url(url: &str) -> Result<(), String> {
     if url.is_empty() {
         return Ok(());
@@ -108,7 +114,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
                 check: Some(check_manifest_url),
             },
             json!(default_manifest_url()),
-            "https URL of the signed release manifest; its .minisig2 signature is fetched next to it",
+            "https URL of the signed release manifest; its .minisig2 signature is fetched next to it. An address set here is the only one asked, without the built-in fallback",
         ),
         SettingDef::boolean(
             AUTO_INSTALL,

@@ -90,6 +90,7 @@ mod steam_api;
 mod steam_catalogue;
 mod tls;
 mod update_security;
+mod update_sources;
 mod updates;
 mod users_admin;
 mod web;

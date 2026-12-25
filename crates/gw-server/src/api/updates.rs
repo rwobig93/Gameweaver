@@ -77,7 +77,8 @@ async fn status(State(state): State<AppState>) -> Result<Json<UpdateStatusView>,
     Ok(Json(service(&state)?.status().await))
 }
 
-/// Run the update check now (fetches the signed manifest when the check is on).
+/// Run the update check now (fetches the signed manifest when the check is on). A check that
+/// outlasts the request finishes in the background and shows in the status.
 #[utoipa::path(
     post,
     path = "/api/v1/updates/check",
@@ -88,7 +89,11 @@ async fn status(State(state): State<AppState>) -> Result<Json<UpdateStatusView>,
 )]
 async fn check(State(state): State<AppState>) -> Result<Json<UpdateStatusView>, ApiError> {
     let updates = service(&state)?;
-    updates.run_check().await;
+    let running = Arc::clone(updates);
+    // Its own task, so the request timeout cannot end the check before the fallback was asked.
+    tokio::spawn(async move { running.run_check().await })
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(updates.status().await))
 }
 
