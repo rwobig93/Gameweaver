@@ -14,7 +14,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit, container scans |
 | `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, the Windows packaging test, release builds and Woven zips, maintenance sweep |
 | `.gitlab/ci/build.yml` | Build stage: web bundle, static Linux release binaries and Windows smoke builds (see Build) |
-| `.gitlab/ci/release.yml` | Release preparation (`release:prepare`), publishing (`release:publish`, `release:snapshot`, `release:cleanup`), the release dry run (`dryrun:*`) and the tests of their scripts (see Release preparation, Publishing, Release dry run) |
+| `.gitlab/ci/release.yml` | Release preparation (`release:prepare`), publishing (`release:publish`, `release:snapshot`, `release:cleanup`), the release dry run (`dryrun:*`), the GitHub mirror (`mirror:github`) and the tests of their scripts (see Release preparation, Publishing, Release dry run, GitHub mirror) |
 | `.gitlab/ci/package.yml` | Release packaging in two waves around the Woven bundle, the server image, SBOMs, assembly and signing (see Packaging and signing) and the package tests (see Package tests) |
 | `.gitlab/ci/docs.yml` | `docs:rustdoc`, the rustdoc reference (see Rustdoc) |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
@@ -37,7 +37,7 @@ Stages in order: `lint`, `test`, `build`, `package`, `publish`. Jobs use `needs`
 | Push to a branch with an open merge request | One merge request pipeline; the branch pipeline is suppressed |
 | Push to `main` or `develop` with no open merge request | Branch pipeline |
 | Push to any other branch with no open merge request | None |
-| Schedule | Scheduled pipeline; only jobs using `.schedule-only` run |
+| Schedule | Scheduled pipeline; only jobs using `.schedule-only` and `mirror:github` run |
 | Run pipeline button (`web`) | Pipeline on the chosen branch |
 | Run pipeline button on `develop` with `RELEASE_DRY_RUN=1` | The release dry run: the `main` release path with a throwaway key, no tag, release or `gameweaver` package ([Release dry run](#release-dry-run)) |
 
@@ -121,6 +121,7 @@ Not run on every pipeline:
 | `GIT_DEPTH` | `20` | Shallow clones; jobs that need history (versioning, commit lint) fetch more |
 | `PIPELINE_IMAGE` | `registry.gitlab.wobig.tech/public-registry/pipeline-web:latest` | Build image for MR and develop jobs |
 | `PIPELINE_IMAGE_DIGEST`, `DIND_IMAGE`, `TRIVY_IMAGE` | `name:tag@sha256:...` | Digest pins for release jobs, the dind service and the Trivy scans; generated from `ci/image-pins.env` (see Image pinning) |
+| `GW_GITHUB_REPOSITORY` | `rwobig93/Gameweaver` | The public mirror on GitHub (set in `release.yml`, see GitHub mirror) |
 
 No secrets are defined in YAML. Signing variables are protected, masked and scoped to the `production` environment, and only the consuming release job references them.
 
@@ -375,6 +376,7 @@ Recommended owner action, not enforced here: place the privileged linux runner o
 
 - Every secret is Protected, Masked and hidden, never echoed, and used only in jobs on protected refs.
 - Release secrets (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE`) are additionally scoped to environment `production`. Only `release:sign-woven-bundle`, `release:sign`, `release:rpm-woven` and `release:rpm-server` declare it, automatically and on `main` pushes only; `scripts/ci/check-environment-scope.sh` (in `lint:ci-config`) fails any other job or template that names it, a variable environment name, a manual or extra rule on those jobs, a reuse of them through `extends`, `!reference` or anchors, and remote or project includes.
+- `WT_GITHUB_MIRROR_TOKEN` belongs to environment `github`. Only `mirror:github`, `release:github` and `release:github-backfill` may declare it, each with one fixed rule on protected branches and `action: access`; the same script refuses any other job that declares the environment, names the variable or reuses one of those jobs. Token, rotation and refused pushes: [GitHub mirror](#github-mirror)
 - Generated secrets use hex so the value fits the masking charset.
 
 ### Accepted residual risks
@@ -561,12 +563,52 @@ Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE
 | `release:publish` | `main` pushes, `resource_group: release` | `release:prepare`, `release:assemble`, `release:sign` (artifacts), every packaging and signing job and the audits and container scan, and the lint, test and security jobs listed in `.publish-gate` (no artifacts) | `upload-generic.sh release`, `create-tag.sh`, `create-release.sh`, `upload-generic.sh latest` |
 | `release:snapshot` | `develop` pushes | `release:assemble`, `dev:sign` (optional) | `upload-generic.sh release` to `gameweaver-dev` |
 | `release:cleanup` | scheduled pipelines | none | `cleanup-snapshots.sh`: snapshots and dry-run uploads older than 7 days, superseded pointer copies |
-| `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab |
+| `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab and `scripts/ci/tests/github.sh` against a stub GitHub |
 
 - `needs` ignores stage order, so a job that is not listed does not hold publishing back. `.publish-gate` (hidden job in `release.yml`) lists every lint, test and security job that runs in both a `main` push and the release dry run (`lint:*`, `test:*`, `security:gate`, `container:config-scan`, `release:test-*`); `release:publish` and `dryrun:publish` both take it with `!reference`, so a failing test or SAST finding blocks publishing. A need on a job the pipeline does not contain fails pipeline creation, so a new lint, test or security job with `.mr-and-protected` rules must be added to the list, and merge-request-only or develop-only jobs must not be
 - `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is the latest pointer manifest URL; `build:linux-release` and the `main` rule of `build:windows` pass it as `GW_UPDATE_MANIFEST_URL`, and `release:assemble` checks every release `gw-server` carries it
 - `release:cleanup` runs in every scheduled pipeline, so the schedule owner needs the Maintainer role to delete packages
 - The tag push does not start a pipeline: GitLab starts none for job token pushes, and `workflow:rules` has no tag rule
+
+## GitHub mirror
+
+https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab stays the source: code reaches GitHub only through `mirror:github` (`.gitlab/ci/release.yml`, region `github`), which runs `scripts/ci/mirror-github.sh` with the library `scripts/lib/github.sh`.
+
+| Topic | Behaviour |
+| --- | --- |
+| Runs | Pushes to `main` and `develop`, and schedules on those branches. It starts at once, and no job needs it: a failure turns the pipeline red but does not hold back a GitLab release |
+| Pushes | `main`, `develop` and every `v*` tag, as they are on GitLab when the job starts. Other branches and tags are never pushed, tags are never created by the job and nothing is deleted on GitHub |
+| Refuses | A branch that is not a fast-forward, a tag that differs, a `.github/workflows` file in a tree or in the new history, a shallow checkout and a token that expired or may not push. Everything is checked before the first push, and nothing is ever forced |
+
+- `develop` gets no branch pipeline while it has an open merge request, so its mirror waits for the next push or schedule. A release tag is made after `mirror:github` ran in the same pipeline, so it follows with the next run
+- The token never appears in an argument, a URL or the log: `curl` reads it from a private header file and git from a credential helper that answers for GitHub only. git ignores the settings and hooks of the checkout
+- `action: access` gives the job the variables of the environment without a deployment. With deployments, GitLab's "Prevent outdated deployment jobs" would fail a release job when a newer pipeline mirrored first
+- Print the pushes without a token or a request: `GW_GITHUB_REPOSITORY=rwobig93/Gameweaver bash scripts/ci/mirror-github.sh --dry-run`
+- Tests: `bash scripts/ci/tests/github.sh` (stub GitHub and local bare repositories, in `release:test-publish`)
+
+### GitHub token
+
+`WT_GITHUB_MIRROR_TOKEN` is a classic personal access token with the scopes `repo`, `write:packages` and `read:project`.
+
+- Its reach is wider than this project: `repo` gives write access to every repository of the GitHub account. Treat a leak as a leak of the whole account and revoke it first
+- It has no `workflow` scope on purpose. A workflow on GitHub would run with access to the mirror, so do not add the scope to get a push through
+
+Rotate it before it expires, or at once after a suspected leak:
+
+1. After a leak, delete the old token first: GitHub > Settings > Developer settings > Personal access tokens > Tokens (classic)
+2. Create a new classic token there with the same three scopes and an expiry date
+3. In GitLab, Settings > CI/CD > Variables, replace the value of `WT_GITHUB_MIRROR_TOKEN`. Keep it protected, masked and hidden with "Expand variable reference" off
+4. Run the pipeline schedule and check that `mirror:github` passes. It checks the token even when there is nothing to push
+5. Delete the old token on GitHub
+
+### Fixing a refused mirror push
+
+| Message | Cause and fix |
+| --- | --- |
+| `has diverged` | Somebody pushed to GitHub, or a branch was rewritten on GitLab. Bring a wanted commit to GitLab through a merge request, then have the owner reset the branch on GitHub by hand |
+| `tags are never moved` | The tag differs from GitLab, for example because GitHub created it for a release. Find out which one is right, then delete the wrong one on GitHub by hand; the next run pushes the GitLab tag |
+| `.github/workflows` | Remove the file on GitLab. When a commit in the history changes it, that commit must not reach `main` or `develop` |
+| `expired or was revoked`, `may not push` | Rotate the token |
 
 ## Release dry run
 

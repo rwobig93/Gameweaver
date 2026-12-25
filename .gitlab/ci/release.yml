@@ -16,7 +16,9 @@
 #   - release:snapshot: develop pushes; uploads the develop release to gameweaver-dev/0.0.0-dev.<commit>
 #   - release:cleanup: scheduled pipelines; deletes gameweaver-dev and gameweaver-dryrun versions
 #     older than 7 days and superseded pointer copies (scripts/ci/cleanup-snapshots.sh)
-#   - release:test-publish: MR, main and develop pushes; the publishing scripts against a stub
+#   - release:test-publish: MR, main and develop pushes; the publishing and GitHub scripts against stubs
+#   - mirror:github: main and develop pushes and schedules; pushes main, develop and the v* tags to
+#     GitHub (region github)
 # Every publishing script skips on a main pipeline without VERSION and is safe to rerun.
 # Dry run: GW_DRY_RUN=1 makes every publishing script print its requests instead of sending them,
 # and GW_REGISTRY_PACKAGE=gameweaver-dryrun diverts uploads (and the pointer, to
@@ -28,6 +30,8 @@
 # package, the real pointer or a protected variable. docs/dev/release.md#release-dry-run.
 
 variables:
+  # The public mirror on GitHub, <owner>/<name> (scripts/lib/github.sh).
+  GW_GITHUB_REPOSITORY: rwobig93/Gameweaver
   # The default update check URL of release builds: the manifest in the latest pointer package.
   # build:linux-release and build:windows on main pass it as GW_UPDATE_MANIFEST_URL, and
   # release:assemble fails when a release gw-server does not carry it (scripts/lib/publish.sh).
@@ -236,6 +240,38 @@ release:cleanup:
     - bash scripts/ci/cleanup-snapshots.sh
 #endregion
 
+#region github
+# Jobs that write to GitHub with WT_GITHUB_MIRROR_TOKEN, which GitLab gives to environment github.
+# Only the jobs named in scripts/ci/check-environment-scope.sh may declare it, with exactly these
+# rules. `action: access` makes no deployment: "Prevent outdated deployment jobs" would otherwise
+# fail a release job of an older pipeline after a newer pipeline mirrored.
+# docs/dev/ci.md#github-mirror
+
+# Starts at once and nothing needs it, so GitHub being down never holds a GitLab release back. It
+# pushes the refs GitLab has when the job starts, not the commit of the pipeline. A fresh clone with
+# the full history: the checkouts on the runners are shared with branch jobs.
+mirror:github:
+  extends: [.linux]
+  stage: publish
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  environment:
+    name: github
+    action: access
+  resource_group: github
+  needs: []
+  timeout: 10m
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+    PREFLIGHT_TOOLS: "git node curl"
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "schedule") && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
+  script:
+    - bash scripts/ci/mirror-github.sh
+#endregion
+
 #region publish-test
 release:test-publish:
   extends: [.linux, .interruptible]
@@ -249,6 +285,7 @@ release:test-publish:
     - !reference [.mr-and-protected, rules]
   script:
     - bash scripts/ci/tests/publish-release.sh
+    - bash scripts/ci/tests/github.sh
 #endregion
 
 #region dryrun
