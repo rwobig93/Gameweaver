@@ -1,0 +1,33 @@
+@layer components {
+	.text {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.default {
+		color: var(--gw-text);
+	}
+	.muted {
+		color: var(--gw-text-muted);
+	}
+	.success {
+		color: color-mix(in oklab, var(--gw-color-success) 65%, var(--gw-ink));
+	}
+	.warning {
+		color: color-mix(in oklab, var(--gw-color-warning) 65%, var(--gw-ink));
+	}
+	.error {
+		color: color-mix(in oklab, var(--gw-color-error) 65%, var(--gw-ink));
+	}
+
+	.sm {
+		font-size: var(--gw-text-sm);
+	}
+	.md {
+		font-size: var(--gw-text-md);
+	}
+
+	.mono {
+		font-family: var(--gw-font-mono);
+	}
+}

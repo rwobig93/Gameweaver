@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { KitGallery } from "@/components/KitGallery";
 import classes from "./StylePreview.module.css";
 import { useTheme } from "./themeContext";
 import { MOTION_PREFERENCES, THEMES, type ThemeId } from "./themes";
@@ -106,6 +107,8 @@ export function StylePreview() {
 					<div className="overlay-stack">darken-content</div>
 				</div>
 			</Section>
+
+			<KitGallery />
 		</div>
 	);
 }

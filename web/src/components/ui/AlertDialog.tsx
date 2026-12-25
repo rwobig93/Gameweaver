@@ -46,7 +46,7 @@ export function AlertDialog({
 					{children ? <div className={classes.body}>{children}</div> : null}
 					<footer className={classes.footer}>
 						<RadixAlertDialog.Cancel asChild>
-							<Button intent="secondary" disabled={actionPending}>
+							<Button intent="neutral" disabled={actionPending}>
 								{cancelLabel}
 							</Button>
 						</RadixAlertDialog.Cancel>

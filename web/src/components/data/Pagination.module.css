@@ -5,7 +5,12 @@
 		align-items: center;
 		justify-content: flex-end;
 		gap: var(--gw-space-2);
+		padding: var(--gw-space-1) var(--gw-space-3);
 		color: var(--gw-text-muted);
+		font-size: var(--gw-text-sm);
+		background: var(--gw-frame-bg, var(--gw-surface-1));
+		border: 1px solid var(--gw-frame-border, var(--gw-border));
+		border-radius: var(--gw-radius-lg);
 	}
 
 	.range {

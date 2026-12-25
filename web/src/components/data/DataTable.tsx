@@ -161,7 +161,7 @@ export function DataTable<T>({
 				description="Nothing matches the current search and filters."
 				action={
 					onClearFilters ? (
-						<Button intent="primary" onClick={onClearFilters}>
+						<Button intent="neutral" onClick={onClearFilters}>
 							Clear filters
 						</Button>
 					) : undefined
@@ -175,7 +175,7 @@ export function DataTable<T>({
 	const primary = columns.find((column) => column.primary) ?? columns[0];
 
 	return (
-		<div className={classes.root} data-density={density} aria-busy={loading || fetching}>
+		<div className={cx(classes.root, cards ? undefined : classes.framed)} data-density={density} aria-busy={loading || fetching}>
 			<div className={classes.toolbar}>
 				<div role="status" className={classes.live}>
 					{updates > 0 ? (

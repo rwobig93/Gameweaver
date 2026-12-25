@@ -1,0 +1,33 @@
+@layer components {
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-2) var(--gw-space-3);
+		padding: var(--gw-space-3) var(--gw-space-4);
+		background: var(--gw-surface-1);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+		box-shadow: var(--gw-elevation-raised);
+	}
+
+	.sticky {
+		position: sticky;
+		bottom: var(--gw-space-2);
+		z-index: 5;
+		box-shadow: var(--gw-elevation-hover);
+	}
+
+	/* Clear of the bottom navigation bar */
+	@media (max-width: 767.98px) {
+		.sticky {
+			bottom: calc(56px + var(--gw-space-2));
+		}
+	}
+
+	.status {
+		margin-inline-start: auto;
+		font-size: var(--gw-text-sm);
+		color: var(--gw-text-muted);
+	}
+}

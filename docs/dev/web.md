@@ -54,7 +54,7 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 
 ### Layers
 
-`layers.css` fixes the cascade order: `tokens, themes, base, background, animations, effects, components, reduced-motion`. Every global rule lives inside its layer, so a later layer wins without specificity tricks. Component CSS Modules must wrap their rules in `@layer components`; unlayered CSS beats every layer and breaks theming and reduced motion. `@property` rules sit outside layers because they are global registrations.
+`layers.css` fixes the cascade order: `tokens, themes, base, background, animations, effects, components, reduced-motion`. Every global rule lives inside its layer, so a later layer wins without specificity tricks. Component CSS Modules must wrap their rules in `@layer components`; unlayered CSS beats every layer and breaks theming and reduced motion. The first stylesheet naming the layers fixes their order, so `main.tsx` imports `index.css` before anything else (`components/layerOrder.test.ts`). `@property` rules sit outside layers because they are global registrations.
 
 ### Tokens and themes
 
@@ -144,9 +144,35 @@ The icon set is the transparent variant (thin outline, readable on every theme).
 
 ## Component kit
 
-Shared components live in `web/src/components/`. Import from the barrels (`@/components/ui`, `@/components/status`, `@/components/safe`). Each component has a `.module.css` wrapped in `@layer components`, and a colocated test that uses role queries plus an axe check (`src/test/axe.ts`; colour contrast is left to the browser because jsdom has no layout).
+Shared components live in `web/src/components/`. Import from the barrels (`@/components/layout`, `@/components/data`, `@/components/ui`, `@/components/status`, `@/components/safe`). Each component has a `.module.css` wrapped in `@layer components`, and a test that uses role queries plus an axe check (`src/test/axe.ts`; colour contrast is left to the browser because jsdom has no layout). `KitGallery.tsx` shows every component on `/__style`; add a sample there with each new one.
 
-- `ui/`: Button (`outlined` default or `filled`; intents primary, secondary, tertiary, success, warning, error, info; `pending` disables and shows a spinner), IconButton (requires `label`), Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labelled danger button; rejecting `onConfirm` keeps it open), Tabs, Tooltip, Select (Radix), Combobox (own ARIA 1.2 implementation, no Radix primitive exists), Switch, Field, TextField, PasswordField (visibility toggle, 24 character `crypto.getRandomValues` generator, `autocomplete` set for password managers), Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, SectionHeader, CopyButton
+### Page layout
+
+- Order inside the content column: banners, `PageHeader` (with breadcrumbs when there are two or more), `SectionNav`, filters, content
+- Only the canvas shows the dot background. Every block of text, form, table, list and empty state sits on an opaque surface: `Section` when it has a title, `Card` when it has none
+- Page titles are left aligned with the actions at the end; section titles are centred in their header. Labels are in sentence case
+- One `filled` button per page for the primary action; `intent="neutral"` for everyday actions, `error` only for destructive ones
+
+| Component | Use |
+| --- | --- |
+| `PageLayout` | Centred content column, `width="wide"` or `"form"`, 24px between blocks |
+| `PageHeader` | The `h1` with `meta`, `actions`, `breadcrumbs` and `description` |
+| `SectionNav` | Links between the pages of one area |
+| `Section` | Titled surface with `actions`, `tone`, `flush` (tables and lists edge to edge) and `footer` |
+| `ActionBar` | Save and discard row, `sticky` for long forms |
+| `Stack` | Column or wrapping row with a standard gap |
+| `DataTable`, `ListToolbar`, `Pagination` | [List pages](#list-pages) |
+| `SimpleTable` | Short table without sorting or paging; cards below 768px |
+| `KeyValueList` | Label and value facts |
+| `CardGrid` with `StatTile` or `EntityCard` | Figures and entity cards as a list |
+
+### Controls
+
+- `ui/` actions: Button (`outlined` default, `filled` or `text`; intents primary, secondary, tertiary, success, warning, error, info, neutral; `pending` disables and shows a spinner; `asChild` styles a link), IconButton (requires `label`), CopyButton, SegmentedControl
+- Forms: Field, TextField, PasswordField (visibility toggle, 24 character `crypto.getRandomValues` generator, `autocomplete` set for password managers), TextArea, FileInput, Select (Radix; `showLabel` in forms), Combobox (own ARIA 1.2 implementation, no Radix primitive exists), Switch, Checkbox, CheckboxGroup, RadioGroup, FormRow
+- Feedback and display: Alert, Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labelled danger button; rejecting `onConfirm` keeps it open), Tooltip, Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, Text, CodeBlock, Tabs, SectionHeader (deprecated; use `Section`)
+- Accent colours used as text are mixed with `--gw-ink`, so a light custom accent stays readable
+- Tables, empty states and toolbars draw their own frame; inside a `Section`, `Card` or dialog the `--gw-frame-*` properties remove it
 - Toasts: errors persist until dismissed, other tones close after 6 s; Radix pauses the timer on hover and focus
 - Targets are at least 24px and 44px on coarse pointers; the global `:focus-visible` outline lives in `base.css`
 - `status/StatusBadge` is the single status vocabulary: icon, text label and tone for every `ServerStatus` and `HostStatus` (`status.ts`). Failing states reuse the `border-pulse-*` effect classes. An unknown value renders as "Unknown"; extend the lists in `status.ts` when the runtime adds states
@@ -232,7 +258,7 @@ TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside 
 - `DataTable` takes column definitions, `rows`, `loading` (first load), `fetching`, `error`, `sort`/`onSort`, `filtered`/`onClearFilters`, an `empty` node and `viewKey` (the serialised search). It renders skeleton rows, `ErrorState`, the empty node, or "No results" with Clear filters. Sort headers are buttons with `aria-sort`. Below 768px it renders a card list (`primary` column is the card title). Sorting is server-side; there is no client-side sort.
 - While the pointer is over the table or focus is inside it, incoming rows are held and an "N updated - show" pill applies them; a change of `viewKey` (the user sorted, filtered or paged) applies immediately.
 - Density (compact, comfortable) persists in `localStorage` as `gw.table-density`.
-- `ListToolbar` is the search box plus filter chip groups (`aria-pressed`; pressing the active chip clears it). `Pagination` shows the range and previous and next.
+- `ListToolbar` is the search box plus filter chip groups (`aria-pressed`; pressing the active chip clears it). Other filter controls go in as children and view switches in `end`. Below 768px the filters collapse behind "Filters (n)". `Pagination` shows the range and previous and next, and nothing when there are no items.
 - No inline `style` anywhere, so row virtualisation by absolute positioning (TanStack Virtual) is not used. Server pages are capped at 200 rows; above 200 rows the table class `virtual` sets `content-visibility: auto` on rows as a best effort.
 
 ## Games and profiles pages

@@ -29,7 +29,7 @@ export function OverflowMenu({ label, items }: OverflowMenuProps) {
 	return (
 		<Menu.Root>
 			<Menu.Trigger asChild>
-				<IconButton label={label} intent="secondary">
+				<IconButton label={label} intent="neutral">
 					<MdMoreVert />
 				</IconButton>
 			</Menu.Trigger>

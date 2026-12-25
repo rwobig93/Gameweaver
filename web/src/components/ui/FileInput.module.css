@@ -1,0 +1,45 @@
+@layer components {
+	.file {
+		width: 100%;
+		min-width: 0;
+		padding: var(--gw-space-1);
+		font: inherit;
+		color: var(--gw-text-muted);
+		background: var(--gw-surface-sunken);
+		border: 1px dashed var(--gw-border-control);
+		border-radius: var(--gw-radius);
+		cursor: pointer;
+	}
+
+	.file::file-selector-button {
+		min-height: 32px;
+		margin-inline-end: var(--gw-space-3);
+		padding: var(--gw-space-1) var(--gw-space-3);
+		font: inherit;
+		font-weight: 500;
+		color: var(--gw-text);
+		background: var(--gw-surface-2);
+		border: 1px solid var(--gw-border-control);
+		border-radius: var(--gw-radius-sm);
+		cursor: pointer;
+	}
+
+	@media (pointer: coarse) {
+		.file::file-selector-button {
+			min-height: 40px;
+		}
+	}
+
+	.file:hover::file-selector-button {
+		background-image: linear-gradient(var(--gw-state-hover), var(--gw-state-hover));
+	}
+
+	.file[aria-invalid="true"] {
+		border-color: var(--gw-color-error);
+	}
+
+	.file:disabled {
+		cursor: not-allowed;
+		opacity: var(--gw-disabled-opacity);
+	}
+}

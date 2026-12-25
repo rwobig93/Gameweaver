@@ -1,4 +1,5 @@
 import * as RadixSelect from "@radix-ui/react-select";
+import { type ReactNode, useId } from "react";
 import { MdCheck, MdExpandMore } from "react-icons/md";
 import { cx } from "./cx";
 import classes from "./Select.module.css";
@@ -13,6 +14,10 @@ export interface SelectOption {
 export interface SelectProps {
 	/** Accessible name of the trigger. */
 	label: string;
+	/** Shows the label above the control, as in forms. */
+	showLabel?: boolean;
+	hint?: ReactNode;
+	error?: ReactNode;
 	options: SelectOption[];
 	value?: string;
 	defaultValue?: string;
@@ -22,10 +27,30 @@ export interface SelectProps {
 	className?: string;
 }
 
-export function Select({ label, options, value, defaultValue, onValueChange, placeholder = "Select", disabled, className }: SelectProps) {
-	return (
+export function Select({
+	label,
+	showLabel = false,
+	hint,
+	error,
+	options,
+	value,
+	defaultValue,
+	onValueChange,
+	placeholder = "Select",
+	disabled,
+	className,
+}: SelectProps) {
+	const id = useId();
+	const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
+	const control = (
 		<RadixSelect.Root value={value} defaultValue={defaultValue} onValueChange={onValueChange} disabled={disabled}>
-			<RadixSelect.Trigger className={cx(classes.trigger, className)} aria-label={label}>
+			<RadixSelect.Trigger
+				id={id}
+				className={cx(classes.trigger, className)}
+				aria-label={label}
+				aria-describedby={describedBy}
+				aria-invalid={error ? true : undefined}
+			>
 				<RadixSelect.Value placeholder={placeholder} />
 				<RadixSelect.Icon aria-hidden="true">
 					<MdExpandMore />
@@ -46,5 +71,29 @@ export function Select({ label, options, value, defaultValue, onValueChange, pla
 				</RadixSelect.Content>
 			</RadixSelect.Portal>
 		</RadixSelect.Root>
+	);
+
+	if (!showLabel && !hint && !error) {
+		return control;
+	}
+	return (
+		<div className={classes.field}>
+			{showLabel ? (
+				<label htmlFor={id} className={classes.label}>
+					{label}
+				</label>
+			) : null}
+			{control}
+			{hint ? (
+				<p id={`${id}-hint`} className={classes.hint}>
+					{hint}
+				</p>
+			) : null}
+			{error ? (
+				<p id={`${id}-error`} className={classes.error}>
+					{error}
+				</p>
+			) : null}
+		</div>
 	);
 }

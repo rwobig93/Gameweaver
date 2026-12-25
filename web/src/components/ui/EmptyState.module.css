@@ -6,17 +6,21 @@
 		gap: var(--gw-space-3);
 		padding: var(--gw-space-8) var(--gw-space-4);
 		text-align: center;
+		color: var(--gw-text);
+		background: var(--gw-frame-bg, var(--gw-surface-1));
+		border: 1px solid var(--gw-frame-border, var(--gw-border));
+		border-radius: var(--gw-radius-lg);
 	}
 
 	.icon {
 		display: inline-flex;
-		font-size: 3rem;
+		font-size: 2.5rem;
 		color: var(--gw-text-muted);
 	}
 
 	.title {
 		margin: 0;
-		font-size: 1.25rem;
+		font-size: var(--gw-text-lg);
 		font-weight: 500;
 	}
 
@@ -27,6 +31,6 @@
 	}
 
 	.docs {
-		color: var(--gw-color-primary);
+		color: var(--gw-link);
 	}
 }

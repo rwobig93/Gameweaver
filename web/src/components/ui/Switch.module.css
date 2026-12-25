@@ -11,7 +11,7 @@
 		height: 20px;
 		padding: 0;
 		background: var(--mud-palette-action-disabled-background);
-		border: 1px solid var(--mud-palette-lines-inputs);
+		border: 1px solid var(--gw-border-control);
 		border-radius: 10px;
 		cursor: pointer;
 		transition: background-color 0.15s;
@@ -29,7 +29,7 @@
 	}
 
 	.root:disabled {
-		opacity: 0.55;
+		opacity: var(--gw-disabled-opacity);
 		cursor: not-allowed;
 	}
 
@@ -45,6 +45,10 @@
 
 	.thumb[data-state="checked"] {
 		transform: translateX(18px);
+	}
+
+	.root[data-state="checked"] .thumb {
+		background: var(--gw-surface-1);
 	}
 
 	.label {

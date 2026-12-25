@@ -1,0 +1,60 @@
+@layer components {
+	.group {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 2px;
+		min-width: 0;
+		max-width: 100%;
+		margin: 0;
+		padding: 2px;
+		background: var(--gw-surface-sunken);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+	}
+
+	.segment {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--gw-space-1);
+		min-width: 32px;
+		min-height: 28px;
+		padding: 2px var(--gw-space-3);
+		font: inherit;
+		font-size: var(--gw-text-sm);
+		font-weight: 500;
+		color: var(--gw-text-muted);
+		background: transparent;
+		border: 1px solid transparent;
+		border-radius: var(--gw-radius);
+		cursor: pointer;
+	}
+
+	@media (pointer: coarse) {
+		.segment {
+			min-width: 44px;
+			min-height: 40px;
+		}
+	}
+
+	.segment[aria-pressed="true"] {
+		color: var(--gw-text);
+		background: var(--gw-state-selected);
+		border-color: var(--gw-color-primary);
+	}
+
+	.segment:disabled {
+		cursor: not-allowed;
+		opacity: var(--gw-disabled-opacity);
+	}
+
+	.segment:where(:not(:disabled)):hover {
+		color: var(--gw-text);
+		background: var(--gw-state-hover);
+	}
+
+	.icon {
+		display: inline-flex;
+		font-size: 1.125rem;
+	}
+}

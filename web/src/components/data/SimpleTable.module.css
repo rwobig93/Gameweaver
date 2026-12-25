@@ -1,0 +1,127 @@
+@layer components {
+	.frame {
+		min-width: 0;
+		max-width: 100%;
+		overflow-x: auto;
+		color: var(--gw-text);
+		background: var(--gw-frame-bg, var(--gw-surface-1));
+		border: 1px solid var(--gw-frame-border, var(--gw-border));
+		border-radius: var(--gw-radius);
+	}
+
+	.scroll {
+		max-height: 20rem;
+		overflow: auto;
+	}
+
+	.table {
+		width: 100%;
+		border-collapse: separate;
+		border-spacing: 0;
+	}
+
+	.table th,
+	.table td {
+		padding: var(--gw-space-2) var(--gw-space-4);
+		font-weight: 400;
+		text-align: start;
+		vertical-align: middle;
+		overflow-wrap: anywhere;
+		border-bottom: 1px solid var(--gw-border-subtle);
+	}
+
+	.table tbody tr:last-child > * {
+		border-bottom: 0;
+	}
+
+	.table thead th {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		font-size: var(--gw-text-sm);
+		font-weight: 500;
+		color: var(--gw-text-muted);
+		overflow-wrap: normal;
+		background: var(--gw-surface-1);
+		border-bottom-color: var(--gw-border);
+	}
+
+	.table .end {
+		text-align: end;
+	}
+
+	.table tbody th {
+		font-weight: 500;
+	}
+
+	.table tbody tr:hover {
+		background: var(--gw-state-hover);
+	}
+
+	.title {
+		margin: 0;
+		padding: var(--gw-space-3) var(--gw-space-4) var(--gw-space-1);
+		font-weight: 500;
+		text-align: start;
+	}
+
+	.none {
+		margin: 0;
+		padding: var(--gw-space-4);
+		color: var(--gw-text-muted);
+		text-align: center;
+	}
+
+	.cards {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		padding: var(--gw-space-3) var(--gw-space-4);
+	}
+
+	.card + .card {
+		border-top: 1px solid var(--gw-border-subtle);
+	}
+
+	.cardTitle {
+		font-weight: 500;
+		overflow-wrap: anywhere;
+	}
+
+	.fields {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-1);
+		margin: 0;
+	}
+
+	.field {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--gw-space-3);
+	}
+
+	.field dt {
+		color: var(--gw-text-muted);
+	}
+
+	.field dd {
+		margin: 0;
+		text-align: end;
+		overflow-wrap: anywhere;
+	}
+
+	.actions dd {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--gw-space-2);
+		margin: 0;
+	}
+}

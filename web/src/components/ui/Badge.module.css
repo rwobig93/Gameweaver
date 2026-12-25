@@ -8,11 +8,18 @@
 		font-size: 0.75rem;
 		font-weight: 500;
 		line-height: 1.5;
-		color: var(--tone);
-		background: color-mix(in srgb, var(--tone) 14%, transparent);
+		/* Mixed with the theme ink so light accents stay readable on light themes */
+		color: color-mix(in oklab, var(--tone) 65%, var(--gw-ink));
+		background: linear-gradient(color-mix(in srgb, var(--tone) 12%, transparent) 0 100%), var(--gw-surface-1);
 		border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent);
 		border-radius: 999px;
 		white-space: nowrap;
+	}
+
+	/* Cards with a cover image lighten the accents for their dark scrim */
+	:global(.darken-content):has(> img) .badge {
+		color: var(--tone);
+		background: transparent;
 	}
 
 	.neutral {

@@ -9,9 +9,12 @@ export interface EmptyStateProps {
 	docsHref?: string;
 	docsLabel?: string;
 	icon?: ReactNode;
+	/** Heading level; 3 inside a `Section`. */
+	level?: 2 | 3 | 4;
 }
 
-export function EmptyState({ title, description, action, docsHref, docsLabel = "Read the documentation", icon }: EmptyStateProps) {
+export function EmptyState({ title, description, action, docsHref, docsLabel = "Read the documentation", icon, level = 2 }: EmptyStateProps) {
+	const Heading = `h${level}` as const;
 	return (
 		<section className={classes.empty} aria-label={title}>
 			{icon ? (
@@ -19,7 +22,7 @@ export function EmptyState({ title, description, action, docsHref, docsLabel = "
 					{icon}
 				</span>
 			) : null}
-			<h2 className={classes.title}>{title}</h2>
+			<Heading className={classes.title}>{title}</Heading>
 			<p className={classes.description}>{description}</p>
 			{action}
 			{docsHref ? (

@@ -27,7 +27,7 @@ export function Dialog({ open, defaultOpen, onOpenChange, trigger, title, descri
 					<header className={classes.header}>
 						<RadixDialog.Title className={classes.title}>{title}</RadixDialog.Title>
 						<RadixDialog.Close asChild>
-							<IconButton label="Close" intent="secondary">
+							<IconButton label="Close" intent="neutral">
 								<MdClose />
 							</IconButton>
 						</RadixDialog.Close>

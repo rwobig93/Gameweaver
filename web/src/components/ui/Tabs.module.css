@@ -4,23 +4,29 @@
 		flex-direction: column;
 	}
 
+	/* Shared with SectionNav so both kinds of sub-navigation look alike */
 	.list {
 		display: flex;
 		gap: var(--gw-space-1);
 		overflow-x: auto;
-		border-bottom: 1px solid var(--gw-border);
+		padding: 0 var(--gw-space-2);
+		background: var(--gw-surface-1);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
 	}
 
 	.trigger {
-		min-height: 24px;
-		padding: var(--gw-space-2) var(--gw-space-4);
+		flex: none;
+		min-height: 40px;
+		padding: var(--gw-space-2) var(--gw-space-3);
 		font: inherit;
 		font-weight: 500;
 		color: var(--gw-text-muted);
 		background: transparent;
 		border: 0;
-		border-bottom: 2px solid transparent;
+		border-block: 3px solid transparent;
 		cursor: pointer;
+		white-space: nowrap;
 	}
 
 	@media (pointer: coarse) {
@@ -30,17 +36,23 @@
 	}
 
 	.trigger:disabled {
-		opacity: 0.55;
+		opacity: var(--gw-disabled-opacity);
 		cursor: not-allowed;
 	}
 
-	.trigger:not(:disabled):hover {
-		color: var(--gw-text);
+	.trigger:focus-visible {
+		outline-offset: -2px;
 	}
 
-	.trigger[data-state="active"] {
-		color: var(--gw-color-primary);
+	.trigger[data-state="active"],
+	.trigger[aria-current="page"] {
+		color: var(--gw-text);
 		border-bottom-color: var(--gw-color-primary);
+	}
+
+	.trigger:where(:not(:disabled)):hover {
+		color: var(--gw-text);
+		background: var(--gw-state-hover);
 	}
 
 	.panel {

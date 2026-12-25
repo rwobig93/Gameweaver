@@ -11,7 +11,7 @@
 		background: var(--gw-surface);
 		border: 1px solid var(--gw-border);
 		border-radius: var(--gw-radius-lg);
-		box-shadow: var(--gw-elevation-4);
+		box-shadow: var(--gw-elevation-hover);
 	}
 
 	.start {
@@ -34,10 +34,10 @@
 		z-index: 1500;
 		min-width: 12rem;
 		padding: var(--gw-space-1);
-		background: var(--gw-surface);
+		background: var(--gw-surface-overlay);
 		border: 1px solid var(--gw-border);
 		border-radius: var(--gw-radius);
-		box-shadow: var(--gw-elevation-8);
+		box-shadow: var(--gw-elevation-overlay);
 	}
 
 	.item {
@@ -59,18 +59,18 @@
 	}
 
 	.item[data-highlighted] {
-		background: color-mix(in srgb, var(--gw-color-primary) 16%, transparent);
+		background: var(--gw-state-hover);
 	}
 
 	.item[data-highlighted],
 	.item:focus-visible {
-		outline: 2px solid var(--gw-color-primary);
+		outline: var(--gw-focus-ring);
 		outline-offset: -2px;
 	}
 
 	.item[data-disabled] {
 		cursor: not-allowed;
-		opacity: 0.55;
+		opacity: var(--gw-disabled-opacity);
 	}
 
 	.danger {

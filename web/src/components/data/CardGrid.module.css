@@ -1,0 +1,27 @@
+@layer components {
+	.grid {
+		display: grid;
+		gap: var(--gw-space-4);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.tile {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+		gap: var(--gw-space-3);
+	}
+
+	.card {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+	}
+
+	.list {
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--gw-space-3);
+	}
+
+	.item {
+		min-width: 0;
+	}
+}

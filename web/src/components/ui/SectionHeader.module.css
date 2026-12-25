@@ -1,20 +1,70 @@
 @layer components {
+	.standalone {
+		container-type: inline-size;
+		overflow: hidden;
+		background: var(--gw-surface-2);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+	}
+
+	.standalone:has(+ *) {
+		margin-block-end: var(--gw-space-3);
+	}
+
+	.primary {
+		border-top: 3px solid var(--gw-color-primary);
+	}
+	.secondary {
+		border-top: 3px solid var(--gw-color-secondary);
+	}
+	.tertiary {
+		border-top: 3px solid var(--gw-color-tertiary);
+	}
+
+	/* Equal outer columns keep the title centred however wide the actions are */
 	.header {
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 		align-items: center;
-		justify-content: space-between;
-		gap: var(--gw-space-4);
-		padding-block: var(--gw-space-2);
+		gap: var(--gw-space-2) var(--gw-space-3);
+		min-height: 48px;
+		padding: var(--gw-space-2) var(--gw-space-4);
+		background: var(--gw-surface-2);
 	}
 
 	.title {
+		grid-column: 2;
+		min-width: 0;
 		margin: 0;
-		font-size: 1.25rem;
+		font-size: var(--gw-text-lg);
 		font-weight: 500;
+		line-height: 1.4;
+		text-align: center;
+		overflow-wrap: anywhere;
 	}
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
+		grid-column: 3;
+		justify-content: flex-end;
+		justify-self: end;
 		gap: var(--gw-space-2);
+	}
+
+	@container (max-width: 34rem) {
+		.header {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.title,
+		.actions {
+			grid-column: 1;
+		}
+
+		.actions {
+			justify-content: center;
+			justify-self: center;
+		}
 	}
 }

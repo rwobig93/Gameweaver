@@ -1,0 +1,31 @@
+@layer components {
+	.row {
+		container-type: inline-size;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: var(--gw-space-3);
+		min-width: 0;
+	}
+
+	.row > * {
+		flex: 1 1 12rem;
+		min-width: 0;
+	}
+
+	/* A label line and its gap, so buttons sit level with the inputs */
+	.row > .actions {
+		display: flex;
+		flex: 0 0 auto;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+		padding-block-start: calc(var(--gw-text-sm) * 1.5 + var(--gw-space-1));
+	}
+
+	/* Fields stack at this width, so there is no label line to clear */
+	@container (max-width: 30rem) {
+		.row > .actions {
+			padding-block-start: 0;
+		}
+	}
+}

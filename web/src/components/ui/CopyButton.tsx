@@ -35,7 +35,7 @@ export function CopyButton({ text, label = "Copy" }: CopyButtonProps) {
 
 	return (
 		<>
-			<IconButton label={label} intent="secondary" onClick={copy}>
+			<IconButton label={label} intent="neutral" onClick={copy}>
 				{copied ? <MdCheck /> : <MdContentCopy />}
 			</IconButton>
 			<span className="gw-sr-only" role="status">

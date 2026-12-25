@@ -6,14 +6,14 @@
 	}
 
 	.label {
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
 		color: var(--gw-text-muted);
 	}
 
 	.hint,
 	.error {
 		margin: 0;
-		font-size: 0.75rem;
+		font-size: var(--gw-text-xs);
 	}
 
 	.hint {
@@ -21,6 +21,6 @@
 	}
 
 	.error {
-		color: var(--gw-color-error);
+		color: color-mix(in oklab, var(--gw-color-error) 65%, var(--gw-ink));
 	}
 }

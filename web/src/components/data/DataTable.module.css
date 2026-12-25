@@ -11,7 +11,18 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--gw-space-2);
-		min-height: 28px;
+	}
+
+	.framed .toolbar {
+		min-height: 36px;
+		padding: var(--gw-space-1) var(--gw-space-2) 0 var(--gw-space-4);
+	}
+
+	.framed {
+		color: var(--gw-text);
+		background: var(--gw-frame-bg, var(--gw-surface-1));
+		border: 1px solid var(--gw-frame-border, var(--gw-border));
+		border-radius: var(--gw-radius-lg);
 	}
 
 	.live {
@@ -54,7 +65,7 @@
 
 	.densityButton[aria-pressed="true"] {
 		color: var(--gw-color-primary);
-		background: color-mix(in srgb, var(--gw-color-primary) 14%, transparent);
+		background: var(--gw-state-selected);
 	}
 
 	@media (pointer: coarse) {
@@ -66,6 +77,7 @@
 
 	.stale {
 		margin: 0;
+		padding-inline: var(--gw-space-4);
 		color: var(--gw-color-warning);
 	}
 
@@ -76,9 +88,6 @@
 	.scroll {
 		max-height: 70vh;
 		overflow: auto;
-		background: var(--gw-surface);
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
 	}
 
 	.table {
@@ -99,9 +108,9 @@
 
 	.table th,
 	.table td {
-		padding: var(--gw-space-1) var(--gw-space-3);
+		padding: var(--gw-space-1) var(--gw-space-4);
 		text-align: start;
-		border-bottom: 1px solid var(--gw-border);
+		border-bottom: 1px solid var(--gw-border-subtle);
 	}
 
 	.table thead th {
@@ -111,7 +120,8 @@
 		font-weight: 500;
 		color: var(--gw-text-muted);
 		white-space: nowrap;
-		background: var(--gw-surface);
+		font-size: var(--gw-text-sm);
+		background: var(--gw-surface-1);
 	}
 
 	.root[data-density="comfortable"] .table th,
@@ -120,7 +130,7 @@
 	}
 
 	.table tbody tr:hover {
-		background: color-mix(in srgb, var(--gw-text) 6%, transparent);
+		background: var(--gw-state-hover);
 	}
 
 	.sortButton {
@@ -142,7 +152,7 @@
 	}
 
 	.sortIdle {
-		opacity: 0.5;
+		opacity: var(--gw-disabled-opacity);
 	}
 
 	@media (pointer: coarse) {
@@ -165,7 +175,8 @@
 		flex-direction: column;
 		gap: var(--gw-space-2);
 		padding: var(--gw-space-3) var(--gw-space-4);
-		background: var(--gw-surface);
+		color: var(--gw-text);
+		background: var(--gw-surface-1);
 		border: 1px solid var(--gw-border);
 		border-radius: var(--gw-radius-lg);
 	}

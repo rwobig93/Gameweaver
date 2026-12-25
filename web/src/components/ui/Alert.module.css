@@ -1,0 +1,64 @@
+@layer components {
+	.alert {
+		--tone: var(--gw-color-info);
+		--tint: color-mix(in srgb, var(--tone) 9%, transparent);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--gw-space-3);
+		min-width: 0;
+		padding: var(--gw-space-3) var(--gw-space-4);
+		color: var(--gw-text);
+		/* The tint is painted over an opaque surface, never over the page background */
+		background: linear-gradient(var(--tint), var(--tint)), var(--gw-surface-1);
+		border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--gw-border));
+		border-inline-start: 3px solid var(--tone);
+		border-radius: var(--gw-radius);
+	}
+
+	.success {
+		--tone: var(--gw-color-success);
+	}
+	.info {
+		--tone: var(--gw-color-info);
+	}
+	.warning {
+		--tone: var(--gw-color-warning);
+	}
+	.error {
+		--tone: var(--gw-color-error);
+	}
+
+	.icon {
+		flex: none;
+		align-self: flex-start;
+		margin-top: 2px;
+		font-size: 1.25rem;
+		color: color-mix(in oklab, var(--tone) 80%, var(--gw-ink));
+	}
+
+	.content {
+		flex: 1 1 10rem;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.title {
+		margin: 0;
+		font-weight: 500;
+	}
+
+	.body > :global(:first-child) {
+		margin-block-start: 0;
+	}
+
+	.body > :global(:last-child) {
+		margin-block-end: 0;
+	}
+
+	.action {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--gw-space-2);
+	}
+}

@@ -28,7 +28,7 @@ export function PasswordField({ value, onValueChange, allowGenerate = false, aut
 					{allowGenerate ? (
 						<IconButton
 							label="Generate password"
-							intent="secondary"
+							intent="neutral"
 							onClick={() => {
 								onValueChange(generatePassword());
 								setVisible(true);
@@ -39,7 +39,7 @@ export function PasswordField({ value, onValueChange, allowGenerate = false, aut
 					) : null}
 					<IconButton
 						label={visible ? "Hide password" : "Show password"}
-						intent="secondary"
+						intent="neutral"
 						aria-pressed={visible}
 						onClick={() => setVisible((current) => !current)}
 					>

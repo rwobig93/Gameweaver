@@ -5,9 +5,9 @@
 		padding: var(--gw-space-1) var(--gw-space-2);
 		font-size: 0.75rem;
 		color: var(--gw-text);
-		background: var(--gw-appbar-bg);
+		background: var(--gw-surface-overlay);
 		border: 1px solid var(--gw-border);
 		border-radius: var(--gw-radius);
-		box-shadow: var(--gw-elevation-4);
+		box-shadow: var(--gw-elevation-overlay);
 	}
 }

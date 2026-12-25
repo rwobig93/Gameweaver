@@ -12,8 +12,8 @@
 		padding: var(--gw-space-1) var(--gw-space-3);
 		font: inherit;
 		color: var(--gw-text);
-		background: transparent;
-		border: 1px solid var(--mud-palette-lines-inputs);
+		background: var(--gw-surface-sunken);
+		border: 1px solid var(--gw-border-control);
 		border-radius: var(--gw-radius);
 	}
 
@@ -24,7 +24,8 @@
 	}
 
 	.input:disabled {
-		opacity: 0.55;
+		cursor: not-allowed;
+		opacity: var(--gw-disabled-opacity);
 	}
 
 	.input:not(:disabled):hover {

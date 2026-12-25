@@ -1,0 +1,29 @@
+@layer components {
+	.column {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		min-width: 0;
+	}
+
+	.column > :global(p),
+	.row > :global(p) {
+		margin: 0;
+	}
+
+	.sm {
+		gap: var(--gw-space-2);
+	}
+	.md {
+		gap: var(--gw-space-4);
+	}
+	.lg {
+		gap: var(--gw-space-6);
+	}
+}

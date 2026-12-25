@@ -1,0 +1,44 @@
+@layer components {
+	.container {
+		container-type: inline-size;
+		min-width: 0;
+	}
+
+	.list {
+		display: grid;
+		grid-template-columns: fit-content(16rem) minmax(0, 1fr);
+		column-gap: var(--gw-space-6);
+		margin: 0;
+	}
+
+	.item {
+		display: grid;
+		grid-column: 1 / -1;
+		grid-template-columns: subgrid;
+		align-items: baseline;
+		padding-block: var(--gw-space-2);
+	}
+
+	.item + .item {
+		border-top: 1px solid var(--gw-border-subtle);
+	}
+
+	.label {
+		color: var(--gw-text-muted);
+	}
+
+	.value {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	@container (max-width: 28rem) {
+		.item {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.label {
+			font-size: var(--gw-text-sm);
+		}
+	}
+}

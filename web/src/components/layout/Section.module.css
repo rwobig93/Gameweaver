@@ -1,0 +1,72 @@
+@layer components {
+	.section {
+		container-type: inline-size;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		color: var(--gw-text);
+		background: var(--gw-surface-1);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius-lg);
+		box-shadow: var(--gw-elevation-raised);
+	}
+
+	.primary {
+		border-top: 3px solid var(--gw-color-primary);
+	}
+	.secondary {
+		border-top: 3px solid var(--gw-color-secondary);
+	}
+	.tertiary {
+		border-top: 3px solid var(--gw-color-tertiary);
+	}
+	.error {
+		border-top: 3px solid var(--gw-color-error);
+	}
+
+	.section > .head {
+		border-bottom: 1px solid var(--gw-border-subtle);
+		border-radius: var(--gw-radius) var(--gw-radius) 0 0;
+	}
+
+	/* Frames of tables and empty states inside the section would only double its border */
+	.body {
+		--gw-frame-bg: transparent;
+		--gw-frame-border: transparent;
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		min-width: 0;
+		padding: var(--gw-space-4);
+	}
+
+	.section > .flush {
+		gap: 0;
+		padding: 0;
+	}
+
+	.section > .flush > * {
+		border-width: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+
+	.section > .flush > * + * {
+		border-top: 1px solid var(--gw-border-subtle);
+	}
+
+	.footer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--gw-space-2);
+		padding: var(--gw-space-3) var(--gw-space-4);
+		border-top: 1px solid var(--gw-border-subtle);
+	}
+
+	/* A section inside a section is an inset, not a second card */
+	.body .section {
+		box-shadow: none;
+	}
+}

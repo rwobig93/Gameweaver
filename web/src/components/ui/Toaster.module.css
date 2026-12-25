@@ -12,7 +12,11 @@
 		margin: 0;
 		padding: var(--gw-space-4);
 		list-style: none;
-		outline: none;
+	}
+
+	.viewport:focus-visible {
+		outline: var(--gw-focus-ring);
+		outline-offset: -2px;
 	}
 
 	.toast {
@@ -22,11 +26,11 @@
 		gap: var(--gw-space-3);
 		padding: var(--gw-space-3);
 		color: var(--gw-text);
-		background: var(--gw-surface);
+		background: var(--gw-surface-overlay);
 		border: 1px solid var(--tone);
 		border-inline-start-width: 4px;
 		border-radius: var(--gw-radius);
-		box-shadow: var(--gw-elevation-8);
+		box-shadow: var(--gw-elevation-overlay);
 	}
 
 	.success {

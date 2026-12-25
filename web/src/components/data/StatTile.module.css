@@ -1,0 +1,51 @@
+@layer components {
+	.tile {
+		--tone: var(--gw-border);
+		--value: var(--gw-text);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		height: 100%;
+		min-width: 0;
+		padding: var(--gw-space-3) var(--gw-space-4);
+		color: var(--gw-text);
+		background: var(--gw-surface-1);
+		border: 1px solid var(--gw-border);
+		border-inline-start: 3px solid var(--tone);
+		border-radius: var(--gw-radius-lg);
+		box-shadow: var(--gw-elevation-raised);
+	}
+
+	.success {
+		--tone: var(--gw-color-success);
+		--value: color-mix(in oklab, var(--gw-color-success) 65%, var(--gw-ink));
+	}
+	.info {
+		--tone: var(--gw-color-info);
+		--value: color-mix(in oklab, var(--gw-color-info) 65%, var(--gw-ink));
+	}
+	.warning {
+		--tone: var(--gw-color-warning);
+		--value: color-mix(in oklab, var(--gw-color-warning) 65%, var(--gw-ink));
+	}
+	.error {
+		--tone: var(--gw-color-error);
+		--value: color-mix(in oklab, var(--gw-color-error) 65%, var(--gw-ink));
+	}
+
+	.value {
+		font-size: var(--gw-text-2xl);
+		font-weight: 500;
+		line-height: 1.15;
+		color: var(--value);
+	}
+
+	.label {
+		font-weight: 500;
+	}
+
+	.detail {
+		font-size: var(--gw-text-sm);
+		color: var(--gw-text-muted);
+	}
+}
