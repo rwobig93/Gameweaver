@@ -226,7 +226,7 @@ async fn start_allow_deny_and_hide() {
 `scripts/ci/tests/publish-release.sh` and `scripts/ci/tests/github.sh` (job `release:test-publish`) test the release scripts without a network beyond 127.0.0.1 and with throwaway keys and tokens:
 
 - `publish-release.sh` publishes small releases to an in-memory GitLab (`stub-gitlab.mjs`) and a local bare repository. It also changes one thing per case in a complete release, such as an address, a hash, the version floor or a signature, and expects the checks to refuse it
-- `github.sh` mirrors to an in-memory GitHub (`stub-github.mjs`), which serves git over HTTP from local bare repositories. It covers refused pushes, hostile git settings in the checkout, and that the token is in no output or argument
+- `github.sh` mirrors to an in-memory GitHub (`stub-github.mjs`), which serves git over HTTP from local bare repositories. It covers refused pushes, hostile git settings in the checkout, and that the token is in no output or argument. For releases it makes uploads and answers fail in every way the scripts handle and expects that nothing incomplete becomes public, that a rerun finishes the release, that a published file is never replaced and that an older version never becomes the latest
 
 `scripts/ci/tests/package-nsis.sh` tests `package-nsis.sh` and the `makensis` minimum of `linux-preflight.sh` (input checks, fake `makensis` 3.10, and real builds of the four setups from stand-in binaries when `makensis` 3.11 or newer is on `PATH`); `package:nsis-woven` runs it first. Details: [windows-packaging.md](windows-packaging.md#nsis-installers). Installing, upgrading and uninstalling on Windows are manual checks.
 

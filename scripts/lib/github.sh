@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# GitHub client for the scripts that mirror to GitHub (mirror-github.sh): REST requests, release
-# asset uploads and git pushes. Source this file after common.sh; do not execute it.
+# GitHub client for the scripts that write to GitHub (mirror-github.sh, publish-github.sh): REST
+# requests, release asset uploads and git pushes. Source this file after common.sh; do not execute it.
 #
 # Call `trap github_cleanup EXIT`, then github_init once, then the functions below. JSON is
 # handled by json_query and json_build of gitlab.sh, which this file sources.
@@ -175,6 +175,48 @@ github_request() {
         log_error "$method $url: no response (curl exit $rc)"
         return 1
     fi
+    printf '%s' "$code"
+}
+
+# Seconds to wait before a write that GitHub answered with <status> may be repeated, or nothing when
+# it was not refused for its rate. A rate limit answers 403 or 429; the wait is in Retry-After, or
+# in X-RateLimit-Reset when nothing is left of the hour, else a minute, longer with every <try>.
+github_rate_limit_wait() { # status try
+    [[ "$1" == 403 || "$1" == 429 ]] || return 0
+    local after left reset
+    after="$(github_header retry-after)"
+    left="$(github_header x-ratelimit-remaining)"
+    reset="$(github_header x-ratelimit-reset)"
+    if [[ "$after" =~ ^[0-9]{1,9}$ ]]; then
+        printf '%s' "$after"
+    elif [[ "$left" == 0 && "$reset" =~ ^[0-9]{1,12}$ ]]; then
+        reset=$((reset - $(date +%s) + 1))
+        printf '%s' "$((reset > 1 ? reset : 1))"
+    elif [[ "$1" == 429 ]] || grep -qi 'rate limit' "$GITHUB_BODY"; then
+        printf '%s' "$((60 * $2))"
+    fi
+}
+
+github_header() { # lower-case name
+    awk -v name="$1" '{ sub(/\r$/, "") } index(tolower($0), name ":") == 1 { sub(/^[^:]*:[ \t]*/, ""); value = $0 } END { print value }' "$GITHUB_HEADERS"
+}
+
+# github_write <METHOD> <url> [--json <file>] [--upload <file>]: github_request that waits and
+# repeats the write while GitHub refuses it for its rate. Such a write was not carried out, so
+# repeating it is safe; every other answer is returned as it is.
+github_write() {
+    local code wait try
+    for try in 1 2 3 4 5; do
+        code="$(github_request "$@")" || return 1
+        wait="$(github_rate_limit_wait "$code" "$try")"
+        [[ -n "$wait" && "$try" -lt 5 ]] || break
+        if [[ "$wait" -gt 900 ]]; then
+            log_error "GitHub limits the rate of requests for another $wait seconds; retry the job then"
+            break
+        fi
+        log_warn "GitHub limits the rate of requests; repeating the $1 in $wait seconds"
+        sleep "$wait"
+    done
     printf '%s' "$code"
 }
 

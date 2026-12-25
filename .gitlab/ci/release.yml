@@ -19,6 +19,10 @@
 #   - release:test-publish: MR, main and develop pushes; the publishing and GitHub scripts against stubs
 #   - mirror:github: main and develop pushes and schedules; pushes main, develop and the v* tags to
 #     GitHub (region github)
+#   - release:github: main pushes, after release:publish; publishes the same release on GitHub
+#     (scripts/ci/publish-github.sh). Update checks see a release only once it passed
+#   - release:github-backfill: a "Run pipeline" on develop with GITHUB_BACKFILL_VERSION=X.Y.Z; fetches
+#     that release from GitLab and publishes it on GitHub
 # Every publishing script skips on a main pipeline without VERSION and is safe to rerun.
 # Dry run: GW_DRY_RUN=1 makes every publishing script print its requests instead of sending them,
 # and GW_REGISTRY_PACKAGE=gameweaver-dryrun diverts uploads (and the pointer, to
@@ -272,6 +276,70 @@ mirror:github:
     - if: ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "schedule") && $CI_COMMIT_BRANCH =~ /^(main|develop)$/
   script:
     - bash scripts/ci/mirror-github.sh
+
+# A job of its own, so GitHub being down never holds the GitLab release back; a failure fails the
+# pipeline, because no install sees the release before this passed. Retrying is safe: the release
+# stays a draft until every file is there and verified. It shares the resource group of
+# release:publish with the backfill, so two of them never work on one release. GW_API_MAX_TIME bounds
+# the transfer of one file (the largest has about 135 MB).
+release:github:
+  extends: [.linux]
+  stage: publish
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  environment:
+    name: github
+    action: access
+  resource_group: release
+  timeout: 60m
+  needs:
+    - job: release:publish
+      artifacts: false
+    - job: release:prepare
+      artifacts: true
+    - job: release:assemble
+      artifacts: true
+    - job: release:sign
+      artifacts: true
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+    GW_API_MAX_TIME: "600"
+    PREFLIGHT_TOOLS: "git node curl minisign"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+  # publish-github.sh makes the release public: whatever its notes name must exist before it runs.
+  script:
+    - bash scripts/ci/publish-github.sh dist/release CHANGELOG.md
+
+# Publishes a release that GitLab has and GitHub lacks: one from before the mirror, or one whose
+# release:github can no longer be retried. The files are the published ones; the notes are made from
+# the tag with the present cliff.toml. On develop, because the version is chosen by hand and a main
+# pipeline would release. docs/dev/release.md#publish-an-older-release-on-github
+release:github-backfill:
+  extends: [.linux]
+  stage: publish
+  image: $PIPELINE_IMAGE_DIGEST
+  interruptible: false
+  cache: []
+  environment:
+    name: github
+    action: access
+  resource_group: release
+  needs: []
+  timeout: 60m
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: "0"
+    GW_API_MAX_TIME: "600"
+    PREFLIGHT_TOOLS: "git git-cliff node curl minisign"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $GITHUB_BACKFILL_VERSION
+  # From the second line on the same as release:github.
+  script:
+    - bash scripts/ci/fetch-release.sh "$GITHUB_BACKFILL_VERSION"
+    - bash scripts/ci/publish-github.sh dist/release CHANGELOG.md
 #endregion
 
 #region publish-test
@@ -280,9 +348,9 @@ release:test-publish:
   stage: test
   image: $PIPELINE_IMAGE_DIGEST
   needs: []
-  timeout: 10m
+  timeout: 15m
   variables:
-    PREFLIGHT_TOOLS: "node git curl minisign"
+    PREFLIGHT_TOOLS: "node git git-cliff curl minisign"
   rules:
     - !reference [.mr-and-protected, rules]
   script:
@@ -296,7 +364,7 @@ release:test-publish:
 # not), so it can create no tag or release, never moves the real latest pointer and writes only to
 # the gameweaver-dryrun packages. The jobs of the main path take part through the rules added to
 # build.yml, windows.yml, package.yml and security.yml. No dry-run job has an environment, so none
-# can read the signing variables; scripts/ci/dryrun.sh asserts they are unset and signs with a
+# can read the signing variables or the GitHub token; scripts/ci/dryrun.sh asserts they are unset and signs with a
 # key generated in dryrun:sign-woven-bundle, which only the dry-run jobs receive (1 day artifact).
 # Release binaries embed only the real keys, so servers from the dry run report the test-key bundle
 # invalid: dryrun:verify checks the signatures with the test key instead.
@@ -363,7 +431,8 @@ dryrun:sign:
       - dist/release/manifest-github.json.minisig2
       - dryrun-signing/test.pub
 
-# Real uploads to gameweaver-dryrun and the dry-run pointer; tag and release in print-only mode.
+# Real uploads to gameweaver-dryrun and the dry-run pointer; the tag, the release and everything on
+# GitHub in print-only mode. GIT_DEPTH 0: publish-github.sh reads the history it would push.
 # Needs the same jobs as release:publish (minus the main-only signing and rpm jobs), so it runs only
 # when the whole main path passed.
 dryrun:publish:
@@ -412,6 +481,7 @@ dryrun:publish:
       artifacts: false
     - !reference [.publish-gate, needs]
   variables:
+    GIT_DEPTH: "0"
     PREFLIGHT_TOOLS: "curl node git minisign"
     GW_REGISTRY_PACKAGE: gameweaver-dryrun
   script:

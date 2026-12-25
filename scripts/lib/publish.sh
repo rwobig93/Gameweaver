@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared helpers for the publishing scripts (upload-generic.sh, create-tag.sh, create-release.sh,
-# cleanup-snapshots.sh) and the release assembly checks of the addresses the binaries and install
-# scripts carry. Source this file after common.sh; do not execute it.
+# fetch-release.sh, publish-github.sh, cleanup-snapshots.sh) and the release assembly checks of the
+# addresses the binaries and install scripts carry. Source this file after common.sh; do not
+# execute it. Functions that name $WORK need the caller's private temporary directory in it.
 #
 # Generic registry layout (<base> = $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic):
 #   <base>/gameweaver/<version>/<file>          every file of a release, immutable
@@ -59,6 +60,28 @@ default_manifest_url() { # version
 generic_upload_url() { # package version file
     printf '%s/packages/generic/%s/%s/%s' "$(gitlab_project_url)" "$1" "$2" "$3"
 }
+
+# Lists the files of the generic package <package>/<version> into $WORK/files as "name sha256 id"
+# lines (newest last) and sets PACKAGE_IDS.
+load_package_files() { # package version
+    local ids id
+    gitlab_get_all "$(gitlab_project_url)/packages?package_type=generic&package_name=$1&package_version=$2" "$WORK/packages"
+    ids="$(json_query "$WORK/packages" \
+        'd.filter(p => p.name === a[0] && p.version === a[1] && p.status !== "pending_destruction").map(p => p.id)' "$1" "$2")"
+    # shellcheck disable=SC2034 # read by upload-generic.sh
+    PACKAGE_IDS="$ids"
+    : >"$WORK/files"
+    for id in $ids; do
+        [[ "$id" =~ ^[0-9]+$ ]] || die "unexpected package id $id"
+        gitlab_get_all "$(gitlab_project_url)/packages/$id/package_files" "$WORK/package-files"
+        json_query "$WORK/package-files" \
+            'd.filter(f => f.status !== "pending_destruction").sort((x, y) => x.id - y.id).map(f => f.file_name + " " + (f.file_sha256 || "-") + " " + f.id)' \
+            >>"$WORK/files"
+    done
+}
+
+# Prints the "sha256 id" lines of a file name in $WORK/files, oldest first.
+existing_copies() { awk -v n="$1" '$1 == n { print $2, $3 }' "$WORK/files"; }
 
 # The file names of a flat release directory, sorted; fails on anything else.
 release_files() { # dir
@@ -179,6 +202,33 @@ write_release_description() { # notes out version image
             printf -- '- Server image (linux/amd64 tested, linux/arm64): `%s:%s`%s\n' "$image" "$version" "$moving"
         fi
     } >"$out"
+}
+
+# The server image on GitHub's registry, without a tag: the repository in lower case, as GHCR wants it.
+github_image() {
+    github_releases_url >/dev/null || exit 1
+    printf 'ghcr.io/%s' "${GW_GITHUB_REPOSITORY,,}"
+}
+
+# Rewrites a notes file for GitHub. A merge request "(!12)" becomes a link to <project>, the project
+# page on GitLab. GitHub notifies whoever "@name" names and links "#12" and "GH-12" to an issue of
+# the mirror that has nothing to do with it, so a zero-width space after the sign keeps commit text
+# from doing either; it is invisible and, unlike a character reference, also right in a code span.
+# A character reference could spell the signs, so it is broken up the same way; &lt; is the one
+# release-notes.sh writes.
+write_github_notes() { # notes out project
+    [[ "$3" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$ ]] || die "CI_PROJECT_URL is not a plain https URL"
+    node -e '
+        const fs = require("fs");
+        const [notes, out, project] = process.argv.slice(1);
+        const text = fs.readFileSync(notes, "utf8")
+            .replace(/&(?!lt;)(?=#?[A-Za-z0-9]+;)/g, "&\u200b")
+            .replace(/(?<![A-Za-z0-9])@(?=[A-Za-z0-9])/g, "@\u200b")
+            .replace(/#(?=[0-9])/g, "#\u200b")
+            .replace(/\bGH-(?=[0-9])/gi, (sign) => sign + "\u200b")
+            .replace(/(?<=\s)\(!([0-9]+)\)/g, (_, n) => "([!" + n + "](" + project + "/-/merge_requests/" + n + "))");
+        fs.writeFileSync(out, text);
+    ' "$1" "$2" "$3"
 }
 
 # "<link_type> <name>" of a release asset link: the name carries the group shown on the release

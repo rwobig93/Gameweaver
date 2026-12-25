@@ -22,7 +22,8 @@
 #                                  http on 127.0.0.1 or localhost for the stub server in tests)
 #   CI_JOB_TOKEN                   the job token (not needed in a dry run)
 #   GW_DRY_RUN                     1 prints the calls without sending them
-#   GW_API_MAX_TIME                upper bound in seconds for one upload; default 1800
+#   GW_API_MAX_TIME                upper bound in seconds for one upload or release file download;
+#                                  default 1800
 #
 # JSON is handled by node (the pipeline image has no jq): json_query and json_build.
 
@@ -76,16 +77,18 @@ gitlab_cleanup() {
 # The project's API path prefix, for example .../api/v4/projects/111.
 gitlab_project_url() { printf '%s/projects/%s' "$GITLAB_API" "$GITLAB_PROJECT"; }
 
-# gitlab_request <METHOD> <url> [--json <file>] [--upload <file>]
+# gitlab_request <METHOD> <url> [--json <file>] [--upload <file>] [--max-time <seconds>]
+# --max-time raises the 120 seconds a GET may take, for a large file.
 # Prints the HTTP status code; the response body is in $GITLAB_BODY. Returns 0 when a response
 # arrived (any status), 1 on a transport error (no status).
 gitlab_request() {
-    local method="$1" url="$2" json="" upload=""
+    local method="$1" url="$2" json="" upload="" max_time=120
     shift 2
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --json) json="$2" ;;
             --upload) upload="$2" ;;
+            --max-time) max_time="$2" ;;
             *) die "gitlab_request: unknown option $1" ;;
         esac
         shift 2
@@ -118,7 +121,7 @@ gitlab_request() {
         --connect-timeout 20 --header "@$GITLAB_WORK/auth" --request "$method"
         --output "$GITLAB_BODY" --write-out '%{http_code}')
     if [[ "$method" == GET ]]; then
-        args+=(--retry 3 --retry-delay 2 --max-time 120)
+        args+=(--retry 3 --retry-delay 2 --max-time "$max_time")
     elif [[ -n "$upload" ]]; then
         args+=(--upload-file "$upload" --max-time "${GW_API_MAX_TIME:-1800}")
     else
@@ -193,8 +196,8 @@ json_merge_arrays() {
     ' "$1" "$2"
 }
 
-# json_build <out> [--str <key> <value>] [--file <key> <path>]...: writes a JSON object with string
-# values, either given or read from a file (UTF-8).
+# json_build <out> [--str <key> <value>] [--file <key> <path>] [--bool <key> true|false]...: writes a
+# JSON object with string values, either given or read from a file (UTF-8), and booleans.
 json_build() {
     local out="$1"
     shift
@@ -207,7 +210,8 @@ json_build() {
             if (value === undefined) throw new Error("json_build: missing value for " + key);
             if (kind === "--str") o[key] = value;
             else if (kind === "--file") o[key] = fs.readFileSync(value, "utf8");
-            else throw new Error("json_build: unknown option " + kind);
+            else if (kind === "--bool" && /^(true|false)$/.test(value)) o[key] = value === "true";
+            else throw new Error("json_build: unknown option or value " + kind + " " + key);
         }
         fs.writeFileSync(out, JSON.stringify(o, null, 2) + "\n");
     ' "$out" "$@"

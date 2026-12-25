@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Tests the GitHub library (scripts/lib/github.sh) and the mirror (mirror-github.sh) against the
-# GitHub stub (stub-github.mjs), which serves git over HTTP from local bare repositories. No network
-# beyond 127.0.0.1, no real token; nothing outside a temporary directory is written.
+# Tests the GitHub library (scripts/lib/github.sh), the mirror (mirror-github.sh) and the releases
+# (publish-github.sh, fetch-release.sh) against the GitHub stub (stub-github.mjs), which serves git over
+# HTTP from local bare repositories, and the GitLab stub (stub-gitlab.mjs). No network beyond
+# 127.0.0.1, no real token; nothing outside a temporary directory is written.
 #
 # Usage: scripts/ci/tests/github.sh
-# Needs: node, git, curl, sha256sum. CI job: release:test-publish.
+# Needs: node, git, git-cliff, curl, minisign (2.x), sha256sum. CI job: release:test-publish.
 #
 # Cases: a dry run; the first push to an empty repository; a rerun; an update with a new tag;
 # refused pushes (diverged and rewritten branches, a moved tag, workflow files, a shallow checkout,
 # other refs, a refusing server, a wrong token); a checkout with hostile git settings; the
-# credential helper answering for one host only; the request helpers; refused settings; and the
-# token absent from the output and the arguments of every command.
+# credential helper answering for one host only; the request helpers; refused settings.
+# Releases: the dry run; draft, upload and publish; a rerun; every kind of failed upload and lost answer
+# and the rerun after it; a published file that differs; older versions and pre-releases never the
+# latest; refused release directories; a release fetched from GitLab and published. Last, the
+# tokens are absent from the output and the arguments of every command.
 # Exit: 0 every case passed; 1 a case failed.
 # shellcheck source=../../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -18,12 +22,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 require_cmd node
 require_cmd git
 require_cmd curl
+require_cmd minisign
+git cliff --version >/dev/null 2>&1 || die "missing required command: git-cliff"
 
 readonly MIRROR="$GW_ROOT/scripts/ci/mirror-github.sh"
 T="$(mktemp -d)"
 STUB_PID=""
+GITLAB_STUB_PID=""
 cleanup() {
     if [[ -n "$STUB_PID" ]]; then kill "$STUB_PID" 2>/dev/null || true; fi
+    if [[ -n "$GITLAB_STUB_PID" ]]; then kill "$GITLAB_STUB_PID" 2>/dev/null || true; fi
     rm -rf "$T"
 }
 trap cleanup EXIT
@@ -317,15 +325,298 @@ stored_assets() {
 }
 #endregion
 
+#region publish
+readonly PUBLISH="$GW_ROOT/scripts/ci/publish-github.sh"
+readonly DRY_PLAN="git push $STUB/stub/publish.git [0-9a-f]*:refs/heads/main
+git push $STUB/stub/publish.git [0-9a-f]*:refs/tags/v0.2.0
+POST $STUB/api/repos/stub/publish/releases
+POST $STUB/uploads/repos/stub/publish/releases/1/assets
+PATCH $STUB/api/repos/stub/publish/releases/1"
+export GW_REGISTRY_BASE="https://gitlab.example.test/api/v4/projects/7/packages/generic"
+export CI_PROJECT_URL="https://gitlab.example.test/group/gameweaver"
+export SOURCE_DATE_EPOCH=1700000000 GW_GITHUB_DELAY=0 GW_RELEASE_NOTES="$T/notes.md"
+unset CI_COMMIT_BRANCH GW_REGISTRY_PACKAGE GW_VERSION
+GITHUB_RELEASES="https://github.com/stub/publish/releases"
+# shellcheck source=release-fixture.sh
+source "$GW_ROOT/scripts/ci/tests/release-fixture.sh"
+
+world publish
+git -C "$GITLAB" checkout -q main
+commit "$GITLAB" "feat: c"
+for version in 0.2.0 0.3.0 0.3.1 0.4.0-rc.1 0.5.0; do annotated_tag "$GITLAB" "v$version"; done
+runner_fetch
+printf '# Changelog\n' >"$T/CHANGELOG.md"
+cat >"$T/notes.md" <<'NOTES'
+### Fixes
+
+- **api:** Thank @octocat and @org/team, see #12 and GH-13 (!45)
+- **web:** Mail a@example.test, `@types/node`, &#64;octocat, &commat;octocat and a &lt;b> tag
+NOTES
+
+publish() { # dir version [command prefix...]
+    under_test env GW_VERSION="$2" "${@:3}" bash "$PUBLISH" "$1" "$T/CHANGELOG.md"
+}
+control() { curl -sS --fail -X POST --data-binary "$2" "$STUB/__$1" >/dev/null; }
+faults() { control faults "$1"; }
+state() { # js expression over the state
+    curl -sS --fail "$STUB/__state" >"$T/state.json"
+    node -e '
+        const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+        const tag = (t) => s.releases.find((r) => r.tag_name === t);
+        const v = new Function("s", "tag", "return (" + process.argv[2] + ");")(s, tag);
+        process.stdout.write(typeof v === "string" ? v : String(JSON.stringify(v)));
+    ' "$T/state.json" "$1"
+}
+is() { [[ "$(state "$1")" == "$2" ]]; } # js-expression value
+# What everybody sees: the published releases, and the latest one.
+public() { is 's.releases.filter(r => !r.draft).map(r => r.tag_name).sort().join() + " latest " + (s.releases.find(r => r.id === s.latest) || {}).tag_name' "$1"; }
+writes() { grep -cE '^(POST|PATCH|DELETE) /(api|uploads)/' "$T/requests.log" || true; }
+uploads() { grep -cE '^POST /uploads/.* 201$' "$T/requests.log" || true; }
+# The release has exactly the files of the directory and the changelog, byte for byte.
+has_files() { # tag dir
+    local file
+    for file in "$2"/* "$T/CHANGELOG.md"; do
+        printf '%s %s sha256:%s\n' "${file##*/}" "$(wc -c <"$file" | tr -d ' ')" "$(sha256sum <"$file" | cut -d' ' -f1)"
+    done | LC_ALL=C sort >"$T/want"
+    state "s.assets.filter(a => a.release === tag('$1').id && a.state === 'uploaded').map(a => a.name + ' ' + a.size + ' ' + a.digest).join('\n')" | LC_ALL=C sort >"$T/got"
+    printf '\n' >>"$T/got"
+    diff <(grep . "$T/want") <(grep . "$T/got") >"$T/out.log"
+}
+# It had all of them at the moment it became public.
+was_complete() { is "tag('$1').publishedWith.length" "$(($(find "$2" -type f | wc -l) + 1))"; }
+# unchanged <command...>: the command leaves every release and asset as it was.
+unchanged() {
+    local before
+    before="$(state s)"
+    "$@" && [[ "$(state s)" == "$before" ]]
+}
+
+control reset ''
+make_release "$T/r2" 0.2.0
+file_count=$(($(find "$T/r2" -type f | wc -l) + 1))
+: >"$T/requests.log"
+check "a dry run succeeds without a token" run env -u WT_GITHUB_MIRROR_TOKEN GW_VERSION=0.2.0 bash "$PUBLISH" --dry-run "$T/r2" "$T/CHANGELOG.md"
+check "it sends no request" not test -s "$T/requests.log"
+check "it pushes, makes a draft, uploads and publishes, in this order" \
+    test "$(sed -n 's/^\[dry-run\] \(git push\|POST\|PATCH\) /\1 /p' "$T/out.log" | sed 's/?name=.*//; s/ [0-9a-f]\{40\}:/ [0-9a-f]*:/' | uniq)" = "$DRY_PLAN"
+check "it names every upload" test "$(grep -c '^\[dry-run\] POST .*/assets?name=' "$T/out.log")" = "$file_count"
+
+check "a release is published" run publish "$T/r2" 0.2.0
+check "it is public and the latest" public "v0.2.0 latest v0.2.0"
+check "it has every file with the same bytes" has_files v0.2.0 "$T/r2"
+check "it was complete when it became public" was_complete v0.2.0 "$T/r2"
+check "the tag on GitHub is the tag object of GitLab" \
+    test "$(git -C "$GITHUB" rev-parse refs/tags/v0.2.0)" = "$(git -C "$GITLAB" rev-parse refs/tags/v0.2.0)"
+check "it is no pre-release and has the usual name" is 'tag("v0.2.0").prerelease + " " + tag("v0.2.0").name' "false Gameweaver 0.2.0"
+state 'tag("v0.2.0").body' >"$T/body"
+check "the notes link the merge request on GitLab" \
+    grep -qF ' ([!45](https://gitlab.example.test/group/gameweaver/-/merge_requests/45))' "$T/body"
+check "the notes name the image on GHCR" grep -qF "\`ghcr.io/stub/publish:0.2.0\`, also tagged \`latest-v0\`" "$T/body"
+no_references() {
+    node -e '
+        const text = require("fs").readFileSync(process.argv[1], "utf8");
+        process.exit(/(^|[^A-Za-z0-9])@[A-Za-z0-9]|#[0-9]|GH-[0-9]|&(?!lt;)#?[A-Za-z0-9]+;/i.test(text) ? 1 : 0);
+    ' "$1"
+}
+check "the check for mentions finds them in the notes file" not no_references "$T/notes.md"
+check "the notes on GitHub mention nobody and link no issue" no_references "$T/body"
+check "an address and an escaped tag stay as they are" grep -qF 'Mail a@example.test, `@' "$T/body"
+check "the escaped tag stays escaped" grep -qF 'a &lt;b> tag' "$T/body"
+
+before="$(writes)"
+check "a rerun succeeds" unchanged run publish "$T/r2" 0.2.0
+check "the rerun writes nothing" test "$(writes)" = "$before"
+make_release "$T/r2b" 0.2.0 gameweaver b
+check "a published file is never replaced" unchanged fails_with "published files are never replaced" publish "$T/r2b" 0.2.0
+check "the refused run wrote nothing" test "$(writes)" = "$before"
+#endregion
+
+#region publish after a failure
+make_release "$T/r3" 0.3.0
+bundle=gameweaver-woven-0.3.0-amd64.deb
+faults '[{"on": "'"$bundle"'", "do": "error", "times": 4}]'
+before="$(uploads)"
+check "a file that cannot be uploaded fails the run" fails_with "uploading $bundle failed 4 times" publish "$T/r3" 0.3.0
+check "some files were uploaded before" test "$(uploads)" -gt "$before"
+check "the incomplete release is not public" public "v0.2.0 latest v0.2.0"
+control seed '{"assets": [{"release": '"$(state 'tag("v0.3.0").id')"', "name": "'"$bundle"'", "state": "starter", "size": 0, "digest": null}]}'
+check "a rerun finishes the release" run publish "$T/r3" 0.3.0
+check "it deleted what the broken upload had left" grep -q "deleting $bundle from v0.3.0" "$T/out.log"
+check "the finished release is the latest" public "v0.2.0,v0.3.0 latest v0.3.0"
+check "it has every file" has_files v0.3.0 "$T/r3"
+check "it was complete when it became public" was_complete v0.3.0 "$T/r3"
+check "every file was uploaded once" test "$(uploads)" = "$((before + file_count))"
+check "there is one release of the tag" is 's.releases.filter(r => r.tag_name === "v0.3.0").length' 1
+
+make_release "$T/r1" 0.1.0
+check "an older version is published" run publish "$T/r1" 0.1.0
+check "it does not become the latest" public "v0.1.0,v0.2.0,v0.3.0 latest v0.3.0"
+check "it has every file" has_files v0.1.0 "$T/r1"
+make_release "$T/rc" 0.4.0-rc.1
+check "a pre-release is published" run publish "$T/rc" 0.4.0-rc.1
+check "it is marked as one and does not become the latest" public "v0.1.0,v0.2.0,v0.3.0,v0.4.0-rc.1 latest v0.3.0"
+check "GitHub has it as a pre-release" is 'tag("v0.4.0-rc.1").prerelease' true
+control seed '{"latest": '"$(state 'tag("v0.2.0").id')"'}'
+check "a newest release that is not the latest fails a rerun" unchanged fails_with "update checks do not see v0.3.0" publish "$T/r3" 0.3.0
+control seed '{"latest": '"$(state 'tag("v0.1.0").id')"'}'
+check "an older release that is the latest fails a rerun" unchanged fails_with "a newer version is published" publish "$T/r1" 0.1.0
+
+# one_draft: v0.5.0 exists once and is not public.
+one_draft() { is 's.releases.filter(r => r.tag_name === "v0.5.0").map(r => r.draft).join()' true; }
+published_well() { public "v0.5.0 latest v0.5.0" && has_files v0.5.0 "$T/r5" && was_complete v0.5.0 "$T/r5" && is 's.releases.length' 1; }
+make_release "$T/r5" 0.5.0
+bundle=gameweaver-woven-0.5.0-amd64.deb
+
+control reset ''
+faults '[{"on": "create", "do": "lost", "times": 1}, {"on": "'"$bundle"'", "do": "lost", "times": 1},
+    {"on": "SHA256SUMS", "do": "starter", "times": 2}, {"on": "publish", "do": "lost", "times": 1}]'
+check "lost answers and broken uploads do not fail a run" run publish "$T/r5" 0.5.0
+check "the release is complete and there is no second one" published_well
+
+control reset ''
+faults '[{"on": "create", "do": "limit", "times": 1}, {"on": "'"$bundle"'", "do": "limit", "times": 1}, {"on": "publish", "do": "error", "times": 1}]'
+check "a rate limit is waited for" run publish "$T/r5" 0.5.0
+check "the log says so" grep -q "repeating the POST in 1 seconds" "$T/out.log"
+check "the release is complete" published_well
+
+control reset ''
+faults '[{"on": "publish", "do": "error", "times": 4}]'
+check "a release that cannot be published fails the run" fails_with "still a draft" publish "$T/r5" 0.5.0
+check "it stays a draft" one_draft
+check "a rerun publishes it" run publish "$T/r5" 0.5.0
+check "the release is complete after the rerun" published_well
+
+control reset ''
+faults '[{"on": "'"$bundle"'", "do": "corrupt", "times": 1}]'
+check "a file that arrives with other bytes fails the run" fails_with "different \[[0-9]* $bundle\]" publish "$T/r5" 0.5.0
+check "the release stays a draft" one_draft
+check "a rerun replaces the file in the draft" run publish "$T/r5" 0.5.0
+check "the release is complete with the right bytes" published_well
+
+control reset ''
+faults '[{"on": "'"$bundle"'", "do": "unhashed", "times": 1}]'
+check "a file without a digest fails the run" fails_with "without a SHA-256 \[$bundle\]" publish "$T/r5" 0.5.0
+check "the unverified release stays a draft" one_draft
+
+control reset ''
+faults '[{"on": "'"$bundle"'", "do": "rename", "times": 1}]'
+check "a renamed file fails the run" fails_with "GitHub renamed $bundle to x.$bundle" publish "$T/r5" 0.5.0
+check "a rerun fails on the asset that is no release file" fails_with "x.$bundle, which is no file of this release" publish "$T/r5" 0.5.0
+check "the release with it stays a draft" one_draft
+
+control reset ''
+control seed '{"releases": [{"id": 12, "tag_name": "v0.5.0", "draft": true}, {"id": 11, "tag_name": "v0.5.0", "draft": true}]}'
+check "with two drafts of the tag, one is used" run publish "$T/r5" 0.5.0
+check "the other one is named and left" grep -q "more than one release for v0.5.0" "$T/out.log"
+check "one release is public" public "v0.5.0 latest v0.5.0"
+#endregion
+
+#region refused releases
+control reset ''
+refused_release() { # pattern command...
+    local before
+    before="$(writes)"
+    unchanged fails_with "$@" && [[ "$(writes)" == "$before" ]]
+}
+cp -R "$T/r5" "$T/bad"
+printf 'x\n' >>"$T/bad/$bundle"
+check "a file that does not match SHA256SUMS is refused" refused_release "does not match SHA256SUMS" publish "$T/bad" 0.5.0
+make_release "$T/bad" 0.5.0 gameweaver a 0
+check "an unsigned release is refused" refused_release "is not signed" publish "$T/bad" 0.5.0
+check "a release of another version is refused" refused_release "manifest.json is for version 0.5.0" publish "$T/r5" 0.3.1
+make_release "$T/r9" 0.9.0
+check "a version without a tag is refused" refused_release "refs/tags/v0.9.0 is not in" publish "$T/r9" 0.9.0
+check "another registry package is refused" refused_release "only releases of the package gameweaver" publish "$T/r5" 0.5.0 GW_REGISTRY_PACKAGE=gameweaver-dryrun
+check "another signing key is refused in a job of the environment" refused_release "GW_RELEASE_PUBKEY is set in a job" \
+    publish "$T/r5" 0.5.0 CI_ENVIRONMENT_NAME=github
+check "missing notes are refused" refused_release "no release notes" publish "$T/r5" 0.5.0 GW_RELEASE_NOTES="$T/none"
+check "a snapshot is refused" refused_release "snapshots are never published" publish "$T/r5" 0.0.0-dev.abc
+check "a wrong token is refused" refused_release "expired or was revoked" publish "$T/r5" 0.5.0 WT_GITHUB_MIRROR_TOKEN="x$TOKEN"
+check "a main pipeline without VERSION publishes nothing" run env CI_COMMIT_BRANCH=main bash "$PUBLISH" "$T/r5"
+check "it says so" grep -q "nothing to release" "$T/out.log"
+#endregion
+
+#region backfill
+world backfill
+GITHUB_RELEASES="https://github.com/stub/backfill/releases"
+JOB="job-$RANDOM-$RANDOM-$$"
+STUB_TOKEN="$JOB" node "$GW_ROOT/scripts/ci/tests/stub-gitlab.mjs" "$T/gitlab-port" "$T/gitlab-requests.log" &
+GITLAB_STUB_PID=$!
+for _ in $(seq 1 100); do
+    [[ -s "$T/gitlab-port" ]] && break
+    kill -0 "$GITLAB_STUB_PID" 2>/dev/null || die "the GitLab stub exited"
+    sleep 0.1
+done
+[[ -s "$T/gitlab-port" ]] || die "the GitLab stub did not start within 10 seconds"
+export CI_JOB_TOKEN="$JOB" CI_PROJECT_ID=7
+GW_API_URL="http://127.0.0.1:$(cat "$T/gitlab-port")/api/v4"
+export GW_API_URL
+unset GITLAB_TOKEN
+
+git -C "$GITLAB" checkout -q main
+commit "$GITLAB" "fix(api): second release"
+annotated_tag "$GITLAB" v0.2.0
+commit "$GITLAB" "feat(web): third release"
+annotated_tag "$GITLAB" v0.3.0
+runner_fetch
+git -C "$CHECKOUT" checkout -q --detach v0.3.0
+printf '# Changelog as published\n' >"$T/CHANGELOG.md"
+for version in 0.1.0 0.2.0; do
+    make_release "$T/gitlab-$version" "$version"
+    GW_VERSION="$version" run bash "$GW_ROOT/scripts/ci/upload-generic.sh" release "$T/gitlab-$version" "$T/CHANGELOG.md" ||
+        fail "seeding GitLab with $version"
+done
+
+fetch() { # version out
+    under_test env GW_OUT_DIR="$2" bash "$GW_ROOT/scripts/ci/fetch-release.sh" "$1"
+}
+backfill() { # version out: the two lines of release:github-backfill
+    fetch "$1" "$2" && publish_fetched "$1" "$2"
+}
+publish_fetched() {
+    under_test env GW_VERSION="$(cat "$2/VERSION")" GW_RELEASE_NOTES="$2/RELEASE_NOTES.md" bash "$PUBLISH" "$2/dist/release" "$2/CHANGELOG.md"
+}
+control reset ''
+before="$(grep -cv '^GET ' "$T/gitlab-requests.log")"
+check "a release is copied from GitLab to GitHub" run backfill 0.2.0 "$T/back2"
+check "the fetched files are the ones of GitLab" diff -r "$T/gitlab-0.2.0" "$T/back2/dist/release"
+check "GitHub has the same bytes" has_files v0.2.0 "$T/gitlab-0.2.0"
+check "the changelog is the published one" cmp "$T/CHANGELOG.md" "$T/back2/CHANGELOG.md"
+check "the notes are made from the commits of the tag, with their category" \
+    test "$(grep '^- ' "$T/back2/RELEASE_NOTES.md")" = "- **api:** Second release"
+check "nothing was written to GitLab" test "$(grep -cv '^GET ' "$T/gitlab-requests.log")" = "$before"
+check "the first release is copied after it" run backfill 0.1.0 "$T/back1"
+check "it has notes too" grep -q '^- \*\*general:\*\* A$' "$T/back1/RELEASE_NOTES.md"
+check "the newer one stays the latest" public "v0.1.0,v0.2.0 latest v0.2.0"
+check "a second backfill changes nothing" unchanged run backfill 0.1.0 "$T/back1b"
+
+before="$(wc -l <"$T/gitlab-requests.log")"
+check "the notes alone need no token" run env -u CI_JOB_TOKEN GW_OUT_DIR="$T/notes-only" bash "$GW_ROOT/scripts/ci/fetch-release.sh" --notes-only 0.2.0
+check "they are the same" cmp "$T/back2/RELEASE_NOTES.md" "$T/notes-only/RELEASE_NOTES.md"
+check "nothing else was read or written" test "$(wc -l <"$T/gitlab-requests.log") $(ls "$T/notes-only")" = "$before RELEASE_NOTES.md"
+
+check "a version GitLab has not released is refused" fails_with "GitLab has no release 0.3.0" fetch 0.3.0 "$T/none"
+check "a version without a tag is refused" fails_with "no tag v0.4.0" fetch 0.4.0 "$T/none"
+for version in "" ../x 0.2 v0.2.0 0.2.0-rc.1 "0.2.0 x" $'0.2.0\n0.1.0'; do
+    check "the version '${version//$'\n'/ | }' is refused" fails_with "not a release version" fetch "$version" "$T/none"
+done
+check "an existing release directory is refused" fails_with "exists already" fetch 0.2.0 "$T/back2"
+curl -sS --fail -X PUT --header "JOB-TOKEN: $JOB" --data-binary 'other bytes' \
+    "$GW_API_URL/projects/7/packages/generic/gameweaver/0.2.0/gameweaver-woven-0.2.0-amd64.deb" >/dev/null
+check "a file on GitLab that does not match SHA256SUMS is refused" fails_with "does not match SHA256SUMS" fetch 0.2.0 "$T/none"
+check "no refused fetch leaves a release or a VERSION" not test -e "$T/none/dist" -o -e "$T/none/VERSION"
+#endregion
+
 #region token
-# The token as it is, and as git sends it in a Basic header ("x-access-token:" fills whole base64 groups).
+# The GitHub and the job token as they are, and the GitHub token as git sends it in a Basic header ("x-access-token:" fills whole base64 groups).
 encoded="$(printf '%s' "$TOKEN" | base64 | tr -d '\n=')"
-leaks() { grep -qF -e "$TOKEN" -e "${encoded%?}" "$@"; }
+leaks() { grep -qF -e "$TOKEN" -e "${encoded%?}" -e "$JOB" "$@"; }
 printf 'Authorization: Basic %s\n' "$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" >"$T/planted"
 check "the leak check finds a Basic header" leaks "$T/planted"
 check "the output of the runs was recorded" test "$(wc -l <"$T/all.log")" -gt 50
 check "the arguments of git and curl were recorded" grep -q " push .*:refs/heads/main$" "$T/args.log"
 check "curl was recorded" grep -q "api/repos/stub/requests" "$T/args.log"
+check "the uploads of the releases were recorded" grep -q "uploads/repos/stub/backfill/releases/.*name=SHA256SUMS$" "$T/args.log"
 check "the token is in no output" not leaks "$T/all.log"
 check "the token is in no argument" not leaks "$T/args.log"
 #endregion

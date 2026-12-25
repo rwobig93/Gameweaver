@@ -275,6 +275,8 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 3. `scripts/ci/create-release.sh dist/release CHANGELOG.md` creates the GitLab release with `RELEASE_NOTES.md`, a "Downloads" section and one asset link per file
 4. `scripts/ci/upload-generic.sh latest dist/release` moves the latest pointer to the new `manifest.json` and its signature
 
+Then `release:github` publishes the same release on GitHub ([GitHub release](#github-release)). **Update checks see the new release only after `release:github` passed.** When it fails, the pipeline fails: the release is on GitLab, but no install is offered it until the job is retried
+
 Every curl call uses `--fail-with-body`, passes the token header from a private file with `--header @file`, never uses `-v` and does not follow redirects. JSON is handled with node, because the pipeline image has no jq
 
 ### Generic registry layout
@@ -304,6 +306,37 @@ The release is named `Gameweaver <version>`. Its description is `RELEASE_NOTES.m
 
 Links with plain file names also get a direct asset path, so `<project>/-/releases/permalink/latest/downloads/<file>` resolves to the newest release's file
 
+### GitHub release
+
+`release:github` runs `scripts/ci/publish-github.sh dist/release CHANGELOG.md` after `release:publish`. Servers and install scripts read the newest published release on GitHub, so the script makes a release public only when it is complete:
+
+1. Checks the release directory and its signatures, as before the upload to GitLab
+2. Pushes `main` and the annotated tag ([GitHub mirror](ci.md#github-mirror)). Without the tag, GitHub would create a lightweight one
+3. Finds the release of the tag, or creates it as a draft, which only the repository owner sees
+4. Uploads the files that are missing, one at a time, and tries a failed upload again. It deletes what a broken upload left in the draft
+5. Reads the list of assets back and compares name, size and SHA-256 of every file
+6. Publishes the draft. It becomes the latest release only when it is no pre-release and no newer version is published. The job then checks that the latest release is the right one
+
+The files are the same as on GitLab. The description is the same text with three changes: `(!12)` links the merge request on GitLab, the server image is `ghcr.io/rwobig93/gameweaver:<version>`, and an invisible character after `@` and before the number in `#12` keeps commit text from notifying people on GitHub or linking unrelated issues
+
+**Retry:** retry `release:github` after any failure; it continues with what is missing. When a job says that GitHub limits the rate of requests, wait for the time it names. On a release that is already published the job only checks the files and adds a missing one; it changes neither the files nor the notes. These messages need a decision first:
+
+| Message | Meaning |
+| --- | --- |
+| `published files are never replaced` | A public file differs from the release on GitLab. Find out why before anything else: servers refuse it, because its hash is signed |
+| `is no file of this release` | GitHub renamed an upload, or somebody added a file. Delete the asset on GitHub when you know where it is from |
+| `the latest release on GitHub is`, `is the latest release on GitHub although` | The release is public, but another one is marked as the latest. Edit the newest version on GitHub and select **Set as the latest release** |
+
+### Publish an older release on GitHub
+
+`release:github-backfill` copies a release that GitLab already has: `0.1.0`, which is older than the mirror, or one whose `release:github` can no longer be retried because its artifacts expired
+
+1. Open **Build > Pipelines > New pipeline**
+2. Select the branch `develop` and add the variable `GITHUB_BACKFILL_VERSION` with the version, for example `0.1.0`, without a `v`
+3. Follow the job `release:github-backfill`. The lint and test jobs of a web pipeline run too, and the job does not wait for them
+
+`scripts/ci/fetch-release.sh` (`--notes-only` makes just the notes, from the tag, without a token) downloads the files from `gameweaver/<version>`, compares each with the SHA-256 of the registry and verifies `SHA256SUMS` and the signatures. It makes the notes again from the commits of the tag with the present `cliff.toml`, so they can differ from the notes on GitLab. `publish-github.sh` then does the steps above; an older version never becomes the latest. Retrying is safe
+
 ### Latest pointer
 
 Release builds bake in the default of `updates.manifest_url`: `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is passed as `GW_UPDATE_MANIFEST_URL` to `build:linux-release` and to `build:windows` on `main`. `release:assemble` fails when it is not the [address of the pipeline](#two-manifests-and-the-addresses-they-use) or when any release `gw-server` does not contain it (`check_baked_manifest_url` in `scripts/lib/publish.sh`). Develop builds have no default URL
@@ -332,6 +365,8 @@ Retry `release:publish` from the pipeline page. Every step is idempotent:
 - an existing release gets its name and description updated, and only missing or changed links are written
 - the pointer is skipped when it already holds this or a newer version
 
+`release:github` has its own retry ([GitHub release](#github-release))
+
 When a later job of the pipeline must change a release file, publish a new version instead. Re-running the whole pipeline of a tagged commit publishes nothing, because `release:prepare` finds no releasable change and writes no `VERSION`
 
 ### Develop snapshots and cleanup
@@ -346,9 +381,10 @@ Every publishing script prints its requests instead of sending them with `--dry-
 
 ```bash
 bash scripts/ci/tests/publish-release.sh   # stub GitLab and a local bare repository (CI job release:test-publish)
+bash scripts/ci/tests/github.sh            # stub GitHub: mirror, releases and the backfill (same CI job)
 ```
 
-It needs node, git, curl and minisign 2; when they are missing, run it in the pipeline image (`<pipeline image>` is `PIPELINE_IMAGE` from [ci.md](ci.md#global-variables)):
+They need node, git, git-cliff, curl and minisign 2; when they are missing, run it in the pipeline image (`<pipeline image>` is `PIPELINE_IMAGE` from [ci.md](ci.md#global-variables)):
 
 ```bash
 docker run --rm -v "$PWD:/w:ro" -w /w --entrypoint bash <pipeline image> scripts/ci/tests/publish-release.sh
@@ -383,8 +419,8 @@ What does not run: `release:rpm-woven`, `release:rpm-server`, `release:sign-wove
 ### How it is isolated
 
 - Rules: every dry-run job needs a web pipeline on `develop` with the variable. No push, merge request, schedule or other ref reaches them, so a dry run cannot create the real tag or release, upload to `gameweaver`, move `gameweaver-latest` or tag `:X.Y.Z` images
-- Secrets: no dry-run job declares an environment, and the signing variables are scoped to environment `production`, so GitLab injects none of them (`develop` is a protected branch, which would otherwise expose protected variables). `scripts/ci/dryrun.sh guard` fails when `GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY` or `GW_RPM_SIGNING_PASSPHRASE` is set, and `sign.sh --test-key` refuses to run when the release key is set. The throwaway key is made in `dryrun:sign-woven-bundle`, travels in the `dryrun-signing/` artifact to `dryrun:sign` and the packaging jobs, expires after one day and is never uploaded or committed. `check-environment-scope.sh` keeps the dry-run jobs out of `environment: production`
-- Pushes: `create-tag.sh --dry-run` and `create-release.sh --dry-run` print `git tag`, `git push` and the API bodies instead of sending them, so the job token push permission is never used
+- Secrets: no dry-run job declares an environment, and the signing variables are scoped to environment `production`, so GitLab injects none of them (`develop` is a protected branch, which would otherwise expose protected variables). `scripts/ci/dryrun.sh guard` fails when `GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE` or `WT_GITHUB_MIRROR_TOKEN` is set, and `sign.sh --test-key` refuses to run when the release key is set. The throwaway key is made in `dryrun:sign-woven-bundle`, travels in the `dryrun-signing/` artifact to `dryrun:sign` and the packaging jobs, expires after one day and is never uploaded or committed. `check-environment-scope.sh` keeps the dry-run jobs out of `environment: production`
+- Pushes: `create-tag.sh`, `create-release.sh` and `publish-github.sh` run with `--dry-run` and print `git tag`, `git push` and the API bodies instead of sending them, so the job token push permission is never used and nothing reaches GitHub
 - Variables the starter adds in the form cannot redirect the uploads: `dryrun.sh publish` exports `GW_REGISTRY_PACKAGE=gameweaver-dryrun` and unsets `GW_DRY_RUN`, and the guard and the verification fail on any other package
 - Retention: each dry run first deletes every earlier `gameweaver-dryrun` version (`cleanup-snapshots.sh --package gameweaver-dryrun --days 0`), because release files are immutable and every dry run builds new bytes; `release:cleanup` deletes what is left after 7 days. The package and its pointer therefore always hold the latest dry run
 
@@ -401,10 +437,11 @@ Each check is one `PASS`, `FAIL` or `SKIP` line of the job log and `dryrun-repor
 | Checkers, all four targets | the stamp in `install.sh` and `install.ps1` of every Woven and server tarball and zip, the bundled checker, the copy next to the script and the file uploaded to `gameweaver-dryrun/<version>` are the same bytes; the scripts are stamped for `gameweaver-dryrun`; the x86_64 checker prints `current 072DE7A6B20128EC` and the next key ID (the other three cannot run in the job) |
 | Order | through the jobs API: the bundle job started after every Woven packaging job finished, `dryrun:sign-woven-bundle` after the bundle, every server packaging job (Linux, Windows zip, NSIS, Docker) after the bundle signature, `release:assemble` after them and `dryrun:sign` last. `SKIP` when the job token cannot read the pipeline jobs: compare job times on the pipeline page |
 | Print-only calls | `dryrun-publish.log` holds `git tag -a v<version>` and the push, one release `POST` naming `v<version>`, one link per release file plus `CHANGELOG.md` and the image, every link under `<registry>/gameweaver-dryrun/<version>/`, and no `gameweaver/` or `gameweaver-latest/` path |
+| Print-only GitHub release | the push of `main` and of `v<version>`, one draft, one upload per release file plus `CHANGELOG.md`, and the publication after all of them |
 | Uploads | every file of `dist/release` is in `gameweaver-dryrun/<version>` with the same SHA-256; the dry-run pointer holds `manifest.json` and its signature, which verifies with the test key |
 | Isolation | no `gameweaver/<version>` package, `v<version>` tag or release exists (`SKIP` for the tag and release when the job token cannot read them: check the project pages) |
 
-Read these job logs besides the report: `release:prepare` (the version), `package:woven-bundle` (every file, the manifest SHA-256, the bundle size), `release:assemble` (checks and every file size), `container:scan` (no High or Critical findings), `dryrun:sign-woven-bundle` and `dryrun:sign` (what was signed, the test key ID), `dryrun:publish` (uploads, then the print-only tag, release and links)
+Read these job logs besides the report: `release:prepare` (the version), `package:woven-bundle` (every file, the manifest SHA-256, the bundle size), `release:assemble` (checks and every file size), `container:scan` (no High or Critical findings), `dryrun:sign-woven-bundle` and `dryrun:sign` (what was signed, the test key ID), `dryrun:publish` (uploads, then the print-only tag, release and links, then the print-only GitHub release)
 
 ### Retry and cleanup
 

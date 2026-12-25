@@ -14,7 +14,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `.gitlab/ci/security.yml` | SAST, secret detection, security gate, scheduled audit, container scans |
 | `.gitlab/ci/windows.yml` | Windows runner preflight template, Rust lint/test, smoke builds, the Windows packaging test, release builds and Woven zips, maintenance sweep |
 | `.gitlab/ci/build.yml` | Build stage: web bundle, static Linux release binaries and Windows smoke builds (see Build) |
-| `.gitlab/ci/release.yml` | Release preparation (`release:prepare`), publishing (`release:publish`, `release:snapshot`, `release:cleanup`), the release dry run (`dryrun:*`), the GitHub mirror (`mirror:github`) and the tests of their scripts (see Release preparation, Publishing, Release dry run, GitHub mirror) |
+| `.gitlab/ci/release.yml` | Release preparation (`release:prepare`), publishing (`release:publish`, `release:snapshot`, `release:cleanup`), the release dry run (`dryrun:*`), the GitHub mirror and releases (`mirror:github`, `release:github`, `release:github-backfill`) and the tests of their scripts (see Release preparation, Publishing, Release dry run, GitHub mirror) |
 | `.gitlab/ci/package.yml` | Release packaging in two waves around the Woven bundle, the server image, SBOMs, assembly and signing (see Packaging and signing) and the package tests (see Package tests) |
 | `.gitlab/ci/docs.yml` | `docs:rustdoc`, the rustdoc reference (see Rustdoc) |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
@@ -40,6 +40,7 @@ Stages in order: `lint`, `test`, `build`, `package`, `publish`. Jobs use `needs`
 | Schedule | Scheduled pipeline; only jobs using `.schedule-only` and `mirror:github` run |
 | Run pipeline button (`web`) | Pipeline on the chosen branch |
 | Run pipeline button on `develop` with `RELEASE_DRY_RUN=1` | The release dry run: the `main` release path with a throwaway key, no tag, release or `gameweaver` package ([Release dry run](#release-dry-run)) |
+| Run pipeline button on `develop` with `GITHUB_BACKFILL_VERSION=X.Y.Z` | Copies that release from GitLab to GitHub, beside the usual jobs of a web run ([release.md](release.md#publish-an-older-release-on-github)) |
 
 Notes:
 
@@ -556,23 +557,26 @@ Run once on each Windows runner machine, as an administrator (the preflight cann
 
 ## Publishing
 
-Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE_IMAGE_DIGEST`, are `interruptible: false` and uncached, declare no environment and use only the job token. Flow, registry layout, the GitLab settings they need and how to retry: [release.md](release.md#publishing)
+Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE_IMAGE_DIGEST`, are `interruptible: false` and uncached. The two GitHub jobs declare environment `github` for its [token](#github-token); the others declare no environment and use only the job token. Flow, registry layout, the GitLab settings they need and how to retry: [release.md](release.md#publishing)
 
 | Job | Runs | Needs | Does |
 | --- | --- | --- | --- |
 | `release:publish` | `main` pushes, `resource_group: release` | `release:prepare`, `release:assemble`, `release:sign` (artifacts), every packaging and signing job and the audits and container scan, and the lint, test and security jobs listed in `.publish-gate` (no artifacts) | `upload-generic.sh release`, `create-tag.sh`, `create-release.sh`, `upload-generic.sh latest` |
+| `release:github` | `main` pushes, `resource_group: release` | `release:publish` (no artifacts), `release:prepare`, `release:assemble`, `release:sign` (artifacts) | `publish-github.sh`: the same release on GitHub, public only when complete ([release.md](release.md#github-release)) |
+| `release:github-backfill` | web run on `develop` with `GITHUB_BACKFILL_VERSION`, `resource_group: release` | none | `fetch-release.sh`, `publish-github.sh` for a release GitLab already has |
 | `release:snapshot` | `develop` pushes | `release:assemble`, `dev:sign` (optional) | `upload-generic.sh release` to `gameweaver-dev` |
 | `release:cleanup` | scheduled pipelines | none | `cleanup-snapshots.sh`: snapshots and dry-run uploads older than 7 days, superseded pointer copies |
 | `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab and `scripts/ci/tests/github.sh` against a stub GitHub |
 
 - `needs` ignores stage order, so a job that is not listed does not hold publishing back. `.publish-gate` (hidden job in `release.yml`) lists every lint, test and security job that runs in both a `main` push and the release dry run (`lint:*`, `test:*`, `security:gate`, `container:config-scan`, `release:test-*`); `release:publish` and `dryrun:publish` both take it with `!reference`, so a failing test or SAST finding blocks publishing. A need on a job the pipeline does not contain fails pipeline creation, so a new lint, test or security job with `.mr-and-protected` rules must be added to the list, and merge-request-only or develop-only jobs must not be
 - `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is the `manifest-github.json` of the newest release on GitHub; `build:linux-release` and the `main` rule of `build:windows` pass it as `GW_UPDATE_MANIFEST_URL`, and `release:assemble` checks every release `gw-server` carries it. `GW_DOWNLOAD_BASE`, in the `main` rules of `.package-rules` and `.windows-release-rules`, stamps the install scripts with the GitHub address ([release.md](release.md#two-manifests-and-the-addresses-they-use))
+- `release:github` is a job of its own, so a GitHub outage does not hold the GitLab release back. It still fails the pipeline, because update checks do not see the release before it passed
 - `release:cleanup` runs in every scheduled pipeline, so the schedule owner needs the Maintainer role to delete packages
 - The tag push does not start a pipeline: GitLab starts none for job token pushes, and `workflow:rules` has no tag rule
 
 ## GitHub mirror
 
-https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab stays the source: code reaches GitHub only through `mirror:github` (`.gitlab/ci/release.yml`, region `github`), which runs `scripts/ci/mirror-github.sh` with the library `scripts/lib/github.sh`.
+https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab stays the source: code reaches GitHub only through `mirror:github` (`.gitlab/ci/release.yml`, region `github`), which runs `scripts/ci/mirror-github.sh` with the library `scripts/lib/github.sh`. The release jobs push `main` and their tag with the same checks ([release.md](release.md#github-release)).
 
 | Topic | Behaviour |
 | --- | --- |
@@ -580,7 +584,7 @@ https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab sta
 | Pushes | `main`, `develop` and every `v*` tag, as they are on GitLab when the job starts. Other branches and tags are never pushed, tags are never created by the job and nothing is deleted on GitHub |
 | Refuses | A branch that is not a fast-forward, a tag that differs, a `.github/workflows` file in a tree or in the new history, a shallow checkout and a token that expired or may not push. Everything is checked before the first push, and nothing is ever forced |
 
-- `develop` gets no branch pipeline while it has an open merge request, so its mirror waits for the next push or schedule. A release tag is made after `mirror:github` ran in the same pipeline, so it follows with the next run
+- `develop` gets no branch pipeline while it has an open merge request, so its mirror waits for the next push or schedule. A release tag is made after `mirror:github` ran in the same pipeline; `release:github` pushes it
 - The token never appears in an argument, a URL or the log: `curl` reads it from a private header file and git from a credential helper that answers for GitHub only. git ignores the settings and hooks of the checkout
 - `action: access` gives the job the variables of the environment without a deployment. With deployments, GitLab's "Prevent outdated deployment jobs" would fail a release job when a newer pipeline mirrored first
 - Print the pushes without a token or a request: `GW_GITHUB_REPOSITORY=rwobig93/Gameweaver bash scripts/ci/mirror-github.sh --dry-run`

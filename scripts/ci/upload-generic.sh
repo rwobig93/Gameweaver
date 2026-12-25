@@ -41,27 +41,6 @@ source "$GW_ROOT/scripts/lib/publish.sh"
 
 usage() { die "usage: scripts/ci/upload-generic.sh [--dry-run] release <dir> [<extra file>...] | latest <dir>"; }
 
-# Lists the files of <package>/<version> into $WORK/files as "name sha256 id" lines (newest last)
-# and sets PACKAGE_IDS.
-load_package_files() { # package version
-    local ids id
-    gitlab_get_all "$(gitlab_project_url)/packages?package_type=generic&package_name=$1&package_version=$2" "$WORK/packages"
-    ids="$(json_query "$WORK/packages" \
-        'd.filter(p => p.name === a[0] && p.version === a[1] && p.status !== "pending_destruction").map(p => p.id)' "$1" "$2")"
-    PACKAGE_IDS="$ids"
-    : >"$WORK/files"
-    for id in $ids; do
-        [[ "$id" =~ ^[0-9]+$ ]] || die "unexpected package id $id"
-        gitlab_get_all "$(gitlab_project_url)/packages/$id/package_files" "$WORK/package-files"
-        json_query "$WORK/package-files" \
-            'd.filter(f => f.status !== "pending_destruction").sort((x, y) => x.id - y.id).map(f => f.file_name + " " + (f.file_sha256 || "-") + " " + f.id)' \
-            >>"$WORK/files"
-    done
-}
-
-# Prints the "sha256 id" lines of a file name in $WORK/files, oldest first.
-existing_copies() { awk -v n="$1" '$1 == n { print $2, $3 }' "$WORK/files"; }
-
 # PUT one file; returns 0 when stored. Leaves the status in PUT_STATUS.
 put_file() { # package version path
     local name="${3##*/}" code

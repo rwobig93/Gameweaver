@@ -103,57 +103,8 @@ printf '### What'"'"'s new\n\n- A feature\n' >"$GW_RELEASE_NOTES"
 printf '# Changelog\n' >"$T/CHANGELOG.md"
 printf 'not a release file\n' >"$T/other.txt"
 
-mkdir -p "$T/key"
-bash "$CI_DIR/sign.sh" --test-key "$T/key" "$T/other.txt" >/dev/null
-export GW_RELEASE_PUBKEY="$T/key/test.pub"
-
-# Runs functions of scripts/lib/publish.sh in a shell of their own.
-lib() { # script argument...
-    bash -c 'source "$GW_ROOT/scripts/lib/common.sh" && source "$GW_ROOT/scripts/lib/publish.sh" && eval "$1"' _ "$1" "${@:2}"
-}
-
-# seal <dir> [sign 0|1]: SHA256SUMS and the signatures over what the directory holds now.
-seal() {
-    local dir="$1" files=("$1/SHA256SUMS" "$1/manifest.json")
-    rm -f "$dir"/SHA256SUMS* "$dir"/manifest*.minisig2
-    bash "$CI_DIR/checksums.sh" "$dir" >/dev/null
-    if [[ "${2:-1}" == 0 ]]; then return 0; fi
-    if [[ -f "$dir/manifest-github.json" ]]; then files+=("$dir/manifest-github.json"); fi
-    bash "$CI_DIR/sign.sh" --test-key "$T/key" "${files[@]}" >/dev/null
-}
-
-# make_release <dir> <version> [package] [salt] [sign 0|1]: a small release directory as
-# release:assemble and release:sign leave it. 0.1.0 and snapshots have no manifest-github.json.
-make_release() {
-    local dir="$1" version="$2" package="${3:-gameweaver}" salt="${4:-a}" sign="${5:-1}" f prefix name
-    rm -rf "$dir"
-    mkdir -p "$dir"
-    printf 'server %s %s\n' "$version" "$salt" >"$dir/gameweaver-server-$version-x86_64-unknown-linux-musl.tar.gz"
-    printf 'deb %s %s\n' "$version" "$salt" >"$dir/gameweaver-woven-$version-amd64.deb"
-    printf 'zip %s %s\n' "$version" "$salt" >"$dir/gameweaver-server-$version-x86_64-pc-windows-msvc.zip"
-    printf 'checker %s %s\n' "$version" "$salt" >"$dir/gameweaver-verify-$version-x86_64-unknown-linux-musl"
-    printf 'checker %s %s\n' "$version" "$salt" >"$dir/gameweaver-verify-$version-x86_64-pc-windows-msvc.exe"
-    printf '{}\n' >"$dir/woven-bundle.json"
-    printf '{"bomFormat":"CycloneDX"}\n' >"$dir/sbom-web.cdx.json"
-    printf '{}\n' >"$dir/server-linux-metadata.json"
-    printf 'registry.example.test/group/gameweaver/server@sha256:%064d\n' 1 >"$dir/image-digest.txt"
-    : >"$T/entries"
-    for f in "$dir"/gameweaver-server-*.tar.gz "$dir"/gameweaver-woven-*.deb; do
-        printf '%s %s %s %s\n' "$(basename "$f" | tr 'A-Z_' 'a-z-' | cut -c1-40)" "$(basename "$f")" \
-            "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c <"$f" | tr -d ' ')" >>"$T/entries"
-    done
-    for name in manifest.json manifest-github.json; do
-        prefix="$GW_REGISTRY_BASE/$package/$version/"
-        if [[ "$name" == manifest-github.json ]]; then
-            case "$version" in 0.1.0 | *-dev.*) continue ;; esac
-            prefix="$GITHUB_RELEASES/download/v$version/"
-        fi
-        awk -v prefix="$prefix" '{ print $1, prefix $2, $3, $4 }' "$T/entries" >"$T/entries.urls"
-        # shellcheck disable=SC2016 # expanded by the inner shell
-        lib 'write_manifest "$2" release "$3" "$3" "" "$4"' "$dir/$name" "$version" "$T/entries.urls"
-    done
-    seal "$dir" "$sign"
-}
+# shellcheck source=release-fixture.sh
+source "$CI_DIR/tests/release-fixture.sh"
 
 # Rewrites a file in place with a sed expression.
 change() { # file expression
@@ -398,7 +349,7 @@ packages() {
     rm -rf "$1"
     mkdir -p "$1"
     # shellcheck disable=SC2016 # expanded by the inner shell
-    lib 'cd "$2"
+    publish_lib 'cd "$2"
         while read -r component kind target; do
             file="$(artifact_file "$component" "$kind" "$target" "$3")"
             printf "%s\n" "$file" >"$file"
@@ -501,7 +452,7 @@ bake() { # url target...
 targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
 baked() { # package GW_RELEASE_MANIFEST_URL
     # shellcheck disable=SC2016 # expanded by the inner shell
-    GW_REGISTRY_PACKAGE="$1" GW_RELEASE_MANIFEST_URL="$2" lib 'check_baked_manifest_url "$2" 0.7.0' "$T/dist"
+    GW_REGISTRY_PACKAGE="$1" GW_RELEASE_MANIFEST_URL="$2" publish_lib 'check_baked_manifest_url "$2" 0.7.0' "$T/dist"
 }
 bake "$url" "${targets[@]}"
 check "release binaries with the GitHub URL pass" succeeds_with "checks $url by default" baked "" "$url"
@@ -524,7 +475,7 @@ stamp() { # install.sh-address install.ps1-address
 }
 stamped() { # package version
     # shellcheck disable=SC2016 # expanded by the inner shell
-    GW_REGISTRY_PACKAGE="$1" lib 'check_stamped_registry "$2" "$3"' "$T/scripts" "$2"
+    GW_REGISTRY_PACKAGE="$1" publish_lib 'check_stamped_registry "$2" "$3"' "$T/scripts" "$2"
 }
 stamp "$GITHUB_RELEASES/download" "$GITHUB_RELEASES/download"
 check "release scripts that download from GitHub pass" succeeds_with "download from $GITHUB_RELEASES/download" stamped "" 0.7.0

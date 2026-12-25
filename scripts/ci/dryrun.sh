@@ -8,11 +8,12 @@
 #        scripts/ci/dryrun.sh publish
 #        scripts/ci/dryrun.sh verify
 #   guard    fails unless this is a dry-run pipeline (RELEASE_DRY_RUN=1, web, develop), no signing
-#            variable is set, the release has a VERSION and, except with `prepare`, every package
+#            variable and no GitHub token is set, the release has a VERSION and, except with `prepare`, every package
 #            and manifest URL is stamped for gameweaver-dryrun
 #   publish  clears the previous dry-run upload, uploads dist/release to gameweaver-dryrun and the
-#            pointer to gameweaver-dryrun-latest (real requests), and runs create-tag.sh and
-#            create-release.sh with --dry-run (print-only); the output goes to dryrun-publish.log
+#            pointer to gameweaver-dryrun-latest (real requests), and runs create-tag.sh,
+#            create-release.sh and publish-github.sh with --dry-run (print-only); the output goes to
+#            dryrun-publish.log
 #   verify   reads back what the dry run produced and writes dryrun-report.txt (one PASS, FAIL or
 #            SKIP line per check); exits 1 on any FAIL
 #
@@ -27,6 +28,7 @@
 #     release key IDs
 #   - the jobs ran in order: wave 1, bundle, bundle signature, every server package, assembly, signing
 #   - dryrun-publish.log holds the expected tag, release and links and no gameweaver request
+#   - its GitHub part would push main and the tag, make a draft, upload every file and publish last
 #   - the uploaded files match dist/release, the dry-run pointer holds manifest.json, and no
 #     gameweaver package, tag or release exists for the version
 # A check that needs a job token permission the project does not grant prints SKIP with the reason;
@@ -47,6 +49,8 @@ readonly PUBLISH_LOG="dryrun-publish.log"
 readonly REPORT="dryrun-report.txt"
 readonly RELEASE_DIR="dist/release"
 readonly SIGNING_VARIABLES=(GW_MINISIGN_SECRET_KEY GW_MINISIGN_PASSWORD GW_RPM_SIGNING_KEY GW_RPM_SIGNING_PASSPHRASE)
+# The first line of publish-github.sh --dry-run in the log; what follows is its plan.
+readonly GITHUB_LOG_START="dry run: nothing is sent to GitHub"
 readonly RC_SKIP=3
 
 usage() { die "usage: scripts/ci/dryrun.sh guard [prepare] | publish | verify"; }
@@ -61,13 +65,15 @@ cmd_guard() { # [prepare]
     for var in "${SIGNING_VARIABLES[@]}"; do
         [[ -z "${!var:-}" ]] || die "$var is set in a dry-run job; signing variables belong only to the release jobs on main"
     done
+    [[ -z "${WT_GITHUB_MIRROR_TOKEN:-}" ]] ||
+        die "WT_GITHUB_MIRROR_TOKEN is set in a dry-run job: set its environment scope to github (docs/dev/ci.md#github-token)"
     cd "$GW_ROOT" || exit 1
     [[ -f VERSION ]] || die "release:prepare wrote no VERSION: the dry run needs a releasable commit (feat, fix, perf or a breaking change) since the last release tag"
     is_plain_release "$(package_version)" || die "the dry run needs an X.Y.Z version, not $(package_version)"
     if [[ "$mode" != prepare ]]; then
         [[ "${GW_REGISTRY_PACKAGE:-}" == "$DRYRUN_PACKAGE" ]] || die "GW_REGISTRY_PACKAGE must be $DRYRUN_PACKAGE in a dry-run job"
     fi
-    log_ok "dry-run guard: web pipeline on develop, no signing variable, version $(package_version)"
+    log_ok "dry-run guard: web pipeline on develop, no signing variable or GitHub token, version $(package_version)"
 }
 #endregion
 
@@ -87,6 +93,7 @@ cmd_publish() {
         bash "$ci/create-tag.sh" --dry-run
         bash "$ci/create-release.sh" --dry-run "$RELEASE_DIR" CHANGELOG.md
         bash "$ci/upload-generic.sh" latest "$RELEASE_DIR"
+        bash "$ci/publish-github.sh" --dry-run "$RELEASE_DIR" CHANGELOG.md
     } 2>&1 | tee "$PUBLISH_LOG"
 }
 #endregion
@@ -324,16 +331,21 @@ check_job_order() {
     [[ -z "$errors" ]] || die "$errors"
 }
 
+# The parts of the publish log before and after publish-github.sh started.
+gitlab_log() { awk -v start="$GITHUB_LOG_START" 'index($0, start) { exit } { print }' "$PUBLISH_LOG"; }
+github_log() { awk -v start="$GITHUB_LOG_START" 'index($0, start) { on = 1 } on' "$PUBLISH_LOG"; }
+
 check_publish_log() {
-    local log="$PUBLISH_LOG" prefix expected links url name
-    [[ -s "$log" ]] || die "no $log from dryrun:publish"
+    local log="$WORK/gitlab.log" prefix expected links url name
+    [[ -s "$PUBLISH_LOG" ]] || die "no $PUBLISH_LOG from dryrun:publish"
+    gitlab_log >"$log"
     prefix="$(registry_base)/$DRYRUN_PACKAGE/$VERSION_PKG/"
     grep -qF "[dry-run] git tag -a v$VERSION_PKG " "$log" || die "the log has no print-only tag v$VERSION_PKG"
     grep -qF "[dry-run] git push " "$log" || die "the log has no print-only tag push"
     grep -Eq "\[dry-run\] POST .*/projects/[0-9]+/releases\$" "$log" || die "the log has no print-only release creation"
     grep -Eq "\"tag_name\": *\"v$VERSION_PKG\"" "$log" || die "the release body does not name the tag v$VERSION_PKG"
-    ! grep -qF "/packages/generic/gameweaver/" "$log" || die "the log mentions the real gameweaver package"
-    ! grep -qF "/packages/generic/gameweaver-latest/" "$log" || die "the log mentions the real latest pointer"
+    ! grep -qF "/packages/generic/gameweaver/" "$PUBLISH_LOG" || die "the log mentions the real gameweaver package"
+    ! grep -qF "/packages/generic/gameweaver-latest/" "$PUBLISH_LOG" || die "the log mentions the real latest pointer"
     links="$(grep -c '\[dry-run\] POST .*/releases/v[^/]*/assets/links$' "$log")" || true
     expected=$(($(release_files "$RELEASE_DIR" | wc -l) + 1 + 1))
     [[ "$links" == "$expected" ]] || die "$links release links are printed, expected $expected (every release file, CHANGELOG.md and the image)"
@@ -344,6 +356,35 @@ check_publish_log() {
         grep -qF "\"$prefix$name\"" "$log" || die "the release has no link for $name"
     done < <(release_files "$RELEASE_DIR"; printf 'CHANGELOG.md\n')
     log_info "release v$VERSION_PKG: $links links under $prefix"
+}
+
+# The plan of publish-github.sh: the refs, a draft, every file, and only then the release.
+check_github_log() {
+    local log="$WORK/github.log" api="https://api.github.com/repos/${GW_GITHUB_REPOSITORY:-}" uploads create publish names name
+    uploads="https://uploads.github.com/repos/${GW_GITHUB_REPOSITORY:-}/releases/1/assets?name="
+    [[ -s "$PUBLISH_LOG" ]] || die "no $PUBLISH_LOG from dryrun:publish"
+    github_log >"$log"
+    [[ -s "$log" ]] || die "publish-github.sh did not run"
+    grep -Eq "^\[dry-run\] git push https://github\.com/[^ ]+ [0-9a-f]{40}:refs/heads/main\$" "$log" || die "the log has no print-only push of main to GitHub"
+    grep -Eq "^\[dry-run\] git push https://github\.com/[^ ]+ refs/tags/v$VERSION_PKG \(not created yet\)\$" "$log" || die "the log has no print-only push of v$VERSION_PKG to GitHub"
+    create="$(line_of "[dry-run] POST $api/releases" "$log")"
+    publish="$(line_of "[dry-run] PATCH $api/releases/1" "$log")"
+    [[ -n "$create" && -n "$publish" ]] || die "the log does not create one draft on GitHub and publish it once"
+    sed -n "$create,${publish}p" "$log" >"$WORK/draft.log"
+    sed -n "$publish,\$p" "$log" >"$WORK/public.log"
+    grep -q '"draft": true' "$WORK/draft.log" || die "the release on GitHub is not created as a draft"
+    grep -q '"draft": false' "$WORK/public.log" || die "the draft on GitHub is not published"
+    names="$(release_files "$RELEASE_DIR"; printf 'CHANGELOG.md\n')"
+    while IFS= read -r name; do
+        grep -qF "[dry-run] POST $uploads$name (" "$WORK/draft.log" || die "$name is not uploaded to GitHub between the draft and its publication"
+    done <<<"$names"
+    [[ "$(grep -cF "[dry-run] POST $uploads" "$log")" == "$(wc -l <<<"$names" | tr -d ' ')" ]] || die "the log uploads a file to GitHub twice, or one that is not part of the release"
+    log_info "GitHub: $(wc -l <<<"$names" | tr -d ' ') files, published last"
+}
+
+# The number of the only line that is exactly <text>, or nothing.
+line_of() { # text file
+    awk -v text="$1" '$0 == text { n++; line = NR } END { if (n == 1) print line }' "$2"
 }
 
 # The uploaded package matches dist/release file for file; the pointer holds the manifest.
@@ -441,6 +482,7 @@ cmd_verify() {
     check "the x86_64 checker prints the current and next release key IDs" check_checker_keys
     check "jobs ran in order: bundle signed before any server package" check_job_order
     check "print-only tag, release and links match the release files" check_publish_log
+    check "print-only GitHub release is published after every release file" check_github_log
     check "uploads and the dry-run pointer match the release" check_uploads
     check "no gameweaver package, tag or release exists for the version" check_isolation
     report_sizes
