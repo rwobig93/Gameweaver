@@ -139,8 +139,13 @@ platform_digests() { # reference
         sed '/^$/d' | LC_ALL=C sort
 }
 
+# Hashes the raw manifest: buildx 0.30.1 ignores a '{{.Manifest.Digest}}' template for an index.
 index_digest() { # reference
-    docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+    local sum
+    sum="$(docker buildx imagetools inspect "$1" --raw | sha256sum | cut -d' ' -f1)" ||
+        die "could not read the manifest of $1"
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "no index digest for $1"
+    printf 'sha256:%s\n' "$sum"
 }
 
 # Builds both platforms and pushes them with the given --output; sets BUILT_DIGEST.
@@ -204,7 +209,7 @@ push_release() {
     local tags=("$IMAGE:$VERSION_PKG")
     if is_plain_release "$VERSION_PKG"; then tags+=("$IMAGE:latest-v${VERSION_PKG%%.*}"); fi
     build_push "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true"
-    local built existing
+    local built existing digest
     built="$(platform_digests "$IMAGE@$BUILT_DIGEST")"
     [[ "$(wc -l <<<"$built")" -eq 2 ]] || die "the pushed index does not hold exactly two platform images: $built"
     if existing="$(platform_digests "$IMAGE:$VERSION_PKG" 2>/dev/null)" && [[ -n "$existing" ]]; then
@@ -213,7 +218,9 @@ push_release() {
             log_error "this build:          $(tr '\n' ' ' <<<"$built")"
             die "$IMAGE:$VERSION_PKG already exists with other content; release tags are immutable"
         fi
-        printf '%s@%s\n' "$IMAGE" "$(index_digest "$IMAGE:$VERSION_PKG")" >"$OUT"
+        # assigned first: a die inside a printf argument would not fail the job
+        digest="$(index_digest "$IMAGE:$VERSION_PKG")"
+        printf '%s@%s\n' "$IMAGE" "$digest" >"$OUT"
         log_ok "$IMAGE:$VERSION_PKG already holds these platform images; nothing changed"
         return 0
     fi
@@ -221,7 +228,8 @@ push_release() {
     local tag
     for tag in "${tags[@]}"; do create+=(--tag "$tag"); done
     docker buildx imagetools create "${create[@]}" "$IMAGE@$BUILT_DIGEST" || die "tagging $IMAGE@$BUILT_DIGEST failed"
-    printf '%s@%s\n' "$IMAGE" "$(index_digest "$IMAGE:$VERSION_PKG")" >"$OUT"
+    digest="$(index_digest "$IMAGE:$VERSION_PKG")"
+    printf '%s@%s\n' "$IMAGE" "$digest" >"$OUT"
     log_ok "pushed ${tags[*]} ($(cat "$OUT"))"
 }
 
