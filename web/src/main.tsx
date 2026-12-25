@@ -1,7 +1,8 @@
+// The global styles declare the cascade layer order, so they load before any component CSS.
+import "@/styles/index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "@/app/App";
-import "@/styles/index.css";
 
 const root = document.getElementById("root");
 if (!root) {
