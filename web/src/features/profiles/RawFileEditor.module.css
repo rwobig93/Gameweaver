@@ -25,6 +25,33 @@
 		outline: none;
 	}
 
+	/* Accents mixed with the theme ink, as for text elsewhere */
+	.name {
+		color: color-mix(in oklab, var(--gw-color-info) 65%, var(--gw-ink));
+	}
+
+	.string {
+		color: color-mix(in oklab, var(--gw-color-success) 65%, var(--gw-ink));
+	}
+
+	.literal {
+		color: color-mix(in oklab, var(--gw-color-warning) 65%, var(--gw-ink));
+	}
+
+	.keyword {
+		color: color-mix(in oklab, var(--gw-color-primary) 65%, var(--gw-ink));
+		font-weight: 500;
+	}
+
+	.comment {
+		color: var(--gw-text-muted);
+		font-style: italic;
+	}
+
+	.invalid {
+		color: color-mix(in oklab, var(--gw-color-error) 65%, var(--gw-ink));
+	}
+
 	.loading {
 		display: flex;
 		align-items: center;

@@ -47,7 +47,7 @@
 	.appName {
 		min-width: 0;
 		overflow: hidden;
-		font-size: 1.125rem;
+		font-size: var(--gw-text-lg);
 		font-weight: 500;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -80,7 +80,7 @@
 		height: 32px;
 		padding: 0;
 		font: inherit;
-		font-size: 0.8125rem;
+		font-size: var(--gw-text-sm);
 		font-weight: 500;
 		color: var(--gw-appbar-bg);
 		cursor: pointer;
@@ -193,7 +193,7 @@
 		gap: var(--gw-space-1);
 		margin: 0;
 		padding: 0;
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
 		color: var(--gw-text-muted);
 		list-style: none;
 	}
@@ -265,7 +265,7 @@
 		gap: 2px;
 		min-height: 56px;
 		padding: var(--gw-space-1);
-		font-size: 0.75rem;
+		font-size: var(--gw-text-xs);
 		color: inherit;
 		text-decoration: none;
 	}

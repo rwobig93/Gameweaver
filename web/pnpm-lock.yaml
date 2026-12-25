@@ -212,6 +212,9 @@ importers:
       '@fontsource/roboto':
         specifier: 5.3.1
         version: 5.3.1
+      '@lezer/highlight':
+        specifier: 1.2.5
+        version: 1.2.5
       '@radix-ui/react-alert-dialog':
         specifier: 1.2.4
         version: 1.2.4(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

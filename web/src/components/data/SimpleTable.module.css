@@ -58,6 +58,17 @@
 		background: var(--gw-state-hover);
 	}
 
+	.table td.nowrap,
+	.table th.nowrap {
+		white-space: nowrap;
+		overflow-wrap: normal;
+	}
+
+	/* A row of buttons is a wrapping flex box of its own */
+	.table tbody tr .nowrap > * {
+		flex-wrap: nowrap;
+	}
+
 	.title {
 		margin: 0;
 		padding: var(--gw-space-3) var(--gw-space-4) var(--gw-space-1);

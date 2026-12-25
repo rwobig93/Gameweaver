@@ -9,6 +9,8 @@ export interface SimpleColumn<T> {
 	header: string;
 	cell: (row: T) => ReactNode;
 	align?: "end" | undefined;
+	/** Keeps the cells of the table on one line, for short values and row actions; cards below 768px still wrap. */
+	nowrap?: boolean | undefined;
 	/** Marks the column that names the row: a row header in the table and the card title below 768px. */
 	primary?: boolean | undefined;
 	/** Keeps the header for assistive technology only, for an actions column. */
@@ -85,7 +87,11 @@ export function SimpleTable<T>({ caption, showCaption = false, columns, rows, ro
 						{columns.map((column) => {
 							const Cell = column.primary ? "th" : "td";
 							return (
-								<Cell key={column.id} scope={column.primary ? "row" : undefined} className={cx(column.align === "end" && classes.end)}>
+								<Cell
+									key={column.id}
+									scope={column.primary ? "row" : undefined}
+									className={cx(column.align === "end" && classes.end, column.nowrap && classes.nowrap)}
+								>
 									{column.cell(row)}
 								</Cell>
 							);

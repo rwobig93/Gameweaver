@@ -23,7 +23,7 @@ export function SetupSmtpStep({ onDone }: SetupStepProps) {
 				Gameweaver sends invitations, password resets and address confirmations by email. Enter your mail server, check the connection and send yourself
 				a test message.
 			</Text>
-			{email === null ? null : <SmtpSettingsForm defaultRecipient={email} onVerifiedChange={setVerified} />}
+			{email === null ? null : <SmtpSettingsForm defaultRecipient={email} saveVariant="outlined" onVerifiedChange={setVerified} />}
 			<Button variant="filled" disabled={!verified} onClick={onDone}>
 				Finish
 			</Button>

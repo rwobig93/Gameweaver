@@ -1,6 +1,5 @@
 import { CardGrid, StatTile, type StatTileProps } from "@/components/data";
 import type { DashboardSummary } from "./api";
-import classes from "./Dashboard.module.css";
 
 function tiles(summary: DashboardSummary): StatTileProps[] {
 	const { servers, hosts } = summary;
@@ -29,7 +28,7 @@ function tiles(summary: DashboardSummary): StatTileProps[] {
 /** Aggregate counts; every tile carries a text label and detail, so colour is never the only signal. */
 export function SummaryTiles({ summary }: { summary: DashboardSummary }) {
 	return (
-		<CardGrid size="tile" className={classes.tiles} aria-label="Summary">
+		<CardGrid size="tile" columns={4} aria-label="Summary">
 			{tiles(summary).map((tile) => (
 				<StatTile key={tile.label} {...tile} />
 			))}

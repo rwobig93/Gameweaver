@@ -3,7 +3,7 @@
 		z-index: 1500;
 		max-width: 320px;
 		padding: var(--gw-space-1) var(--gw-space-2);
-		font-size: 0.75rem;
+		font-size: var(--gw-text-xs);
 		color: var(--gw-text);
 		background: var(--gw-surface-overlay);
 		border: 1px solid var(--gw-border);

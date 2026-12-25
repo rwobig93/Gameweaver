@@ -9,6 +9,8 @@
 	.content {
 		--gw-frame-bg: transparent;
 		--gw-frame-border: transparent;
+		--gw-frame-shadow: none;
+		--gw-frame-pad: 0;
 		position: fixed;
 		top: 50%;
 		left: 50%;
@@ -28,6 +30,10 @@
 		transform: translate(-50%, -50%);
 	}
 
+	.content.lg {
+		width: min(52rem, calc(100vw - var(--gw-space-8)));
+	}
+
 	.header {
 		display: flex;
 		align-items: center;
@@ -37,7 +43,7 @@
 
 	.title {
 		margin: 0;
-		font-size: 1.25rem;
+		font-size: var(--gw-text-xl);
 		font-weight: 500;
 	}
 

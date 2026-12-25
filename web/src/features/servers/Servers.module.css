@@ -85,7 +85,6 @@
 	.fileButton {
 		display: flex;
 		flex: 1;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--gw-space-2);
 		min-width: 0;
@@ -115,10 +114,37 @@
 		background: var(--gw-state-selected);
 	}
 
+	.fileButton > svg,
 	.size {
-		margin-inline-start: auto;
+		flex: none;
+	}
+
+	.fileText {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-2);
+		min-width: 0;
+	}
+
+	.fileName {
+		min-width: 0;
+	}
+
+	.size {
+		white-space: nowrap;
 		color: var(--gw-text-muted);
 		font-size: var(--gw-text-sm);
+	}
+
+	/* The size goes on its own line, so the name keeps the width beside the row buttons */
+	@media (max-width: 767.98px) {
+		.fileText {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0;
+		}
 	}
 
 	.phases {

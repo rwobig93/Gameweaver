@@ -1,76 +1,4 @@
 @layer effects {
-	/* Still set by SectionHeader; section titles carry no outline box */
-	.section-header-primary,
-	.section-header-secondary,
-	.section-header-tertiary {
-		border: 0;
-	}
-
-	.darken-content {
-		position: relative;
-	}
-	/* Only a cover image gets a scrim; text and status colours are lightened to stay readable on it */
-	.darken-content:has(> img) {
-		--gw-text: var(--gw-on-media, #fff);
-		--gw-text-muted: var(--gw-on-media, #fff);
-		--gw-link: var(--gw-on-media, #fff);
-		--gw-color-primary: color-mix(in srgb, var(--mud-palette-primary) 45%, var(--gw-on-media, #fff));
-		--gw-color-info: color-mix(in srgb, var(--mud-palette-info) 45%, var(--gw-on-media, #fff));
-		--gw-color-success: color-mix(in srgb, var(--mud-palette-success) 45%, var(--gw-on-media, #fff));
-		--gw-color-warning: color-mix(in srgb, var(--mud-palette-warning) 45%, var(--gw-on-media, #fff));
-		--gw-color-error: color-mix(in srgb, var(--mud-palette-error) 45%, var(--gw-on-media, #fff));
-		color: var(--gw-on-media, #fff);
-	}
-	/* Sits above the image; the content needs its own z-index to stay above the scrim */
-	.darken-content:has(> img)::after {
-		content: "";
-		position: absolute;
-		inset: 0;
-		border-radius: inherit;
-		pointer-events: none;
-		background: var(--gw-scrim-media, rgb(0 0 0 / 0.72));
-	}
-
-	.file-editor-default {
-		height: 50vh;
-		width: 100%;
-	}
-
-	.name-overlay {
-		position: absolute;
-		top: 50%;
-		left: 50%;
-		transform: translate(-50%, -50%);
-	}
-
-	.overlay-stack {
-		position: absolute;
-		inset: 0;
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		z-index: 1;
-		gap: var(--gw-space-1);
-		padding: var(--gw-space-2);
-		text-align: center;
-		pointer-events: none;
-	}
-
-	/* Host card tilt only; https://codepen.io/andrewhawkes/pen/RwwOJrO */
-	.host-card {
-		z-index: 1;
-		overflow: hidden;
-		transform-style: preserve-3d;
-		transform-origin: top center;
-		will-change: transform;
-		transform: skewX(0.001deg);
-		transition: transform 0.35s ease-in-out;
-	}
-	.host-card:hover {
-		transform: rotateX(7deg) translateY(-6px);
-	}
-
 	/* Interactive cards; the hover elevation is in the components layer below */
 	.game-card-lift {
 		position: relative;
@@ -85,11 +13,6 @@
 	.game-card-lift img {
 		width: 100%;
 		display: inherit;
-	}
-
-	/* Still set by the dashboard summary tiles, which are not interactive */
-	.number-display-lift {
-		border-radius: var(--gw-radius-lg, 8px);
 	}
 }
 

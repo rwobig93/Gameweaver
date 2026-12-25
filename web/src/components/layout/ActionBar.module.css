@@ -4,17 +4,21 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--gw-space-2) var(--gw-space-3);
-		padding: var(--gw-space-3) var(--gw-space-4);
-		background: var(--gw-surface-1);
-		border: 1px solid var(--gw-border);
+		padding: var(--gw-frame-pad, var(--gw-space-3) var(--gw-space-4));
+		background: var(--gw-frame-bg, var(--gw-surface-1));
+		border: 1px solid var(--gw-frame-border, var(--gw-border));
 		border-radius: var(--gw-radius-lg);
-		box-shadow: var(--gw-elevation-raised);
+		box-shadow: var(--gw-frame-shadow, var(--gw-elevation-raised));
 	}
 
 	.sticky {
 		position: sticky;
 		bottom: var(--gw-space-2);
 		z-index: 5;
+		/* Stays a solid bar wherever it is, since the form scrolls under it */
+		padding: var(--gw-space-3) var(--gw-space-4);
+		background: var(--gw-surface-1);
+		border-color: var(--gw-border);
 		box-shadow: var(--gw-elevation-hover);
 	}
 

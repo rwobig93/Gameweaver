@@ -43,37 +43,4 @@
 				0 50%;
 		}
 	}
-
-	.background-color-shift {
-		overflow: hidden;
-	}
-
-	.background-color-shift::before {
-		content: "";
-		position: fixed;
-		top: 0;
-		left: 0;
-		width: max(98vw, 100%);
-		height: max(100vh, 100%);
-		z-index: -1;
-		pointer-events: none;
-		background: linear-gradient(45deg, var(--mud-palette-surface), var(--mud-palette-background), var(--mud-palette-primary));
-		background-size: 400% 400%;
-		animation: color-shift-gradient 8s linear infinite;
-	}
-
-	@keyframes color-shift-gradient {
-		0% {
-			transform: rotate(0deg) scale(3);
-			background-position: 0 20%;
-		}
-		50% {
-			transform: rotate(180deg) scale(3);
-			background-position: 100% 50%;
-		}
-		100% {
-			transform: rotate(360deg) scale(3);
-			background-position: 0 20%;
-		}
-	}
 }

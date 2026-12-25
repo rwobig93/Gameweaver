@@ -13,7 +13,7 @@
 	}
 
 	.icon {
-		font-size: 2.5rem;
+		font-size: var(--gw-icon-lg);
 		color: var(--gw-color-error);
 	}
 
@@ -24,7 +24,7 @@
 
 	.meta {
 		margin: 0;
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
 		color: var(--gw-text-muted);
 		overflow-wrap: anywhere;
 	}

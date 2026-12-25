@@ -5,6 +5,16 @@
 		gap: var(--gw-space-3);
 	}
 
+	.stretch {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+	}
+
+	.stretch > button[type="submit"] {
+		min-height: 40px;
+	}
+
 	.actions {
 		display: flex;
 		flex-wrap: wrap;

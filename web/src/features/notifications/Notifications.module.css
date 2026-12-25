@@ -44,7 +44,7 @@
 		text-align: center;
 		pointer-events: none;
 		background: var(--gw-color-error);
-		border-radius: 1.125rem;
+		border-radius: var(--gw-radius-pill);
 	}
 
 	/* Black or white, whichever reads on the theme's error colour */

@@ -30,7 +30,7 @@
 		place-items: center;
 		aspect-ratio: 460 / 215;
 		overflow: hidden;
-		font-size: 3rem;
+		font-size: var(--gw-icon-xl);
 		color: var(--gw-text-muted);
 		background: var(--gw-surface-2);
 		border-bottom: 1px solid var(--gw-border-subtle);

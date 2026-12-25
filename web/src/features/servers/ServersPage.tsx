@@ -188,28 +188,30 @@ export function ServersPage() {
 				<Text as="span" tone="muted" role="status">
 					{chosen.length === 0 ? "Select servers to start or stop several at once" : `${chosen.length} selected`}
 				</Text>
-				<Button
-					intent="success"
-					startIcon={<MdPlayArrow aria-hidden="true" />}
-					pending={working}
-					disabled={chosen.length === 0 || !chosen.some((server) => isStopped(server))}
-					onClick={() => void bulk("start")}
-				>
-					Start selected
-				</Button>
-				<Button
-					intent="neutral"
-					startIcon={<MdStop aria-hidden="true" />}
-					pending={working}
-					disabled={chosen.length === 0 || !chosen.some((server) => isRunning(server))}
-					onClick={() => void bulk("stop")}
-				>
-					Stop selected
-				</Button>
 				{chosen.length > 0 ? (
-					<Button intent="neutral" onClick={() => setSelected(new Set())}>
-						Clear selection
-					</Button>
+					<>
+						<Button
+							intent="success"
+							startIcon={<MdPlayArrow aria-hidden="true" />}
+							pending={working}
+							disabled={!chosen.some((server) => isStopped(server))}
+							onClick={() => void bulk("start")}
+						>
+							Start selected
+						</Button>
+						<Button
+							intent="neutral"
+							startIcon={<MdStop aria-hidden="true" />}
+							pending={working}
+							disabled={!chosen.some((server) => isRunning(server))}
+							onClick={() => void bulk("stop")}
+						>
+							Stop selected
+						</Button>
+						<Button intent="neutral" onClick={() => setSelected(new Set())}>
+							Clear selection
+						</Button>
+					</>
 				) : null}
 			</Card>
 			<DataTable

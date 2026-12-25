@@ -255,6 +255,16 @@ describe("ServerDetailPage", () => {
 		await waitFor(() => expect(remove).toHaveBeenCalledWith("s1", false));
 	});
 
+	it("offers no backup choice for a server without backups", async () => {
+		const user = userEvent.setup();
+		stub(server());
+		await renderWithApp(page());
+		await user.click(await screen.findByRole("button", { name: "More server actions" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Delete server" }));
+		expect(await screen.findByText("This server has no backups.")).toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: /Also delete/ })).not.toBeInTheDocument();
+	});
+
 	it("edits the limits, enables Save once something changed and saves against the read version", async () => {
 		const user = userEvent.setup();
 		stub(server());

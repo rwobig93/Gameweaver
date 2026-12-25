@@ -57,6 +57,6 @@
 
 	.icon {
 		display: inline-flex;
-		font-size: 1.125rem;
+		font-size: var(--gw-text-lg);
 	}
 }

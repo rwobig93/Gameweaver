@@ -39,7 +39,7 @@ test.describe("admin settings against the real server", () => {
 	test("an environment-forced setting is disabled with the reason", async ({ browser }) => {
 		const page = await pageFor(browser, admin);
 		await page.goto("/admin/settings");
-		const field = page.getByRole("spinbutton", { name: "commands.retention_days" });
+		const field = page.getByRole("spinbutton", { name: "Finished activity history (days)" });
 		await expect(field).toBeDisabled();
 		await expect(field).toHaveValue("45");
 		await expect(page.getByText(/Read-only:/).first()).toBeVisible();
@@ -48,7 +48,7 @@ test.describe("admin settings against the real server", () => {
 	test("files.max_upload_bytes persists and the upload validation follows it", async ({ browser }) => {
 		const page = await pageFor(browser, admin);
 		await page.goto("/admin/settings");
-		const field = page.getByRole("spinbutton", { name: "files.max_upload_bytes" });
+		const field = page.getByRole("spinbutton", { name: "Largest upload (bytes)" });
 		await field.fill("5");
 		await page.getByRole("button", { name: "Save changes" }).click();
 		await expect(page.getByRole("alert").first()).toBeVisible();
@@ -60,7 +60,7 @@ test.describe("admin settings against the real server", () => {
 		await page.getByRole("button", { name: "Save changes" }).click();
 		await expect(page.getByText("Settings saved", { exact: true })).toBeVisible();
 		await page.reload();
-		await expect(page.getByRole("spinbutton", { name: "files.max_upload_bytes" })).toHaveValue(String(MIB));
+		await expect(page.getByRole("spinbutton", { name: "Largest upload (bytes)" })).toHaveValue(String(MIB));
 
 		const created = await admin.call<{ id: string }>("POST", "/api/v1/games", { name: "Upload cap", source_kind: "manual", supports_linux: true });
 		expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -89,7 +89,7 @@ test.describe("admin settings against the real server", () => {
 		const page = await pageFor(browser, admin);
 		await page.goto("/admin/settings");
 		const zone = page.getByRole("region", { name: "Danger zone" });
-		await zone.getByRole("switch", { name: "auth.sso_only" }).click();
+		await zone.getByRole("switch", { name: "Sign in with a provider only" }).click();
 		await zone.getByRole("button", { name: "Apply danger zone changes" }).click();
 		const dialog = page.getByRole("alertdialog");
 		await expect(dialog).toContainText("/login?local=1");

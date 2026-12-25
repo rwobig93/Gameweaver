@@ -176,115 +176,122 @@ export function DataTable<T>({
 
 	return (
 		<div className={cx(classes.root, cards ? undefined : classes.framed)} data-density={density} aria-busy={loading || fetching}>
-			<div className={classes.toolbar}>
-				<div role="status" className={classes.live}>
-					{updates > 0 ? (
-						<button type="button" className={classes.pill} onClick={() => setShown({ rows: incoming, viewKey })}>
-							{updates} updated - show
-						</button>
-					) : null}
-				</div>
-				{cards ? null : (
-					<fieldset className={classes.density}>
-						<legend className={classes.srOnly}>Row density</legend>
-						<button type="button" className={classes.densityButton} aria-pressed={density === "compact"} onClick={() => chooseDensity("compact")}>
-							<MdViewHeadline aria-hidden="true" />
-							<span className={classes.srOnly}>Compact rows</span>
-						</button>
-						<button
-							type="button"
-							className={classes.densityButton}
-							aria-pressed={density === "comfortable"}
-							onClick={() => chooseDensity("comfortable")}
-						>
-							<MdViewAgenda aria-hidden="true" />
-							<span className={classes.srOnly}>Comfortable rows</span>
-						</button>
-					</fieldset>
-				)}
-			</div>
 			{error ? (
 				<p role="alert" className={classes.stale}>
 					{error.message} - showing the last loaded data.
 				</p>
 			) : null}
-			<div className={classes.body} ref={setBody}>
-				{cards ? (
-					<ul className={classes.cards} aria-label={label}>
-						{loading
-							? skeletonRows().map((key) => (
-									<li key={key} className={classes.card}>
-										<Skeleton />
-										<Skeleton />
-									</li>
-								))
-							: visible.map((row) => (
-									<li key={rowKey(row)} className={classes.card}>
-										<div className={classes.cardTitle}>{primary?.cell(row)}</div>
-										<dl className={classes.cardFields}>
-											{columns
-												.filter((column) => column !== primary)
-												.map((column) => (
-													<div key={column.id} className={classes.cardField}>
-														<dt>{column.header}</dt>
-														<dd>{column.cell(row)}</dd>
-													</div>
-												))}
-										</dl>
-									</li>
-								))}
-					</ul>
-				) : (
-					<div className={classes.scroll}>
-						<table className={cx(classes.table, visible.length > VIRTUAL_ROW_THRESHOLD && classes.virtual)} aria-labelledby={captionId}>
-							<caption id={captionId} className={classes.srOnly}>
-								{label}
-							</caption>
-							<thead>
-								<tr>
-									{columns.map((column) => (
-										<th
-											key={column.id}
-											scope="col"
-											className={cx(column.align === "end" && classes.end)}
-											aria-sort={column.sortField ? sortState(sort, column.sortField) : undefined}
-										>
-											{column.sortField && onSort ? (
-												<button type="button" className={classes.sortButton} onClick={() => onSort(column.sortField as string)}>
-													{column.header}
-													<SortIcon sort={sort} field={column.sortField} />
-												</button>
-											) : (
-												column.header
-											)}
-										</th>
-									))}
-								</tr>
-							</thead>
-							<tbody>
-								{loading
-									? skeletonRows().map((key) => (
-											<tr key={key}>
-												{columns.map((column) => (
-													<td key={column.id}>
-														<Skeleton />
-													</td>
-												))}
-											</tr>
-										))
-									: visible.map((row) => (
-											<tr key={rowKey(row)}>
-												{columns.map((column) => (
-													<td key={column.id} className={cx(column.align === "end" && classes.end)}>
-														{column.cell(row)}
-													</td>
-												))}
-											</tr>
-										))}
-							</tbody>
-						</table>
+			<div className={classes.head}>
+				<div className={classes.toolbar}>
+					<div role="status" className={classes.live}>
+						{updates > 0 ? (
+							<button type="button" className={classes.pill} onClick={() => setShown({ rows: incoming, viewKey })}>
+								{updates} updated - show
+							</button>
+						) : null}
 					</div>
-				)}
+					{cards ? null : (
+						<fieldset className={classes.density}>
+							<legend className={classes.srOnly}>Row density</legend>
+							<button
+								type="button"
+								className={classes.densityButton}
+								aria-pressed={density === "compact"}
+								onClick={() => chooseDensity("compact")}
+							>
+								<MdViewHeadline aria-hidden="true" />
+								<span className={classes.srOnly}>Compact rows</span>
+							</button>
+							<button
+								type="button"
+								className={classes.densityButton}
+								aria-pressed={density === "comfortable"}
+								onClick={() => chooseDensity("comfortable")}
+							>
+								<MdViewAgenda aria-hidden="true" />
+								<span className={classes.srOnly}>Comfortable rows</span>
+							</button>
+						</fieldset>
+					)}
+				</div>
+				<div className={classes.body} ref={setBody}>
+					{cards ? (
+						<ul className={classes.cards} aria-label={label}>
+							{loading
+								? skeletonRows().map((key) => (
+										<li key={key} className={classes.card}>
+											<Skeleton />
+											<Skeleton />
+										</li>
+									))
+								: visible.map((row) => (
+										<li key={rowKey(row)} className={classes.card}>
+											<div className={classes.cardTitle}>{primary?.cell(row)}</div>
+											<dl className={classes.cardFields}>
+												{columns
+													.filter((column) => column !== primary)
+													.map((column) => (
+														<div key={column.id} className={classes.cardField}>
+															<dt>{column.header}</dt>
+															<dd>{column.cell(row)}</dd>
+														</div>
+													))}
+											</dl>
+										</li>
+									))}
+						</ul>
+					) : (
+						<div className={classes.scroll}>
+							<table className={cx(classes.table, visible.length > VIRTUAL_ROW_THRESHOLD && classes.virtual)} aria-labelledby={captionId}>
+								<caption id={captionId} className={classes.srOnly}>
+									{label}
+								</caption>
+								<thead>
+									<tr>
+										{columns.map((column) => (
+											<th
+												key={column.id}
+												scope="col"
+												className={cx(column.align === "end" && classes.end)}
+												aria-sort={column.sortField ? sortState(sort, column.sortField) : undefined}
+											>
+												{column.sortField && onSort ? (
+													<button type="button" className={classes.sortButton} onClick={() => onSort(column.sortField as string)}>
+														{column.header}
+														<SortIcon sort={sort} field={column.sortField} />
+													</button>
+												) : (
+													column.header
+												)}
+											</th>
+										))}
+									</tr>
+								</thead>
+								<tbody>
+									{loading
+										? skeletonRows().map((key) => (
+												<tr key={key}>
+													{columns.map((column) => (
+														<td key={column.id}>
+															<Skeleton />
+														</td>
+													))}
+												</tr>
+											))
+										: visible.map((row) => (
+												<tr key={rowKey(row)}>
+													{columns.map((column) => (
+														<td key={column.id} className={cx(column.align === "end" && classes.end)}>
+															{column.cell(row)}
+														</td>
+													))}
+												</tr>
+											))}
+								</tbody>
+							</table>
+						</div>
+					)}
+				</div>
 			</div>
 		</div>
 	);

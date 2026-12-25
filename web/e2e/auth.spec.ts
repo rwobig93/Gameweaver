@@ -65,11 +65,11 @@ test.describe("provider sign-in", () => {
 		await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 	});
 
-	test("a forged return path on the landing page goes to the dashboard", async ({ page }) => {
+	test("a forged return path on the landing page goes to the dashboard", async ({ page, baseURL }) => {
 		await page.route("**/api/v1/session", (route) => respond(route, SESSION));
 		await page.goto("/login/sso?flow=login&result=ok&return_to=%2F%2Fevil.example");
 		await expect(page.getByRole("heading", { name: "Dashboard", level: 1 })).toBeVisible();
-		expect(new URL(page.url()).host).toBe("127.0.0.1:5173");
+		expect(new URL(page.url()).origin).toBe(baseURL);
 	});
 
 	test("a failed provider sign-in explains why and offers a retry", async ({ page }) => {

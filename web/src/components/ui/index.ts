@@ -19,7 +19,6 @@ export { PasswordField, type PasswordFieldProps } from "./PasswordField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { generatePassword } from "./password";
 export { RadioGroup, type RadioGroupProps, type RadioOption } from "./RadioGroup";
-export { SectionHeader, type SectionHeaderProps, type SectionLevel, type SectionTone } from "./SectionHeader";
 export { SegmentedControl, type SegmentedControlProps, type SegmentOption } from "./SegmentedControl";
 export { Select, type SelectOption, type SelectProps } from "./Select";
 export { Skeleton, type SkeletonProps } from "./Skeleton";

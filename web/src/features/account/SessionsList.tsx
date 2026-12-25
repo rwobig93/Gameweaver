@@ -8,7 +8,6 @@ import { sessionClient } from "@/features/shell/session";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
-import classes from "./Account.module.css";
 import { accountApi } from "./api";
 
 function when(iso: string): string {
@@ -54,7 +53,7 @@ export function SessionsList() {
 							</>
 						),
 					},
-					{ id: "address", header: "Address", cell: (entry) => <span className={classes.nowrap}>{entry.ip ?? "Unknown"}</span> },
+					{ id: "address", header: "Address", nowrap: true, cell: (entry) => entry.ip ?? "Unknown" },
 					{ id: "started", header: "Started", cell: (entry) => when(entry.created_at) },
 					{ id: "active", header: "Last active", cell: (entry) => when(entry.last_seen_at) },
 					{
@@ -62,14 +61,10 @@ export function SessionsList() {
 						header: "Actions",
 						hideHeader: true,
 						align: "end",
+						nowrap: true,
 						cell: (entry) =>
 							entry.current ? null : (
-								<Button
-									intent="error"
-									className={classes.nowrap}
-									pending={revoke.isPending && revoke.variables === entry.id}
-									onClick={() => revoke.mutate(entry.id)}
-								>
+								<Button intent="error" pending={revoke.isPending && revoke.variables === entry.id} onClick={() => revoke.mutate(entry.id)}>
 									Revoke
 								</Button>
 							),

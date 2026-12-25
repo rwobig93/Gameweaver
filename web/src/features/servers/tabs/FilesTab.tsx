@@ -382,8 +382,10 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 												}
 											>
 												{isDir ? <MdFolder aria-hidden="true" /> : <MdDescription aria-hidden="true" />}
-												<span>{entry.name}</span>
-												{entry.kind === "file" ? <span className={classes.size}>{formatBytes(entry.size_bytes)}</span> : null}
+												<span className={classes.fileText}>
+													<span className={classes.fileName}>{entry.name}</span>
+													{entry.kind === "file" ? <span className={classes.size}>{formatBytes(entry.size_bytes)}</span> : null}
+												</span>
 											</button>
 											{entry.kind === "file" ? (
 												<IconButton label={`Download ${entry.name}`} intent="neutral" onClick={() => void download(entry)}>

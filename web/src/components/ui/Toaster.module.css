@@ -49,7 +49,7 @@
 	.icon {
 		flex: none;
 		margin-top: 2px;
-		font-size: 1.25rem;
+		font-size: var(--gw-text-xl);
 		color: var(--tone);
 	}
 
@@ -64,7 +64,7 @@
 
 	.description {
 		margin: var(--gw-space-1) 0 0;
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
 		color: var(--gw-text-muted);
 		overflow-wrap: anywhere;
 	}

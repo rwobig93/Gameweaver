@@ -36,7 +36,6 @@ import {
 	PasswordField,
 	ProgressBar,
 	RadioGroup,
-	SectionHeader,
 	SegmentedControl,
 	Select,
 	Skeleton,
@@ -406,7 +405,6 @@ export function KitGallery() {
 					/>
 				</>
 			) : null}
-			<SectionHeader title="Section header alone" actions={<Button intent="neutral">Manage</Button>} />
 			<Card>
 				<Text>A card is a surface without a title.</Text>
 			</Card>

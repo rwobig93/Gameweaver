@@ -126,6 +126,7 @@ export function ModsTab({ server, canWrite }: { server: Server; canWrite: boolea
 									canWrite ? (
 										<Switch
 											label={`Enable ${mod.name || mod.external_id}`}
+											hideLabel
 											checked={mod.enabled}
 											disabled={toggle.isPending}
 											onCheckedChange={() => toggle.mutate(mod)}

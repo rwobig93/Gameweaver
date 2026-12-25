@@ -7,7 +7,7 @@
 		appearance: none;
 		background: var(--mud-palette-action-disabled-background);
 		border: 0;
-		border-radius: 4px;
+		border-radius: var(--gw-radius-sm);
 	}
 
 	.bar::-webkit-progress-bar {
@@ -16,12 +16,12 @@
 
 	.bar::-webkit-progress-value {
 		background: var(--gw-color-primary);
-		border-radius: 4px;
+		border-radius: var(--gw-radius-sm);
 	}
 
 	.bar::-moz-progress-bar {
 		background: var(--gw-color-primary);
-		border-radius: 4px;
+		border-radius: var(--gw-radius-sm);
 	}
 
 	.bar:indeterminate {

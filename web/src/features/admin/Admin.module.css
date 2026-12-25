@@ -65,16 +65,6 @@
 		clear: left;
 	}
 
-	/* The column header names the switch, so its own label is for assistive technology */
-	.switchOnly label {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
-	}
-
 	/* Takes a whole row of the toolbar it sits in */
 	.filterForm {
 		display: flex;
@@ -98,18 +88,6 @@
 
 	.detail {
 		font-weight: 400;
-	}
-
-	.nowrap {
-		flex-wrap: nowrap;
-		white-space: nowrap;
-	}
-
-	/* Room for every admin link in the form column too; narrow screens keep the sideways scroll */
-	@media (min-width: 768px) {
-		.nav ul {
-			flex-wrap: wrap;
-		}
 	}
 
 	.log {

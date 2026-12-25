@@ -96,6 +96,7 @@ export function AddHostDialog({ triggerLabel = "Add host", triggerVariant = "fil
 				</Button>
 			}
 			title="Add host"
+			size="lg"
 			description={
 				created
 					? "Run the commands on the new host. The token works once and is shown only here."

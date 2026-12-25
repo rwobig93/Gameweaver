@@ -82,13 +82,12 @@ export function JobsPage() {
 			id: "enabled",
 			header: "Enabled",
 			cell: (job) => (
-				<span className={classes.switchOnly}>
-					<Switch
-						label={`${jobName(job.name)} enabled`}
-						checked={job.enabled}
-						onCheckedChange={(enabled) => toggle.mutate({ name: job.name, enabled })}
-					/>
-				</span>
+				<Switch
+					label={`${jobName(job.name)} enabled`}
+					hideLabel
+					checked={job.enabled}
+					onCheckedChange={(enabled) => toggle.mutate({ name: job.name, enabled })}
+				/>
 			),
 		},
 		{
@@ -96,8 +95,9 @@ export function JobsPage() {
 			header: "Actions",
 			hideHeader: true,
 			align: "end",
+			nowrap: true,
 			cell: (job) => (
-				<Stack direction="row" gap="sm" className={classes.nowrap}>
+				<Stack direction="row" gap="sm">
 					<Button
 						intent="neutral"
 						aria-label={`${job.running ? "Running" : "Run now"} for ${jobName(job.name)}`}

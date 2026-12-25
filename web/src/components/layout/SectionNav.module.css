@@ -9,6 +9,12 @@
 		scrollbar-width: thin;
 	}
 
+	@media (min-width: 768px) {
+		.wrap {
+			flex-wrap: wrap;
+		}
+	}
+
 	.item {
 		display: flex;
 		flex: none;

@@ -61,12 +61,20 @@ export function DeleteServerDialog({ server, open, onOpenChange, onDelete }: Del
 					autoComplete="off"
 					spellCheck={false}
 				/>
-				<Switch
-					label={count === null ? "Also delete its backups" : `Also delete ${count} ${count === 1 ? "backup" : "backups"}`}
-					checked={alsoBackups}
-					onCheckedChange={setAlsoBackups}
-				/>
-				<Text tone="muted">{alsoBackups ? "The backups are deleted with the server." : "The backups are kept and can still be downloaded."}</Text>
+				{count === 0 ? (
+					<Text tone="muted">This server has no backups.</Text>
+				) : (
+					<>
+						<Switch
+							label={count === null ? "Also delete its backups" : `Also delete ${count} ${count === 1 ? "backup" : "backups"}`}
+							checked={alsoBackups}
+							onCheckedChange={setAlsoBackups}
+						/>
+						<Text tone="muted">
+							{alsoBackups ? "The backups are deleted with the server." : "The backups are kept and can still be downloaded."}
+						</Text>
+					</>
+				)}
 			</Stack>
 		</AlertDialog>
 	);

@@ -14,4 +14,6 @@ pnpm typecheck
 log_info "pnpm lint"
 pnpm lint
 
+bash "$GW_ROOT/scripts/ci/check-styles.sh"
+
 log_ok "web checks passed"

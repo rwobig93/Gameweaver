@@ -1,15 +1,4 @@
 @layer components {
-	/* Eight figures: two or four per row, so no row is left with an orphan */
-	ul.tiles {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-
-	@media (min-width: 900px) {
-		ul.tiles {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
-		}
-	}
-
 	.attention {
 		margin: 0;
 		padding: 0;

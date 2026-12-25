@@ -11,10 +11,12 @@ export interface MfaCodeFormProps {
 	submitLabel?: string;
 	/** Move focus into the code field when the form appears. */
 	focusOnMount?: boolean;
+	/** Full-width buttons stacked under the field, as on the sign-in pages. */
+	stretch?: boolean;
 }
 
 /** Authenticator or recovery code entry that posts to `POST /api/v1/auth/mfa`; used by the sign-in challenge and the step-up prompt. */
-export function MfaCodeForm({ onVerified, submitLabel = "Confirm", focusOnMount = false }: MfaCodeFormProps) {
+export function MfaCodeForm({ onVerified, submitLabel = "Confirm", focusOnMount = false, stretch = false }: MfaCodeFormProps) {
 	const [code, setCode] = useState("");
 	const [useRecovery, setUseRecovery] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -60,7 +62,7 @@ export function MfaCodeForm({ onVerified, submitLabel = "Confirm", focusOnMount 
 				error={error}
 				required
 			/>
-			<div className={classes.actions}>
+			<div className={stretch ? classes.stretch : classes.actions}>
 				<Button type="submit" intent="primary" variant="filled" pending={pending} disabled={code.trim() === ""}>
 					{submitLabel}
 				</Button>

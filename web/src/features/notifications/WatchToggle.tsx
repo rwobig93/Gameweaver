@@ -41,7 +41,7 @@ export function WatchToggle({ kind, id, name }: WatchToggleProps) {
 	const watching = state.data.watching;
 	return (
 		<Button
-			intent="secondary"
+			intent="neutral"
 			aria-pressed={watching}
 			aria-label={`${watching ? "Stop watching" : "Watch"} ${name}`}
 			startIcon={watching ? <MdNotifications aria-hidden="true" /> : <MdNotificationsNone aria-hidden="true" />}

@@ -75,10 +75,14 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 | `--gw-elevation-raised`, `--gw-elevation-hover`, `--gw-elevation-overlay` | Shadows. The numbered `--gw-elevation-N` shadows remain for existing components |
 | `--gw-state-hover`, `--gw-state-selected`, `--gw-disabled-opacity`, `--gw-focus-ring` | Interaction states; the focus ring is an `outline` shorthand |
 | `--gw-text-xs` to `--gw-text-2xl`, `--gw-font-sans`, `--gw-font-mono` | Type |
-| `--gw-space-N`, `--gw-radius-sm`, `--gw-radius`, `--gw-radius-lg` | 4px spacing scale; radii of 4, 6 and 8px |
+| `--gw-space-N`, `--gw-radius-sm`, `--gw-radius`, `--gw-radius-lg`, `--gw-radius-pill` | 4px spacing scale; radii of 4, 6 and 8px, and the pill |
+| `--gw-icon-lg`, `--gw-icon-xl` | Large decorative icons |
+| `--gw-shade`, `--gw-shimmer` | Hover darkening of a filled control; the loading wave of `Skeleton` |
 | `--gw-content-wide`, `--gw-content-form` | Content column widths |
 
 `--gw-ink` (black on light themes, white on dark ones) only feeds other tokens.
+
+Raw colours, shadows, radii and font sizes belong in `web/src/styles/`. `scripts/ci/check-styles.sh` (run by `check-web.sh`) fails on a literal anywhere else in `web/src`, test files apart; percentage radii and `0` pass. The script names the few files that hold colour data or SVG viewBox units, with the reason.
 
 ### Custom theme derivation
 
@@ -116,9 +120,9 @@ Dark and Darker use their own opaque surface, text and border colours, with card
 
 ### Effects
 
-- `background.css`: the fixed dot-matrix background (`.background-perlin-noise`, rendered by `ThemeBackground`: `aria-hidden`, `pointer-events: none`, behind content) and the alternative colour-shift background. The mask image is `public/images/perlin-noise-mask.png`.
+- `background.css`: the fixed dot-matrix background (`.background-perlin-noise`, rendered by `ThemeBackground`: `aria-hidden`, `pointer-events: none`, behind content). The mask image is `public/images/perlin-noise-mask.png`.
 - `animations.css`: alert pulses and glows, status borders, and the Gamer Mode rainbow effects.
-- `effects.css`: hover elevation for interactive cards (`.game-card-lift`), the media scrim for cards with a cover image (`.darken-content`), host card tilt, overlay helpers.
+- `effects.css`: hover elevation for interactive cards (`.game-card-lift`).
 - `reduced-motion.css`: disables animations when the OS asks for reduced motion (unless `data-motion="full"`) or `data-motion="reduced"`, and pauses animations while `data-hidden` is set.
 
 Gamer Mode effects (`.rainbow-text`, `.border-rainbow`, `.border-rainbow-glow`) only apply under `:root[data-gamer]`. Blurred halos (`.border-rainbow-glow`, `.border-status-default`) render on hover, and the rainbow glow also when the element has `data-running`; `.border-status-success` and `.border-status-error` always animate.
@@ -159,20 +163,22 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 | --- | --- |
 | `PageLayout` | Centred content column, `width="wide"` or `"form"`, 24px between blocks |
 | `PageHeader` | The `h1` with `meta`, `actions`, `breadcrumbs` and `description` |
-| `SectionNav` | Links between the pages of one area |
+| `SectionNav` | Links between the pages of one area; `wrap` for a long list instead of sideways scrolling |
 | `Section` | Titled surface with `actions`, `tone`, `flush` (tables and lists edge to edge) and `footer` |
-| `ActionBar` | Save and discard row, `sticky` for long forms |
+| `ActionBar` | Save and discard row, `sticky` for long forms; draws no box of its own inside a `Section` or `Dialog` unless sticky |
 | `Stack` | Column or wrapping row with a standard gap |
 | `DataTable`, `ListToolbar`, `Pagination` | [List pages](#list-pages) |
-| `SimpleTable` | Short table without sorting or paging; cards below 768px |
+| `SimpleTable` | Short table without sorting or paging; cards below 768px; a `nowrap` column keeps short values and row actions on one line |
 | `KeyValueList` | Label and value facts |
-| `CardGrid` with `StatTile` or `EntityCard` | Figures and entity cards as a list |
+| `CardGrid` with `StatTile` or `EntityCard` | Figures and entity cards as a list; `columns={4}` for an even tile grid |
 
 ### Controls
 
 - `ui/` actions: Button (`outlined` default, `filled` or `text`; intents primary, secondary, tertiary, success, warning, error, info, neutral; `pending` disables and shows a spinner; `asChild` styles a link), IconButton (requires `label`), CopyButton, SegmentedControl
-- Forms: Field, TextField, PasswordField (visibility toggle, 24 character `crypto.getRandomValues` generator, `autocomplete` set for password managers), TextArea, FileInput, Select (Radix; `showLabel` in forms), Combobox (own ARIA 1.2 implementation, no Radix primitive exists), Switch, Checkbox, CheckboxGroup, RadioGroup, FormRow
-- Feedback and display: Alert, Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labelled danger button; rejecting `onConfirm` keeps it open), Tooltip, Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, Text, CodeBlock, Tabs, SectionHeader (deprecated; use `Section`)
+- Forms: Field, TextField, PasswordField (visibility toggle, 24 character `crypto.getRandomValues` generator, `autocomplete` set for password managers), TextArea, FileInput, Select (Radix; `showLabel` in forms), Combobox (own ARIA 1.2 implementation, no Radix primitive exists), Switch (`hideLabel` where a column header names it), Checkbox, CheckboxGroup, RadioGroup, FormRow
+- Feedback and display: Alert, Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labelled danger button; rejecting `onConfirm` keeps it open), Tooltip, Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, Text, CodeBlock, Tabs
+- `Dialog size="lg"` gives wide content such as commands to copy more room
+- `intent="neutral"` also covers Cancel, Close and Watch
 - Accent colours used as text are mixed with `--gw-ink`, so a light custom accent stays readable
 - Tables, empty states and toolbars draw their own frame; inside a `Section`, `Card` or dialog the `--gw-frame-*` properties remove it
 - Toasts: errors persist until dismissed, other tones close after 6 s; Radix pauses the timer on hover and focus
@@ -259,13 +265,13 @@ TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside 
 - `toListQuery(search, filterKeys?)` gives the API query object (`q`, `sort`, `dir`, `page`, `per_page`, `filter[key]`); `listQueryKey(featureKey, search)` appends it to the feature's key from `keys.ts` so each view caches separately. Use `placeholderData: keepPreviousData` so paging keeps the old rows visible.
 - `DataTable` takes column definitions, `rows`, `loading` (first load), `fetching`, `error`, `sort`/`onSort`, `filtered`/`onClearFilters`, an `empty` node and `viewKey` (the serialised search). It renders skeleton rows, `ErrorState`, the empty node, or "No results" with Clear filters. Sort headers are buttons with `aria-sort`. Below 768px it renders a card list (`primary` column is the card title). Sorting is server-side; there is no client-side sort.
 - While the pointer is over the table or focus is inside it, incoming rows are held and an "N updated - show" pill applies them; a change of `viewKey` (the user sorted, filtered or paged) applies immediately.
-- Density (compact, comfortable) persists in `localStorage` as `gw.table-density`.
+- Density (compact, comfortable) persists in `localStorage` as `gw.table-density`; its switch sits over the end of the header row.
 - `ListToolbar` is the search box plus filter chip groups (`aria-pressed`; pressing the active chip clears it). Other filter controls go in as children and view switches in `end`. Below 768px the filters collapse behind "Filters (n)". `Pagination` shows the range and previous and next, and nothing when there are no items.
 - No inline `style` anywhere, so row virtualisation by absolute positioning (TanStack Virtual) is not used. Server pages are capped at 200 rows; above 200 rows the table class `virtual` sets `content-visibility: auto` on rows as a best effort.
 
 ## Games and profiles pages
 
-`features/games` and `features/profiles` own the `/games` and `/profiles` routes. Lists follow the list pattern (`useListSearch`); the games grid and table choice and the name overlay are `localStorage` preferences, not URL filters, because every URL filter is sent to the API as `filter[...]`. The API rejects keys it does not list with 400, so `GamesApi` and `ProfilesApi` pass their accepted filter keys (`source`, `os`, `has_servers`; `game_id`, `kind`) to `toListQuery`, which drops any other. Profile pages keep the document as a draft over the stored profile (`definition.ts` holds the pure edit helpers), save with `expected_version` and map `location: message` validation text onto the named setting. `UnsavedGuard` blocks leaving the page with `useBlocker`. `PriorityReorder` is the shared reorder list: pointer drag, Arrow keys on the handle and Move up and Move down buttons (WCAG 2.5.7). `RawFileEditor` lazy-loads CodeMirror 6 (pinned `@codemirror/*` packages; INI uses the `properties` legacy mode) and shows a notice instead of an editor for binary files. Version file uploads use `XMLHttpRequest` because `fetch` cannot report upload progress; they bypass the shared transport, so a session or step-up prompt does not retry them.
+`features/games` and `features/profiles` own the `/games` and `/profiles` routes. Lists follow the list pattern (`useListSearch`); the games grid and table choice and the name overlay are `localStorage` preferences, not URL filters, because every URL filter is sent to the API as `filter[...]`. The API rejects keys it does not list with 400, so `GamesApi` and `ProfilesApi` pass their accepted filter keys (`source`, `os`, `has_servers`; `game_id`, `kind`) to `toListQuery`, which drops any other. Profile pages keep the document as a draft over the stored profile (`definition.ts` holds the pure edit helpers), save with `expected_version` and map `location: message` validation text onto the named setting. `UnsavedGuard` blocks leaving the page with `useBlocker`. `PriorityReorder` is the shared reorder list: pointer drag, Arrow keys on the handle and Move up and Move down buttons (WCAG 2.5.7). `RawFileEditor` lazy-loads CodeMirror 6 (pinned `@codemirror/*` packages; INI uses the `properties` legacy mode) and shows a notice instead of an editor for binary files. Syntax colours are classes over the theme tokens (`@lezer/highlight` tags in `RawFileEditorView`), since the CodeMirror palette only suits a white page. Version file uploads use `XMLHttpRequest` because `fetch` cannot report upload progress; they bypass the shared transport, so a session or step-up prompt does not retry them.
 
 ## Auth pages
 
@@ -273,11 +279,11 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 
 - `/login` loads `GET /api/v1/auth/providers` in its route loader (a failed lookup shows the form). `ProviderButtons` renders plain links to `/api/v1/auth/oidc/<slug>/start?return_to=...`, a full navigation on purpose because the server sets the binding cookie and redirects. The form is hidden when `sso_only` is on unless `?local=1` is set or no provider exists.
 - `/login/sso` (`routes/login_.sso.tsx`; the trailing underscore keeps it from nesting under the login page) is where the server redirects after a provider round trip, with `flow`, `result`, `reason` and `return_to`. `validateSearch` runs `cleanReturnTo` again because the query string can be forged. On `result=ok` it reloads the session and goes to enrollment (`mfa_enrollment_required`), the code page (403 `mfa_required`) or the return path; on failure `ssoFailureMessage` maps the server's reason code to text. `ApiBindings` leaves the global 403 routing alone on this page so it can decide. A provider `redirect_url` is only opened when `safeProviderUrl` says it is https.
-- `/mfa` is the sign-in challenge. `MfaCodeForm` (in `features/shell`) is the code and recovery-code form shared with the step-up dialog. `_authed` redirects to `/mfa` on 403 `mfa_required` and to `/account/mfa` while the session says `mfa_enrollment_required`, so no shell route renders before either is done.
+- `/mfa` is the sign-in challenge. `MfaCodeForm` (in `features/shell`) is the code and recovery-code form shared with the step-up dialog; `stretch` gives it the full-width buttons of the sign-in pages. `_authed` redirects to `/mfa` on 403 `mfa_required` and to `/account/mfa` while the session says `mfa_enrollment_required`, so no shell route renders before either is done.
 - `/account/mfa` (`MFA_ENROLL_PATH`) is the enrollment page, outside the shell because the rest of the API refuses the session while enrollment is required. It asks for the current password first, shows the server-made QR (`qr_svg`) as an `<img>` with a `data:` source, so no inline style or script is involved, plus the manual key, confirms a code and shows the recovery codes once with copy and download. They are kept in component state only. An account without a password gets 403 `reauth_required` and is offered re-authentication at a provider that supports it (`reauth_supported`) or a fresh sign-in, then retries within 5 minutes.
 - Email pages read the token from the URL fragment (`#token=...`, the form the server's emails use), never from the query, and remove it from the address bar: `/reset-password`, `/accept-invitation` and `/verify-email`. `/forgot-password` shows one fixed confirmation for every address. `GET /api/v1/auth/providers` carries `registration_enabled`: the sign-in page shows a "Create an account" link to `/register` only when it is true, and `/register` says "Registration is not open" up front when it is false. The server's 404 on submit stays as the fallback.
 - `ReauthModal` (mounted in the root route) answers a 401 on any request except the session probe and `/api/v1/auth/*`: `ApiTransport` calls the `reauth` handler, the dialog signs the user in over the page that stays mounted (so route state and drafts survive), and the failed request is sent once more. A different account is refused and signed out again. Dismissing the dialog falls back to the redirect to `/login?return_to=...`.
-- `features/email/SmtpSettingsForm` edits the `smtp.*` settings (read from `GET /api/v1/settings`, saved with `PATCH`). Validate sends the unsaved values to `POST /api/v1/admin/smtp/validate`; Send test email saves what changed and then calls `POST /api/v1/admin/smtp/test`, because the server only tests the saved settings. The setup step unlocks Finish only after an accepted test and locks it again on any edit. The password is write-only: empty means keep. The switch for skipping certificate checks is worded "Trust all certificates (no verification)".
+- `features/email/SmtpSettingsForm` (`saveVariant="outlined"` on setup, where Finish is the filled button) edits the `smtp.*` settings (read from `GET /api/v1/settings`, saved with `PATCH`). Validate sends the unsaved values to `POST /api/v1/admin/smtp/validate`; Send test email saves what changed and then calls `POST /api/v1/admin/smtp/test`, because the server only tests the saved settings. The setup step unlocks Finish only after an accepted test and locks it again on any edit. The password is write-only: empty means keep. The switch for skipping certificate checks is worded "Trust all certificates (no verification)".
 - Tests: component tests next to each form, and `e2e/auth.spec.ts` against the dev server with mocked `/api` answers. The real-server smoke clicks "Do this later" on the email step.
 
 ## Console and metrics components
@@ -289,7 +295,7 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 - `LogList` is `role="log"` with `aria-live="off"` and is focusable for keyboard scrolling. It follows the end until the user scrolls up, then shows "Jump to latest (N new)". A separate visually hidden `role="status"` announces only "Following" and "Paused". Rows use `content-visibility: auto` instead of absolute-positioned virtualisation, because inline `style` is blocked by the CSP. Search highlights matches, "Matches only" filters, wrap and timestamp switches, "Download visible" saves the buffer as text.
 - `CommandInput` (also exported as `ConsoleInput`) is disabled with a visible reason when the server is stopped or `canWrite` is false. Enter sends, Up and Down walk an in-memory history of 100, Escape leaves the field (`onLeave`, default blur). The RCON switch shows when `rconAvailable` and the primary step is selected; replies are added to the console as local lines. `step` is sent with the input only for non-primary steps.
 - `ConsoleView` shows the step selector only when `steps` has more than one entry. `LogViewer` lists the server's logs, shows the last 256 lines of one and links the full download. `XtermView` lazy-loads xterm.js (scrollback 5000, links only for http and https, game output re-encoded to colour codes only).
-- Metrics: `MetricsPanel` has a range selector (5m, 1h, 24h, 7d) and one `MetricChart` per metric (chart, text summary of current, average and maximum, and a "Show as table" switch). Network is hidden when the response says `network_available: false` and no live sample carries network figures. `TimeSeriesChart` is a plain SVG line chart (no chart library, no animation, no inline style) named by its `<title>`. Live `server_metrics` events extend the 5m and 1h ranges, bounded to 2000 points.
+- Metrics: `MetricsPanel` has a range selector (5m, 1h, 24h, 7d) and one `MetricChart` per metric (chart, text summary of current, average and maximum, and a "Show as table" switch). Network is hidden when the response says `network_available: false` and no live sample carries network figures. `TimeSeriesChart` is a plain SVG line chart (no chart library, no animation, no inline style) named by its `<title>`; its viewBox follows the rendered width, so axis text keeps its size in narrow columns. Live `server_metrics` events extend the 5m and 1h ranges, bounded to 2000 points.
 - Tests: `ansi.test.ts`, `segments.test.ts`, `buffer.test.ts` (50k lines stay at the cap), `Console.test.tsx`, `Metrics.test.tsx`.
 
 ## Hosts pages
@@ -336,6 +342,8 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 `features/schedules` holds `SchedulesPanel` (mounted by the server page's Schedules tab), `ScheduleDialog` (cadence, action, warnings, missed-run policy), `RunsDialog` (bounded run history) and `form.ts` (the form model and its validation). The next run times shown in the dialog come from `POST /api/v1/servers/{id}/schedule-preview`, so the zone and DST rules stay on the server.
 
 ## Admin pages
+
+Settings and jobs are shown under the names in `features/admin/labels.ts`; a key without an entry gets a name derived from it.
 
 `routes/_authed/admin.tsx` is the layout of every admin page: it renders `AdminNav` (`features/admin/AdminNav.tsx`, which lists the sections the session may open) above the outlet. Each admin route calls `requireVerb(session, verb)` (`features/admin/guard.ts`) in `beforeLoad`, which throws `notFound()`; a `null` verb means Admin only. List and detail routes sit in folders (`admin/users/index.tsx`, `admin/users/$userId.tsx`, the same for roles) so the detail route is not nested under the list route.
 

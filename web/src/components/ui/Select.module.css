@@ -32,6 +32,7 @@
 		padding: var(--gw-space-1) var(--gw-space-3);
 		font: inherit;
 		color: var(--gw-text);
+		text-align: start;
 		background: var(--gw-surface-sunken);
 		border: 1px solid var(--gw-border-control);
 		border-radius: var(--gw-radius);

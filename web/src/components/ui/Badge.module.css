@@ -5,21 +5,15 @@
 		align-items: center;
 		gap: var(--gw-space-1);
 		padding: 2px var(--gw-space-2);
-		font-size: 0.75rem;
+		font-size: var(--gw-text-xs);
 		font-weight: 500;
 		line-height: 1.5;
 		/* Mixed with the theme ink so light accents stay readable on light themes */
 		color: color-mix(in oklab, var(--tone) 65%, var(--gw-ink));
 		background: linear-gradient(color-mix(in srgb, var(--tone) 12%, transparent) 0 100%), var(--gw-surface-1);
 		border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent);
-		border-radius: 999px;
+		border-radius: var(--gw-radius-pill);
 		white-space: nowrap;
-	}
-
-	/* Cards with a cover image lighten the accents for their dark scrim */
-	:global(.darken-content):has(> img) .badge {
-		color: var(--tone);
-		background: transparent;
 	}
 
 	.neutral {
@@ -43,6 +37,6 @@
 
 	.icon {
 		display: inline-flex;
-		font-size: 1rem;
+		font-size: var(--gw-text-md);
 	}
 }

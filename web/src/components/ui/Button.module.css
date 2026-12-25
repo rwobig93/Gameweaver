@@ -74,7 +74,7 @@
 	}
 
 	.button.filled {
-		color: #fff;
+		color: var(--gw-on-media);
 		background-color: var(--intent);
 		border-color: var(--intent);
 	}
@@ -96,7 +96,7 @@
 	}
 
 	.button.filled:where(:not(:disabled, [aria-disabled="true"])):hover {
-		background-image: linear-gradient(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.12));
+		background-image: linear-gradient(var(--gw-shade), var(--gw-shade));
 	}
 
 	.button:where(:not(:disabled, [aria-disabled="true"])):active {
@@ -133,14 +133,8 @@
 		}
 	}
 
-	/* Cards with a cover image lighten the accents for their dark scrim; mixing with the theme ink would undo that */
-	:global(.darken-content):has(> img) .button {
-		--readable: var(--intent);
-		background-color: transparent;
-	}
-
 	.glyph {
 		display: inline-flex;
-		font-size: 1.25rem;
+		font-size: var(--gw-text-xl);
 	}
 }

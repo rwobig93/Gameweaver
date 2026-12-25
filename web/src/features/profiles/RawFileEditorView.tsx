@@ -1,13 +1,30 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
 import { xml } from "@codemirror/lang-xml";
-import { defaultHighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { properties } from "@codemirror/legacy-modes/mode/properties";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 import type { RawFileEditorProps } from "./RawFileEditor";
 import classes from "./RawFileEditor.module.css";
+
+// Classes rather than CodeMirror's own palette, which is made for a white page only
+const HIGHLIGHT = HighlightStyle.define([
+	{ tag: [tags.propertyName, tags.attributeName, tags.definition(tags.variableName)], class: classes.name ?? "" },
+	{ tag: [tags.string, tags.attributeValue], class: classes.string ?? "" },
+	{ tag: [tags.number, tags.bool, tags.atom, tags.null], class: classes.literal ?? "" },
+	{ tag: [tags.keyword, tags.tagName, tags.heading], class: classes.keyword ?? "" },
+	{ tag: [tags.comment, tags.meta], class: classes.comment ?? "" },
+	{ tag: tags.invalid, class: classes.invalid ?? "" },
+]);
+
+// CodeMirror's base theme is unlayered and beats the component styles, so the gutter and cursor are themed here
+const THEME = EditorView.theme({
+	".cm-gutters": { backgroundColor: "var(--gw-surface-2)", color: "var(--gw-text-muted)", borderColor: "var(--gw-border)" },
+	".cm-cursor": { borderLeftColor: "var(--gw-text)" },
+});
 
 function languageOf(language: RawFileEditorProps["language"]): Extension {
 	switch (language) {
@@ -45,7 +62,8 @@ export function RawFileEditorView({ label, value, onChange, language, readOnly =
 					lineNumbers(),
 					history(),
 					drawSelection(),
-					syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+					syntaxHighlighting(HIGHLIGHT),
+					THEME,
 					keymap.of([...defaultKeymap, ...historyKeymap]),
 					languageOf(language),
 					EditorView.contentAttributes.of({ "aria-label": label, "aria-multiline": "true" }),

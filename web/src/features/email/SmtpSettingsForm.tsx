@@ -20,10 +20,12 @@ export interface SmtpSettingsFormProps {
 	defaultRecipient: string;
 	/** Reports whether the current values are proven by a delivered test message; edits reset it to false. */
 	onVerifiedChange?: (verified: boolean) => void;
+	/** `outlined` where the page around the form has its own filled button. */
+	saveVariant?: "filled" | "outlined";
 }
 
 /** The `smtp.*` settings with a connection check per stage and a test message; shared by first-run setup and the admin settings page. */
-export function SmtpSettingsForm({ defaultRecipient, onVerifiedChange }: SmtpSettingsFormProps) {
+export function SmtpSettingsForm({ defaultRecipient, onVerifiedChange, saveVariant = "filled" }: SmtpSettingsFormProps) {
 	const settings = useQuery({ queryKey: queryKeys.smtp.settings(), queryFn: () => smtpApi.load(), retry: false, staleTime: 0, gcTime: 0 });
 	if (settings.isPending) {
 		return <Skeleton shape="block" />;
@@ -38,7 +40,14 @@ export function SmtpSettingsForm({ defaultRecipient, onVerifiedChange }: SmtpSet
 			/>
 		);
 	}
-	return <SmtpFields settings={settings.data} defaultRecipient={defaultRecipient} {...(onVerifiedChange ? { onVerifiedChange } : {})} />;
+	return (
+		<SmtpFields
+			settings={settings.data}
+			defaultRecipient={defaultRecipient}
+			saveVariant={saveVariant}
+			{...(onVerifiedChange ? { onVerifiedChange } : {})}
+		/>
+	);
 }
 
 interface SmtpFieldsProps extends SmtpSettingsFormProps {
@@ -67,7 +76,7 @@ function errorText(error: unknown): string {
 	return error instanceof ApiError ? error.message : "Could not reach the server. Try again.";
 }
 
-function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFieldsProps) {
+function SmtpFields({ settings, defaultRecipient, onVerifiedChange, saveVariant = "filled" }: SmtpFieldsProps) {
 	const [base, setBase] = useState(settings.values);
 	const [values, setValues] = useState(settings.values);
 	const [password, setPassword] = useState("");
@@ -223,7 +232,7 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 			</div>
 
 			<Stack direction="row" gap="sm">
-				<Button variant="filled" pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
+				<Button variant={saveVariant} pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
 					Save
 				</Button>
 				<Button intent="neutral" pending={validate.isPending} disabled={values.host.trim() === ""} onClick={() => validate.mutate()}>

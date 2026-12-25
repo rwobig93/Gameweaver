@@ -102,10 +102,6 @@ export function StylePreview() {
 				<div className={`${classes.card} game-card-lift`}>
 					<img className={classes.cardImage} src="/images/game-default-vertical.jpg" alt="" />
 				</div>
-				<div className={`${classes.card} darken-content game-card-lift`}>
-					<img className={classes.cardImage} src="/images/host-default-vertical.jpg" alt="" />
-					<div className="overlay-stack">darken-content</div>
-				</div>
 			</Section>
 
 			<KitGallery />

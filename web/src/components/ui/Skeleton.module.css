@@ -11,7 +11,7 @@
 		position: absolute;
 		inset: 0;
 		content: "";
-		background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.12), transparent);
+		background: linear-gradient(90deg, transparent, var(--gw-shimmer), transparent);
 		transform: translateX(-100%);
 		animation: wave 1.6s linear infinite;
 	}

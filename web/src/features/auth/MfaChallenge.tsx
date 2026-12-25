@@ -21,6 +21,7 @@ export function MfaChallenge({ returnTo }: MfaChallengeProps) {
 			<Text tone="muted">Enter the code from your authenticator app to finish signing in.</Text>
 			<MfaCodeForm
 				focusOnMount
+				stretch
 				submitLabel="Verify"
 				onVerified={(signedIn) => {
 					sessionClient.invalidate();

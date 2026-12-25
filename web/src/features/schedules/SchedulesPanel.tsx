@@ -130,7 +130,12 @@ export function SchedulesPanel({ serverId, canEdit = true }: SchedulesPanelProps
 							header: "Enabled",
 							cell: (schedule) =>
 								canEdit && schedule.params !== null ? (
-									<Switch label={`Enable ${schedule.name}`} checked={schedule.enabled} onCheckedChange={() => toggle.mutate(schedule)} />
+									<Switch
+										label={`Enable ${schedule.name}`}
+										hideLabel
+										checked={schedule.enabled}
+										onCheckedChange={() => toggle.mutate(schedule)}
+									/>
 								) : schedule.enabled ? (
 									"Yes"
 								) : (
@@ -142,6 +147,7 @@ export function SchedulesPanel({ serverId, canEdit = true }: SchedulesPanelProps
 							header: "Actions",
 							hideHeader: true,
 							align: "end",
+							nowrap: true,
 							cell: (schedule) => (
 								<Stack direction="row" gap="sm">
 									<RunsDialog

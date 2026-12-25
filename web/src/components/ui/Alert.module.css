@@ -33,7 +33,7 @@
 		flex: none;
 		align-self: flex-start;
 		margin-top: 2px;
-		font-size: 1.25rem;
+		font-size: var(--gw-text-xl);
 		color: color-mix(in oklab, var(--tone) 80%, var(--gw-ink));
 	}
 

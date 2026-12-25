@@ -30,12 +30,6 @@
 		border-top: 1px solid var(--gw-border-subtle);
 	}
 
-	/* Keeps short values and buttons of a table on one line */
-	.nowrap {
-		white-space: nowrap;
-		overflow-wrap: normal;
-	}
-
 	.avatarImage {
 		width: 96px;
 		height: 96px;

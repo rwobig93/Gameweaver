@@ -15,10 +15,12 @@ export interface SectionNavProps {
 	/** Accessible name of the navigation. */
 	label: string;
 	items: readonly SectionNavItem[];
+	/** Wraps the links onto more lines from 768px instead of scrolling sideways. */
+	wrap?: boolean;
 }
 
 /** Links between the pages of one area, styled like tabs; scrolls sideways when the links do not fit. */
-export function SectionNav({ label, items }: SectionNavProps) {
+export function SectionNav({ label, items, wrap = false }: SectionNavProps) {
 	const list = useRef<HTMLUListElement>(null);
 	const path = useRouterState({ select: (state) => state.location.pathname });
 
@@ -37,7 +39,7 @@ export function SectionNav({ label, items }: SectionNavProps) {
 
 	return (
 		<nav aria-label={label} className={classes.nav}>
-			<ul ref={list} className={cx(tabs.list, classes.list)}>
+			<ul ref={list} className={cx(tabs.list, classes.list, wrap && classes.wrap)}>
 				{items.map((item) => (
 					<li key={item.to} className={classes.item}>
 						<Link

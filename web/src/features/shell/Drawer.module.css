@@ -43,7 +43,7 @@
 
 	.title {
 		margin: 0;
-		font-size: 1.125rem;
+		font-size: var(--gw-text-lg);
 		font-weight: 500;
 	}
 

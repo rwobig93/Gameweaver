@@ -202,7 +202,7 @@ describe("JobsPage", () => {
 		const list = vi.spyOn(jobsApi, "list").mockResolvedValue([job()]);
 		const run = vi.spyOn(jobsApi, "run").mockResolvedValue();
 		await renderWithApp(<JobsPage />);
-		const card = await screen.findByRole("row", { name: /Audit retention/ });
+		const card = await screen.findByRole("row", { name: /Audit event cleanup/ });
 		expect(card).toHaveTextContent("success");
 		expect(card).toHaveTextContent("(2 s)");
 		list.mockResolvedValue([
@@ -217,16 +217,16 @@ describe("JobsPage", () => {
 				},
 			}),
 		]);
-		await userEvent.click(within(card).getByRole("button", { name: "Run now for Audit retention" }));
+		await userEvent.click(within(card).getByRole("button", { name: "Run now for Audit event cleanup" }));
 		await waitFor(() => expect(run).toHaveBeenCalledWith("audit.retention"));
-		await waitFor(() => expect(screen.getByRole("row", { name: /Audit retention/ })).toHaveTextContent("failed"));
+		await waitFor(() => expect(screen.getByRole("row", { name: /Audit event cleanup/ })).toHaveTextContent("failed"));
 	});
 
 	it("turns a job off", async () => {
 		vi.spyOn(jobsApi, "list").mockResolvedValue([job()]);
 		const setEnabled = vi.spyOn(jobsApi, "setEnabled").mockResolvedValue(job({ enabled: false }));
 		await renderWithApp(<JobsPage />);
-		await userEvent.click(await screen.findByRole("switch", { name: "Audit retention enabled" }));
+		await userEvent.click(await screen.findByRole("switch", { name: "Audit event cleanup enabled" }));
 		await waitFor(() => expect(setEnabled).toHaveBeenCalledWith("audit.retention", false));
 	});
 });
