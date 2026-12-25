@@ -763,6 +763,33 @@ mod tests {
     }
 
     #[test]
+    fn github_release_urls_are_accepted_but_not_the_signed_storage_urls_behind_them() {
+        const DOWNLOAD: &str = "https://github.com/rwobig93/Gameweaver/releases/download/v1.3.0/gameweaver-server-1.3.0-amd64.deb";
+        const NOTES: &str = "https://github.com/rwobig93/Gameweaver/releases/tag/v1.3.0";
+        let key = "server-deb-x86_64-unknown-linux-musl";
+        let text = manifest("release", &[(key, DOWNLOAD)]).replacen(
+            '{',
+            &format!(r#"{{"notes_url": "{NOTES}","#),
+            1,
+        );
+        let m = Manifest::parse(text.as_bytes()).unwrap();
+        assert_eq!(m.notes_url(), Some(NOTES));
+        let found = m
+            .artifact_for(Component::Server, InstallKind::Deb, Target::X86_64LinuxMusl)
+            .unwrap();
+        assert_eq!(found.url(), DOWNLOAD);
+        assert_eq!(found.file_name(), "gameweaver-server-1.3.0-amd64.deb");
+
+        let storage =
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r";
+        let text = manifest("release", &[(key, storage)]);
+        assert!(matches!(
+            Manifest::parse(text.as_bytes()),
+            Err(SchemaError::Url(_))
+        ));
+    }
+
+    #[test]
     fn fields_are_validated() {
         let base = manifest(
             "release",

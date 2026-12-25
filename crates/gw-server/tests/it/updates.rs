@@ -7,6 +7,7 @@
 
 use crate::{auth_support, authz, harness};
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use auth_support::Call;
 use authz::{Relation, Who, World, authz_cases, case};
 use axum::http::{Method, StatusCode};
+use gw_common::hash::HashAlgorithm;
 use gw_common::net::{HostAllowlist, NetClientBuilder, SharedAllowlist};
 use gw_db::Db;
 use gw_db::repo::audit::{AuditRepo, AuditRow, SqlAuditRepo};
@@ -25,17 +27,17 @@ use gw_server::audit::AuditActor;
 use gw_server::auth::{now, timestamp};
 use gw_server::crypto::{self, KekLocator, SecretStore};
 use gw_server::settings::{Settings, SettingsRegistry};
-use gw_server::updates::check::UpdateChecker;
+use gw_server::updates::check::{Checked, UpdateChecker};
 use gw_server::updates::db_restore::{self, RestoreContext};
 use gw_server::updates::db_snapshot::{self, PgAccess};
 use gw_server::updates::progress::{ServicePhase, UpdateState};
 use gw_server::updates::self_update::{
-    BootReport, Fetch, FetchFuture, HelperLauncher, UpdateRollbackMode, UpdateService,
-    prepare_boot_with,
+    BootReport, Fetch, FetchFuture, HelperLauncher, NetFetch, PreviousPackage, UpdateRollbackMode,
+    UpdateService, prepare_boot_with,
 };
 use gw_server::updates::{Install, UpdatePaths};
 use gw_update::records::{Attempt, HealthReport, PublishedStatus, RECORD_SCHEMA, UpdateAction};
-use gw_update::{Artifact, Component, InstallKind, Target, TrustState, Version};
+use gw_update::{Artifact, Component, InstallKind, Scope, Target, TrustState, Version};
 use harness::with_each_backend;
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -53,29 +55,53 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+fn signature_of(manifest: &str) -> Vec<u8> {
+    fixture(&format!("{manifest}.minisig2"))
+}
+
+/// What the update server holds for one check: the manifest and its signature, or nothing
+/// when it is down.
+type Published = Option<(Vec<u8>, Vec<u8>)>;
+
 /// A local server answering the manifest and its signature, counting requests.
 struct Mock {
     url: String,
     hits: Arc<AtomicUsize>,
 }
 
-async fn serve(manifest: Vec<u8>, signature: Vec<u8>) -> Mock {
-    let hits = Arc::new(AtomicUsize::new(0));
-    let route = |body: Vec<u8>, hits: Arc<AtomicUsize>| {
-        axum::routing::get(move || {
-            hits.fetch_add(1, Ordering::SeqCst);
-            let body = body.clone();
-            async move { body }
-        })
-    };
-    let app = axum::Router::new()
-        .route("/latest.json", route(manifest, Arc::clone(&hits)))
-        .route("/latest.json.minisig2", route(signature, Arc::clone(&hits)));
+/// Runs `app` on loopback and returns its base URL.
+async fn listen(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+/// Each file answers its first request from the first entry of `published`, the next from the
+/// second and so on; the last entry stays.
+async fn serve(published: Vec<Published>) -> Mock {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let route = |bodies: Vec<Option<Vec<u8>>>, hits: Arc<AtomicUsize>| {
+        let seen = Arc::new(AtomicUsize::new(0));
+        axum::routing::get(move || {
+            hits.fetch_add(1, Ordering::SeqCst);
+            let nth = seen.fetch_add(1, Ordering::SeqCst).min(bodies.len() - 1);
+            let body = bodies[nth].clone().ok_or(StatusCode::SERVICE_UNAVAILABLE);
+            async move { body }
+        })
+    };
+    let (manifests, signatures) = published
+        .into_iter()
+        .map(|pair| pair.map_or((None, None), |(m, s)| (Some(m), Some(s))))
+        .unzip();
+    let app = axum::Router::new()
+        .route("/latest.json", route(manifests, Arc::clone(&hits)))
+        .route(
+            "/latest.json.minisig2",
+            route(signatures, Arc::clone(&hits)),
+        );
     Mock {
-        url: format!("http://{addr}/latest.json"),
+        url: format!("{}/latest.json", listen(app).await),
         hits,
     }
 }
@@ -97,10 +123,34 @@ impl HelperLauncher for FakeLauncher {
     }
 }
 
-/// Writes the artifact as if it had been downloaded and verified.
+/// Writes the artifact as if it had been downloaded and verified. Files in `files` (by URL)
+/// can be read; every other URL is offline.
 #[derive(Default)]
 struct FakeFetch {
     fetched: Mutex<Vec<String>>,
+    files: Mutex<HashMap<String, Vec<u8>>>,
+}
+
+impl FakeFetch {
+    fn file(&self, url: &str) -> Result<Vec<u8>, String> {
+        let file = self.files.lock().unwrap().get(url).cloned();
+        file.ok_or_else(|| "offline".to_owned())
+    }
+
+    /// Publishes the release dir `base` holding `package`, its checksums and their signature.
+    fn publish(&self, base: &str, package: &str, bytes: &[u8]) {
+        let sha = gw_common::hash::digest_reader(bytes, HashAlgorithm::Sha256)
+            .unwrap()
+            .to_hex();
+        self.files.lock().unwrap().extend([
+            (format!("{base}/{package}"), bytes.to_vec()),
+            (
+                format!("{base}/SHA256SUMS"),
+                format!("{sha}  {package}\n").into_bytes(),
+            ),
+            (format!("{base}/SHA256SUMS.minisig2"), b"signature".to_vec()),
+        ]);
+    }
 }
 
 impl Fetch for FakeFetch {
@@ -111,17 +161,18 @@ impl Fetch for FakeFetch {
                 .unwrap()
                 .push(artifact.file_name().to_owned());
             let path = dir.join(artifact.file_name());
-            std::fs::write(&path, b"artifact").unwrap();
+            let bytes = self.file(artifact.url()).unwrap_or(b"artifact".to_vec());
+            std::fs::write(&path, bytes).unwrap();
             Ok(path)
         })
     }
 
-    fn bytes<'a>(&'a self, _url: &'a str, _cap: usize) -> FetchFuture<'a, Vec<u8>> {
-        Box::pin(async { Err("offline".to_owned()) })
+    fn bytes<'a>(&'a self, url: &'a str, _cap: usize) -> FetchFuture<'a, Vec<u8>> {
+        Box::pin(async move { self.file(url) })
     }
 
-    fn content_length<'a>(&'a self, _url: &'a str) -> FetchFuture<'a, u64> {
-        Box::pin(async { Err("offline".to_owned()) })
+    fn content_length<'a>(&'a self, url: &'a str) -> FetchFuture<'a, u64> {
+        Box::pin(async move { Ok(self.file(url)?.len() as u64) })
     }
 }
 
@@ -154,6 +205,8 @@ struct Options {
     env: Vec<(String, String)>,
     manifest: &'static str,
     tamper: bool,
+    /// Served instead of `manifest`, one entry per fetch of the pair.
+    published: Vec<Published>,
     status: Option<PublishedStatus>,
     state: Option<UpdateState>,
 }
@@ -165,6 +218,7 @@ impl Default for Options {
             env: Vec::new(),
             manifest: "release-1.3.0.json",
             tamper: false,
+            published: Vec::new(),
             status: None,
             state: None,
         }
@@ -210,7 +264,11 @@ async fn rig_with(db: Db, options: Options) -> Rig {
         let at = manifest.len() / 2;
         manifest[at] ^= 0x01;
     }
-    let mock = serve(manifest, fixture(&format!("{}.minisig2", options.manifest))).await;
+    let mut published = options.published;
+    if published.is_empty() {
+        published.push(Some((manifest, signature_of(options.manifest))));
+    }
+    let mock = serve(published).await;
     let launcher = Arc::new(FakeLauncher::default());
     let fetch = Arc::new(FakeFetch::default());
     let service = service_for(
@@ -415,6 +473,8 @@ async fn a_tampered_manifest_offers_nothing_and_alerts_the_admins() {
         .await;
         let report = rig.service.run_check().await;
         assert!(report.contains("refused"), "{report}");
+        // Manifest and signature, fetched once more and no further.
+        assert_eq!(rig.mock.hits.load(Ordering::SeqCst), 4);
         let body = status(&rig.world).await;
         assert_eq!(body["check"]["result"], "refused");
         assert_eq!(body["check"]["update_available"], false);
@@ -438,6 +498,271 @@ async fn a_tampered_manifest_offers_nothing_and_alerts_the_admins() {
         assert_eq!(code, StatusCode::CONFLICT, "{body}");
         assert_eq!(body["code"], "no_update_available");
         assert_eq!(rig.launcher.starts.load(Ordering::SeqCst), 0);
+    })
+    .await;
+}
+
+const RELEASE_1_3: &str = "release-1.3.0.json";
+const RELEASE_1_4: &str = "release-1.4.0-next.json";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_published_between_the_two_requests_is_fetched_again() {
+    with_each_backend(|db, _| async move {
+        let rig = rig_with(
+            db.clone(),
+            Options {
+                published: vec![
+                    Some((fixture(RELEASE_1_3), signature_of(RELEASE_1_4))),
+                    Some((fixture(RELEASE_1_4), signature_of(RELEASE_1_4))),
+                ],
+                ..Options::default()
+            },
+        )
+        .await;
+        let report = rig.service.run_check().await;
+        assert_eq!(report, "1.4.0 is available");
+        assert_eq!(rig.mock.hits.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            notifications(&db, &rig.world.admin.0.id).await,
+            vec!["Gameweaver 1.4.0 is available".to_owned()]
+        );
+        // The apply path gets the pair that verified, not the first one.
+        let cache = rig.service.checker().cached();
+        assert_eq!(cache.manifest.unwrap().into_bytes(), fixture(RELEASE_1_4));
+        assert_eq!(
+            cache.signature.unwrap().into_bytes(),
+            signature_of(RELEASE_1_4)
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manifest_that_never_matches_its_signature_is_refused_and_alerts() {
+    let mixed = || Some((fixture(RELEASE_1_3), signature_of(RELEASE_1_4)));
+    let foreign = "release-1.3.0-foreign.json";
+    for (what, published, hits) in [
+        ("still mismatched", vec![mixed()], 4),
+        // The second manifest request fails, so its signature is not asked for.
+        ("unreachable on the second fetch", vec![mixed(), None], 3),
+        // An untrusted key is no race; it is refused at once.
+        (
+            "signed by an unknown key",
+            vec![Some((fixture(foreign), signature_of(foreign)))],
+            2,
+        ),
+    ] {
+        with_each_backend(|db, _| {
+            let published = published.clone();
+            async move {
+                let options = Options {
+                    published,
+                    ..Options::default()
+                };
+                let rig = rig_with(db.clone(), options).await;
+                let report = rig.service.run_check().await;
+                assert!(report.contains("refused"), "{what}: {report}");
+                assert_eq!(rig.mock.hits.load(Ordering::SeqCst), hits, "{what}");
+                let cache = rig.service.checker().cached();
+                assert!(cache.manifest.is_none(), "{what}: {cache:?}");
+                assert!(cache.latest.is_none(), "{what}: {cache:?}");
+                assert_eq!(
+                    notifications(&db, &rig.world.admin.0.id).await,
+                    vec!["The update manifest failed verification".to_owned()],
+                    "{what}"
+                );
+            }
+        })
+        .await;
+    }
+}
+
+/// A release host answering like GitHub: `latest` redirects to the tag, and the tag to a
+/// storage host that only answers the exact signed query.
+async fn serve_like_github(files: Vec<(&'static str, Vec<u8>)>) -> String {
+    use axum::extract::{Path as UrlPath, RawQuery};
+    use axum::http::header::LOCATION;
+    const QUERY: &str = "sp=r&se=2026-12-25T18%3A27%3A40Z&sig=a%2Bb%2Fc%3D&rscd=attachment%3B+filename%3Dx&response-content-type=application%2Foctet-stream";
+    let files: Arc<HashMap<_, _>> = Arc::new(files.into_iter().collect());
+    let storage = listen(axum::Router::new().route(
+        "/asset/{name}",
+        axum::routing::get(
+            move |UrlPath(name): UrlPath<String>, RawQuery(query): RawQuery| {
+                let file = files.get(name.as_str()).cloned();
+                async move {
+                    if query.as_deref() != Some(QUERY) {
+                        return Err(StatusCode::FORBIDDEN);
+                    }
+                    file.ok_or(StatusCode::NOT_FOUND)
+                }
+            },
+        ),
+    ))
+    .await;
+    let found = |to: String| async move { (StatusCode::FOUND, [(LOCATION, to)]) };
+    listen(
+        axum::Router::new()
+            .route(
+                "/o/r/releases/latest/download/{name}",
+                axum::routing::get(move |UrlPath(name): UrlPath<String>| {
+                    found(format!("/o/r/releases/download/v1.3.0/{name}"))
+                }),
+            )
+            .route(
+                "/o/r/releases/download/v1.3.0/{name}",
+                axum::routing::get(move |UrlPath(name): UrlPath<String>| {
+                    found(format!("{storage}/asset/{name}?{QUERY}"))
+                }),
+            ),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn github_style_redirects_reach_the_manifest_and_the_packages() {
+    with_each_backend(|db, _| async move {
+        let package = vec![7_u8; 4321];
+        let host = serve_like_github(vec![
+            ("manifest-github.json", fixture(RELEASE_1_3)),
+            ("manifest-github.json.minisig2", signature_of(RELEASE_1_3)),
+            ("server.deb", package.clone()),
+        ])
+        .await;
+        let rig = rig_with(
+            db,
+            Options {
+                env: vec![(
+                    "GW_SETTING__NET__ALLOWED_PRIVATE_HOSTS".into(),
+                    "127.0.0.1".into(),
+                )],
+                ..Options::default()
+            },
+        )
+        .await;
+        let checked = rig
+            .service
+            .checker()
+            .check_url(
+                &format!("{host}/o/r/releases/latest/download/manifest-github.json"),
+                &v("1.2.0"),
+                &TrustState::default(),
+            )
+            .await;
+        assert!(
+            matches!(&checked, Checked::Available { release, .. } if release.version == "1.3.0"),
+            "{checked:?}"
+        );
+
+        // The length is the file's, not that of an empty redirect answer.
+        let fetch = NetFetch::new(rig.world.app.state.settings.clone());
+        let url = format!("{host}/o/r/releases/latest/download/server.deb");
+        assert_eq!(fetch.content_length(&url).await.unwrap(), 4321);
+        assert_eq!(fetch.bytes(&url, 4321).await.unwrap(), package);
+        assert!(fetch.bytes(&url, 4320).await.is_err());
+    })
+    .await;
+}
+
+fn package_at(url: &str) -> Artifact {
+    Artifact::new(Scope::Release, "package", url, &"a".repeat(64), 1).unwrap()
+}
+
+const REGISTRY: &str =
+    "https://gitlab.example.invalid/api/v4/projects/7/packages/generic/gameweaver";
+const GITHUB: &str = "https://github.com/rwobig93/Gameweaver/releases/download";
+
+#[test]
+fn the_installed_package_is_located_from_both_release_layouts() {
+    for (to, installed) in [
+        ("1.3.0", "1.2.0"),
+        ("10.1.0", "0.1.0"),
+        ("0.1.0", "10.1.0"),
+        ("1.3.0", "1.3.0-rc.1"),
+        ("1.3.0-rc.2", "1.3.0-rc.1"),
+    ] {
+        for base in [
+            format!("{REGISTRY}/"),
+            format!("{GITHUB}/v"),
+            // The new version elsewhere in the path stays as it is.
+            format!("https://example.invalid/{to}/v{to}/mirror-{to}/"),
+        ] {
+            let file = |version: &str| {
+                format!("{base}{version}/gameweaver-server-{version}-amd64-setup.exe")
+            };
+            let previous = PreviousPackage::locate(&package_at(&file(to)), &v(to), &v(installed));
+            assert_eq!(previous.map(|p| p.url()), Some(file(installed)));
+        }
+    }
+    for url in [
+        // Another version that ends like the new one.
+        format!("{REGISTRY}/10.1.0/gameweaver-server-0.1.0-amd64.deb"),
+        format!("{GITHUB}/v10.1.0/gameweaver-server-0.1.0-amd64.deb"),
+        format!("{GITHUB}/rev0.1.0/gameweaver-server-0.1.0-amd64.deb"),
+        // The version directory does not hold the package itself.
+        format!("{REGISTRY}/0.1.0/linux/gameweaver-server-0.1.0-amd64.deb"),
+        // Never the host.
+        "https://0.1.0/gameweaver-server-0.1.0-amd64.deb".to_owned(),
+    ] {
+        let previous = PreviousPackage::locate(&package_at(&url), &v("0.1.0"), &v("0.0.9"));
+        assert_eq!(previous, None, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn the_installed_package_is_staged_from_both_release_layouts() {
+    for base in [format!("{REGISTRY}/"), format!("{GITHUB}/v")] {
+        let fetch = FakeFetch::default();
+        let name = "gameweaver-server-0.1.0-amd64.deb";
+        fetch.publish(&format!("{base}0.1.0"), name, b"installed package");
+        let new = package_at(&format!("{base}0.2.0/gameweaver-server-0.2.0-amd64.deb"));
+        let spool = tempfile::tempdir().unwrap();
+        PreviousPackage::locate(&new, &v("0.2.0"), &v("0.1.0"))
+            .unwrap()
+            .stage(&fetch, spool.path())
+            .await
+            .unwrap();
+        let staged = |name: &str| std::fs::read(spool.path().join(name)).unwrap();
+        assert_eq!(staged("previous-package"), b"installed package");
+        assert_eq!(staged("previous-SHA256SUMS.minisig2"), b"signature");
+        assert!(String::from_utf8_lossy(&staged("previous-SHA256SUMS")).contains(name));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_package_update_hands_the_installed_package_to_the_helper() {
+    with_each_backend(|db, _| async move {
+        let ack = matches!(db, Db::Postgres(_));
+        let rig = rig_with(
+            db,
+            Options {
+                install: Install::Managed(InstallKind::Deb),
+                ..Options::default()
+            },
+        )
+        .await;
+        rig.fetch.publish(
+            "https://example.invalid/gameweaver/1.2.0",
+            "gameweaver-server_1.2.0_amd64.deb",
+            b"installed package",
+        );
+        rig.service.run_check().await;
+        let (code, reply) = call(
+            &rig.world,
+            Who::Admin,
+            Method::POST,
+            "/api/v1/updates/apply",
+            Some(json!({ "version": "1.3.0", "ack_no_db_rollback": ack })),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{reply}");
+        eventually("the helper start", || {
+            rig.launcher.starts.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        assert_eq!(
+            std::fs::read(rig.paths.spool.join("previous-package")).unwrap(),
+            b"installed package"
+        );
     })
     .await;
 }
@@ -480,7 +805,15 @@ async fn docker_and_unmanaged_installs_get_instructions_instead() {
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
             assert_eq!(body["code"], code);
             if code == "docker_install" {
-                assert!(body["message"].as_str().unwrap().contains("docker pull"));
+                let message = body["message"].as_str().unwrap();
+                assert!(
+                    message.contains("`docker pull ghcr.io/rwobig93/gameweaver:<version>`"),
+                    "{message}"
+                );
+                assert!(
+                    !message.contains("sha256") && !message.contains("digest"),
+                    "{message}"
+                );
             }
         }
         assert!(rig.fetch.fetched.lock().unwrap().is_empty());

@@ -32,6 +32,7 @@ use gw_update::records::{
 };
 use gw_update::{Artifact, Component, InstallKind, Manifest, Version};
 use gw_update_helper::HelperComponent;
+use gw_update_helper::apply::{PREVIOUS_PACKAGE, PREVIOUS_SUMS, PREVIOUS_SUMS_SIG};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::json;
@@ -231,6 +232,71 @@ impl Fetch for NetFetch {
                 .and_then(|v| v.parse::<u64>().ok())
                 .ok_or_else(|| format!("{url} sent no length"))
         })
+    }
+}
+
+/// Where the installed release's copy of a package is, derived from the new release's URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousPackage {
+    base: String,
+    file_name: String,
+}
+
+impl PreviousPackage {
+    /// The `installed` counterpart of `new`, a package of release `to`. The URL must keep the
+    /// package directly in a `<version>` directory (generic package registry) or a
+    /// `v<version>` one (release tag); only that segment and the file name change.
+    pub fn locate(new: &Artifact, to: &Version, installed: &Version) -> Option<Self> {
+        let (to, installed) = (to.to_string(), installed.to_string());
+        let dir = new.url().strip_suffix(new.file_name())?.strip_suffix('/')?;
+        let (parent, segment) = dir.rsplit_once('/')?;
+        let prefix = segment.strip_suffix(to.as_str())?;
+        if !matches!(prefix, "" | "v") || !parent.starts_with("https://") {
+            return None;
+        }
+        Some(Self {
+            base: format!("{parent}/{prefix}{installed}"),
+            file_name: new.file_name().replace(&to, &installed),
+        })
+    }
+
+    /// The package's URL.
+    pub fn url(&self) -> String {
+        format!("{}/{}", self.base, self.file_name)
+    }
+
+    /// Downloads the package and its signed `SHA256SUMS` into `spool` under the names the
+    /// helper reads. A failure can leave a partial set behind.
+    pub async fn stage(&self, fetch: &dyn Fetch, spool: &Path) -> Result<(), String> {
+        let base = &self.base;
+        let sums = fetch
+            .bytes(&format!("{base}/SHA256SUMS"), 1024 * 1024)
+            .await?;
+        let sig = fetch
+            .bytes(
+                &format!("{base}/SHA256SUMS.minisig2"),
+                gw_update::verify::MAX_SIGNATURE_BYTES,
+            )
+            .await?;
+        let text = String::from_utf8_lossy(&sums).into_owned();
+        let sha = sums_entry(&text, &self.file_name)
+            .ok_or_else(|| format!("{} is not listed in SHA256SUMS", self.file_name))?;
+        let package_url = self.url();
+        let size = fetch.content_length(&package_url).await?;
+        let artifact = Artifact::new(
+            gw_update::Scope::Release,
+            "previous package",
+            &package_url,
+            &sha,
+            size,
+        )
+        .map_err(|e| e.to_string())?;
+        let dir = Confined::open_root(spool).map_err(|e| e.to_string())?;
+        gw_common::atomic::write(&dir, PREVIOUS_SUMS, &sums).map_err(|e| e.to_string())?;
+        gw_common::atomic::write(&dir, PREVIOUS_SUMS_SIG, &sig).map_err(|e| e.to_string())?;
+        let path = fetch.artifact(&artifact, spool).await?;
+        let _ = dir.remove(PREVIOUS_PACKAGE);
+        std::fs::rename(&path, spool.join(PREVIOUS_PACKAGE)).map_err(|e| e.to_string())
     }
 }
 
@@ -1080,9 +1146,9 @@ impl UpdateService {
             MANIFEST_FILE,
             SIGNATURE_FILE,
             UpdateRequest::FILE_NAME,
-            gw_update_helper::apply::PREVIOUS_PACKAGE,
-            gw_update_helper::apply::PREVIOUS_SUMS,
-            gw_update_helper::apply::PREVIOUS_SUMS_SIG,
+            PREVIOUS_PACKAGE,
+            PREVIOUS_SUMS,
+            PREVIOUS_SUMS_SIG,
         ] {
             let _ = spool.remove(name);
         }
@@ -1193,55 +1259,14 @@ impl UpdateService {
     /// helper can cache the version it replaces. Best effort: the helper refuses the update
     /// before stopping anything when it has neither this nor a cached copy.
     async fn stage_previous(&self, new_artifact: &Artifact, to: &Version) {
-        use gw_update_helper::apply::{PREVIOUS_PACKAGE, PREVIOUS_SUMS, PREVIOUS_SUMS_SIG};
-        let installed = self.version.to_string();
-        let new = to.to_string();
-        let url = new_artifact.url();
-        let marker = format!("/{new}/");
-        let Some(index) = url.rfind(&marker) else {
+        let installed = &self.version;
+        let Some(previous) = PreviousPackage::locate(new_artifact, to, installed) else {
             self.progress.log(
                 "the previous release location is unknown; relying on the helper's cached package",
             );
             return;
         };
-        let base = format!("{}/{installed}/", &url[..index]);
-        let name = new_artifact.file_name().replace(&new, &installed);
-        let result = async {
-            let sums = self
-                .fetch
-                .bytes(&format!("{base}SHA256SUMS"), 1024 * 1024)
-                .await?;
-            let sig = self
-                .fetch
-                .bytes(
-                    &format!("{base}SHA256SUMS.minisig2"),
-                    gw_update::verify::MAX_SIGNATURE_BYTES,
-                )
-                .await?;
-            let text = String::from_utf8_lossy(&sums).into_owned();
-            let sha = sums_entry(&text, &name)
-                .ok_or_else(|| format!("{name} is not listed in SHA256SUMS"))?;
-            let package_url = format!("{base}{name}");
-            let size = self.fetch.content_length(&package_url).await?;
-            let artifact = Artifact::new(
-                gw_update::Scope::Release,
-                "previous package",
-                &package_url,
-                &sha,
-                size,
-            )
-            .map_err(|e| e.to_string())?;
-            let spool = Confined::open_root(&self.paths.spool).map_err(|e| e.to_string())?;
-            gw_common::atomic::write(&spool, PREVIOUS_SUMS, &sums).map_err(|e| e.to_string())?;
-            gw_common::atomic::write(&spool, PREVIOUS_SUMS_SIG, &sig).map_err(|e| e.to_string())?;
-            let path = self.fetch.artifact(&artifact, &self.paths.spool).await?;
-            let _ = spool.remove(PREVIOUS_PACKAGE);
-            std::fs::rename(&path, self.paths.spool.join(PREVIOUS_PACKAGE))
-                .map_err(|e| e.to_string())?;
-            Ok::<_, String>(())
-        }
-        .await;
-        match result {
+        match previous.stage(&*self.fetch, &self.paths.spool).await {
             Ok(()) => self.progress.log(&format!(
                 "the installed {installed} package was staged for rollback"
             )),
@@ -1542,7 +1567,7 @@ pub struct ApplyOptions {
 fn docker_instructions(notes: Option<&str>) -> String {
     let notes = notes.map_or_else(String::new, |n| format!(" ({n})"));
     format!(
-        "This server runs in a container and does not update itself. Pull the new image by digest as listed in the release notes{notes}, for example `docker pull <image>:<version>@sha256:<digest>`, then recreate the container with the same volumes."
+        "This server runs in a container and does not update itself. Pull the image of the new version named in the release notes{notes}, for example `docker pull ghcr.io/rwobig93/gameweaver:<version>`, then recreate the container with the same volumes."
     )
 }
 

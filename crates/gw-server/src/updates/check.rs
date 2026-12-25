@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use gw_common::net::{HostAllowlist, NetClientBuilder, SharedAllowlist};
 use gw_protocol::browser::NotificationLevel;
-use gw_update::verify::{MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES};
+use gw_update::verify::{MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, SignatureError};
 use gw_update::{Manifest, Purpose, TrustState, Verified, VerifyError, Version};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -278,6 +278,15 @@ impl UpdateChecker {
         Ok(response.body)
     }
 
+    /// The manifest at `url` and its signature.
+    async fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let manifest = self.fetch(url, MAX_MANIFEST_BYTES).await?;
+        let signature = self
+            .fetch(&format!("{url}.minisig2"), MAX_SIGNATURE_BYTES)
+            .await?;
+        Ok((manifest, signature))
+    }
+
     /// One check against `trust` for this server's `installed` version. Makes no request when
     /// the check is off or no URL is set.
     pub async fn check(&self, installed: &Version, trust: &TrustState) -> Checked {
@@ -295,17 +304,11 @@ impl UpdateChecker {
         self.check_url(&url, installed, trust).await
     }
 
-    /// One check of the manifest at `url`.
+    /// One check of the manifest at `url`. A signature that does not match the manifest is
+    /// fetched again once, both files together, before the manifest is refused.
     pub async fn check_url(&self, url: &str, installed: &Version, trust: &TrustState) -> Checked {
         self.sync_allowlist();
-        let signature_url = format!("{url}.minisig2");
-        let fetched = async {
-            let manifest = self.fetch(url, MAX_MANIFEST_BYTES).await?;
-            let signature = self.fetch(&signature_url, MAX_SIGNATURE_BYTES).await?;
-            Ok::<_, String>((manifest, signature))
-        }
-        .await;
-        let (manifest, signature) = match fetched {
+        let (mut manifest, mut signature) = match self.fetch_signed(url).await {
             Ok(pair) => pair,
             Err(error) => {
                 self.record(|c| {
@@ -315,8 +318,22 @@ impl UpdateChecker {
                 return Checked::Failed(error);
             }
         };
-        let shown =
+        let mut shown =
             gw_update::verify_for_display(&manifest, &signature, trust, Purpose::ServerSelfUpdate);
+        // A release published between the two requests pairs one release's manifest with the
+        // next one's signature. A failed second fetch leaves the mismatch standing, so cutting
+        // the connection cannot turn a refusal into a mere fetch failure.
+        if matches!(shown, Err(VerifyError::Signature(SignatureError::Invalid)))
+            && let Ok(pair) = self.fetch_signed(url).await
+        {
+            (manifest, signature) = pair;
+            shown = gw_update::verify_for_display(
+                &manifest,
+                &signature,
+                trust,
+                Purpose::ServerSelfUpdate,
+            );
+        }
         let shown = match shown {
             Ok(verified) => verified,
             Err(error) => return self.refused(&error.to_string()),
