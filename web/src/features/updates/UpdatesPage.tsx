@@ -10,7 +10,7 @@ import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime, formatTime } from "@/lib/format/dateTime";
 import { useTopic } from "@/lib/ws/useTopic";
-import { type AttemptView, type RestoreNotice, type RollbackView, type UpdateStatus, updatesApi } from "./api";
+import { type AttemptView, type RestoreNotice, type RollbackView, type UpdateSource, type UpdateStatus, updatesApi } from "./api";
 import { outcomeText, phaseSteps } from "./phases";
 
 /** Polling interval while an attempt is open or the server restarts. */
@@ -98,6 +98,18 @@ export function UpdatesPage({ children }: { children?: ReactNode }) {
 	);
 }
 
+const SOURCE_KIND: Record<UpdateSource["kind"], string> = {
+	default: "the default address",
+	fallback: "the fallback address",
+	setting: "the address in updates.manifest_url",
+};
+
+/** The host an answer came from and which of the known addresses that is. */
+function sourceText({ kind, url }: UpdateSource): string {
+	const host = URL.canParse(url) ? new URL(url).host : url;
+	return `${host} (${SOURCE_KIND[kind]})`;
+}
+
 function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatus; pending: boolean; onCheck: () => void; error: unknown }) {
 	const { check } = status;
 	const facts: KeyValueItem[] = [];
@@ -128,6 +140,9 @@ function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatu
 	if (check.checked_at) {
 		facts.push({ label: "Checked", value: formatDateTime(check.checked_at) });
 	}
+	if (check.source) {
+		facts.push({ label: "Answered by", value: sourceText(check.source) });
+	}
 	return (
 		<Section
 			title="Update check"
@@ -144,14 +159,19 @@ function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatu
 				</Alert>
 			)}
 			{facts.length > 0 ? <KeyValueList items={facts} /> : null}
+			{check.fallback_reason ? (
+				<Text tone="muted" size="sm">
+					The default address gave no usable answer, so the fallback address was asked: {check.fallback_reason}
+				</Text>
+			) : null}
 			{check.result === "refused" ? (
 				<Alert tone="error" role="note">
-					The release manifest failed verification and was ignored: {check.error}
+					A security rule stopped the last check, and nothing from it is used: {check.error}
 				</Alert>
 			) : null}
 			{check.result === "failed" ? (
 				<Alert tone="warning" role="note">
-					The last check could not reach the release server: {check.error}
+					The last check got no usable answer: {check.error}
 				</Alert>
 			) : null}
 			{check.result === "not_configured" ? (

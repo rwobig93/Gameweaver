@@ -21,7 +21,8 @@
 #     GitHub (region github)
 #   - release:github: main pushes, after release:publish; copies the server image to GHCR
 #     (scripts/ci/copy-image-github.sh), then publishes the same release on GitHub
-#     (scripts/ci/publish-github.sh). Update checks see a release only once it passed
+#     (scripts/ci/publish-github.sh). Update checks see a release only once it passed, unless
+#     GitHub gives no answer and GitLab is asked
 #   - release:github-backfill: a "Run pipeline" on develop with GITHUB_BACKFILL_VERSION=X.Y.Z; fetches
 #     that release from GitLab and publishes it on GitHub
 # Every publishing script skips on a main pipeline without VERSION and is safe to rerun.
@@ -37,13 +38,15 @@
 variables:
   # The public mirror on GitHub, <owner>/<name> (scripts/lib/github.sh).
   GW_GITHUB_REPOSITORY: rwobig93/Gameweaver
-  # The default update check URL of release builds: the manifest of the newest release on GitHub.
-  # build:linux-release and build:windows on main pass it as GW_UPDATE_MANIFEST_URL, and
-  # release:assemble fails when a release gw-server does not carry it (scripts/lib/publish.sh).
-  # Installs of 0.1.0 check the gameweaver-latest pointer package on GitLab, which stays published.
+  # The two update check URLs of release builds: the manifest of the newest release on GitHub, and
+  # the pointer package on GitLab for when GitHub gives no answer. build:linux-release and
+  # build:windows on main pass them as GW_UPDATE_MANIFEST_URL and GW_UPDATE_FALLBACK_MANIFEST_URL,
+  # and release:assemble fails when a release gw-server does not carry both (scripts/lib/publish.sh).
+  # Installs of 0.1.0 check only the pointer.
   GW_RELEASE_MANIFEST_URL: https://github.com/${GW_GITHUB_REPOSITORY}/releases/latest/download/manifest-github.json
+  GW_RELEASE_FALLBACK_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-latest/stable/manifest.json
   # The pointer in the throwaway package of the dry run, which is never on GitHub; its builds and
-  # publishing use it instead.
+  # publishing use it as the only address, without a fallback.
   GW_DRYRUN_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-dryrun-latest/stable/manifest.json
 
 #region prepare
@@ -280,7 +283,7 @@ mirror:github:
 
 # The image copy talks to the two registries only, so neither GitHub job needs the dind service.
 # A job of its own, so GitHub being down never holds the GitLab release back; a failure fails the
-# pipeline, because no install sees the release before this passed. Retrying is safe: the release
+# pipeline, because installs that reach GitHub do not see the release before this passed. Retrying is safe: the release
 # stays a draft until every file is there and verified. It shares the resource group of
 # release:publish with the backfill, so two of them never work on one release. GW_API_MAX_TIME bounds
 # the transfer of one file (the largest has about 135 MB).

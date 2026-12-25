@@ -8,8 +8,9 @@
 #   <base>/gameweaver/<version>/<file>          every file of a release, immutable
 #   <base>/gameweaver-latest/stable/<file>      manifest.json and manifest.json.minisig2 of the
 #                                               newest release, replaced by each release. 0.1.0
-#                                               installs check this address and can use no other,
-#                                               so it stays and its manifest keeps registry URLs
+#                                               installs check only this address and later ones ask
+#                                               it when GitHub gives no answer, so it stays and its
+#                                               manifest keeps registry URLs
 #   <base>/gameweaver-dev/<snapshot>/<file>     develop snapshots 0.0.0-dev.<commit>, deleted after
 #                                               7 days by cleanup-snapshots.sh
 #   <base>/gameweaver-dryrun[-latest]/...       the same for the release dry run
@@ -40,6 +41,15 @@ latest_package() { # registry package
     esac
 }
 
+# The address of manifest.json in the pointer package of a release package.
+pointer_manifest_url() { # registry package
+    local base package
+    base="$(registry_base)" || exit 1
+    [[ -n "$base" ]] || die "no registry base: set GW_REGISTRY_BASE or run in CI (CI_API_V4_URL, CI_PROJECT_ID)"
+    package="$(latest_package "$1")" || exit 1
+    printf '%s/%s/%s/manifest.json' "$base" "$package" "$GW_LATEST_VERSION"
+}
+
 # The URL release builds bake in as the default update check (GW_UPDATE_MANIFEST_URL): the newest
 # release on GitHub, or the pointer package of the release dry run, which is never on GitHub.
 default_manifest_url() { # version
@@ -50,10 +60,16 @@ default_manifest_url() { # version
         printf '%s/latest/download/manifest-github.json' "$base"
         return 0
     fi
-    base="$(registry_base)" || exit 1
-    [[ -n "$base" ]] || die "no registry base: set GW_REGISTRY_BASE or run in CI (CI_API_V4_URL, CI_PROJECT_ID)"
-    package="$(latest_package "$package")" || exit 1
-    printf '%s/%s/%s/manifest.json' "$base" "$package" "$GW_LATEST_VERSION"
+    pointer_manifest_url "$package"
+}
+
+# The URL release builds bake in for when the default one gives no answer
+# (GW_UPDATE_FALLBACK_MANIFEST_URL): the pointer package on GitLab. Empty for the release dry run,
+# whose default already is on GitLab and which must never look at a real release.
+fallback_manifest_url() { # version
+    local package
+    package="$(registry_package "$1")" || exit 1
+    if [[ "$package" == gameweaver ]]; then pointer_manifest_url "$package"; fi
 }
 
 # The generic package upload URL of a file, from the API base of gitlab_init.
@@ -251,48 +267,72 @@ release_link() { # file
     esac
 }
 
-# Release builds embed the default update check URL (GW_UPDATE_MANIFEST_URL, set from
-# GW_RELEASE_MANIFEST_URL by the release build jobs). Fails unless GW_RELEASE_MANIFEST_URL is the
-# address of default_manifest_url and every gw-server of the release carries it. Develop snapshots
-# are built without it and skipped.
-check_baked_manifest_url() { # dist version
-    local dist="$1" version="$2" want expected target file
-    if is_dev_snapshot "$version"; then
-        log_skip "develop snapshot: no update manifest URL is baked in"
-        return 0
+# Fails unless a variable the release build jobs bake in holds the address this release needs.
+check_release_address() { # variable expected description
+    [[ -n "${!1:-}" ]] || die "$1 is not set; release builds must bake in the $3"
+    [[ "${!1}" == "$2" ]] || die "$1 (${!1}) is not the $3 of this release ($2)"
+}
+
+# Fails unless a gw-server carries exactly the given update check addresses; an empty one must be
+# absent, whatever its host. Both are plain strings in the binary, so this cannot tell which one is
+# the default.
+check_server_addresses() { # file default fallback
+    local file="$1" default="$2" fallback="$3" path
+    [[ -f "$file" ]] || die "missing $file"
+    [[ -z "$default" ]] || grep -qF -- "$default" "$file" || die "$file was built without GW_UPDATE_MANIFEST_URL=$default"
+    [[ -z "$fallback" ]] || grep -qF -- "$fallback" "$file" || die "$file was built without GW_UPDATE_FALLBACK_MANIFEST_URL=$fallback"
+    for path in /releases/latest/download/manifest-github.json \
+        "/gameweaver-latest/$GW_LATEST_VERSION/manifest.json" "/gameweaver-dryrun-latest/$GW_LATEST_VERSION/manifest.json"; do
+        if [[ "$default" == *"$path" || "$fallback" == *"$path" ]]; then continue; fi
+        ! grep -qF -- "$path" "$file" || die "$file carries an update check address it must not have (...$path)"
+    done
+}
+
+# Release builds embed two update check addresses: GW_UPDATE_MANIFEST_URL and, for when that gives
+# no answer, GW_UPDATE_FALLBACK_MANIFEST_URL. The build jobs set them from GW_RELEASE_MANIFEST_URL
+# and GW_RELEASE_FALLBACK_MANIFEST_URL. Fails unless both variables hold the addresses of
+# default_manifest_url and fallback_manifest_url and every gw-server carries both. The dry run has
+# only the first and develop snapshots have neither; there the others must be absent.
+check_baked_manifest_urls() { # dist version
+    local dist="$1" version="$2" default="" fallback="" target file
+    if ! is_dev_snapshot "$version"; then
+        default="$(default_manifest_url "$version")" || exit 1
+        fallback="$(fallback_manifest_url "$version")" || exit 1
+        check_release_address GW_RELEASE_MANIFEST_URL "$default" "update check address"
+        if [[ -n "$fallback" ]]; then
+            check_release_address GW_RELEASE_FALLBACK_MANIFEST_URL "$fallback" "fallback address of the update check"
+        fi
     fi
-    want="${GW_RELEASE_MANIFEST_URL:-}"
-    [[ -n "$want" ]] || die "GW_RELEASE_MANIFEST_URL is not set; release builds must bake in the update manifest URL"
-    expected="$(default_manifest_url "$version")" || exit 1
-    [[ "$want" == "$expected" ]] ||
-        die "GW_RELEASE_MANIFEST_URL ($want) is not the update check address of $(registry_package "$version") ($expected)"
     for target in "${GW_LINUX_TARGETS[@]}" "${GW_WINDOWS_TARGETS[@]}"; do
         file="$dist/$target/gw-server"
         [[ "$target" == *-windows-* ]] && file="$file.exe"
-        [[ -f "$file" ]] || die "missing $file"
-        grep -qF -- "$want" "$file" || die "$file was built without GW_UPDATE_MANIFEST_URL=$want"
+        check_server_addresses "$file" "$default" "$fallback"
     done
-    log_ok "every gw-server checks $want by default"
+    log_ok "every gw-server checks ${default:-no address} by default, with ${fallback:-no address} as the fallback"
 }
 
 # install.sh and install.ps1 download from the address they are stamped with: GitHub for a release
-# (GW_DOWNLOAD_BASE of the packaging jobs), the generic registry for snapshots and the dry run.
-# Fails when either script of <dir> carries another one.
+# (GW_DOWNLOAD_BASE of the packaging jobs) with the generic registry as the fallback, the generic
+# registry alone for snapshots and the dry run. Fails when either script of <dir> carries another
+# address or fallback, or has no fallback line at all.
 check_stamped_registry() { # dir version
-    local package expected stamped name
+    local package registry expected fallback="" stamped name reader
     package="$(registry_package "$2")" || exit 1
+    registry="$(registry_base)" || exit 1
+    [[ -n "$registry" ]] || die "no registry base: set GW_REGISTRY_BASE or run in CI (CI_API_V4_URL, CI_PROJECT_ID)"
+    expected="$registry"
     if [[ "$package" == gameweaver ]]; then
         expected="$(github_releases_url)/download" || exit 1
-    else
-        expected="$(registry_base)" || exit 1
+        fallback="$registry"
     fi
     for name in install.sh install.ps1; do
-        if [[ "$name" == *.ps1 ]]; then
-            stamped="$(stamp_ps1 "$1/$name" registry)"
-        else
-            stamped="$(stamp_sh "$1/$name" registry)"
-        fi
-        [[ -n "$stamped" && "$stamped" == "$expected" ]] || die "$name downloads from '$stamped', not from $expected"
+        reader=stamp_sh
+        [[ "$name" == *.ps1 ]] && reader=stamp_ps1
+        stamped="$("$reader" "$1/$name" registry)"
+        [[ "$stamped" == "$expected" ]] || die "$name downloads from '$stamped', not from $expected"
+        [[ "$(grep -cE $'# stamp:fallback\r?$' "$1/$name")" == 1 ]] || die "$name has no line for the fallback address"
+        stamped="$("$reader" "$1/$name" fallback)"
+        [[ "$stamped" == "$fallback" ]] || die "$name falls back to '$stamped', expected '$fallback'"
     done
-    log_ok "install.sh and install.ps1 download from $expected"
+    log_ok "install.sh and install.ps1 download from $expected, with ${fallback:-no address} as the fallback"
 }

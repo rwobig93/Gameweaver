@@ -24,8 +24,9 @@
 #     woven-bundle.json byte for byte (NSIS setups cannot be opened here)
 #   - for all four targets, the checker stamped into install.sh and install.ps1 (every tarball and
 #     zip), the bundled checker, the copy next to the script and the uploaded gameweaver-dryrun asset
-#     are the same file; the scripts are stamped for gameweaver-dryrun; the x86_64 checker prints the
-#     release key IDs
+#     are the same file; the scripts are stamped for gameweaver-dryrun and have no fallback address;
+#     the x86_64 checker prints the release key IDs
+#   - the gw-server in every tarball and zip checks only the dry-run pointer for updates
 #   - the jobs ran in order: wave 1, bundle, bundle signature, every server package, assembly, signing
 #   - dryrun-publish.log holds the expected tag, release and links and no gameweaver request
 #   - it would copy the image of image-digest.txt to the version and latest-v<major> tags on GHCR,
@@ -247,6 +248,18 @@ check_bundle_in_image() {
     done
 }
 
+# The server of an archive as built: only the dry-run pointer, and no address of a real release.
+check_server_update_address() { # os(linux|windows) target archive
+    local address
+    address="$(default_manifest_url "$VERSION_PKG")" || exit 1
+    if [[ "$1" == linux ]]; then
+        tar_member "$3" "gameweaver-server-$VERSION_PKG-$2/bin/gw-server" >"$WORK/gw-server"
+    else
+        zip_member "$3" gw-server.exe >"$WORK/gw-server"
+    fi
+    check_server_addresses "$WORK/gw-server" "$address" ""
+}
+
 # Every stamped checker hash of one install script, the copy next to it and the registry asset.
 check_script_stamps() { # os(linux|windows) component target archive
     local os="$1" component="$2" archive_target="$3" archive="$4" script target checker sha size stamped arch want
@@ -255,12 +268,15 @@ check_script_stamps() { # os(linux|windows) component target archive
         tar_member "$archive" "gameweaver-$component-$VERSION_PKG-$archive_target/install.sh" >"$script"
         tar_member "$archive" "gameweaver-$component-$VERSION_PKG-$archive_target/gw-verify" >"$WORK/copy"
         [[ "$(stamp_sh "$script" package)" == "$DRYRUN_PACKAGE" ]] || die "install.sh in $archive is not stamped for $DRYRUN_PACKAGE"
+        stamped="$(stamp_sh "$script" fallback)"
     else
         script="$WORK/s.ps1"
         zip_member "$archive" install.ps1 >"$script"
         zip_member "$archive" gw-verify.exe >"$WORK/copy"
         [[ "$(stamp_ps1 "$script" package)" == "$DRYRUN_PACKAGE" ]] || die "install.ps1 in $archive is not stamped for $DRYRUN_PACKAGE"
+        stamped="$(stamp_ps1 "$script" fallback)"
     fi
+    [[ -z "$stamped" ]] || die "the install script in $archive falls back to $stamped; a dry run has no fallback"
     for target in "${GW_LINUX_TARGETS[@]}" "${GW_WINDOWS_TARGETS[@]}"; do
         [[ ( "$os" == linux && "$target" == *-linux-* ) || ( "$os" == windows && "$target" == *-windows-* ) ]] || continue
         checker="$RELEASE_DIR/$(artifact_file gw-verify verifier "$target" "$VERSION_PKG")"
@@ -492,6 +508,14 @@ cmd_verify() {
             check "checker stamps in $component $target zip" check_script_stamps windows "$component" "$target" \
                 "$RELEASE_DIR/$(artifact_file "$component" zip "$target" "$VERSION_PKG")"
         done
+    done
+    for target in "${GW_LINUX_TARGETS[@]}"; do
+        check "the server in the $target tarball checks only the dry-run pointer" check_server_update_address linux "$target" \
+            "$RELEASE_DIR/$(artifact_file server tarball "$target" "$VERSION_PKG")"
+    done
+    for target in "${GW_WINDOWS_TARGETS[@]}"; do
+        check "the server in the $target zip checks only the dry-run pointer" check_server_update_address windows "$target" \
+            "$RELEASE_DIR/$(artifact_file server zip "$target" "$VERSION_PKG")"
     done
     for target in "${GW_LINUX_TARGETS[@]}" "${GW_WINDOWS_TARGETS[@]}"; do
         check "the uploaded $DRYRUN_PACKAGE checker for $target is the bundled checker" check_checker_assets "$target"

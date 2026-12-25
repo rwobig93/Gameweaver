@@ -133,7 +133,8 @@ build:linux-release:
   cache: []
   after_script: []
   variables:
-    # Default update check URL (release.yml); release:assemble checks every release gw-server.
+    # Default update check URL (release.yml); release:assemble checks every release gw-server for
+    # it and for the fallback, which only the main rule sets.
     GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
     # Thin LTO links need far less memory than fat LTO; both targets can share one runner host.
     CARGO_BUILD_JOBS: "8"
@@ -142,6 +143,8 @@ build:linux-release:
       - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+      variables:
+        GW_UPDATE_FALLBACK_MANIFEST_URL: $GW_RELEASE_FALLBACK_MANIFEST_URL
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
       variables:
         GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL

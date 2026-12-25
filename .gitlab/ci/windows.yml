@@ -164,8 +164,9 @@ maintenance:windows-sweep:
         GIT_CLEAN_FLAGS: -ffdx
         PACKAGE_NAME: gameweaver
         GW_BUILD_PROFILE: dist
-        # Default update check URL of release builds (release.yml)
+        # Update check URLs of release builds (release.yml); no other rule sets the fallback.
         GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
+        GW_UPDATE_FALLBACK_MANIFEST_URL: $GW_RELEASE_FALLBACK_MANIFEST_URL
         # Stamped into install.ps1; install.sh gets the same value in package.yml.
         GW_DOWNLOAD_BASE: https://github.com/${GW_GITHUB_REPOSITORY}/releases/download
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"

@@ -149,7 +149,7 @@ Every release is published on GitLab and on GitHub with the same files, so each 
 
 | File | Artifact URLs | `notes_url` | Read by |
 | --- | --- | --- | --- |
-| `manifest.json` | `<registry>/gameweaver/<version>/<file>` | GitLab release page | `0.1.0` installs, and servers whose `updates.manifest_url` is set to GitLab |
+| `manifest.json` | `<registry>/gameweaver/<version>/<file>` | GitLab release page | `0.1.0` installs, later releases when GitHub gives no answer, and servers whose `updates.manifest_url` is set to GitLab |
 | `manifest-github.json` | `https://github.com/<repository>/releases/download/v<version>/<file>` | GitHub release page | every later release by default |
 
 `<repository>` is `GW_GITHUB_REPOSITORY` (`release.yml`). What each pipeline builds with:
@@ -157,11 +157,14 @@ Every release is published on GitLab and on GitHub with the same files, so each 
 | | `main` | Release dry run | Develop snapshot |
 | --- | --- | --- | --- |
 | Update check baked into `gw-server` (`GW_UPDATE_MANIFEST_URL`) | `https://github.com/<repository>/releases/latest/download/manifest-github.json` | `<registry>/gameweaver-dryrun-latest/stable/manifest.json` | none |
+| Its fallback (`GW_UPDATE_FALLBACK_MANIFEST_URL`) | `<registry>/gameweaver-latest/stable/manifest.json` | none | none |
 | Address stamped into `install.sh` and `install.ps1` | `https://github.com/<repository>/releases/download` (`GW_DOWNLOAD_BASE`) | `<registry>` | `<registry>` |
+| Its fallback, stamped next to it | `<registry>` | none | none |
 | `manifest-github.json` | yes | yes, signed with the test key and uploaded to `gameweaver-dryrun` only | no |
 
 - The install scripts know both layouts: a base that ends in `/releases/download` gives `<base>/v<version>/<file>`, any other `<base>/<package>/<version>/<file>`. `GW_DOWNLOAD_BASE` is set in the `main` rule of `.package-rules` (`package.yml`) and of `.windows-release-rules` (`windows.yml`), and the packaging scripts ignore it for any package but `gameweaver`. Do not use `GW_REGISTRY_BASE` for this: it would also move the URLs of `manifest.json`
-- `release:assemble` fails when a `gw-server` or an install script carries another address than the table says
+- When a server asks the fallback, and when it must not: [security.md](security.md#fallback-address-of-the-update-check)
+- `release:assemble` fails when a `gw-server` or an install script carries another address than the table says, or one where the table says none ([latest pointer](#latest-pointer))
 - `check_release_dir` (`scripts/lib/publish.sh`) fails before anything is published when a manifest is missing, is for another version, has a URL outside its own address, lists a file with a hash or size that `SHA256SUMS` and the directory do not have, or is not signed, and when the two manifests disagree on anything but their addresses
 
 ### Verify a release
@@ -211,8 +214,8 @@ A server rolls back by starting the previous version on a database restored from
 
 - The first release that can update itself must already contain the database restore code (`updates::db_restore`, run by `updates::self_update::prepare_boot` before migrations). Never ship self-update before restore
 - Every release must read the update records of newer releases (`gw-update` `records.rs`: `update-request.json`, the helper's published status, `health.json`, `restore.json`). Add fields only with `#[serde(default)]`, never rename or remove one, and bump `RECORD_SCHEMA` only together with a reader for the old schema
-- The update check URL is compiled in from `GW_UPDATE_MANIFEST_URL` at build time ([addresses](#two-manifests-and-the-addresses-they-use)). It is only the default of `updates.manifest_url`: an update changes the default, never a value an admin has set. A build without it checks only after an admin sets one
-- `0.1.0` has the `gameweaver-latest` address compiled in and finds the previous package only behind registry URLs. Keep the pointer published, and keep registry URLs in `manifest.json`, for as long as such an install may exist
+- The update check URL and its fallback are compiled in from `GW_UPDATE_MANIFEST_URL` and `GW_UPDATE_FALLBACK_MANIFEST_URL` at build time ([addresses](#two-manifests-and-the-addresses-they-use)). The first is only the default of `updates.manifest_url`: an update changes the default, never a value an admin has set, and a set value is asked without the fallback. A build without them checks only after an admin sets one
+- `0.1.0` has the `gameweaver-latest` address compiled in and finds the previous package only behind registry URLs. Later releases have it compiled in as the fallback. Keep the pointer published, and keep registry URLs in `manifest.json`
 - Every release manifest lists the `update-helper-deb` and `update-helper-rpm` artifacts next to the server packages, and each release keeps its packages, `SHA256SUMS` and `SHA256SUMS.minisig2` next to each other: the server stages the installed release's package from there so the helper can roll back a package install. On GitHub they must be assets of the same `v<version>` release, so never remove assets from an older release
 
 ## Release keys
@@ -276,7 +279,7 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 3. `scripts/ci/create-release.sh dist/release CHANGELOG.md` creates the GitLab release with `RELEASE_NOTES.md`, a "Downloads" section and one asset link per file
 4. `scripts/ci/upload-generic.sh latest dist/release` moves the latest pointer to the new `manifest.json` and its signature
 
-Then `release:github` publishes the same release on GitHub ([GitHub release](#github-release)). **Update checks see the new release only after `release:github` passed.** When it fails, the pipeline fails: the release is on GitLab, but no install is offered it until the job is retried
+Then `release:github` publishes the same release on GitHub ([GitHub release](#github-release)). **Update checks see the new release only after `release:github` passed**, unless GitHub gives no answer and they ask GitLab. When it fails, the pipeline fails: the release is on GitLab, but installs that reach GitHub are not offered it until the job is retried
 
 Every curl call uses `--fail-with-body`, passes the token header from a private file with `--header @file`, never uses `-v` and does not follow redirects. JSON is handled with node, because the pipeline image has no jq
 
@@ -287,7 +290,7 @@ Every curl call uses `--fail-with-body`, passes the token header from a private 
 | Path | Content |
 | --- | --- |
 | `<registry>/gameweaver/<version>/<file>` | every release file (the table in [Release files](#release-files)) and `CHANGELOG.md`; immutable |
-| `<registry>/gameweaver-latest/stable/manifest.json`, `.minisig2` | the newest release's `manifest.json` and signature, which `0.1.0` installs check; `manifest-github.json` is not here |
+| `<registry>/gameweaver-latest/stable/manifest.json`, `.minisig2` | the newest release's `manifest.json` and signature, which `0.1.0` installs check and later ones ask when GitHub gives no answer; `manifest-github.json` is not here |
 | `<registry>/gameweaver-dev/0.0.0-dev.<commit>/<file>` | develop snapshots, deleted after 7 days |
 | `<registry>/gameweaver-dryrun/<version>/<file>`, `gameweaver-dryrun-latest/stable/` | release dry run uploads, deleted after 7 days |
 
@@ -368,9 +371,19 @@ The first copy should be a [backfill](#publish-an-older-release-on-github) from 
 
 ### Latest pointer
 
-Release builds bake in the default of `updates.manifest_url`: `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is passed as `GW_UPDATE_MANIFEST_URL` to `build:linux-release` and to `build:windows` on `main`. `release:assemble` fails when it is not the [address of the pipeline](#two-manifests-and-the-addresses-they-use) or when any release `gw-server` does not contain it (`check_baked_manifest_url` in `scripts/lib/publish.sh`). Develop builds have no default URL
+Release builds bake in the default of `updates.manifest_url` and the fallback for it. Both are global variables in `release.yml`:
 
-On GitHub, `releases/latest` is the pointer: it skips drafts and pre-releases. On GitLab it is the package `gameweaver-latest`, which `0.1.0` installs check:
+| Variable | Passed to the build jobs as | Set in |
+| --- | --- | --- |
+| `GW_RELEASE_MANIFEST_URL` | `GW_UPDATE_MANIFEST_URL` | `build:linux-release`, `build:windows` on `main` |
+| `GW_RELEASE_FALLBACK_MANIFEST_URL` | `GW_UPDATE_FALLBACK_MANIFEST_URL` | the `main` rule of the same jobs, so no other pipeline has a fallback |
+
+A missing fallback gives no error at run time, so the pipeline checks it:
+
+- `release:assemble` (`check_baked_manifest_urls` in `scripts/lib/publish.sh`) fails when a variable does not hold the [address of the pipeline](#two-manifests-and-the-addresses-they-use), when a `gw-server` lacks one of its addresses, and when it carries one it must not have: a fallback in a dry run, any address in a develop snapshot
+- A search in a binary finds both addresses but not which one is the default. `scripts/ci/tests/publish-release.sh` therefore compares every assignment of the two `GW_UPDATE_*` variables in `.gitlab/ci/`, and the rule it is under, with the expected list. Change the list there together with the jobs
+
+On GitHub, `releases/latest` is the pointer: it skips drafts and pre-releases. On GitLab it is the package `gameweaver-latest`, which `0.1.0` installs check and later ones use as the fallback:
 
 - The pointer only moves forward: a retried pipeline of an older release leaves a newer pointer alone, and pre-releases never move it
 - Any job token in the project can overwrite the pointer (accepted risk, see [ci.md](ci.md#accepted-residual-risks)); clients still verify the manifest signature and refuse versions below the highest they have seen
@@ -404,7 +417,7 @@ When a later job of the pipeline must change a release file, publish a new versi
 
 ### Dry run
 
-Every publishing script prints its requests instead of sending them with `--dry-run` or `GW_DRY_RUN=1`, and needs no token then: `[dry-run] PUT <url> (file, size, sha256)`, the JSON body of every POST and PUT, the `git tag` and `git push` it would run and the image copy to GHCR. `GW_REGISTRY_PACKAGE=gameweaver-dryrun` diverts real uploads to `gameweaver-dryrun` and the pointer to `gameweaver-dryrun-latest`; `release:assemble` must then run with the same value so the URLs of `manifest.json` match, and `GW_RELEASE_MANIFEST_URL` must name the dry-run pointer. `GW_RELEASE_PUBKEY` selects the key the signatures must verify with (a dry-run test key)
+Every publishing script prints its requests instead of sending them with `--dry-run` or `GW_DRY_RUN=1`, and needs no token then: `[dry-run] PUT <url> (file, size, sha256)`, the JSON body of every POST and PUT, the `git tag` and `git push` it would run and the image copy to GHCR. `GW_REGISTRY_PACKAGE=gameweaver-dryrun` diverts real uploads to `gameweaver-dryrun` and the pointer to `gameweaver-dryrun-latest`; `release:assemble` must then run with the same value so the URLs of `manifest.json` match, and `GW_RELEASE_MANIFEST_URL` must name the dry-run pointer; there is no fallback. `GW_RELEASE_PUBKEY` selects the key the signatures must verify with (a dry-run test key)
 
 ### Test locally
 
@@ -436,7 +449,7 @@ Only this button works: the dry-run rules match `$CI_PIPELINE_SOURCE == "web"` o
 | Job | Difference from `main` |
 | --- | --- |
 | `release:prepare` | Runs on `develop`; fails unless it wrote a `VERSION` of the form `X.Y.Z` |
-| `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan` | The same jobs, with the rules and variables of the `main` path: release binaries (only the real keys embedded), rpms unsigned (the rpm key is never used), every URL of `manifest.json`, install script stamp and upload under `gameweaver-dryrun`, the update URL baked into the binaries is `gameweaver-dryrun-latest`. `manifest-github.json` has the GitHub URLs the release would get; nothing in the dry run reads them |
+| `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan` | The same jobs, with the rules and variables of the `main` path: release binaries (only the real keys embedded), rpms unsigned (the rpm key is never used), every URL of `manifest.json`, install script stamp and upload under `gameweaver-dryrun`, the update URL baked into the binaries is `gameweaver-dryrun-latest`, without a fallback, so a dry-run server never looks at a real release. `manifest-github.json` has the GitHub URLs the release would get; nothing in the dry run reads them |
 | `package:docker` | Pushes only `:dryrun` (`docker-build.sh` with `GW_REGISTRY_PACKAGE=gameweaver-dryrun`), never `:X.Y.Z`, `:latest-vX` or `:develop`; the registry cleanup policy removes it after a day |
 | `dryrun:sign-woven-bundle` | Signing point 1 after `package:woven-bundle` and before every server package: creates a throwaway unencrypted test key and signs `woven-bundle.json` with it |
 | `dryrun:sign` | Signing point 2: `SHA256SUMS`, `manifest.json` and `manifest-github.json` with the same test key |
@@ -463,7 +476,8 @@ Each check is one `PASS`, `FAIL` or `SKIP` line of the job log and `dryrun-repor
 | --- | --- |
 | Signatures | `woven-bundle.json`, `SHA256SUMS`, `manifest.json` and `manifest-github.json` verify with the test key and fail against `keys/release-signing.pub`; no key file is in `dist/release` |
 | Bundle copies | every server tarball, zip, deb and both image platforms carry the signed `woven-bundle.json` and its signature byte for byte (`SKIP` for the rpms when the pipeline image has neither `rpm2cpio` nor `bsdtar`; NSIS setups cannot be opened in the job) |
-| Checkers, all four targets | the stamp in `install.sh` and `install.ps1` of every Woven and server tarball and zip, the bundled checker, the copy next to the script and the file uploaded to `gameweaver-dryrun/<version>` are the same bytes; the scripts are stamped for `gameweaver-dryrun`; the x86_64 checker prints `current 072DE7A6B20128EC` and the next key ID (the other three cannot run in the job) |
+| Checkers, all four targets | the stamp in `install.sh` and `install.ps1` of every Woven and server tarball and zip, the bundled checker, the copy next to the script and the file uploaded to `gameweaver-dryrun/<version>` are the same bytes; the scripts are stamped for `gameweaver-dryrun`, without a fallback address; the x86_64 checker prints `current 072DE7A6B20128EC` and the next key ID (the other three cannot run in the job) |
+| Update addresses | the `gw-server` in every tarball and zip carries the dry-run pointer and no address of a real release |
 | Order | through the jobs API: the bundle job started after every Woven packaging job finished, `dryrun:sign-woven-bundle` after the bundle, every server packaging job (Linux, Windows zip, NSIS, Docker) after the bundle signature, `release:assemble` after them and `dryrun:sign` last. `SKIP` when the job token cannot read the pipeline jobs: compare job times on the pipeline page |
 | Print-only calls | `dryrun-publish.log` holds `git tag -a v<version>` and the push, one release `POST` naming `v<version>`, one link per release file plus `CHANGELOG.md` and the image, every link under `<registry>/gameweaver-dryrun/<version>/`, and no `gameweaver/` or `gameweaver-latest/` path |
 | Print-only GitHub release | the push of `main` and of `v<version>`, one draft, one upload per release file plus `CHANGELOG.md`, and the publication after all of them |

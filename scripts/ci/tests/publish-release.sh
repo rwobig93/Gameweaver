@@ -13,7 +13,8 @@
 # sends nothing; a main pipeline without VERSION; a develop snapshot; refused release directories
 # (bad checksum, a wrong address in either manifest, manifests that disagree, unsigned files, a name
 # GitHub changes); the two manifests make-manifest.sh writes; the cleanup of snapshots and pointer
-# copies; the baked update URL and the stamped download address, for a release and a dry run.
+# copies; the baked update URLs, the jobs that set them and the stamped download addresses, each
+# with its fallback, for a release, a dry run and a snapshot.
 # Exit: 0 every case passed; 1 a case failed.
 # shellcheck source=../../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -436,11 +437,13 @@ check "only the dry-run versions are gone" \
     "gameweaver-dev/0.0.0-dev.abcdef123456,gameweaver-dev/0.0.0-dev.fedcba987654"
 #endregion
 
-#region baked update URL
+#region baked update URLs
 url="$GITHUB_RELEASES/latest/download/manifest-github.json"
 pointer="$GW_REGISTRY_BASE/gameweaver-latest/stable/manifest.json"
 dryrun_url="$GW_REGISTRY_BASE/gameweaver-dryrun-latest/stable/manifest.json"
-bake() { # url target...
+targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+# A server binary holds its strings next to each other, without a separator.
+bake() { # strings target...
     local target bin
     for target in "${@:2}"; do
         bin="$T/dist/$target/gw-server"
@@ -449,45 +452,118 @@ bake() { # url target...
         { head -c 4096 /dev/urandom; printf '%s' "$1"; head -c 4096 /dev/urandom; } >"$bin"
     done
 }
-targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
-baked() { # package GW_RELEASE_MANIFEST_URL
+baked() { # package version GW_RELEASE_MANIFEST_URL GW_RELEASE_FALLBACK_MANIFEST_URL
     # shellcheck disable=SC2016 # expanded by the inner shell
-    GW_REGISTRY_PACKAGE="$1" GW_RELEASE_MANIFEST_URL="$2" publish_lib 'check_baked_manifest_url "$2" 0.7.0' "$T/dist"
+    GW_REGISTRY_PACKAGE="$1" GW_RELEASE_MANIFEST_URL="$3" GW_RELEASE_FALLBACK_MANIFEST_URL="$4" \
+        publish_lib 'check_baked_manifest_urls "$2" "$3"' "$T/dist" "$2"
 }
-bake "$url" "${targets[@]}"
-check "release binaries with the GitHub URL pass" succeeds_with "checks $url by default" baked "" "$url"
-check "a release that would check the GitLab pointer fails" fails_with "is not the update check address" baked "" "$pointer"
-check "a missing GW_RELEASE_MANIFEST_URL fails" fails_with "is not set" baked "" ""
-check "a dry run that would check GitHub fails" fails_with "is not the update check address" baked gameweaver-dryrun "$url"
+release_baked() { baked "" 0.7.0 "$url" "$pointer"; }
+dryrun_baked() { baked gameweaver-dryrun 0.7.0 "$dryrun_url" "$pointer"; }
+snapshot_baked() { baked "" 0.0.0-dev.abcdef123456 "$url" "$pointer"; }
+
+bake "$url$pointer" "${targets[@]}"
+check "release binaries with both addresses pass" succeeds_with "checks $url by default, with $pointer as the fallback" release_baked
+check "a release with swapped addresses fails" fails_with "GW_RELEASE_MANIFEST_URL .* is not the update check address" baked "" 0.7.0 "$pointer" "$url"
+check "a release whose fallback is GitHub too fails" fails_with "is not the fallback address" baked "" 0.7.0 "$url" "$url"
+check "a release whose fallback is the dry-run pointer fails" fails_with "is not the fallback address" baked "" 0.7.0 "$url" "$dryrun_url"
+check "a missing GW_RELEASE_MANIFEST_URL fails" fails_with "GW_RELEASE_MANIFEST_URL is not set" baked "" 0.7.0 "" "$pointer"
+check "a missing GW_RELEASE_FALLBACK_MANIFEST_URL fails" fails_with "GW_RELEASE_FALLBACK_MANIFEST_URL is not set" baked "" 0.7.0 "$url" ""
+check "a dry run that would check GitHub fails" fails_with "is not the update check address" baked gameweaver-dryrun 0.7.0 "$url" "$pointer"
 bake "$pointer" aarch64-pc-windows-msvc
-check "a release binary with another address fails" \
-    fails_with "aarch64-pc-windows-msvc/gw-server.exe was built without GW_UPDATE_MANIFEST_URL=$url" baked "" "$url"
+check "a release binary without the GitHub address fails" \
+    fails_with "aarch64-pc-windows-msvc/gw-server.exe was built without GW_UPDATE_MANIFEST_URL=$url" release_baked
+bake "$url" aarch64-pc-windows-msvc
+check "a release binary without the fallback fails" \
+    fails_with "aarch64-pc-windows-msvc/gw-server.exe was built without GW_UPDATE_FALLBACK_MANIFEST_URL=$pointer" release_baked
+bake "$url$pointer$dryrun_url" aarch64-pc-windows-msvc
+check "a release binary with the dry-run pointer fails" fails_with "gw-server.exe carries an update check address" release_baked
+
 bake "$dryrun_url" "${targets[@]}"
-check "dry-run binaries with the dry-run pointer pass" succeeds_with "checks $dryrun_url by default" baked gameweaver-dryrun "$dryrun_url"
+check "dry-run binaries with only the dry-run pointer pass" \
+    succeeds_with "checks $dryrun_url by default, with no address as the fallback" dryrun_baked
+bake "$dryrun_url$pointer" x86_64-unknown-linux-musl
+check "a dry-run binary with a fallback fails" fails_with "x86_64-unknown-linux-musl/gw-server carries an update check address" dryrun_baked
+
+bake "" "${targets[@]}"
+check "snapshot binaries without an address pass" succeeds_with "checks no address by default, with no address as the fallback" snapshot_baked
+for address in "$url" "$pointer" "$dryrun_url"; do
+    bake "$address" x86_64-pc-windows-msvc
+    check "a snapshot binary with ${address##*/generic/} fails" fails_with "carries an update check address" snapshot_baked
+done
+
+# Both addresses look the same inside a binary, so which one is the default shows only in the
+# variables the build jobs set: every assignment in the pipeline files, with the rule it is under.
+address_wiring() { # ci-dir
+    (cd "$1" && awk '
+        FNR == 1 { rule = "" }
+        /^[^ #]/ { rule = "job" }
+        /^ *- if: / { rule = $0; sub(/^ *- if: /, "", rule) }
+        /^ *GW_UPDATE_[A-Z_]*: / { sub(/^ */, ""); print FILENAME " | " rule " | " $0 }
+    ' ./*.yml)
+}
+# shellcheck disable=SC2016 # GitLab expands them
+readonly WIRING='./build.yml | job | GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
+./build.yml | $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" | GW_UPDATE_FALLBACK_MANIFEST_URL: $GW_RELEASE_FALLBACK_MANIFEST_URL
+./windows.yml | $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" | GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
+./windows.yml | $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" | GW_UPDATE_FALLBACK_MANIFEST_URL: $GW_RELEASE_FALLBACK_MANIFEST_URL
+./windows.yml | $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1" | GW_UPDATE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL'
+wired() { # ci-dir
+    diff <(printf '%s\n' "$WIRING") <(address_wiring "$1") >"$T/out.log"
+}
+check "the build jobs set each address where it belongs, the fallback on main only" wired "$GW_ROOT/.gitlab/ci"
+mkdir -p "$T/ci"
+cp "$GW_ROOT/.gitlab/ci/"*.yml "$T/ci/"
+# shellcheck disable=SC2016 # GitLab expands them
+change "$T/ci/windows.yml" 's/GW_UPDATE_MANIFEST_URL: \$GW_RELEASE_MANIFEST_URL/GW_UPDATE_MANIFEST_URL: $GW_RELEASE_FALLBACK_MANIFEST_URL/'
+check "a build job that swaps the addresses fails" not wired "$T/ci"
 #endregion
 
-#region stamped download address
+#region stamped download addresses
 mkdir -p "$T/scripts"
-stamp() { # install.sh-address install.ps1-address
-    printf "GW_STAMP_REGISTRY='%s' # stamp:registry\n" "$1" >"$T/scripts/install.sh"
+stamp() { # install.sh-address install.ps1-address install.sh-fallback install.ps1-fallback
+    printf "GW_STAMP_REGISTRY='%s' # stamp:registry\nGW_STAMP_FALLBACK='%s' # stamp:fallback\n" "$1" "$3" >"$T/scripts/install.sh"
     # shellcheck disable=SC2016 # PowerShell
-    printf '\tstatic [string] $Registry = "%s" # stamp:registry\r\n' "$2" >"$T/scripts/install.ps1"
+    printf '\tstatic [string] $Registry = "%s" # stamp:registry\r\n\tstatic [string] $Fallback = "%s" # stamp:fallback\r\n' "$2" "$4" \
+        >"$T/scripts/install.ps1"
 }
 stamped() { # package version
     # shellcheck disable=SC2016 # expanded by the inner shell
     GW_REGISTRY_PACKAGE="$1" publish_lib 'check_stamped_registry "$2" "$3"' "$T/scripts" "$2"
 }
-stamp "$GITHUB_RELEASES/download" "$GITHUB_RELEASES/download"
-check "release scripts that download from GitHub pass" succeeds_with "download from $GITHUB_RELEASES/download" stamped "" 0.7.0
+snapshot=0.0.0-dev.abcdef123456
+github="$GITHUB_RELEASES/download"
+gitlab="$GW_REGISTRY_BASE"
+stamp "$github" "$github" "$gitlab" "$gitlab"
+check "release scripts with GitHub and the registry as the fallback pass" \
+    succeeds_with "download from $github, with $gitlab as the fallback" stamped "" 0.7.0
 check "dry-run scripts that download from GitHub fail" fails_with "install.sh downloads from" stamped gameweaver-dryrun 0.7.0
-check "snapshot scripts that download from GitHub fail" fails_with "install.sh downloads from" stamped "" 0.0.0-dev.abcdef123456
-stamp "$GITHUB_RELEASES/download" "$GW_REGISTRY_BASE"
+check "snapshot scripts that download from GitHub fail" fails_with "install.sh downloads from" stamped "" "$snapshot"
+stamp "$github" "$gitlab" "$gitlab" "$gitlab"
 check "a release whose install.ps1 downloads from GitLab fails" fails_with "install.ps1 downloads from" stamped "" 0.7.0
-stamp "$GW_REGISTRY_BASE" "$GW_REGISTRY_BASE"
-check "a release whose install.sh downloads from GitLab fails" fails_with "install.sh downloads from" stamped "" 0.7.0
-check "dry-run scripts that download from the registry pass" succeeds_with "download from $GW_REGISTRY_BASE" stamped gameweaver-dryrun 0.7.0
-check "the markers are those of the real scripts" \
-    test "$(grep -c "^GW_STAMP_REGISTRY='.*' # stamp:registry$" "$GW_ROOT/packaging/linux/install.sh") $(tr -d '\r' <"$GW_ROOT/packaging/windows/install.ps1" | grep -c ' = ".*" # stamp:registry$')" = "1 1"
+stamp "$gitlab" "$github" "$github" "$gitlab"
+check "a release whose install.sh has the addresses swapped fails" fails_with "install.sh downloads from" stamped "" 0.7.0
+stamp "$github" "$github" "" "$gitlab"
+check "a release whose install.sh has no fallback fails" fails_with "install.sh falls back to ''" stamped "" 0.7.0
+stamp "$github" "$github" "$gitlab" ""
+check "a release whose install.ps1 has no fallback fails" fails_with "install.ps1 falls back to ''" stamped "" 0.7.0
+stamp "$github" "$github" "$gitlab" "$github"
+check "a release whose install.ps1 falls back to GitHub fails" fails_with "install.ps1 falls back to '$github'" stamped "" 0.7.0
+stamp "$gitlab" "$gitlab" "" ""
+check "dry-run scripts with only the registry pass" \
+    succeeds_with "download from $gitlab, with no address as the fallback" stamped gameweaver-dryrun 0.7.0
+check "snapshot scripts with only the registry pass" \
+    succeeds_with "download from $gitlab, with no address as the fallback" stamped "" "$snapshot"
+stamp "$gitlab" "$gitlab" "" "$gitlab"
+check "a dry-run script with a fallback fails" fails_with "install.ps1 falls back to" stamped gameweaver-dryrun 0.7.0
+check "a snapshot script with a fallback fails" fails_with "install.ps1 falls back to" stamped "" "$snapshot"
+stamp "$gitlab" "$gitlab" "" ""
+change "$T/scripts/install.sh" '/ # stamp:fallback$/d'
+check "a script without the fallback line fails" fails_with "install.sh has no line for the fallback" stamped "" "$snapshot"
+markers() { # marker
+    printf '%s %s' "$(grep -c "^GW_STAMP_[A-Z]*='.*' # stamp:$1$" "$GW_ROOT/packaging/linux/install.sh")" \
+        "$(tr -d '\r' <"$GW_ROOT/packaging/windows/install.ps1" | grep -c " = \".*\" # stamp:$1$")"
+}
+check "the markers are those of the real scripts" test "$(markers registry), $(markers fallback)" = "1 1, 1 1"
 #endregion
 
 if [[ "$FAILURES" -gt 0 ]]; then

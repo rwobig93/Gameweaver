@@ -2,6 +2,7 @@ import { api, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/gen/schema";
 
 export type UpdateStatus = components["schemas"]["UpdateStatusView"];
+export type UpdateSource = components["schemas"]["UpdateSource"];
 export type AttemptView = components["schemas"]["UpdateAttemptView"];
 export type RollbackView = components["schemas"]["UpdateRollbackView"];
 export type RestoreNotice = components["schemas"]["DbRestoreNotice"];

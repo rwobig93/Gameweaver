@@ -23,11 +23,12 @@
 #   - install.sh in every Woven and server tarball, and install.ps1 in every Woven and server zip,
 #     is byte-identical to the bundled copy, and the gw-verify next to it equals the bundled
 #     checker of that target
-#   - on a release, every gw-server in dist/<target>/ carries GW_RELEASE_MANIFEST_URL, the newest
-#     manifest on GitHub (the dry-run pointer in a dry run), as its default update check
-#     (check_baked_manifest_url)
-#   - both install scripts are stamped with the download address of the package
-#     (check_stamped_registry)
+#   - on a release, every gw-server in dist/<target>/ carries both update check addresses:
+#     GW_RELEASE_MANIFEST_URL, the newest manifest on GitHub, and GW_RELEASE_FALLBACK_MANIFEST_URL,
+#     the pointer on GitLab. In a dry run it carries only the dry-run pointer, in a snapshot none
+#     (check_baked_manifest_urls)
+#   - both install scripts are stamped with the download address of the package and, on a release
+#     only, with the registry as the fallback (check_stamped_registry)
 #   - every file name of a release is one GitHub keeps (check_release_names)
 #   - every server tarball and zip carries the same woven-bundle.json (and .minisig2) as the
 #     bundle. The deb, rpm and NSIS packages and the image copy the same bundle directory
@@ -65,7 +66,7 @@ main() {
     require_cmd unzip
 
     VERSION_PKG="$(package_version)"
-    check_baked_manifest_url dist "$VERSION_PKG"
+    check_baked_manifest_urls dist "$VERSION_PKG"
     BUNDLE="$bundle"
     [[ -f "$BUNDLE/woven-bundle.json" ]] || die "$BUNDLE has no woven-bundle.json"
     [[ -f "$BUNDLE/install.sh" && -f "$BUNDLE/install.ps1" ]] || die "$BUNDLE lacks the install scripts"
