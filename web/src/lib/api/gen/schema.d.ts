@@ -3368,7 +3368,10 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Run the update check now (fetches the signed manifest when the check is on). */
+		/**
+		 * Run the update check now (fetches the signed manifest when the check is on). A check that
+		 *     outlasts the request finishes in the background and shows in the status.
+		 */
 		post: operations["updates_check"];
 		delete?: never;
 		options?: never;
@@ -8073,10 +8076,13 @@ export interface components {
 			enabled: boolean;
 			/** @description Why it failed or was refused. */
 			error: string | null;
+			/** @description Why the default address gave no answer, when the fallback decided the result. */
+			fallback_reason: string | null;
 			latest: components["schemas"]["LatestRelease"] | null;
 			/** @description Whether that release failed on this server before. */
 			previously_failed: boolean;
 			result: components["schemas"]["UpdateCheckResult"] | null;
+			source: components["schemas"]["UpdateSource"] | null;
 			/** @description Whether that release is newer than this server. */
 			update_available: boolean;
 		};
@@ -8125,6 +8131,18 @@ export interface components {
 			/** @description The version a rollback returns to. */
 			to_version: string | null;
 		};
+		/** @description An address of the update check. */
+		UpdateSource: {
+			/** @description Which address it is. */
+			kind: components["schemas"]["UpdateSourceKind"];
+			/** @description The URL of the manifest. */
+			url: string;
+		};
+		/**
+		 * @description Which of the addresses of the update check this is.
+		 * @enum {string}
+		 */
+		UpdateSourceKind: "default" | "fallback" | "setting";
 		/**
 		 * @description Where a host stands against its update target.
 		 * @enum {string}

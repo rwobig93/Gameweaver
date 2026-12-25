@@ -16783,7 +16783,7 @@
 		"/api/v1/updates/check": {
 			"post": {
 				"tags": ["updates"],
-				"summary": "Run the update check now (fetches the signed manifest when the check is on).",
+				"summary": "Run the update check now (fetches the signed manifest when the check is on). A check that\noutlasts the request finishes in the background and shows in the status.",
 				"operationId": "updates_check",
 				"responses": {
 					"200": {
@@ -26600,7 +26600,7 @@
 			"UpdateCheckView": {
 				"type": "object",
 				"description": "The last update check.",
-				"required": ["enabled", "result", "checked_at", "error", "latest", "update_available", "previously_failed"],
+				"required": ["enabled", "result", "checked_at", "error", "source", "fallback_reason", "latest", "update_available", "previously_failed"],
 				"properties": {
 					"checked_at": {
 						"type": ["string", "null"],
@@ -26613,6 +26613,10 @@
 					"error": {
 						"type": ["string", "null"],
 						"description": "Why it failed or was refused."
+					},
+					"fallback_reason": {
+						"type": ["string", "null"],
+						"description": "Why the default address gave no answer, when the fallback decided the result."
 					},
 					"latest": {
 						"oneOf": [
@@ -26634,6 +26638,17 @@
 							{
 								"$ref": "#/components/schemas/UpdateCheckResult",
 								"description": "What the last check found."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"source": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/UpdateSource",
+								"description": "The address whose answer decided the result; `null` when no address answered."
 							},
 							{
 								"type": "null"
@@ -26744,6 +26759,26 @@
 						"description": "The version a rollback returns to."
 					}
 				}
+			},
+			"UpdateSource": {
+				"type": "object",
+				"description": "An address of the update check.",
+				"required": ["kind", "url"],
+				"properties": {
+					"kind": {
+						"$ref": "#/components/schemas/UpdateSourceKind",
+						"description": "Which address it is."
+					},
+					"url": {
+						"type": "string",
+						"description": "The URL of the manifest."
+					}
+				}
+			},
+			"UpdateSourceKind": {
+				"type": "string",
+				"description": "Which of the addresses of the update check this is.",
+				"enum": ["default", "fallback", "setting"]
 			},
 			"UpdateState": {
 				"type": "string",
