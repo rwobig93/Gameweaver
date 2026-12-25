@@ -69,8 +69,10 @@ sign_file() {
     local file="$1" sig="$1.minisig2"
     rm -f "$sig"
     if [[ "$MODE" == release ]]; then
-        printf '%s' "$GW_MINISIGN_PASSWORD" | minisign -S -s "$SECRET_KEY" -m "$file" -x "$sig" >/dev/null 2>&1 ||
-            die "minisign could not sign $file (wrong key or password?)"
+        local errors
+        # stderr only: it holds the reason after the prompt, never the password
+        errors="$(printf '%s' "$GW_MINISIGN_PASSWORD" | minisign -S -s "$SECRET_KEY" -m "$file" -x "$sig" 2>&1 >/dev/null)" ||
+            die "minisign could not sign $file (wrong key or password?): $(sed -e 's/^Password[^:]*: *//' -e '/^$/d' <<<"$errors" | tail -n 1)"
     else
         minisign -S -s "$SECRET_KEY" -m "$file" -x "$sig" </dev/null >/dev/null 2>&1 || die "minisign could not sign $file"
     fi
