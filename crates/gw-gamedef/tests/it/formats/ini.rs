@@ -117,6 +117,18 @@ fn keys_that_would_read_back_as_sections_or_comments_are_refused() {
 }
 
 #[test]
+fn a_key_starting_with_a_byte_order_mark_is_refused() {
+    for key in ["\u{feff}", "\u{feff}k"] {
+        let items = [item("", "", key, "\u{feff}")];
+        let err = merge(Ini, "# c", &items).unwrap_err();
+        assert!(
+            matches!(err, FormatError::Locator { .. }),
+            "{key:?}: {err:?}"
+        );
+    }
+}
+
+#[test]
 fn overwrite_ignores_the_existing_file() {
     let out = formats::apply(
         Ini,

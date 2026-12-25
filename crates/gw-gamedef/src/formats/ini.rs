@@ -72,14 +72,14 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
             reason: reason.to_owned(),
         };
         let ItemParts { category, key, sub } = ItemParts::of(item);
-        let reads_back_as_other_line = key.starts_with(['[', ';', '#']);
+        let reads_back_as_other_line = key.starts_with(['[', ';', '#', '\u{feff}']);
         if key.is_empty()
             || key.contains(['=', '\r', '\n'])
             || key.trim() != key
             || reads_back_as_other_line
         {
             return Err(locator_err(
-                "INI keys are non-empty, without `=` or line breaks and do not start with `[`, `;` or `#`",
+                "INI keys are non-empty, without `=` or line breaks and do not start with `[`, `;`, `#` or a byte order mark",
             ));
         }
         if category.contains(['[', ']', '\r', '\n']) {
