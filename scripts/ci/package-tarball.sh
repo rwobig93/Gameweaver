@@ -17,6 +17,9 @@
 #                           gameweaver-dev or gameweaver-dryrun); default gameweaver
 #   GW_REGISTRY_BASE        generic registry base URL stamped into install.sh; default
 #                           $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic, empty when unset
+#   GW_DOWNLOAD_BASE        GitHub release download URL (ends in /releases/download); when set
+#                           and the package is gameweaver, it is stamped into install.sh instead
+#                           of the registry base
 #   GW_KEY_CURRENT_FILE     public key stamped as the current key; default keys/release-signing.pub
 #   GW_KEY_NEXT_FILE        public key stamped as the next key; default keys/release-signing-next.pub
 #   REQUIRE_SIGNED_BUNDLE   1 refuses a bundle dir without woven-bundle.json.minisig2
@@ -73,6 +76,12 @@ if [[ -z "$REGISTRY" && -n "${CI_API_V4_URL:-}" && -n "${CI_PROJECT_ID:-}" ]]; t
 fi
 [[ -z "$REGISTRY" || "$REGISTRY" =~ ^https://[A-Za-z0-9.:/_~-]+$ ]] || die "GW_REGISTRY_BASE must be an https URL without credentials"
 REGISTRY="${REGISTRY%/}"
+# Snapshot and dry-run files are never published there, so only release packages take it.
+if [[ -n "${GW_DOWNLOAD_BASE:-}" && "$PACKAGE" == gameweaver ]]; then
+    REGISTRY="${GW_DOWNLOAD_BASE%/}"
+    [[ "$REGISTRY" =~ ^https://[A-Za-z0-9.:/_~-]+/releases/download$ ]] ||
+        die "GW_DOWNLOAD_BASE must be an https URL without credentials that ends in /releases/download"
+fi
 
 # First line of a minisign public key file that is not the comment.
 key_line() {

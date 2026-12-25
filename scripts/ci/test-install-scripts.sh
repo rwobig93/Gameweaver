@@ -3,7 +3,8 @@
 # scripts/ci/package-tarball.sh, with stand-in binaries and a stand-in checker. Installs go
 # under a prefix (GW_INSTALL_ROOT), so no root, systemd or network is needed; the server-mode
 # cases need openssl and curl and are skipped without them. GW_REQUIRE_TLS_CASES=1 fails
-# instead of skipping them (CI sets it: they test CA pinning before the enrollment token is sent).
+# instead of skipping them (CI sets it: they test CA pinning before the enrollment token is sent
+# and the redirect rules of release downloads).
 #
 # Usage: scripts/ci/test-install-scripts.sh
 # Run it on Ubuntu to match the install target: dash for sh and mawk for awk.
@@ -29,8 +30,10 @@ readonly OTHER_TARGET="$OTHER-unknown-linux-musl"
 WORK="$(mktemp -d)"
 readonly WORK
 SERVER_PID=""
+REDIRECT_PID=""
 cleanup() {
     [[ -z "$SERVER_PID" ]] || kill "$SERVER_PID" 2>/dev/null || true
+    [[ -z "$REDIRECT_PID" ]] || kill "$REDIRECT_PID" 2>/dev/null || true
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -102,6 +105,7 @@ printf 'untrusted comment: test next\nRWTESTKEYNEXT0123456789abcdefghijklmnopqrs
 export SOURCE_DATE_EPOCH=1700000000
 export GW_KEY_CURRENT_FILE="$WORK/current.pub" GW_KEY_NEXT_FILE="$WORK/next.pub"
 export GW_REGISTRY_PACKAGE=gameweaver GW_REGISTRY_BASE=https://registry.invalid/packages/generic
+unset GW_DOWNLOAD_BASE
 printf 'stand-in third-party licence inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
 export GW_THIRD_PARTY_LICENSES="$WORK/THIRD_PARTY_LICENSES.md"
 
@@ -194,6 +198,33 @@ check "the server tarball carries the licence inventory" bash -c \
 check "the woven tarball carries the licence inventory unchanged" cmp "$WOVEN_DIR/THIRD_PARTY_LICENSES.md" "$GW_THIRD_PARTY_LICENSES"
 check_not "a tarball without the licence inventory is refused" env GW_THIRD_PARTY_LICENSES="$WORK/missing.md" \
     bash "$PACKAGE" woven "$TARGET" "$VERSION" --verifier-dir "$WORK/verifiers" --bin-dir "$BIN" --out-dir "$WORK/dist-nolic"
+
+# --- the stamped download address ---------------------------------------------------------------
+
+GITHUB_BASE=https://github.invalid/owner/repo/releases/download
+stamped_registry() { # package download-base ; sets STAMPED, RC and OUT
+    rm -rf "$WORK/dist-gh" "$WORK/unpack-gh"
+    mkdir -p "$WORK/dist-gh" "$WORK/unpack-gh"
+    set +e
+    OUT="$(GW_REGISTRY_PACKAGE="$1" GW_DOWNLOAD_BASE="$2" build_tarball woven "$WORK/dist-gh" 2>&1)"
+    RC=$?
+    set -e
+    STAMPED=""
+    [[ $RC -eq 0 ]] || return 0
+    tar -xzf "$WORK/dist-gh/gameweaver-woven-$VERSION-$TARGET.tar.gz" -C "$WORK/unpack-gh"
+    STAMPED="$(sed -n "s/^GW_STAMP_REGISTRY='\([^']*\)'.*/\1/p" "$WORK/unpack-gh/gameweaver-woven-$VERSION-$TARGET/install.sh")"
+}
+stamped_registry gameweaver-dev "$GITHUB_BASE"
+check_text "$STAMPED" "$GW_REGISTRY_BASE" "a snapshot package keeps the registry"
+stamped_registry gameweaver "http://github.invalid/owner/repo/releases/download"
+rc_not0 "an http download base is refused"
+stamped_registry gameweaver "https://github.invalid/owner/repo/releases"
+rc_not0 "a download base that is not a release download URL is refused"
+stamped_registry gameweaver "$GITHUB_BASE/"
+check_text "$STAMPED" "$GITHUB_BASE" "a release package is stamped with the download base"
+GITHUB_SCRIPT="$WORK/github-lone"
+mkdir -p "$GITHUB_SCRIPT"
+cp "$WORK/unpack-gh/gameweaver-woven-$VERSION-$TARGET/install.sh" "$GITHUB_SCRIPT/install.sh"
 
 # --- install.sh from a file, into a prefix ------------------------------------------------------
 
@@ -430,13 +461,17 @@ cp "$WOVEN_DIR/install.sh" "$WORK/woven-lone/install.sh"
 cat >"$WORK/woven-lone/run.sh" <<'RUN'
 GW_INSTALL_SOURCE_ONLY=1
 . "$(dirname "$0")/install.sh"
-fetch_public() { cp "$REG/${1##*/}" "$2" || return 1; }
-main woven --yes
+fetch_public() { printf '%s\n' "$1" >>"$URLS"; cp "$REG/${1##*/}" "$2" || return 1; }
+main woven --yes "$@"
 RUN
-registry_case() { # description registry-dir expected-rc needle
+cp "$WORK/woven-lone/run.sh" "$GITHUB_SCRIPT/run.sh"
+URLS="$WORK/urls"
+registry_case() { # description registry-dir expected-rc needle [script-dir [args...]]
+    local script="${5:-$WORK/woven-lone}"
     new_prefix reg
+    rm -f "$URLS"
     set +e
-    OUT="$(GW_INSTALL_ROOT="$PREFIX" TMPDIR="$WORK" REG="$2" sh "$WORK/woven-lone/run.sh" 2>&1)"
+    OUT="$(GW_INSTALL_ROOT="$PREFIX" TMPDIR="$WORK" REG="$2" URLS="$URLS" sh "$script/run.sh" "${@:6}" 2>&1)"
     RC=$?
     set -e
     if [[ $RC -eq $3 ]]; then pass; else fail "$1: exit $RC, wanted $3 ($OUT)"; fi
@@ -444,6 +479,20 @@ registry_case() { # description registry-dir expected-rc needle
 }
 registry_case "a good release installs" "$REG" 0 ""
 check "the registry install lays out the binary" test -f "$PREFIX/opt/gameweaver/bin/gw-woven"
+urls_are() { # base-of-the-release description
+    local name wanted=""
+    for name in SHA256SUMS SHA256SUMS.minisig2 "gameweaver-verify-$VERSION-$TARGET" "gameweaver-woven-$VERSION-$TARGET.tar.gz"; do
+        wanted+="$1/$name"$'\n'
+    done
+    check_text "$(cat "$URLS")" "${wanted%$'\n'}" "$2"
+}
+urls_are "$GW_REGISTRY_BASE/gameweaver/$VERSION" "a registry base takes the package and version segments"
+registry_case "a release downloads from the stamped GitHub base" "$REG" 0 "" "$GITHUB_SCRIPT"
+urls_are "$GITHUB_BASE/v$VERSION" "a release download base takes the v<version> segment"
+registry_case "--registry-base overrides a GitHub stamp" "$REG" 0 "" "$GITHUB_SCRIPT" --registry-base https://mirror.invalid/generic/
+urls_are "https://mirror.invalid/generic/gameweaver/$VERSION" "--registry-base keeps the registry layout"
+registry_case "--registry-base takes a release download URL" "$REG" 0 "" "$WORK/woven-lone" --registry-base "$GITHUB_BASE/"
+urls_are "$GITHUB_BASE/v$VERSION" "--registry-base with a release download URL takes the v<version> segment"
 
 BAD_REG="$WORK/registry-bad-tar"
 cp -R "$REG" "$BAD_REG"
@@ -550,6 +599,56 @@ if command -v openssl >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     cp "$WORK/manifest.keep" "$FILES/woven-bundle.json"
 
     server_case "--server without a port is refused" 1 "must include the port" --ca-sha256 "$PIN" --server https://127.0.0.1
+
+    # The real download function against canned responses; -HTTP sends each file as it is.
+    log_info "install.sh download redirects"
+    HOPS="$WORK/redirects"
+    mkdir -p "$HOPS/woven/v1/install/files"
+    REDIRECT_PORT=$((PORT + 1))
+    REDIRECT_URL="https://127.0.0.1:$REDIRECT_PORT"
+    redirect_to() { # file location
+        printf 'HTTP/1.0 302 Found\r\nLocation: %s\r\n\r\n' "$2" >"$HOPS/$1"
+    }
+    printf 'HTTP/1.0 200 OK\r\n\r\npayload' >"$HOPS/ok"
+    redirect_to hop-1 "$REDIRECT_URL/ok"
+    for n in 2 3 4 5 6; do redirect_to "hop-$n" "$REDIRECT_URL/hop-$((n - 1))"; done
+    redirect_to to-http "http://127.0.0.1:$REDIRECT_PORT/ok"
+    redirect_to woven/v1/install/files/moved "$REDIRECT_URL/ok"
+    (cd "$HOPS" && exec openssl s_server -accept "$REDIRECT_PORT" -cert "$TLS/leaf.pem" -key "$TLS/leaf.key" \
+        -cert_chain "$TLS/ca.pem" -tls1_3 -HTTP -quiet >/dev/null 2>&1) &
+    REDIRECT_PID=$!
+    for _ in $(seq 1 50); do
+        if openssl s_client -connect "127.0.0.1:$REDIRECT_PORT" </dev/null >/dev/null 2>&1; then break; fi
+        sleep 0.1
+    done
+    fetch_case() { # path ; sets OUT and RC to those of fetch_public
+        rm -f "$WORK/fetched"
+        set +e
+        OUT="$(CURL_CA_BUNDLE="$TLS/ca.pem" GW_INSTALL_SOURCE_ONLY=1 sh -c '. "$1"; fetch_public "$2" "$3" 1024' \
+            sh "$ALONE/install.sh" "$REDIRECT_URL/$1" "$WORK/fetched" 2>&1)"
+        RC=$?
+        set -e
+    }
+    fetch_case hop-1
+    rc_is 0 "a redirect is followed"
+    check_text "$(cat "$WORK/fetched" 2>/dev/null)" payload "the redirect target is downloaded"
+    fetch_case hop-5
+    rc_is 0 "five redirects are followed"
+    fetch_case hop-6
+    rc_is 47 "a sixth redirect is refused"
+    fetch_case to-http
+    rc_is 1 "a redirect to http is refused"
+    check_not "nothing is downloaded from an http target" test -s "$WORK/fetched"
+
+    # The pinned download of server mode takes a redirect as a failure.
+    set +e
+    OUT="$(GW_INSTALL_SOURCE_ONLY=1 sh -c '. "$1"; TMP=$2; CA_FILE=$3; HDR_FILE=$2/auth.hdr; SERVER_URL=$4
+        : >"$HDR_FILE"; server_fetch moved "$2/moved" 1024' \
+        sh "$ALONE/install.sh" "$HOPS" "$TLS/ca.pem" "$REDIRECT_URL" 2>&1)"
+    RC=$?
+    set -e
+    rc_not0 "the pinned download refuses a redirect"
+    expect_in "the refusal names the status" "$OUT" "answered 302"
 elif [[ "${GW_REQUIRE_TLS_CASES:-0}" == 1 ]]; then
     fail "the server mode cases need openssl and curl, and GW_REQUIRE_TLS_CASES=1 forbids skipping them"
 else

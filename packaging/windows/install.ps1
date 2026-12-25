@@ -7,7 +7,8 @@ Run from an elevated Windows PowerShell 5.1 or PowerShell 7 prompt. Installs bel
 %ProgramFiles%\Gameweaver\<Component>, registers the Windows service, and keeps configuration,
 data and (for Woven) running game servers on upgrade.
 
-Verification is fail closed. The release zip comes from the release registry with its
+Verification is fail closed. The release zip comes from the stamped download address (GitHub
+releases or a package registry; redirects are followed only to https, at most five) with its
 SHA256SUMS and SHA256SUMS.minisig2: the signature is checked with the release's own checker
 (gw-verify.exe, whose SHA-256 and size are stamped into this script) or with minisign 2.0 or
 newer, and then the zip is compared with its line in SHA256SUMS. A zip given with -ZipPath is
@@ -163,6 +164,16 @@ class Stamp {
 
 	static [bool] IsSet([string]$value) {
 		return -not ($value -match "^@[A-Z0-9_]+@$")
+	}
+
+	# A base ending in /releases/download is GitHub releases (tag v<version>, no package
+	# segment); any other base is a generic package registry.
+	static [string] Url([string]$version, [string]$name) {
+		$base = [Stamp]::Registry.TrimEnd("/")
+		if ($base -cmatch "/releases/download$") {
+			return "$base/v$version/$name"
+		}
+		return "$base/$([Stamp]::Package)/$version/$name"
 	}
 
 	# "sha256hex:size" of the checker for target, or $null when unstamped.
@@ -352,6 +363,7 @@ using System.Security.Cryptography.X509Certificates;
 
 public static class GwHttp {
 	public static string LastRetryAfter = "";
+	const int MaxRedirects = 5;
 
 	public static HttpClient Plain() {
 		HttpClientHandler handler = new HttpClientHandler();
@@ -384,35 +396,68 @@ public static class GwHttp {
 			if (!string.IsNullOrEmpty(token)) {
 				request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 			}
-			using (HttpResponseMessage response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult()) {
-				int status = (int)response.StatusCode;
-				LastRetryAfter = "";
-				if (status != 200) {
-					if (response.Headers.RetryAfter != null && response.Headers.RetryAfter.Delta.HasValue) {
-						LastRetryAfter = ((int)response.Headers.RetryAfter.Delta.Value.TotalSeconds).ToString();
-					}
-					return status;
-				}
-				long? length = response.Content.Headers.ContentLength;
-				if (length.HasValue && length.Value > maxBytes) {
-					throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
-				}
-				using (Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-				using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) {
-					byte[] buffer = new byte[81920];
-					long total = 0;
-					int read;
-					while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
-						total += read;
-						if (total > maxBytes) {
-							throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
-						}
-						file.Write(buffer, 0, read);
-					}
-				}
-				return 200;
+			using (HttpResponseMessage response = Send(client, request)) {
+				return Save(response, path, maxBytes);
 			}
 		}
+	}
+
+	// Download for release files, which hosts such as GitHub serve through a redirect. It takes
+	// no token, and every address, the first and each redirect target, must be https. The client
+	// must not follow redirects itself.
+	public static int DownloadPublic(HttpClient client, string url, string path, long maxBytes) {
+		Uri address = new Uri(url);
+		for (int redirects = 0; ; redirects++) {
+			if (address.Scheme != Uri.UriSchemeHttps) {
+				throw new InvalidOperationException("refusing a download address that is not https");
+			}
+			using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, address))
+			using (HttpResponseMessage response = Send(client, request)) {
+				int status = (int)response.StatusCode;
+				Uri location = response.Headers.Location;
+				bool redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+				if (!redirect || location == null) {
+					return Save(response, path, maxBytes);
+				}
+				if (redirects >= MaxRedirects) {
+					throw new InvalidOperationException("the download was redirected more than " + MaxRedirects + " times");
+				}
+				address = location.IsAbsoluteUri ? location : new Uri(address, location);
+			}
+		}
+	}
+
+	static HttpResponseMessage Send(HttpClient client, HttpRequestMessage request) {
+		return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+	}
+
+	static int Save(HttpResponseMessage response, string path, long maxBytes) {
+		int status = (int)response.StatusCode;
+		LastRetryAfter = "";
+		if (status != 200) {
+			if (response.Headers.RetryAfter != null && response.Headers.RetryAfter.Delta.HasValue) {
+				LastRetryAfter = ((int)response.Headers.RetryAfter.Delta.Value.TotalSeconds).ToString();
+			}
+			return status;
+		}
+		long? length = response.Content.Headers.ContentLength;
+		if (length.HasValue && length.Value > maxBytes) {
+			throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
+		}
+		using (Stream stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+		using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write)) {
+			byte[] buffer = new byte[81920];
+			long total = 0;
+			int read;
+			while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+				total += read;
+				if (total > maxBytes) {
+					throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
+				}
+				file.Write(buffer, 0, read);
+			}
+		}
+		return 200;
 	}
 }
 
@@ -567,7 +612,13 @@ public static class GwLsa {
 	}
 }
 '@
-		Add-Type -TypeDefinition $source -ReferencedAssemblies "System.Net.Http", "System.Security", "System.IO.Compression", "System.IO.Compression.FileSystem"
+		# PowerShell 7 references the whole framework by default, and naming assemblies replaces that
+		# set; Windows PowerShell needs these named.
+		$references = @{}
+		if ($global:PSVersionTable.PSEdition -ne "Core") {
+			$references["ReferencedAssemblies"] = "System.Net.Http", "System.Security", "System.IO.Compression", "System.IO.Compression.FileSystem"
+		}
+		Add-Type -TypeDefinition $source @references
 		[Native]::Loaded = $true
 	}
 
@@ -589,6 +640,11 @@ public static class GwLsa {
 	static [int] Download([object]$client, [string]$url, [string]$path, [int64]$maxBytes, [string]$token) {
 		$type = [Native]::Lookup("GwHttp")
 		return $type::Download($client, $url, $path, $maxBytes, $token)
+	}
+
+	static [int] DownloadPublic([object]$client, [string]$url, [string]$path, [int64]$maxBytes) {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::DownloadPublic($client, $url, $path, $maxBytes)
 	}
 
 	static [string] RetryAfter() {
@@ -745,11 +801,11 @@ class CheckerResolver {
 		}
 		if ($allowRegistry -and [Stamp]::IsSet([Stamp]::Registry) -and $this.Pinned()) {
 			$name = "gameweaver-verify-$([Stamp]::Version)-$($this.Target).exe"
-			$url = "$([Stamp]::Registry)/$([Stamp]::Package)/$([Stamp]::Version)/$name"
+			$url = [Stamp]::Url([Stamp]::Version, $name)
 			$download = Join-Path $this.Work "registry-verify.exe"
 			try {
 				$client = [Native]::PlainClient()
-				if ([Native]::Download($client, $url, $download, $this.Pinned().Size, "") -eq 200) {
+				if ([Native]::DownloadPublic($client, $url, $download, $this.Pinned().Size) -eq 200) {
 					$found = $this.TryCopy($download)
 					if ($found) {
 						return $found
@@ -1056,15 +1112,14 @@ function Resolve-ReleaseZip {
 	}
 	$release = if ($Version) { $Version } else { [Stamp]::Version }
 	$name = "gameweaver-$Component-$release-$Target.zip"
-	$base = "$([Stamp]::Registry)/$([Stamp]::Package)/$release"
 	$client = [Native]::PlainClient()
 	$zip = Join-Path $Work $name
 	$sums = Join-Path $Work "SHA256SUMS"
 	$signature = Join-Path $Work "SHA256SUMS.minisig2"
 	foreach ($item in @(@($name, $zip, 2GB), @("SHA256SUMS", $sums, 1MB), @("SHA256SUMS.minisig2", $signature, 64KB))) {
 		[Logger]::Info("Downloading $($item[0])")
-		if ([Native]::Download($client, "$base/$($item[0])", $item[1], [int64]$item[2], "") -ne 200) {
-			throw "cannot download $($item[0]) from the release registry"
+		if ([Native]::DownloadPublic($client, [Stamp]::Url($release, $item[0]), $item[1], [int64]$item[2]) -ne 200) {
+			throw "cannot download $($item[0]) of release $release"
 		}
 	}
 	$checker = $Resolver.Resolve($true)

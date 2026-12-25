@@ -4,10 +4,11 @@ Tests the Windows install script helpers and the zip packaging script without el
 
 .DESCRIPTION
 Dot-sources packaging/windows/install.ps1 and checks its pure helpers (service SID, quoting, zip
-confinement, certificate public-key hash, stamp placeholders), then runs
+confinement, certificate public-key hash, stamp placeholders, download URL layouts), then runs
 scripts/ci/package-zip.ps1 against a fake release layout and checks the stamped script. When
 openssl is on PATH it also starts a local TLS 1.3 server and checks that the pinned client
-accepts the pinned certificate authority, refuses another pin and refuses a wrong host name.
+accepts the pinned certificate authority, refuses another pin and refuses a wrong host name, and
+checks the redirect rules of release downloads and that the pinned client follows none.
 
 Exit: 0 all checks passed; 1 a check failed.
 Set GW_REQUIRE_TLS_CASES=1 to fail instead of skipping the pinned client cases when openssl is missing.
@@ -58,6 +59,7 @@ try {
 	$install = Join-Path $root "packaging\windows\install.ps1"
 	$work = Join-Path ([IO.Path]::GetTempPath()) ("gw-pkgtest-" + [Guid]::NewGuid().ToString("N"))
 	New-Item -ItemType Directory -Path $work | Out-Null
+	Remove-Item -Path "Env:GW_DOWNLOAD_BASE" -ErrorAction SilentlyContinue
 	. $install -Component server
 
 	[Native]::Load()
@@ -72,6 +74,23 @@ try {
 	[Check]::That(([Platform]::RandomSecret(40).Length -eq 40), "generated secrets have the asked length")
 	[Check]::That(([Platform]::InstallDirSddl("server") -match "A;OICI;0x1200a9;;;S-1-5-80-"), "the service gets read and execute on the install dir")
 	[Check]::That(([Platform]::InstallDirSddl("server") -notmatch "0x1301bf"), "the service never gets write access to the install dir")
+
+	$registry = [Stamp]::Registry
+	$package_ = [Stamp]::Package
+	[Stamp]::Package = "gameweaver"
+	[Stamp]::Registry = "https://registry.example.test/packages/generic"
+	[Check]::That(([Stamp]::Url("1.2.3", "a.zip") -ceq "https://registry.example.test/packages/generic/gameweaver/1.2.3/a.zip"), "a registry base takes the package and version segments")
+	[Stamp]::Registry = "https://github.example.test/owner/repo/releases/download/"
+	[Check]::That(([Stamp]::Url("1.2.3", "a.zip") -ceq "https://github.example.test/owner/repo/releases/download/v1.2.3/a.zip"), "a release download base takes the v<version> segment")
+	[Stamp]::Registry = $registry
+	[Stamp]::Package = $package_
+
+	# The public client must leave redirects to DownloadPublic.
+	$plain = [Native]::PlainClient()
+	$flags = [Reflection.BindingFlags]"Instance, NonPublic"
+	$field = @("handler", "_handler") | ForEach-Object { [Net.Http.HttpMessageInvoker].GetField($_, $flags) } | Where-Object { $_ } | Select-Object -First 1
+	[Check]::That((-not $field.GetValue($plain).AllowAutoRedirect), "the public client does not follow redirects itself")
+	[Check]::Throws({ [Native]::DownloadPublic($plain, "http://127.0.0.1:9/a", (Join-Path $work "plain.bin"), 1MB) }, "not https", "an http download address is refused")
 
 	Add-Type -AssemblyName System.IO.Compression.FileSystem
 	$evil = Join-Path $work "evil.zip"
@@ -181,6 +200,29 @@ try {
 	[Check]::That(($x64 -match '"https://registry.example.test/packages/generic" # stamp:registry'), "the registry is stamped")
 	[Check]::That(($x64 -notmatch '"@[A-Z_0-9]+@" # stamp:(?!registry)'), "every other marked line is stamped")
 
+	# GW_DOWNLOAD_BASE stamps release packages that are given no registry address.
+	$base = "https://github.example.test/owner/repo/releases/download"
+	$build = {
+		param([string]$packageName, [string]$downloadBase)
+		$env:GW_DOWNLOAD_BASE = $downloadBase
+		$previousPreference = $ErrorActionPreference
+		$ErrorActionPreference = "Continue"
+		try {
+			$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $package -Component woven -Target x86_64-pc-windows-msvc -Version 1.2.4 -Package $packageName -VerifierDir $verify -BinDir $bin -OutDir $out -LicensesFile $licenses 2>&1
+			return $LASTEXITCODE
+		} finally {
+			$ErrorActionPreference = $previousPreference
+			Remove-Item -Path "Env:GW_DOWNLOAD_BASE"
+		}
+	}
+	$built = Join-Path $out "gameweaver-woven-1.2.4-x86_64-pc-windows-msvc.zip"
+	[Check]::That(((& $build "gameweaver" "$base/") -eq 0), "a release zip builds with a download base")
+	[Check]::That(((Read-Installer $built) -cmatch ('"' + [regex]::Escape($base) + '" # stamp:registry')), "a release zip is stamped with the download base")
+	[Check]::That(((& $build "gameweaver-dev" $base) -eq 0), "a snapshot zip builds with a download base set")
+	[Check]::That(((Read-Installer $built) -notmatch [regex]::Escape($base)), "a snapshot zip does not take the download base")
+	[Check]::That(((& $build "gameweaver" "http://github.example.test/owner/repo/releases/download") -ne 0), "an http download base is refused")
+	[Check]::That(((& $build "gameweaver" "https://github.example.test/owner/repo/releases") -ne 0), "a download base that is not a release download URL is refused")
+
 	# The stamped script accepts only the checker whose hash and size it carries.
 	$stamped = Join-Path $work "stamped\install.ps1"
 	New-Item -ItemType Directory -Path (Split-Path $stamped) | Out-Null
@@ -209,11 +251,10 @@ try {
 		[Check]::That(($answer -contains "bad:refused"), "a checker with another hash is refused")
 	}
 
-	$openssl = Get-Command openssl.exe -ErrorAction SilentlyContinue
-	if (-not $openssl) {
-		$git = Join-Path $env:ProgramFiles "Git\usr\bin\openssl.exe"
-		if (Test-Path $git) { $openssl = Get-Item $git }
-	}
+	# Git's usr\bin openssl first: a native Windows build reads the canned responses below in text
+	# mode and sends them with bare line feeds, which .NET refuses.
+	$git = Join-Path $env:ProgramFiles "Git\usr\bin\openssl.exe"
+	$openssl = if (Test-Path $git) { Get-Item $git } else { Get-Command openssl.exe -ErrorAction SilentlyContinue }
 	if ($openssl) {
 		$exe = if ($openssl -is [Management.Automation.ApplicationInfo]) { $openssl.Source } else { $openssl.FullName }
 		$pki = Join-Path $work "pki"
@@ -258,6 +299,50 @@ try {
 			$mismatch = $false
 			try { [void][Native]::Download($good, "https://127.0.0.1:$port/", (Join-Path $work "y.txt"), 1MB, "") } catch { $mismatch = $true }
 			[Check]::That($mismatch, "a host name that is not in the certificate is refused")
+		} finally {
+			if (-not $listener.HasExited) { $listener.Kill() }
+			$listener.Dispose()
+		}
+
+		# Canned responses; -HTTP sends each file as it is.
+		$hops = Join-Path $work "redirects"
+		New-Item -ItemType Directory -Path (Join-Path $hops "woven\v1\install\files") | Out-Null
+		$redirectPort = $port + 1000
+		$url = "https://localhost:$redirectPort"
+		$respond = { param([string]$name, [string]$text) [IO.File]::WriteAllText((Join-Path $hops $name), $text) }
+		$redirect = { param([string]$name, [string]$location) & $respond $name "HTTP/1.0 302 Found`r`nLocation: $location`r`n`r`n" }
+		& $respond "ok" "HTTP/1.0 200 OK`r`n`r`npayload"
+		& $redirect "hop-1" "$url/ok"
+		foreach ($n in 2..6) { & $redirect "hop-$n" "$url/hop-$($n - 1)" }
+		& $redirect "relative" "ok"
+		& $redirect "to-http" "http://localhost:$redirectPort/ok"
+		& $redirect "woven\v1\install\files\moved" "$url/ok"
+		$info.Arguments = "s_server -accept $redirectPort -cert `"$(& $at leaf.pem)`" -key `"$(& $at leaf.key)`" -cert_chain `"$(& $at ca.pem)`" -tls1_3 -HTTP -quiet"
+		$info.WorkingDirectory = $hops
+		$listener = [Diagnostics.Process]::Start($info)
+		try {
+			Start-Sleep -Milliseconds 800
+			$client = [Native]::PinnedClient($expected)
+			$get = {
+				param([string]$name, [int64]$limit)
+				$target = Join-Path $work "got-$name"
+				Remove-Item -LiteralPath $target -ErrorAction SilentlyContinue
+				$status = [Native]::DownloadPublic($client, "$url/$name", $target, $limit)
+				return "$status $(Get-Content -LiteralPath $target -Raw)"
+			}
+			foreach ($case in @(@("hop-1", "a redirect is followed"), @("relative", "a relative redirect is followed"), @("hop-5", "five redirects are followed"))) {
+				$answer = try { & $get $case[0] 1MB } catch { $_.Exception.Message }
+				[Check]::That(($answer -ceq "200 payload"), "$($case[1]) ($answer)")
+			}
+			[Check]::Throws({ & $get "hop-6" 1MB }, "more than 5 times", "a sixth redirect is refused")
+			[Check]::Throws({ & $get "to-http" 1MB }, "not https", "a redirect to http is refused")
+			[Check]::Throws({ & $get "hop-1" 3 }, "larger than", "the size limit holds after a redirect")
+
+			$unfollowed = Join-Path $work "unfollowed"
+			$status = [Native]::Download($client, "$url/hop-1", $unfollowed, 1MB, "token")
+			[Check]::That(($status -eq 302 -and -not (Test-Path -LiteralPath $unfollowed)), "the pinned client follows no redirect ($status)")
+			$session = [ServerSession]::new($url, $expected, "token")
+			[Check]::Throws({ $session.Fetch("moved", (Join-Path $work "moved"), 1MB) }, "HTTP 302", "a server download refuses a redirect")
 		} finally {
 			if (-not $listener.HasExited) { $listener.Kill() }
 			$listener.Dispose()

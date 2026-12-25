@@ -16,7 +16,9 @@
 #   --kind tarball|deb|rpm   Woven server mode only; default tarball
 #   --verifier PATH          signature checker; used only when its SHA-256 equals the stamped value
 #   --minisign PATH          minisign 2.0 or newer, used when no pinned checker is available
-#   --registry-base URL      generic registry base (https); defaults to the stamped one
+#   --registry-base URL      download base (https); defaults to the stamped one. A base ending in
+#                            /releases/download is read as GitHub releases, any other as a
+#                            generic package registry
 #   --no-enroll              server mode: install but do not enroll
 #   --uninstall [--purge]    run uninstall.sh from next to this script
 #   --yes                    do not ask for confirmation
@@ -384,7 +386,11 @@ registry_url() {
     case $base in
     *[!A-Za-z0-9.:/_~-]* | *@*) die "the registry address has unexpected characters or credentials" ;;
     esac
-    printf '%s/%s/%s/%s' "${base%/}" "$GW_STAMP_PACKAGE" "$1" "$2"
+    base=${base%/}
+    case $base in
+    */releases/download) printf '%s/v%s/%s' "$base" "$1" "$2" ;;
+    *) printf '%s/%s/%s/%s' "$base" "$GW_STAMP_PACKAGE" "$1" "$2" ;;
+    esac
 }
 
 # The script's own release publishes its checker; it is used only after the hash check.

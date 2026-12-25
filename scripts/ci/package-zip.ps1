@@ -52,7 +52,9 @@ gameweaver-dryrun.
 
 .PARAMETER RegistryUrl
 Base URL of the generic package registry (https, no trailing slash) stamped into install.ps1;
-defaults to the GitLab API of the running pipeline. Without one the script cannot download.
+defaults to GW_DOWNLOAD_BASE (a GitHub release download URL ending in /releases/download, used
+only for the gameweaver package), else the GitLab API of the running pipeline. Without one the
+script cannot download.
 
 .PARAMETER KeyCurrentFile
 The current release public key file; defaults to keys\release-signing.pub.
@@ -66,7 +68,7 @@ The next release public key file; defaults to keys\release-signing-next.pub.
 .NOTES
 Author: Gameweaver contributors
 Source: scripts/ci/package-zip.ps1
-Env: SOURCE_DATE_EPOCH (entry timestamps), REQUIRE_SIGNED_BUNDLE, GW_THIRD_PARTY_LICENSES, CI_API_V4_URL, CI_PROJECT_ID.
+Env: SOURCE_DATE_EPOCH (entry timestamps), REQUIRE_SIGNED_BUNDLE, GW_THIRD_PARTY_LICENSES, GW_DOWNLOAD_BASE, CI_API_V4_URL, CI_PROJECT_ID.
 #>
 [CmdletBinding()]
 param(
@@ -284,6 +286,13 @@ try {
 	if ($WovenBundle) { $WovenBundle = $PSCmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WovenBundle) }
 	if (-not (Test-Path -LiteralPath $LicensesFile -PathType Leaf) -or (Get-Item -LiteralPath $LicensesFile).Length -eq 0) {
 		throw "missing or empty $LicensesFile; generate it with scripts/ci/licenses.sh (the package:licenses job)"
+	}
+	# Snapshot and dry-run files are never published there, so only release packages take it.
+	if (-not $RegistryUrl -and $env:GW_DOWNLOAD_BASE -and $Package -ceq "gameweaver") {
+		$RegistryUrl = $env:GW_DOWNLOAD_BASE.TrimEnd("/")
+		if ($RegistryUrl -cnotmatch "^https://[A-Za-z0-9.:/_~-]+/releases/download\z") {
+			throw "GW_DOWNLOAD_BASE must be an https URL without credentials that ends in /releases/download"
+		}
 	}
 	if (-not $RegistryUrl -and $env:CI_API_V4_URL -and $env:CI_PROJECT_ID) {
 		$RegistryUrl = "$($env:CI_API_V4_URL)/projects/$($env:CI_PROJECT_ID)/packages/generic"
