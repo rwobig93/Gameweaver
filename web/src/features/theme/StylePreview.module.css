@@ -48,7 +48,7 @@
 		background: var(--gw-surface);
 		color: var(--gw-text);
 		border-radius: var(--gw-radius-lg);
-		box-shadow: var(--gw-elevation-4);
+		box-shadow: var(--gw-elevation-raised, var(--gw-elevation-1));
 	}
 
 	.swatches {

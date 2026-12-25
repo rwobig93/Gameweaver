@@ -9,12 +9,12 @@
 		height: 100%;
 		background: conic-gradient(
 			from 180deg at 50% 70%,
-			hsla(0, 0%, 98%, 1) 0deg,
+			var(--gw-text-muted) 0deg,
 			var(--mud-palette-primary) 72deg,
 			var(--mud-palette-secondary) 144deg,
 			var(--mud-palette-tertiary) 216deg,
 			var(--mud-palette-error) 288deg,
-			hsla(0, 0%, 98%, 1) 1turn
+			var(--gw-text-muted) 1turn
 		);
 		-webkit-mask:
 			radial-gradient(circle at 50% 50%, white 2px, transparent 2.5px) 50% 50% / var(--perlin-noise-dot-size) var(--perlin-noise-dot-size),
@@ -24,12 +24,13 @@
 			radial-gradient(circle at 50% 50%, white 2px, transparent 2.5px) 50% 50% / var(--perlin-noise-dot-size) var(--perlin-noise-dot-size),
 			url("/images/perlin-noise-mask.png") 256px 50% / 256px 256px;
 		mask-composite: intersect;
+		opacity: 0.5;
 		animation: perlin-flicker 20s infinite linear;
 	}
 
 	/* Light themes need a dimmer field so text stays readable over it */
 	[data-theme="bright"] .background-perlin-noise {
-		opacity: 0.5;
+		opacity: 0.3;
 	}
 
 	@keyframes perlin-flicker {

@@ -83,7 +83,7 @@
 	:root[data-gamer] .border-rainbow {
 		--rainbow-angle: 0deg;
 		border: 1px solid;
-		border-radius: 10px;
+		border-radius: var(--gw-radius-lg, 8px);
 		border-image: conic-gradient(from var(--rainbow-angle), red, yellow, lime, aqua, blue, magenta, red) 1;
 		animation: 2s rainbow-rotate linear infinite;
 	}
@@ -117,7 +117,7 @@
 		z-index: -1;
 		animation: 2s rainbow-rotate linear infinite;
 		width: 100%;
-		border-radius: 8px;
+		border-radius: var(--gw-radius-lg, 8px);
 	}
 	:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::after {
 		filter: blur(6px);
@@ -136,7 +136,7 @@
 		z-index: -1;
 		animation: border-status-glow 4s linear infinite;
 		width: 100%;
-		border-radius: 8px;
+		border-radius: var(--gw-radius-lg, 8px);
 	}
 	.border-status-default:hover::after {
 		filter: blur(6px);
@@ -164,7 +164,7 @@
 		z-index: -1;
 		animation: 6s border-status-rotate linear infinite;
 		width: 100%;
-		border-radius: 12px;
+		border-radius: var(--gw-radius-lg, 8px);
 	}
 	.border-status-success::after {
 		filter: blur(8px);
@@ -191,7 +191,7 @@
 		z-index: -1;
 		animation: 6s border-status-rotate linear infinite;
 		width: 100%;
-		border-radius: 12px;
+		border-radius: var(--gw-radius-lg, 8px);
 	}
 	.border-status-error::after {
 		filter: blur(8px);

@@ -101,19 +101,10 @@ export function StylePreview() {
 				<div className={`${classes.card} game-card-lift`}>
 					<img className={classes.cardImage} src="/images/game-default-vertical.jpg" alt="" />
 				</div>
-				<div className={`${classes.card} game-card-slide`}>
-					<img className={classes.cardImage} src="/images/game-default-horizontal.jpg" alt="" />
-				</div>
 				<div className={`${classes.card} darken-content game-card-lift`}>
 					<img className={classes.cardImage} src="/images/host-default-vertical.jpg" alt="" />
 					<div className="overlay-stack">darken-content</div>
 				</div>
-			</Section>
-
-			<Section title="Section headers">
-				<div className={`${classes.box} section-header-primary`}>section-header-primary</div>
-				<div className={`${classes.box} section-header-secondary`}>section-header-secondary</div>
-				<div className={`${classes.box} section-header-tertiary`}>section-header-tertiary</div>
 			</Section>
 		</div>
 	);
