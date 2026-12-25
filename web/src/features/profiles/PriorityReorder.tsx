@@ -131,7 +131,7 @@ export function PriorityReorder({ label, entries, onReorder, disabled = false }:
 							<span ref={remember(`${entry.id}:up`)}>
 								<IconButton
 									label={`Move ${entry.label} up`}
-									intent="secondary"
+									intent="neutral"
 									disabled={disabled || index === 0}
 									onClick={() => moveTo(index, index - 1, "up")}
 								>
@@ -141,7 +141,7 @@ export function PriorityReorder({ label, entries, onReorder, disabled = false }:
 							<span ref={remember(`${entry.id}:down`)}>
 								<IconButton
 									label={`Move ${entry.label} down`}
-									intent="secondary"
+									intent="neutral"
 									disabled={disabled || index === entries.length - 1}
 									onClick={() => moveTo(index, index + 1, "down")}
 								>

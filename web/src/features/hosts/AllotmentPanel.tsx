@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { AlertDialog, Badge, Button, ErrorState, SectionHeader, Select, Skeleton, TextField, useToast } from "@/components/ui";
+import { ActionBar, Section, Stack } from "@/components/layout";
+import { Alert, AlertDialog, Button, Card, ErrorState, FormRow, Select, Skeleton, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { type Allotment, type AllotmentChange, hostsApi } from "./api";
-import classes from "./Hosts.module.css";
 
 /** What a public host means for the host owner, shown wherever the visibility is. */
 export const PUBLIC_HOST_NOTE =
@@ -79,7 +79,11 @@ export function parseDraft(draft: Draft): Parsed {
 export function AllotmentPanel({ hostId }: { hostId: string }) {
 	const query = useQuery({ queryKey: queryKeys.hosts.allotment(hostId), queryFn: () => hostsApi.allotment(hostId) });
 	if (query.isPending) {
-		return <Skeleton shape="block" />;
+		return (
+			<Card>
+				<Skeleton shape="block" />
+			</Card>
+		);
 	}
 	if (query.isError) {
 		const error = describeError(query.error);
@@ -150,41 +154,51 @@ function AllotmentForm({ hostId, allotment }: { hostId: string; allotment: Allot
 	);
 
 	return (
-		<div className={classes.stack}>
-			<p className={classes.row}>
-				<Badge tone={allotment.visibility === "public" ? "warning" : "neutral"}>{allotment.visibility === "public" ? "Public" : "Private"}</Badge>
-				<span className={classes.muted}>
-					{allotment.usage.servers} {allotment.usage.servers === 1 ? "server" : "servers"} from {allotment.usage.users}{" "}
-					{allotment.usage.users === 1 ? "account" : "accounts"}
-				</span>
-			</p>
-			{allotment.visibility === "public" ? <p role="note">{PUBLIC_HOST_NOTE}</p> : null}
-			<form className={classes.stack} onSubmit={submit} noValidate>
-				<Select
-					label="Visibility"
-					value={draft.visibility}
-					onValueChange={set("visibility")}
-					options={[
-						{ value: "public", label: "Public: every signed-in account may create servers" },
-						{ value: "private", label: "Private: only accounts with a grant on the host" },
-					]}
-				/>
-				<SectionHeader title="Limits" />
-				{field("maxServers", "Most servers on the host", "Leave empty for no limit")}
-				{field("maxPerUser", "Most servers per account", "Leave empty for no limit")}
-				<SectionHeader title="Reserves" />
-				{field("cpu", "CPU kept free (%)", "A new server is refused while the host is busier than the rest")}
-				{field("ram", "Memory kept free (MB)", "Added to the memory the game needs")}
-				{field("disk", "Disk kept free (GB)", "Added to the disk space the game needs")}
-				<div className={classes.row}>
+		<form onSubmit={submit} noValidate>
+			<Stack gap="lg">
+				<Section title="Visibility">
+					<Text tone="muted">
+						{allotment.usage.servers} {allotment.usage.servers === 1 ? "server" : "servers"} from {allotment.usage.users}{" "}
+						{allotment.usage.users === 1 ? "account" : "accounts"}
+					</Text>
+					{allotment.visibility === "public" ? (
+						<Alert tone="warning" role="note">
+							{PUBLIC_HOST_NOTE}
+						</Alert>
+					) : null}
+					<Select
+						label="Visibility"
+						showLabel
+						value={draft.visibility}
+						onValueChange={set("visibility")}
+						options={[
+							{ value: "public", label: "Public: every signed-in account may create servers" },
+							{ value: "private", label: "Private: only accounts with a grant on the host" },
+						]}
+					/>
+				</Section>
+				<Section title="Limits">
+					<FormRow>
+						{field("maxServers", "Most servers on the host", "Leave empty for no limit")}
+						{field("maxPerUser", "Most servers per account", "Leave empty for no limit")}
+					</FormRow>
+				</Section>
+				<Section title="Reserves">
+					<FormRow>
+						{field("cpu", "CPU kept free (%)", "A new server is refused while the host is busier than the rest")}
+						{field("ram", "Memory kept free (MB)", "Added to the memory the game needs")}
+						{field("disk", "Disk kept free (GB)", "Added to the disk space the game needs")}
+					</FormRow>
+				</Section>
+				<ActionBar>
 					<Button type="submit" intent="primary" variant="filled" pending={pending && !asking} disabled={!parsed.ok || !dirty}>
 						Save
 					</Button>
-					<Button intent="secondary" disabled={!dirty} onClick={() => setDraft(draftOf(allotment))}>
+					<Button intent="neutral" disabled={!dirty} onClick={() => setDraft(draftOf(allotment))}>
 						Reset
 					</Button>
-				</div>
-			</form>
+				</ActionBar>
+			</Stack>
 			<AlertDialog
 				open={asking}
 				onOpenChange={setAsking}
@@ -195,6 +209,6 @@ function AllotmentForm({ hostId, allotment }: { hostId: string; allotment: Allot
 				actionPending={pending}
 				onAction={() => void send()}
 			/>
-		</div>
+		</form>
 	);
 }

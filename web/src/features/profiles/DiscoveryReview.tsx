@@ -1,9 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Badge, Button, Dialog, DialogClose, Select, Skeleton, Switch, TextField, useToast } from "@/components/ui";
+import { Section, Stack } from "@/components/layout";
+import {
+	Alert,
+	Badge,
+	Button,
+	Card,
+	CheckboxGroup,
+	Dialog,
+	DialogClose,
+	FormRow,
+	RadioGroup,
+	Select,
+	Skeleton,
+	Switch,
+	Text,
+	TextField,
+	useToast,
+} from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 import { ArgumentListEditor, cleanArguments } from "./ArgumentListEditor";
 import classes from "./DiscoveryReview.module.css";
 import {
@@ -16,7 +34,6 @@ import {
 	type LaunchPick,
 	type Picks,
 } from "./discoveryApi";
-import shared from "./shared.module.css";
 
 const CONTENT_OPTIONS = ["raw", "ini", "json", "xml"].map((value) => ({ value, label: value }));
 
@@ -98,61 +115,68 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 		});
 
 	return (
-		<section className={classes.report} aria-label={`Scan of ${report.host_os} server`}>
-			<p>
-				Scan on {report.host_os} at {report.created_at}: {report.file_count} candidate files
+		<Section level={3} title={`Scan of ${report.host_os} server`}>
+			<Text tone="muted">
+				Scan on {report.host_os} at {formatDateTime(report.created_at)}: {report.file_count} candidate files
 				{report.truncated ? " (the list was cut short)" : ""}.
-			</p>
+			</Text>
 
 			{canPickLaunch ? (
-				<fieldset>
-					<legend>Start-up executable</legend>
-					<ul className={classes.choices}>
-						{report.executables.length === 0 ? <p className={shared.muted}>No executable looks like a game server.</p> : null}
-						{report.executables.map((executable: ExecutableSuggestion) => (
-							<li key={executable.path} className={classes.choice}>
-								<label>
-									<input
-										type="radio"
-										name={`launch-${report.id}`}
-										checked={launch?.path === executable.path}
-										onChange={() => setLaunch({ path: executable.path, key: executable.suggested_key, args: [] })}
-									/>{" "}
-									<span className={shared.mono}>{executable.path}</span>
-								</label>
-								<Badge tone={executable.confidence >= 70 ? "success" : "info"}>{executable.confidence}% likely</Badge>
-								<span className={shared.muted}>{executable.reasons.join(", ")}</span>
-							</li>
-						))}
-						{launch ? (
-							<li className={classes.detail}>
-								<TextField
-									label="Step key"
-									value={launch.key}
-									maxLength={64}
-									onChange={(event) => setLaunch({ ...launch, key: event.target.value })}
-								/>
-								<ArgumentListEditor
-									label="Arguments"
-									hint="Each field is one argument and may contain spaces. Placeholders such as {{gw.game_port}} are allowed."
-									args={launch.args}
-									onChange={(args) => setLaunch({ ...launch, args })}
-								/>
-								<Button intent="secondary" onClick={() => setLaunch(null)}>
+				<Stack>
+					{report.executables.length === 0 ? (
+						<Text tone="muted">No executable looks like a game server.</Text>
+					) : (
+						<RadioGroup
+							label="Start-up executable"
+							variant="cards"
+							value={launch?.path ?? ""}
+							onChange={(path) => {
+								const executable = report.executables.find((entry) => entry.path === path);
+								if (executable) {
+									setLaunch({ path: executable.path, key: executable.suggested_key, args: [] });
+								}
+							}}
+							options={report.executables.map((executable: ExecutableSuggestion) => ({
+								value: executable.path,
+								label: <span className={classes.path}>{executable.path}</span>,
+								meta: <Badge tone={executable.confidence >= 70 ? "success" : "info"}>{executable.confidence}% likely</Badge>,
+								hint: executable.reasons.join(", ") || undefined,
+							}))}
+						/>
+					)}
+					{launch ? (
+						<div className={classes.detail}>
+							<TextField
+								label="Step key"
+								value={launch.key}
+								maxLength={64}
+								onChange={(event) => setLaunch({ ...launch, key: event.target.value })}
+							/>
+							<ArgumentListEditor
+								label="Arguments"
+								hint="Each field is one argument and may contain spaces. Placeholders such as {{gw.game_port}} are allowed."
+								args={launch.args}
+								onChange={(args) => setLaunch({ ...launch, args })}
+							/>
+							<div>
+								<Button intent="neutral" onClick={() => setLaunch(null)}>
 									Clear the executable choice
 								</Button>
-							</li>
-						) : null}
-					</ul>
-				</fieldset>
+							</div>
+						</div>
+					) : null}
+				</Stack>
 			) : (
-				<p className={shared.muted}>The default profile already has a start-up step for {report.host_os}.</p>
+				<Text tone="muted">The default profile already has a start-up step for {report.host_os}.</Text>
 			)}
 
-			<fieldset>
-				<legend>Configuration files</legend>
+			<CheckboxGroup label="Configuration files">
 				<ul className={classes.choices}>
-					{report.configs.length === 0 ? <p className={shared.muted}>No configuration files were found.</p> : null}
+					{report.configs.length === 0 ? (
+						<li>
+							<Text tone="muted">No configuration files were found.</Text>
+						</li>
+					) : null}
 					{report.configs.map((config: ConfigSuggestion) => {
 						const pick = configs[config.path];
 						return (
@@ -171,6 +195,7 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 										/>
 										<Select
 											label={`Content type for ${config.path}`}
+											showLabel
 											options={CONTENT_OPTIONS}
 											value={pick.content}
 											onValueChange={(content) => setConfigs({ ...configs, [config.path]: { ...pick, content } })}
@@ -181,22 +206,21 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 						);
 					})}
 				</ul>
-			</fieldset>
+			</CheckboxGroup>
 
-			<div className={shared.row}>
-				<Button
-					variant="filled"
-					disabled={nothingPicked || disabled || profileVersion === null}
-					pending={preview.isPending}
-					onClick={() => preview.mutate()}
-				>
+			<Stack direction="row" gap="sm">
+				<Button disabled={nothingPicked || disabled || profileVersion === null} pending={preview.isPending} onClick={() => preview.mutate()}>
 					Review changes
 				</Button>
-				<Button intent="secondary" pending={dismiss.isPending} onClick={() => dismiss.mutate()}>
+				<Button intent="neutral" pending={dismiss.isPending} onClick={() => dismiss.mutate()}>
 					Dismiss
 				</Button>
-				{disabled ? <span className={shared.muted}>Save or discard your edits first.</span> : null}
-			</div>
+				{disabled ? (
+					<Text as="span" tone="muted">
+						Save or discard your edits first.
+					</Text>
+				) : null}
+			</Stack>
 
 			<Dialog
 				open={diff !== null}
@@ -210,7 +234,7 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 				footer={
 					<>
 						<DialogClose asChild>
-							<Button intent="secondary">Cancel</Button>
+							<Button intent="neutral">Cancel</Button>
 						</DialogClose>
 						<Button variant="filled" pending={accept.isPending} onClick={() => accept.mutate()}>
 							Add to default profile
@@ -223,20 +247,20 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 						{diff.launch ? (
 							<li>
 								Start-up step <strong>{diff.launch.key}</strong> for {diff.launch.os}:{" "}
-								<span className={shared.mono}>{diff.launch.executable}</span>
+								<span className={classes.path}>{diff.launch.executable}</span>
 								{diff.launch.interpreter ? ` (run with ${diff.launch.interpreter})` : ""}
 								{diff.launch.args.length ? ` with arguments ${diff.launch.args.join(" ")}` : ""}
 							</li>
 						) : null}
 						{diff.resources.map((resource) => (
 							<li key={resource.key}>
-								Config file <strong>{resource.key}</strong>: <span className={shared.mono}>{resource.path}</span> as {resource.content}
+								Config file <strong>{resource.key}</strong>: <span className={classes.path}>{resource.path}</span> as {resource.content}
 							</li>
 						))}
 					</ul>
 				) : null}
 			</Dialog>
-		</section>
+		</Section>
 	);
 }
 
@@ -285,41 +309,48 @@ export function DiscoveryReview({ gameId, disabled = false }: DiscoveryReviewPro
 	});
 
 	if (overview.isPending) {
-		return <Skeleton shape="block" />;
+		return (
+			<Card>
+				<Skeleton shape="block" />
+			</Card>
+		);
 	}
 	if (overview.isError) {
 		// Reading the profile does not need the permission to change the catalogue.
-		return overview.error instanceof ApiError && overview.error.status === 403 ? null : <p role="alert">{describeError(overview.error).message}</p>;
+		return overview.error instanceof ApiError && overview.error.status === 403 ? null : <Alert tone="error">{describeError(overview.error).message}</Alert>;
 	}
 	const data = overview.data;
 	const missing = data.launch_missing_for;
 	const serverOptions = (servers.data ?? []).map((item) => ({ value: item.id, label: item.name }));
 
 	return (
-		<section className={classes.panel} aria-label="Install discovery">
-			<h3>Install discovery</h3>
+		<Section title="Install discovery">
 			{missing.length > 0 ? (
-				<p role="note">
+				<Alert tone="info" role="note">
 					This game has no start-up step for {missing.join(" and ")} yet, so servers there need setup before they can start. After an install, the
 					host scans the server directory and suggests what to add here.
-				</p>
+				</Alert>
 			) : null}
 			{serverOptions.length > 0 ? (
-				<div className={shared.row}>
+				<FormRow
+					actions={
+						<Button intent="neutral" disabled={server === null} pending={scan.isPending || scanning} onClick={() => server && scan.mutate(server)}>
+							Scan for suggestions
+						</Button>
+					}
+				>
 					<Select
 						label="Server to scan"
+						showLabel
 						options={serverOptions}
 						{...(server ? { value: server } : {})}
 						onValueChange={setServer}
 						placeholder="Choose a server"
 					/>
-					<Button intent="secondary" disabled={server === null} pending={scan.isPending || scanning} onClick={() => server && scan.mutate(server)}>
-						Scan for suggestions
-					</Button>
-				</div>
+				</FormRow>
 			) : null}
-			{pending.length === 0 && !scanning ? <p className={shared.muted}>No suggestions waiting for review.</p> : null}
-			{scanning && pending.length === 0 ? <p role="status">Waiting for the host to finish the scan...</p> : null}
+			{pending.length === 0 && !scanning ? <Text tone="muted">No suggestions waiting for review.</Text> : null}
+			{scanning && pending.length === 0 ? <Text role="status">Waiting for the host to finish the scan...</Text> : null}
 			{pending.map((report) => (
 				<ReportReview
 					key={report.id}
@@ -331,6 +362,6 @@ export function DiscoveryReview({ gameId, disabled = false }: DiscoveryReviewPro
 					onChanged={refresh}
 				/>
 			))}
-		</section>
+		</Section>
 	);
 }

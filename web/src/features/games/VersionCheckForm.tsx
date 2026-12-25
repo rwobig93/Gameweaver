@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, ErrorState, Field, Select, Skeleton, Switch, TextField, useToast } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, ErrorState, FormRow, Select, Skeleton, Switch, TextArea, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { gamesApi, type VersionCheck, type VersionCheckSetup } from "./api";
-import classes from "./Games.module.css";
 import { VersionCheckTester } from "./VersionCheckTester";
 
 interface FormValues {
@@ -92,7 +92,6 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 
 	return (
 		<form
-			className={classes.form}
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (setup) {
@@ -100,75 +99,75 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 				}
 			}}
 		>
-			<Switch label="Check hourly" checked={values.enabled} onCheckedChange={(enabled) => set({ enabled })} />
-			<TextField
-				label="URL to fetch"
-				type="url"
-				value={values.url}
-				onChange={(e) => set({ url: e.target.value })}
-				hint="https, unless the host is on the server's private host allowlist"
-			/>
-			<TextField
-				label="Version selector"
-				value={values.versionSelector}
-				onChange={(e) => set({ versionSelector: e.target.value })}
-				hint="A dot for the whole response, or a JSONPath such as $.latest.release"
-			/>
-			<TextField
-				label="Second request selector"
-				value={values.followSelector}
-				onChange={(e) => set({ followSelector: e.target.value })}
-				hint="Optional JSONPath giving the URL of a second response; {version} stands for the selected version"
-			/>
-			<TextField
-				label="Download URL selector"
-				value={values.downloadSelector}
-				onChange={(e) => set({ downloadSelector: e.target.value })}
-				hint="Optional"
-			/>
-			<TextField
-				label="Hash selector"
-				value={values.hashSelector}
-				onChange={(e) => set({ hashSelector: e.target.value })}
-				hint="Optional, read from the same response as the download URL"
-			/>
-			<Select
-				label="Hash algorithm"
-				value={values.hashAlgo}
-				options={[
-					{ value: "sha256", label: "SHA-256" },
-					{ value: "sha1", label: "SHA-1" },
-				]}
-				onValueChange={(hashAlgo) => set({ hashAlgo: hashAlgo === "sha1" ? "sha1" : "sha256" })}
-			/>
-			<Field
-				label="Allowed download hosts"
-				hint="One host per line; *.example.org allows subdomains. Every request and redirect must stay within these hosts."
-			>
-				{(control) => (
-					<textarea
-						{...control}
-						className={classes.textarea}
-						rows={3}
-						value={values.hosts}
-						spellCheck={false}
-						onChange={(e) => set({ hosts: e.target.value })}
+			<Stack>
+				<Switch label="Check hourly" checked={values.enabled} onCheckedChange={(enabled) => set({ enabled })} />
+				<TextField
+					label="URL to fetch"
+					type="url"
+					value={values.url}
+					onChange={(e) => set({ url: e.target.value })}
+					hint="https, unless the host is on the server's private host allowlist"
+				/>
+				<FormRow>
+					<TextField
+						label="Version selector"
+						value={values.versionSelector}
+						onChange={(e) => set({ versionSelector: e.target.value })}
+						hint="A dot for the whole response, or a JSONPath such as $.latest.release"
 					/>
-				)}
-			</Field>
-			<Switch label="Download new versions automatically" checked={values.autoFetch} onCheckedChange={(autoFetch) => set({ autoFetch })} />
-			{initial?.last_error ? <p role="note">Last check failed: {initial.last_error}</p> : null}
-			{serverError ? (
-				<p role="alert" className={classes.alert}>
-					{serverError}
-				</p>
-			) : null}
-			<div>
-				<Button type="submit" variant="filled" pending={save.isPending} disabled={!setup}>
-					Save version check
-				</Button>
-			</div>
-			<VersionCheckTester gameId={gameId} setup={setup} />
+					<TextField
+						label="Second request selector"
+						value={values.followSelector}
+						onChange={(e) => set({ followSelector: e.target.value })}
+						hint="Optional JSONPath giving the URL of a second response; {version} stands for the selected version"
+					/>
+				</FormRow>
+				<FormRow>
+					<TextField
+						label="Download URL selector"
+						value={values.downloadSelector}
+						onChange={(e) => set({ downloadSelector: e.target.value })}
+						hint="Optional"
+					/>
+					<TextField
+						label="Hash selector"
+						value={values.hashSelector}
+						onChange={(e) => set({ hashSelector: e.target.value })}
+						hint="Optional, read from the same response as the download URL"
+					/>
+					<Select
+						label="Hash algorithm"
+						showLabel
+						value={values.hashAlgo}
+						options={[
+							{ value: "sha256", label: "SHA-256" },
+							{ value: "sha1", label: "SHA-1" },
+						]}
+						onValueChange={(hashAlgo) => set({ hashAlgo: hashAlgo === "sha1" ? "sha1" : "sha256" })}
+					/>
+				</FormRow>
+				<TextArea
+					label="Allowed download hosts"
+					hint="One host per line; *.example.org allows subdomains. Every request and redirect must stay within these hosts."
+					rows={3}
+					value={values.hosts}
+					spellCheck={false}
+					onChange={(e) => set({ hosts: e.target.value })}
+				/>
+				<Switch label="Download new versions automatically" checked={values.autoFetch} onCheckedChange={(autoFetch) => set({ autoFetch })} />
+				{initial?.last_error ? (
+					<Alert tone="warning" role="note">
+						Last check failed: {initial.last_error}
+					</Alert>
+				) : null}
+				{serverError ? <Alert tone="error">{serverError}</Alert> : null}
+				<Stack direction="row" gap="sm">
+					<Button type="submit" pending={save.isPending} disabled={!setup}>
+						Save version check
+					</Button>
+				</Stack>
+				<VersionCheckTester gameId={gameId} setup={setup} />
+			</Stack>
 		</form>
 	);
 }

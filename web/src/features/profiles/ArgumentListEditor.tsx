@@ -24,7 +24,7 @@ export function ArgumentListEditor({ label, hint, args, onChange }: ArgumentList
 					<TextField label={`Argument ${index + 1}`} value={arg} spellCheck={false} onChange={(event) => set(index, event.target.value)} />
 					<IconButton
 						label={`Remove argument ${index + 1}`}
-						intent="secondary"
+						intent="neutral"
 						onClick={() => onChange(args.filter((_, position) => position !== index))}
 					>
 						<MdDelete />
@@ -32,7 +32,7 @@ export function ArgumentListEditor({ label, hint, args, onChange }: ArgumentList
 				</div>
 			))}
 			<div>
-				<Button intent="secondary" startIcon={<MdAdd aria-hidden="true" />} onClick={() => onChange([...args, ""])}>
+				<Button intent="neutral" startIcon={<MdAdd aria-hidden="true" />} onClick={() => onChange([...args, ""])}>
 					Add argument
 				</Button>
 			</div>

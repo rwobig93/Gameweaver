@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Badge, Button, ConfirmDestructive, ErrorState, Skeleton, Tabs, TextField, useToast } from "@/components/ui";
+import { ActionBar, PageHeader, type PageHeaderProps, PageLayout, Section, Stack } from "@/components/layout";
+import { Alert, Badge, Button, Card, ConfirmDestructive, ErrorState, Skeleton, Tabs, Text, TextField, useToast } from "@/components/ui";
 import { gamesApi } from "@/features/games/api";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
@@ -16,7 +18,6 @@ import classes from "./ProfileDetail.module.css";
 import { RawFileEditor } from "./RawFileEditor";
 import { ResourceList } from "./ResourceList";
 import { StartupEditor, StartupOptions } from "./StartupEditor";
-import shared from "./shared.module.css";
 
 export const PROFILE_TABS = ["config", "expert", "startup", "transfer"] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
@@ -68,15 +69,11 @@ function DocumentEditor({ document, onApply }: DocumentEditorProps) {
 	}
 
 	return (
-		<div className={shared.stack}>
-			<RawFileEditor label="Profile document (JSON)" language="json" value={text} onChange={setText} />
-			{problem ? (
-				<p role="alert" className={classes.alert}>
-					{problem}
-				</p>
-			) : null}
-			<div>
+		<Section
+			title="Profile document"
+			footer={
 				<Button
+					intent="neutral"
 					disabled={text === initial}
 					onClick={() => {
 						try {
@@ -94,8 +91,11 @@ function DocumentEditor({ document, onApply }: DocumentEditorProps) {
 				>
 					Apply JSON to the draft
 				</Button>
-			</div>
-		</div>
+			}
+		>
+			<RawFileEditor label="Profile document (JSON)" language="json" value={text} onChange={setText} />
+			{problem ? <Alert tone="error">{problem}</Alert> : null}
+		</Section>
 	);
 }
 
@@ -182,20 +182,26 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 
 	if (profileQuery.isPending) {
 		return (
-			<div className={classes.page} role="status" aria-label="Loading profile">
-				<Skeleton shape="block" />
-				<Skeleton shape="block" />
-			</div>
+			<PageLayout>
+				<Card role="status" aria-label="Loading profile">
+					<Stack>
+						<Skeleton shape="block" />
+						<Skeleton shape="block" />
+					</Stack>
+				</Card>
+			</PageLayout>
 		);
 	}
 	if (profileQuery.isError || !profile) {
 		const described = describeError(profileQuery.error);
 		return (
-			<ErrorState
-				message={described.message}
-				{...(described.requestId ? { requestId: described.requestId } : {})}
-				onRetry={() => void profileQuery.refetch()}
-			/>
+			<PageLayout>
+				<ErrorState
+					message={described.message}
+					{...(described.requestId ? { requestId: described.requestId } : {})}
+					onRetry={() => void profileQuery.refetch()}
+				/>
+			</PageLayout>
 		);
 	}
 
@@ -214,13 +220,16 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	const rows: ConfigRow[] = isDefault ? DefinitionEdit.rowsOfDefinition(definition) : resolved ? DefinitionEdit.rowsOfResolved(resolved, overlay) : [];
 
 	const config = isDefault ? (
-		<ConfigEditor rows={rows} errors={issueRows} onChange={(row, value) => setDoc(DefinitionEdit.setDefinitionValue(definition, row, value))} />
+		<ConfigEditor level={2} rows={rows} errors={issueRows} onChange={(row, value) => setDoc(DefinitionEdit.setDefinitionValue(definition, row, value))} />
 	) : previewQuery.isPending ? (
-		<Skeleton shape="block" />
+		<Card>
+			<Skeleton shape="block" />
+		</Card>
 	) : previewQuery.isError || !resolved ? (
 		<ErrorState message={describeError(previewQuery.error).message} onRetry={() => void previewQuery.refetch()} />
 	) : (
 		<ConfigEditor
+			level={2}
 			rows={rows}
 			onChange={(row, value) => setDoc(DefinitionEdit.setOverlayValue(overlay, row, value))}
 			onReset={(row) => setDoc(DefinitionEdit.resetOverlayValue(overlay, row))}
@@ -228,20 +237,24 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	);
 
 	const expert = (
-		<div className={shared.stack}>
+		<Stack gap="lg">
 			{isDefault ? (
 				<ResourceList resources={definition.resources} onChange={(resources) => setDoc({ ...definition, resources })} />
 			) : (
-				<p className={shared.muted}>Resources are defined by the game&apos;s default profile. This profile changes their settings in the Config tab.</p>
+				<Section title="Resources">
+					<Text tone="muted">Resources are defined by the game&apos;s default profile. This profile changes their settings in the Config tab.</Text>
+				</Section>
 			)}
 			<DocumentEditor document={doc} onApply={setDoc} />
-		</div>
+		</Stack>
 	);
 
 	const startup = isDefault ? (
 		<StartupEditor steps={definition.launch} onChange={(launch) => setDoc({ ...definition, launch })} />
 	) : previewQuery.isPending ? (
-		<Skeleton shape="block" />
+		<Card>
+			<Skeleton shape="block" />
+		</Card>
 	) : resolved ? (
 		<StartupOptions
 			steps={resolved.launch}
@@ -253,35 +266,65 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	);
 
 	const transfer = (
-		<div className={shared.row}>
-			<Button
-				onClick={async () => {
-					const exported = await profilesApi.exportProfile(profile.id);
-					downloadJson(exported.filename, exported.document);
-				}}
-			>
-				Export profile
-			</Button>
-			<ImportExportDialog subject="profile" trigger={<Button>Import a profile</Button>} />
-			<Button pending={clone.isPending} onClick={() => clone.mutate()}>
-				Clone profile
-			</Button>
+		<Stack gap="lg">
+			<Section title="Export, import and clone">
+				<Stack direction="row" gap="sm">
+					<Button
+						intent="neutral"
+						onClick={async () => {
+							const exported = await profilesApi.exportProfile(profile.id);
+							downloadJson(exported.filename, exported.document);
+						}}
+					>
+						Export profile
+					</Button>
+					<ImportExportDialog subject="profile" trigger={<Button intent="neutral">Import a profile</Button>} />
+					<Button intent="neutral" pending={clone.isPending} onClick={() => clone.mutate()}>
+						Clone profile
+					</Button>
+				</Stack>
+			</Section>
 			{!isDefault ? (
-				<ConfirmDestructive
-					targetName={profile.name}
-					verb="Delete"
-					requireTyping
-					consequences="Servers that use this profile must be moved to another one first."
-					onConfirm={() => remove.mutateAsync()}
-					trigger={<Button intent="error">Delete profile</Button>}
-				/>
+				<Section title="Danger zone" tone="error">
+					<Text tone="muted">Servers that use this profile must be moved to another one first.</Text>
+					<Stack direction="row" gap="sm">
+						<ConfirmDestructive
+							targetName={profile.name}
+							verb="Delete"
+							requireTyping
+							consequences="Servers that use this profile must be moved to another one first."
+							onConfirm={() => remove.mutateAsync()}
+							trigger={<Button intent="error">Delete profile</Button>}
+						/>
+					</Stack>
+				</Section>
 			) : null}
-		</div>
+		</Stack>
 	);
 
 	return (
-		<div className={classes.page}>
-			<div className={classes.header}>
+		<PageLayout>
+			<ProfileHeader
+				title={profile.name}
+				meta={
+					<>
+						<Badge tone={isDefault ? "primary" : "info"}>
+							{isDefault ? "Default profile" : profile.kind === "shared" ? "Shared profile" : "Server profile"}
+						</Badge>
+						{profile.review_required ? <Badge tone="warning">Needs review</Badge> : null}
+					</>
+				}
+				description={
+					gameQuery.data ? (
+						<p>
+							Game:{" "}
+							<Link to="/games/$gameId" params={{ gameId: gameQuery.data.id }}>
+								{gameQuery.data.name}
+							</Link>
+						</p>
+					) : undefined
+				}
+			>
 				<div className={classes.name}>
 					<TextField
 						label="Profile name"
@@ -290,46 +333,45 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 						onChange={(event) => setEditedName(event.target.value)}
 					/>
 				</div>
-				<Badge tone={isDefault ? "primary" : "info"}>
-					{isDefault ? "Default profile" : profile.kind === "shared" ? "Shared profile" : "Server profile"}
-				</Badge>
-				{profile.review_required ? <Badge tone="warning">Needs review</Badge> : null}
-				{gameQuery.data ? (
-					<Link to="/games/$gameId" params={{ gameId: gameQuery.data.id }}>
-						{gameQuery.data.name}
-					</Link>
-				) : null}
-			</div>
+			</ProfileHeader>
 			{profile.review_required ? (
-				<div className={classes.note} role="note">
-					This profile was converted from an original export. Check its settings, then mark it reviewed.{" "}
-					<Button intent="secondary" disabled={dirty} pending={save.isPending} onClick={() => save.mutate({ reviewed: true })}>
-						Mark as reviewed
-					</Button>
-				</div>
+				<Alert
+					tone="warning"
+					role="note"
+					action={
+						<Button intent="neutral" disabled={dirty} pending={save.isPending} onClick={() => save.mutate({ reviewed: true })}>
+							Mark as reviewed
+						</Button>
+					}
+				>
+					This profile was converted from an original export. Check its settings, then mark it reviewed.
+				</Alert>
 			) : null}
 			{problem ? (
-				<div className={classes.alert} role="alert">
+				<Alert
+					tone="error"
+					action={
+						problem.conflict ? (
+							<Button
+								intent="neutral"
+								onClick={() => {
+									setEdited(undefined);
+									setEditedName(undefined);
+									setProblem(null);
+									void profileQuery.refetch();
+								}}
+							>
+								Discard my changes and reload
+							</Button>
+						) : undefined
+					}
+				>
 					{problem.conflict
 						? "This profile changed since you opened it. Reload to see the current version; your draft stays until you do."
 						: problem.message}
 					{problem.requestId ? <div>Request id: {problem.requestId}</div> : null}
-					{problem.conflict ? (
-						<Button
-							intent="secondary"
-							onClick={() => {
-								setEdited(undefined);
-								setEditedName(undefined);
-								setProblem(null);
-								void profileQuery.refetch();
-							}}
-						>
-							Discard my changes and reload
-						</Button>
-					) : null}
-				</div>
+				</Alert>
 			) : null}
-			{isDefault ? <DiscoveryReview gameId={profile.game_id} disabled={dirty} /> : null}
 			<Tabs
 				label="Profile sections"
 				value={tab}
@@ -345,12 +387,13 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 					{ value: "transfer", label: "Import and export", content: transfer },
 				]}
 			/>
-			<div className={classes.saveBar}>
+			{isDefault ? <DiscoveryReview gameId={profile.game_id} disabled={dirty} /> : null}
+			<ActionBar sticky status={dirty ? "Unsaved changes" : "All changes saved"}>
 				<Button variant="filled" disabled={!dirty} pending={save.isPending} onClick={() => save.mutate({})}>
 					Save
 				</Button>
 				<Button
-					intent="secondary"
+					intent="neutral"
 					disabled={!dirty || save.isPending}
 					onClick={() => {
 						setEdited(undefined);
@@ -360,10 +403,12 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 				>
 					Discard changes
 				</Button>
-				<span role="status" aria-live="polite">
-					{dirty ? "Unsaved changes" : "All changes saved"}
-				</span>
-			</div>
-		</div>
+			</ActionBar>
+		</PageLayout>
 	);
+}
+
+function ProfileHeader(props: Pick<PageHeaderProps, "title" | "meta" | "description" | "children">) {
+	const breadcrumbs = useBreadcrumbs();
+	return <PageHeader {...props} breadcrumbs={breadcrumbs} />;
 }

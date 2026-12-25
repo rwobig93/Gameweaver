@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { MdSystemUpdateAlt } from "react-icons/md";
-import { AlertDialog, Badge, Button, ProgressBar, Switch, useToast } from "@/components/ui";
+import { Alert, AlertDialog, Badge, Button, ProgressBar, Switch, Text, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { HOST_VERBS, useHostAccess } from "./access";
@@ -40,15 +40,15 @@ function UpdateProgress({ hostId, activityId }: { hostId: string; activityId: st
 	}
 	if (FINAL_STATES.has(view.state)) {
 		return (
-			<span className={classes.danger} role="status">
+			<Text as="span" tone="error" role="status">
 				Woven update {view.state}
 				{view.message ? `: ${view.message}` : null}
-			</span>
+			</Text>
 		);
 	}
 	const label = view.phase ? (PHASES[view.phase] ?? view.phase) : "Queued";
 	return (
-		<span className={classes.row} role="status">
+		<span className={classes.progress} role="status">
 			<span>{label}</span>
 			<ProgressBar label="Woven update progress" {...(view.percent === null ? {} : { value: view.percent })} />
 		</span>
@@ -79,7 +79,7 @@ export function WovenUpdateAction({ host }: { host: HostDetail }) {
 		return <UpdateProgress hostId={host.id} activityId={activityId} />;
 	}
 	if (update.state === "up_to_date") {
-		return <Badge tone="success">Woven {host.woven_version} up to date</Badge>;
+		return <Badge tone="success">Woven up to date</Badge>;
 	}
 	if (update.state === "newer_than_target") {
 		return (
@@ -90,9 +90,9 @@ export function WovenUpdateAction({ host }: { host: HostDetail }) {
 	}
 	if (update.state === "unavailable") {
 		return (
-			<span className={classes.muted} title={describeReason(update.reason)}>
+			<Text as="span" tone="muted" size="sm" title={describeReason(update.reason)}>
 				No Woven update: {describeReason(update.reason)}
-			</span>
+			</Text>
 		);
 	}
 	if (!access.can(HOST_VERBS.manage) || !target) {
@@ -105,11 +105,7 @@ export function WovenUpdateAction({ host }: { host: HostDetail }) {
 				setConfirmFailed(false);
 				setOpen(next);
 			}}
-			trigger={
-				<Button intent="secondary" startIcon={<MdSystemUpdateAlt aria-hidden="true" />}>
-					Update Woven to {target}
-				</Button>
-			}
+			trigger={<Button startIcon={<MdSystemUpdateAlt aria-hidden="true" />}>Update Woven to {target}</Button>}
 			title={`Update Woven to ${target}`}
 			description={
 				<>
@@ -124,16 +120,20 @@ export function WovenUpdateAction({ host }: { host: HostDetail }) {
 			onAction={() => push.mutate()}
 		>
 			{update.fallback ? (
-				<p className={classes.warning}>
+				<Alert tone="warning" role="note">
 					The bundled Woven cannot be used ({update.fallback_reason ?? "unavailable"}), so this is the latest release instead. It can be newer than
 					this server.
-				</p>
+				</Alert>
 			) : update.source === "release" ? (
-				<p className={classes.warning}>This is the latest release; it can be newer than this server.</p>
+				<Alert tone="warning" role="note">
+					This is the latest release; it can be newer than this server.
+				</Alert>
 			) : null}
 			{update.previously_failed ? (
 				<>
-					<p className={classes.warning}>This host already failed or rolled back {target}.</p>
+					<Alert tone="warning" role="note">
+						This host already failed or rolled back {target}.
+					</Alert>
 					<Switch label="Try this version again" checked={confirmFailed} onCheckedChange={setConfirmFailed} />
 				</>
 			) : null}

@@ -1,9 +1,23 @@
 import { useState } from "react";
 import { MdAdd, MdDelete, MdEdit } from "react-icons/md";
-import { Badge, Button, ConfirmDestructive, Dialog, DialogClose, EmptyState, Field, IconButton, Select, Switch, TextField } from "@/components/ui";
+import { Section, Stack } from "@/components/layout";
+import {
+	Badge,
+	Button,
+	CheckboxGroup,
+	ConfirmDestructive,
+	Dialog,
+	DialogClose,
+	EmptyState,
+	IconButton,
+	Select,
+	Switch,
+	Text,
+	TextArea,
+	TextField,
+} from "@/components/ui";
 import { DefinitionEdit, INTERPRETERS, type LaunchStep, type Overlay, type ResolvedLaunchStep } from "./definition";
 import { PriorityReorder } from "./PriorityReorder";
-import classes from "./shared.module.css";
 
 const ANY_OS = "any";
 const NO_INTERPRETER = "none";
@@ -25,7 +39,6 @@ function StepForm({ initial, isNew, taken, onSave }: StepFormProps) {
 
 	return (
 		<form
-			className={classes.form}
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!keyError && !executableError) {
@@ -33,41 +46,43 @@ function StepForm({ initial, isNew, taken, onSave }: StepFormProps) {
 				}
 			}}
 		>
-			<TextField label="Key" value={draft.key} readOnly={!isNew} error={keyError} onChange={(e) => set({ key: e.target.value })} />
-			<Select
-				label="Operating system"
-				value={draft.os ?? ANY_OS}
-				options={[
-					{ value: ANY_OS, label: "Any" },
-					{ value: "windows", label: "Windows" },
-					{ value: "linux", label: "Linux" },
-				]}
-				onValueChange={(os) => set({ os: os === "windows" || os === "linux" ? os : null })}
-			/>
-			<TextField
-				label="Program or script"
-				value={draft.executable}
-				error={executableError}
-				hint="Relative to the install directory"
-				onChange={(e) => set({ executable: e.target.value })}
-			/>
-			<Select
-				label="Interpreter"
-				value={draft.interpreter ?? NO_INTERPRETER}
-				options={[{ value: NO_INTERPRETER, label: "None" }, ...INTERPRETERS.map((value) => ({ value, label: value }))]}
-				onValueChange={(interpreter) => set({ interpreter: interpreter === NO_INTERPRETER ? null : interpreter })}
-			/>
-			<Field label="Arguments" hint="One argument per line">
-				{(control) => <textarea {...control} className={classes.textarea} value={args} spellCheck={false} onChange={(e) => setArgs(e.target.value)} />}
-			</Field>
-			<div className={classes.row}>
-				<Button type="submit" variant="filled" disabled={Boolean(keyError || executableError)}>
-					Apply
-				</Button>
-				<DialogClose asChild>
-					<Button intent="secondary">Cancel</Button>
-				</DialogClose>
-			</div>
+			<Stack>
+				<TextField label="Key" value={draft.key} readOnly={!isNew} error={keyError} onChange={(e) => set({ key: e.target.value })} />
+				<Select
+					label="Operating system"
+					showLabel
+					value={draft.os ?? ANY_OS}
+					options={[
+						{ value: ANY_OS, label: "Any" },
+						{ value: "windows", label: "Windows" },
+						{ value: "linux", label: "Linux" },
+					]}
+					onValueChange={(os) => set({ os: os === "windows" || os === "linux" ? os : null })}
+				/>
+				<TextField
+					label="Program or script"
+					value={draft.executable}
+					error={executableError}
+					hint="Relative to the install directory"
+					onChange={(e) => set({ executable: e.target.value })}
+				/>
+				<Select
+					label="Interpreter"
+					showLabel
+					value={draft.interpreter ?? NO_INTERPRETER}
+					options={[{ value: NO_INTERPRETER, label: "None" }, ...INTERPRETERS.map((value) => ({ value, label: value }))]}
+					onValueChange={(interpreter) => set({ interpreter: interpreter === NO_INTERPRETER ? null : interpreter })}
+				/>
+				<TextArea label="Arguments" hint="One argument per line" mono value={args} spellCheck={false} onChange={(e) => setArgs(e.target.value)} />
+				<Stack direction="row" gap="sm">
+					<Button type="submit" variant="filled" disabled={Boolean(keyError || executableError)}>
+						Apply
+					</Button>
+					<DialogClose asChild>
+						<Button intent="neutral">Cancel</Button>
+					</DialogClose>
+				</Stack>
+			</Stack>
 		</form>
 	);
 }
@@ -94,58 +109,65 @@ export function StartupEditor({ steps, onChange, readOnly = false }: StartupEdit
 	};
 
 	return (
-		<div className={classes.stack}>
-			<p className={classes.muted}>Processes start from the top of the list down; steps for the same operating system each start as their own process.</p>
-			{readOnly ? null : (
-				<div>
-					<Button startIcon={<MdAdd aria-hidden="true" />} onClick={() => setEditing({ key: null })}>
-						Add launch step
-					</Button>
-				</div>
-			)}
-			{ordered.length === 0 ? (
-				<EmptyState title="No launch steps" description="Add a step to tell Woven which program to start." />
-			) : (
-				<PriorityReorder
-					label="Launch steps in start order"
-					disabled={readOnly}
-					entries={ordered.map((step) => ({
-						id: step.key,
-						label: step.key,
-						detail: (
-							<>
-								<span className={classes.mono}>{step.executable}</span> <Badge>{step.os ?? "any OS"}</Badge>
-							</>
-						),
-						actions: readOnly ? null : (
-							<>
-								<IconButton label={`Edit ${step.key}`} intent="secondary" onClick={() => setEditing({ key: step.key })}>
-									<MdEdit />
-								</IconButton>
-								<ConfirmDestructive
-									targetName={step.key}
-									verb="Remove"
-									consequences="The step no longer starts when you save this profile."
-									onConfirm={() =>
-										onChange(
-											DefinitionEdit.arrangeSteps(
-												steps,
-												ordered.filter((existing) => existing.key !== step.key).map((existing) => existing.key),
-											).filter((existing) => existing.key !== step.key),
-										)
-									}
-									trigger={
-										<IconButton label={`Remove ${step.key}`} intent="error">
-											<MdDelete />
-										</IconButton>
-									}
-								/>
-							</>
-						),
-					}))}
-					onReorder={(keys) => onChange(DefinitionEdit.arrangeSteps(steps, keys))}
-				/>
-			)}
+		<>
+			<Section
+				title="Launch steps"
+				actions={
+					readOnly ? undefined : (
+						<Button intent="neutral" startIcon={<MdAdd aria-hidden="true" />} onClick={() => setEditing({ key: null })}>
+							Add launch step
+						</Button>
+					)
+				}
+			>
+				<Text tone="muted">Processes start from the top of the list down; steps for the same operating system each start as their own process.</Text>
+				{ordered.length === 0 ? (
+					<EmptyState level={3} title="No launch steps" description="Add a step to tell Woven which program to start." />
+				) : (
+					<PriorityReorder
+						label="Launch steps in start order"
+						disabled={readOnly}
+						entries={ordered.map((step) => ({
+							id: step.key,
+							label: step.key,
+							detail: (
+								<>
+									<Text as="span" mono size="sm">
+										{step.executable}
+									</Text>{" "}
+									<Badge>{step.os ?? "any OS"}</Badge>
+								</>
+							),
+							actions: readOnly ? null : (
+								<>
+									<IconButton label={`Edit ${step.key}`} intent="neutral" onClick={() => setEditing({ key: step.key })}>
+										<MdEdit />
+									</IconButton>
+									<ConfirmDestructive
+										targetName={step.key}
+										verb="Remove"
+										consequences="The step no longer starts when you save this profile."
+										onConfirm={() =>
+											onChange(
+												DefinitionEdit.arrangeSteps(
+													steps,
+													ordered.filter((existing) => existing.key !== step.key).map((existing) => existing.key),
+												).filter((existing) => existing.key !== step.key),
+											)
+										}
+										trigger={
+											<IconButton label={`Remove ${step.key}`} intent="error">
+												<MdDelete />
+											</IconButton>
+										}
+									/>
+								</>
+							),
+						}))}
+						onReorder={(keys) => onChange(DefinitionEdit.arrangeSteps(steps, keys))}
+					/>
+				)}
+			</Section>
 			{editing ? (
 				<Dialog open title={current ? `Edit ${current.key}` : "Add launch step"} onOpenChange={(open) => !open && setEditing(null)}>
 					<StepForm
@@ -156,7 +178,7 @@ export function StartupEditor({ steps, onChange, readOnly = false }: StartupEdit
 					/>
 				</Dialog>
 			) : null}
-		</div>
+		</>
 	);
 }
 
@@ -171,21 +193,28 @@ export interface StartupOptionsProps {
 export function StartupOptions({ steps, overlay, onToggle, readOnly = false }: StartupOptionsProps) {
 	const ordered = DefinitionEdit.startOrder(steps.map((entry) => entry.step));
 	if (ordered.length === 0) {
-		return <EmptyState title="No launch steps" description="The game's default profile defines no launch steps." />;
+		return <EmptyState level={3} title="No launch steps" description="The game's default profile defines no launch steps." />;
 	}
 	return (
-		<div className={classes.stack}>
-			<p className={classes.muted}>The start order comes from the game&apos;s default profile. This profile can switch the options each step offers.</p>
+		<Section title="Launch steps">
+			<Text tone="muted">The start order comes from the game&apos;s default profile. This profile can switch the options each step offers.</Text>
 			<PriorityReorder
 				label="Launch steps in start order"
 				disabled
-				entries={ordered.map((step) => ({ id: step.key, label: step.key, detail: <span className={classes.mono}>{step.executable}</span> }))}
+				entries={ordered.map((step) => ({
+					id: step.key,
+					label: step.key,
+					detail: (
+						<Text as="span" mono size="sm">
+							{step.executable}
+						</Text>
+					),
+				}))}
 				onReorder={() => undefined}
 			/>
 			{ordered.map((step) => (
-				<fieldset key={step.key} className={classes.stack}>
-					<legend>{step.key} options</legend>
-					{(step.options ?? []).length === 0 ? <span className={classes.muted}>No options</span> : null}
+				<CheckboxGroup key={step.key} label={`${step.key} options`}>
+					{(step.options ?? []).length === 0 ? <Text tone="muted">No options</Text> : null}
 					{(step.options ?? []).map((option) => (
 						<Switch
 							key={option.key}
@@ -195,8 +224,8 @@ export function StartupOptions({ steps, overlay, onToggle, readOnly = false }: S
 							onCheckedChange={(enabled) => onToggle(step.key, option.key, enabled)}
 						/>
 					))}
-				</fieldset>
+				</CheckboxGroup>
 			))}
-		</div>
+		</Section>
 	);
 }

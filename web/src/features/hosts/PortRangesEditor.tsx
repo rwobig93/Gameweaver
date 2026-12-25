@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Badge, Button, ErrorState, SectionHeader, Skeleton, TextField, useToast } from "@/components/ui";
+import { SimpleTable } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
+import { Badge, Button, ErrorState, Skeleton, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { type HostDetail, type HostServer, hostsApi } from "./api";
 import { checkPortRanges, portInRanges } from "./format";
-import classes from "./Hosts.module.css";
 
 const PORT_KINDS = ["game", "query", "rcon", "peer"] as const;
 
@@ -56,63 +57,63 @@ export function PortRangesEditor({ host, canEdit = true }: { host: HostDetail; c
 	const rows = servers.data ? allocations(servers.data) : [];
 
 	return (
-		<div className={classes.stack}>
-			<form className={classes.stack} onSubmit={(event) => void save(event)} noValidate>
-				<TextField
-					label="Port ranges"
-					hint="Ports and ranges the server may allocate from, such as 27015-27050,7777-7800. Empty allows any free port."
-					value={text}
-					error={checked.ok ? null : checked.message}
-					onChange={(event) => setText(event.target.value)}
-					readOnly={!canEdit}
-					spellCheck={false}
-					autoComplete="off"
-				/>
-				<div className={classes.row} hidden={!canEdit}>
-					<Button type="submit" intent="primary" variant="filled" pending={pending} disabled={!dirty}>
-						Save
-					</Button>
-					<Button intent="secondary" disabled={text === host.port_ranges} onClick={() => setText(host.port_ranges)}>
-						Reset
-					</Button>
-				</div>
-			</form>
-			<SectionHeader title="Current allocations" />
-			{servers.isPending ? (
-				<Skeleton shape="block" />
-			) : error ? (
-				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void servers.refetch()} />
-			) : rows.length === 0 ? (
-				<p className={classes.muted}>No server holds a port on this host</p>
-			) : (
-				<table className={classes.table}>
-					<caption className="gw-sr-only">Ports held by servers on this host</caption>
-					<thead>
-						<tr>
-							<th scope="col">Server</th>
-							<th scope="col">Use</th>
-							<th scope="col">Port</th>
-							<th scope="col">Range</th>
-						</tr>
-					</thead>
-					<tbody>
-						{rows.map((row) => (
-							<tr key={`${row.serverId}-${row.kind}`}>
-								<th scope="row">{row.server}</th>
-								<td>{row.kind}</td>
-								<td>{row.port}</td>
-								<td>
-									{portInRanges(host.port_ranges, row.port) ? (
+		<Stack gap="lg">
+			<Section title="Allocation ranges">
+				<form onSubmit={(event) => void save(event)} noValidate>
+					<Stack>
+						<TextField
+							label="Port ranges"
+							hint="Ports and ranges the server may allocate from, such as 27015-27050,7777-7800. Empty allows any free port."
+							value={text}
+							error={checked.ok ? null : checked.message}
+							onChange={(event) => setText(event.target.value)}
+							readOnly={!canEdit}
+							spellCheck={false}
+							autoComplete="off"
+						/>
+						{canEdit ? (
+							<Stack direction="row" gap="sm">
+								<Button type="submit" intent="primary" variant="filled" pending={pending} disabled={!dirty}>
+									Save
+								</Button>
+								<Button intent="neutral" disabled={text === host.port_ranges} onClick={() => setText(host.port_ranges)}>
+									Reset
+								</Button>
+							</Stack>
+						) : null}
+					</Stack>
+				</form>
+			</Section>
+			<Section title="Current allocations" flush={rows.length > 0}>
+				{servers.isPending ? (
+					<Skeleton shape="block" />
+				) : error ? (
+					<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void servers.refetch()} />
+				) : rows.length === 0 ? (
+					<Text tone="muted">No server holds a port on this host</Text>
+				) : (
+					<SimpleTable
+						caption="Ports held by servers on this host"
+						rows={rows}
+						rowKey={(row) => `${row.serverId}-${row.kind}`}
+						columns={[
+							{ id: "server", header: "Server", primary: true, cell: (row) => row.server },
+							{ id: "use", header: "Use", cell: (row) => row.kind },
+							{ id: "port", header: "Port", align: "end", cell: (row) => row.port },
+							{
+								id: "range",
+								header: "Range",
+								cell: (row) =>
+									portInRanges(host.port_ranges, row.port) ? (
 										<Badge tone="success">Inside</Badge>
 									) : (
 										<Badge tone="warning">Outside the ranges</Badge>
-									)}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			)}
-		</div>
+									),
+							},
+						]}
+					/>
+				)}
+			</Section>
+		</Stack>
 	);
 }

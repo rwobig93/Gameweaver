@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { MdDelete, MdEdit } from "react-icons/md";
+import { SimpleTable } from "@/components/data";
+import { Stack } from "@/components/layout";
 import {
+	Alert,
 	Badge,
 	Button,
 	ConfirmDestructive,
@@ -9,11 +12,12 @@ import {
 	DialogClose,
 	EmptyState,
 	ErrorState,
-	Field,
+	FileInput,
 	IconButton,
 	ProgressBar,
 	Skeleton,
 	Switch,
+	Text,
 	TextField,
 	useToast,
 } from "@/components/ui";
@@ -53,7 +57,6 @@ function EditForm({ file, onSave, pending }: EditFormProps) {
 	const versionError = version.trim() === "" ? "Enter a version" : undefined;
 	return (
 		<form
-			className={classes.form}
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!versionError) {
@@ -61,16 +64,18 @@ function EditForm({ file, onSave, pending }: EditFormProps) {
 				}
 			}}
 		>
-			<TextField label="Version" value={version} error={versionError} onChange={(e) => setVersion(e.target.value)} />
-			<TextField label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-			<div className={classes.controls}>
-				<Button type="submit" variant="filled" pending={pending} disabled={Boolean(versionError)}>
-					Save
-				</Button>
-				<DialogClose asChild>
-					<Button intent="secondary">Cancel</Button>
-				</DialogClose>
-			</div>
+			<Stack>
+				<TextField label="Version" value={version} error={versionError} onChange={(e) => setVersion(e.target.value)} />
+				<TextField label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+				<Stack direction="row" gap="sm">
+					<Button type="submit" variant="filled" pending={pending} disabled={Boolean(versionError)}>
+						Save
+					</Button>
+					<DialogClose asChild>
+						<Button intent="neutral">Cancel</Button>
+					</DialogClose>
+				</Stack>
+			</Stack>
 		</form>
 	);
 }
@@ -154,7 +159,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 				title="Version files"
 				description="Servers of this game install the current file. Each upload is hashed by the server."
 			>
-				<div className={classes.section}>
+				<Stack>
 					{files.isPending ? (
 						<div role="status" aria-label="Loading files">
 							<Skeleton shape="block" />
@@ -162,67 +167,84 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 					) : files.isError ? (
 						<ErrorState message={describeError(files.error).message} onRetry={() => void files.refetch()} />
 					) : files.data.length === 0 ? (
-						<EmptyState title="No files" description="Upload the first version file below." />
+						<EmptyState level={3} title="No files" description="Upload the first version file below." />
 					) : (
-						<div className={classes.tableWrap}>
-							<table className={classes.table}>
-								<caption className="gw-sr-only">Version files</caption>
-								<thead>
-									<tr>
-										<th scope="col">Version</th>
-										<th scope="col">File</th>
-										<th scope="col">Size</th>
-										<th scope="col">SHA-256</th>
-										<th scope="col">Actions</th>
-									</tr>
-								</thead>
-								<tbody>
-									{files.data.map((entry) => (
-										<tr key={entry.id}>
-											<th scope="row">
+						<SimpleTable
+							caption="Version files"
+							rows={files.data}
+							rowKey={(entry) => entry.id}
+							columns={[
+								{
+									id: "version",
+									header: "Version",
+									primary: true,
+									cell: (entry) => (
+										<Stack gap="sm">
+											<span>
 												{entry.version} {entry.is_current ? <Badge tone="success">Current</Badge> : null}
-												{entry.notes ? <div>{entry.notes}</div> : null}
-											</th>
-											<td>{entry.filename}</td>
-											<td>{size(entry.size)}</td>
-											<td className={classes.hash}>{entry.sha256}</td>
-											<td>
-												<span className={classes.rowActions}>
-													{entry.is_current ? null : (
-														<Button
-															intent="secondary"
-															aria-label={`Set ${entry.version} as current`}
-															pending={setCurrent.isPending && setCurrent.variables?.id === entry.id}
-															onClick={() => setCurrent.mutate(entry)}
-														>
-															Set current
-														</Button>
-													)}
-													<IconButton label={`Edit ${entry.version}`} intent="secondary" onClick={() => setEditing(entry)}>
-														<MdEdit />
-													</IconButton>
-													<ConfirmDestructive
-														targetName={entry.version}
-														verb="Delete"
-														consequences={`Version ${entry.version} (${entry.filename}) is removed from the catalogue and from disk.`}
-														onConfirm={() => remove.mutateAsync(entry)}
-														trigger={
-															<IconButton label={`Delete ${entry.version}`} intent="error">
-																<MdDelete />
-															</IconButton>
-														}
-													/>
-												</span>
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
+											</span>
+											{entry.notes ? (
+												<Text as="span" tone="muted" size="sm">
+													{entry.notes}
+												</Text>
+											) : null}
+										</Stack>
+									),
+								},
+								{
+									id: "file",
+									header: "File and SHA-256",
+									cell: (entry) => (
+										<>
+											<span>{entry.filename}</span>{" "}
+											<Text as="span" tone="muted" size="sm">
+												{size(entry.size)}
+											</Text>
+											<span className={classes.hash}>{entry.sha256}</span>
+										</>
+									),
+								},
+								{
+									id: "actions",
+									header: "Actions",
+									hideHeader: true,
+									align: "end",
+									cell: (entry) => (
+										<div className={classes.fileActions}>
+											{entry.is_current ? null : (
+												<Button
+													intent="neutral"
+													aria-label={`Set ${entry.version} as current`}
+													pending={setCurrent.isPending && setCurrent.variables?.id === entry.id}
+													onClick={() => setCurrent.mutate(entry)}
+												>
+													Set current
+												</Button>
+											)}
+											<div>
+												<IconButton label={`Edit ${entry.version}`} intent="neutral" onClick={() => setEditing(entry)}>
+													<MdEdit />
+												</IconButton>
+												<ConfirmDestructive
+													targetName={entry.version}
+													verb="Delete"
+													consequences={`Version ${entry.version} (${entry.filename}) is removed from the catalogue and from disk.`}
+													onConfirm={() => remove.mutateAsync(entry)}
+													trigger={
+														<IconButton label={`Delete ${entry.version}`} intent="error">
+															<MdDelete />
+														</IconButton>
+													}
+												/>
+											</div>
+										</div>
+									),
+								},
+							]}
+						/>
 					)}
 
 					<form
-						className={classes.form}
 						onSubmit={(event) => {
 							event.preventDefault();
 							if (file && canUpload) {
@@ -231,36 +253,36 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 							}
 						}}
 					>
-						<h3>Upload a file</h3>
-						<TextField
-							label="Version"
-							value={version}
-							error={version === "" ? undefined : versionError}
-							onChange={(e) => setVersion(e.target.value)}
-						/>
-						<TextField label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-						<Field label="File" hint="A server archive (zip or tar.gz) or a single binary or jar">
-							{(control) => <input {...control} type="file" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />}
-						</Field>
-						<Switch label="Make this the current file" checked={makeCurrent} onCheckedChange={setMakeCurrent} />
-						{progress !== null ? <ProgressBar label="Upload progress" value={Math.round(progress * 100)} max={100} /> : null}
-						{uploadError ? (
-							<p role="alert" className={classes.alert}>
-								{uploadError}
-							</p>
-						) : null}
-						{uploaded ? (
-							<p role="status">
-								Uploaded {uploaded.filename}. SHA-256 computed by the server: <span className={classes.hash}>{uploaded.sha256}</span>
-							</p>
-						) : null}
-						<div>
-							<Button type="submit" variant="filled" pending={upload.isPending} disabled={!canUpload}>
-								Upload
-							</Button>
-						</div>
+						<Stack>
+							<h3 className={classes.subheading}>Upload a file</h3>
+							<TextField
+								label="Version"
+								value={version}
+								error={version === "" ? undefined : versionError}
+								onChange={(e) => setVersion(e.target.value)}
+							/>
+							<TextField label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+							<FileInput
+								label="File"
+								hint="A server archive (zip or tar.gz) or a single binary or jar"
+								onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+							/>
+							<Switch label="Make this the current file" checked={makeCurrent} onCheckedChange={setMakeCurrent} />
+							{progress !== null ? <ProgressBar label="Upload progress" value={Math.round(progress * 100)} max={100} /> : null}
+							{uploadError ? <Alert tone="error">{uploadError}</Alert> : null}
+							{uploaded ? (
+								<Text role="status">
+									Uploaded {uploaded.filename}. SHA-256 computed by the server: <span className={classes.hash}>{uploaded.sha256}</span>
+								</Text>
+							) : null}
+							<Stack direction="row" gap="sm">
+								<Button type="submit" variant="filled" pending={upload.isPending} disabled={!canUpload}>
+									Upload
+								</Button>
+							</Stack>
+						</Stack>
 					</form>
-				</div>
+				</Stack>
 			</Dialog>
 			{editing ? (
 				<Dialog open title={`Edit version ${editing.version}`} onOpenChange={(next) => !next && setEditing(null)}>

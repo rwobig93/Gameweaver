@@ -1,5 +1,5 @@
-import { CopyButton } from "@/components/ui";
-import classes from "./Hosts.module.css";
+import { Stack } from "@/components/layout";
+import { CodeBlock, Text } from "@/components/ui";
 
 export interface InstallCommandProps {
 	/** Names the command for readers and for the copy button. */
@@ -10,12 +10,11 @@ export interface InstallCommandProps {
 /** A command to run on the host with a button that copies it. */
 export function InstallCommand({ label, command }: InstallCommandProps) {
 	return (
-		<div>
-			<p className={classes.muted}>{label}</p>
-			<div className={classes.codeRow}>
-				<code className={classes.code}>{command}</code>
-				<CopyButton text={command} label={`Copy ${label.toLowerCase()}`} />
-			</div>
-		</div>
+		<Stack gap="sm">
+			<Text tone="muted" size="sm">
+				{label}
+			</Text>
+			<CodeBlock code={command} label={label.toLowerCase()} />
+		</Stack>
 	);
 }

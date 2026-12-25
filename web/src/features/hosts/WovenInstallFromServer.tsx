@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Select, Skeleton } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, CodeBlock, Select, Skeleton, Text } from "@/components/ui";
 import { formatBytes } from "@/features/metrics/format";
 import { api, unwrap } from "@/lib/api/client";
 import { describeError } from "@/lib/api/describeError";
@@ -75,19 +76,23 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 		return <Skeleton shape="block" />;
 	}
 	if (query.isError) {
-		return <p className={classes.warning}>The installers bundled with this server could not be listed: {describeError(query.error).message}</p>;
+		return (
+			<Alert tone="warning" role="note">
+				The installers bundled with this server could not be listed: {describeError(query.error).message}
+			</Alert>
+		);
 	}
 	const installers = query.data;
-	const heading = <h2>From this server</h2>;
+	const heading = <h3 className={classes.method}>From this server</h3>;
 	if (installers.status !== "verified") {
 		return (
-			<div className={classes.stack}>
+			<Stack>
 				{heading}
-				<p className={classes.muted}>
+				<Text tone="muted">
 					Not available: the Woven bundle of this server is {installers.status}
 					{installers.reason ? ` (${installers.reason})` : ""}. Use the release package above.
-				</p>
-			</div>
+				</Text>
+			</Stack>
 		);
 	}
 	const files = installers.files.filter((file) => file.os === os);
@@ -97,12 +102,13 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 	const scriptName = script?.file_name ?? (os === "linux" ? "install.sh" : "install.ps1");
 
 	return (
-		<div className={classes.stack}>
+		<Stack>
 			{heading}
-			<p className={classes.muted}>Woven {installers.version}, the version bundled with this server and verified against its signed manifest.</p>
-			<div className={classes.formRow}>
+			<Text tone="muted">Woven {installers.version}, the version bundled with this server and verified against its signed manifest.</Text>
+			<Stack>
 				<Select
 					label="Method"
+					showLabel
 					value={method}
 					onValueChange={(value) => setMethod(value === "offline" ? "offline" : "script")}
 					options={[
@@ -110,8 +116,8 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 						{ value: "offline", label: "Offline copy" },
 					]}
 				/>
-				<Select label="Install kind" value={kind} onValueChange={setKind} options={kinds.map((value) => ({ value, label: value }))} />
-			</div>
+				<Select label="Install kind" showLabel value={kind} onValueChange={setKind} options={kinds.map((value) => ({ value, label: value }))} />
+			</Stack>
 			<p>
 				Download: {script ? <DownloadLink name={script.key} label={scriptName} /> : null}
 				{" - "}
@@ -122,16 +128,16 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 			{method === "script" ? (
 				<>
 					<InstallCommand label="Install command" command={scriptCommand(os, serverUrl, caSha256, kind)} />
-					<p className={classes.muted}>
+					<Text tone="muted" size="sm">
 						The script asks for the one-time token below (hidden prompt, or GW_ENROLL_TOKEN for unattended runs). Downloads do not use the token up;
 						enrolling does. No minisign is needed: the script checks the signature with the checker bundled with this server. A script copy from
 						another release needs internet access to fetch its own checker, or minisign 2.0 or newer.
-					</p>
+					</Text>
 				</>
 			) : (
 				<>
-					{artifacts.length === 0 ? <p className={classes.muted}>This bundle has no {kind} package.</p> : null}
-					<ul className={classes.stack}>
+					{artifacts.length === 0 ? <Text tone="muted">This bundle has no {kind} package.</Text> : null}
+					<ul className={classes.links}>
 						{artifacts.map((artifact) => {
 							const checker = files.find((file) => file.role === "verifier" && file.target === artifact.target);
 							return (
@@ -143,19 +149,17 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 											<DownloadLink name={checker.key} label={checker.file_name} />
 										</>
 									) : null}
-									<div className={classes.codeRow}>
-										<code className={classes.code}>SHA-256 {artifact.sha256}</code>
-									</div>
+									<CodeBlock code={`SHA-256 ${artifact.sha256}`} label={`checksum of ${artifact.file_name}`} copyable={false} />
 									<InstallCommand label="Install command" command={offlineCommand(os, serverUrl, caSha256, kind, artifact.file_name)} />
 								</li>
 							);
 						})}
 					</ul>
-					<p className={classes.muted}>
+					<Text tone="muted" size="sm">
 						Copy the package, {scriptName}, the checker and both manifest files into one folder on the host, then run the command there.
-					</p>
+					</Text>
 				</>
 			)}
-		</div>
+		</Stack>
 	);
 }

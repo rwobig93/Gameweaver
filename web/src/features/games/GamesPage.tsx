@@ -3,15 +3,16 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { MdGridView, MdTableRows } from "react-icons/md";
 import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
-import { Badge, Button, EmptyState, ErrorState, Skeleton, Switch } from "@/components/ui";
+import { PageHeader, PageLayout, Stack } from "@/components/layout";
+import { Badge, Button, Card, EmptyState, ErrorState, SegmentedControl, Skeleton, Switch } from "@/components/ui";
 import { ImportExportDialog } from "@/features/profiles/ImportExportDialog";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { type Game, gamesApi } from "./api";
 import { CreateGameDialog } from "./CreateGameDialog";
 import { GameGrid } from "./GameGrid";
-import classes from "./Games.module.css";
 import { useStoredPreference } from "./useStoredPreference";
 
 export const gamesSearchSchema = listSearchSchema({
@@ -22,6 +23,11 @@ export const gamesSearchSchema = listSearchSchema({
 
 const VIEWS = ["grid", "table"] as const;
 const NAME_MODES = ["shown", "hidden"] as const;
+
+const VIEW_OPTIONS = [
+	{ value: "grid", label: "Grid", icon: <MdGridView /> },
+	{ value: "table", label: "Table", icon: <MdTableRows /> },
+] as const;
 
 function filterGroups(search: Record<string, unknown>): FilterGroup[] {
 	const value = (key: string) => (typeof search[key] === "string" ? (search[key] as string) : undefined);
@@ -59,10 +65,10 @@ function filterGroups(search: Record<string, unknown>): FilterGroup[] {
 /** Which systems a game supports, as badges. */
 export function OsBadges({ game }: { game: Pick<Game, "supports_linux" | "supports_windows"> }) {
 	return (
-		<>
+		<Stack direction="row" gap="sm">
 			{game.supports_linux ? <Badge>Linux</Badge> : null}
 			{game.supports_windows ? <Badge>Windows</Badge> : null}
-		</>
+		</Stack>
 	);
 }
 
@@ -91,6 +97,7 @@ const COLUMNS: DataColumn<Game>[] = [
 
 /** The games catalogue as a poster grid or a table, with filters kept in the URL. */
 export function GamesPage() {
+	const breadcrumbs = useBreadcrumbs();
 	const controls = useListSearch(gamesSearchSchema);
 	const { search } = controls;
 	const navigate = useNavigate();
@@ -108,47 +115,41 @@ export function GamesPage() {
 	const empty = <EmptyState title="No games" description="Create a game, import a catalogue bundle or run the Steam sync to fill the catalogue." />;
 
 	return (
-		<>
-			<div className={classes.heading}>
-				<h1>Games</h1>
-				<CreateGameDialog onCreated={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
-				<ImportExportDialog
-					subject="game"
-					trigger={<Button>Import</Button>}
-					onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.games() })}
-				/>
-				<a href="/api/v1/games/export.csv" download="games.csv">
-					Export CSV
-				</a>
-			</div>
+		<PageLayout>
+			<PageHeader
+				title="Games"
+				breadcrumbs={breadcrumbs}
+				actions={
+					<>
+						<Button asChild intent="neutral">
+							<a href="/api/v1/games/export.csv" download="games.csv">
+								Export CSV
+							</a>
+						</Button>
+						<ImportExportDialog
+							subject="game"
+							trigger={<Button intent="neutral">Import</Button>}
+							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.games() })}
+						/>
+						<CreateGameDialog onCreated={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
+					</>
+				}
+			/>
 			<ListToolbar
 				searchLabel="Search games"
 				text={controls.text}
 				onTextChange={controls.setText}
 				filters={filterGroups(search)}
 				onFilterChange={controls.setFilter}
+				end={
+					<>
+						{view === "grid" ? (
+							<Switch label="Show names" checked={names === "shown"} onCheckedChange={(checked) => setNames(checked ? "shown" : "hidden")} />
+						) : null}
+						<SegmentedControl label="View" options={VIEW_OPTIONS} value={view} onChange={setView} />
+					</>
+				}
 			/>
-			<div className={classes.controls}>
-				<Button
-					intent={view === "grid" ? "primary" : "secondary"}
-					aria-pressed={view === "grid"}
-					startIcon={<MdGridView aria-hidden="true" />}
-					onClick={() => setView("grid")}
-				>
-					Grid
-				</Button>
-				<Button
-					intent={view === "table" ? "primary" : "secondary"}
-					aria-pressed={view === "table"}
-					startIcon={<MdTableRows aria-hidden="true" />}
-					onClick={() => setView("table")}
-				>
-					Table
-				</Button>
-				{view === "grid" ? (
-					<Switch label="Show names" checked={names === "shown"} onCheckedChange={(checked) => setNames(checked ? "shown" : "hidden")} />
-				) : null}
-			</div>
 			{view === "table" ? (
 				<DataTable
 					label="Games"
@@ -167,9 +168,9 @@ export function GamesPage() {
 					viewKey={JSON.stringify(search)}
 				/>
 			) : query.isPending ? (
-				<div role="status" aria-label="Loading games">
+				<Card role="status" aria-label="Loading games">
 					<Skeleton shape="block" />
-				</div>
+				</Card>
 			) : error ? (
 				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
 			) : games && games.length > 0 ? (
@@ -178,12 +179,16 @@ export function GamesPage() {
 				<EmptyState
 					title="No matching games"
 					description="No game matches the search or filters."
-					action={<Button onClick={controls.clearFilters}>Clear filters</Button>}
+					action={
+						<Button intent="neutral" onClick={controls.clearFilters}>
+							Clear filters
+						</Button>
+					}
 				/>
 			) : (
 				empty
 			)}
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
-		</>
+		</PageLayout>
 	);
 }

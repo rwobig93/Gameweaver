@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { MdWarning } from "react-icons/md";
+import { Stack } from "@/components/layout";
+import { Alert } from "@/components/ui";
 import type { HostDetail } from "./api";
 import { certificateState, formatDateTime } from "./format";
-import classes from "./Hosts.module.css";
 
 const TITLES: Record<string, string> = {
 	isolation_none: "Game isolation is off",
@@ -17,26 +17,25 @@ export function HostWarnings({ host, now }: { host: HostDetail; now?: number }) 
 		return null;
 	}
 	return (
-		<section className={classes.stack} aria-label="Host warnings">
-			{host.warnings.map((warning) => (
-				<div key={`${warning.kind}:${warning.message}`} className={warning.kind === "isolation_none" ? classes.danger : classes.warning} role="note">
-					<strong>
-						<MdWarning aria-hidden="true" /> {TITLES[warning.kind] ?? "Host warning"}
-					</strong>
-					<p>{warning.message}</p>
-				</div>
-			))}
-			{certificate === "soon" || certificate === "expired" ? (
-				<div className={classes.warning} role="note">
-					<strong>
-						<MdWarning aria-hidden="true" /> {certificate === "expired" ? "Client certificate expired" : "Client certificate expires soon"}
-					</strong>
-					<p>
+		<section aria-label="Host warnings">
+			<Stack gap="sm">
+				{host.warnings.map((warning) => (
+					<Alert
+						key={`${warning.kind}:${warning.message}`}
+						tone={warning.kind === "isolation_none" ? "error" : "warning"}
+						role="note"
+						title={TITLES[warning.kind] ?? "Host warning"}
+					>
+						{warning.message}
+					</Alert>
+				))}
+				{certificate === "soon" || certificate === "expired" ? (
+					<Alert tone="warning" role="note" title={certificate === "expired" ? "Client certificate expired" : "Client certificate expires soon"}>
 						{certificate === "expired" ? "It ended" : "It ends"} {formatDateTime(host.certificate_expires_at)}.{" "}
 						{host.status === "online" ? "Woven renews it while connected." : "The host must connect to renew it, or it has to be enrolled again."}
-					</p>
-				</div>
-			) : null}
+					</Alert>
+				) : null}
+			</Stack>
 		</section>
 	);
 }

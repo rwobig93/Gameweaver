@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { MdEdit } from "react-icons/md";
-import { Button, Dialog, DialogClose, TextField, useToast } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, Dialog, DialogClose, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { type HostDetail, hostsApi } from "./api";
@@ -41,7 +42,7 @@ export function RenameHostDialog({ host }: { host: Pick<HostDetail, "id" | "name
 				setOpen(next);
 			}}
 			trigger={
-				<Button intent="secondary" startIcon={<MdEdit aria-hidden="true" />}>
+				<Button intent="neutral" startIcon={<MdEdit aria-hidden="true" />}>
 					Rename
 				</Button>
 			}
@@ -57,16 +58,18 @@ export function RenameHostDialog({ host }: { host: Pick<HostDetail, "id" | "name
 					}
 				}}
 			>
-				<TextField label="Name" value={name} maxLength={MAX_NAME} error={error} onChange={(event) => setName(event.target.value)} />
-				{serverError ? <p role="alert">{serverError}</p> : null}
-				<div>
-					<Button type="submit" variant="filled" pending={rename.isPending} disabled={Boolean(error) || trimmed === host.name}>
-						Rename
-					</Button>
-					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
-					</DialogClose>
-				</div>
+				<Stack>
+					<TextField label="Name" value={name} maxLength={MAX_NAME} error={error} onChange={(event) => setName(event.target.value)} />
+					{serverError ? <Alert tone="error">{serverError}</Alert> : null}
+					<Stack direction="row" gap="sm">
+						<Button type="submit" variant="filled" pending={rename.isPending} disabled={Boolean(error) || trimmed === host.name}>
+							Rename
+						</Button>
+						<DialogClose asChild>
+							<Button intent="neutral">Cancel</Button>
+						</DialogClose>
+					</Stack>
+				</Stack>
 			</form>
 		</Dialog>
 	);

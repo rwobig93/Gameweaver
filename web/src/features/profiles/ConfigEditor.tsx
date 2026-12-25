@@ -1,5 +1,7 @@
 import { Fragment, useId, useState } from "react";
-import { Badge, type BadgeTone, Button, EmptyState, TextField } from "@/components/ui";
+import { ListToolbar } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
+import { Badge, type BadgeTone, Button, EmptyState, Text, TextField } from "@/components/ui";
 import classes from "./ConfigEditor.module.css";
 import type { ConfigRow, Layer } from "./definition";
 
@@ -11,6 +13,8 @@ export interface ConfigEditorProps {
 	/** Server validation text by row id. */
 	errors?: ReadonlyMap<string, string>;
 	readOnly?: boolean;
+	/** Heading level of the resource sections; 2 when nothing but the page title is above them. */
+	level?: 2 | 3;
 }
 
 const PROVENANCE: Record<Layer, { label: string; tone: BadgeTone }> = {
@@ -20,7 +24,7 @@ const PROVENANCE: Record<Layer, { label: string; tone: BadgeTone }> = {
 };
 
 /** Settings grouped by resource and category, with friendly names, provenance badges and a search box. */
-export function ConfigEditor({ rows, onChange, onReset, errors, readOnly = false }: ConfigEditorProps) {
+export function ConfigEditor({ rows, onChange, onReset, errors, readOnly = false, level = 3 }: ConfigEditorProps) {
 	const [term, setTerm] = useState("");
 	const headingId = useId();
 	const needle = term.trim().toLowerCase();
@@ -29,77 +33,77 @@ export function ConfigEditor({ rows, onChange, onReset, errors, readOnly = false
 		: rows;
 
 	const resources = [...new Set(visible.map((row) => row.resourceKey))];
+	const CategoryHeading = level === 2 ? "h3" : "h4";
 
 	return (
-		<div>
-			<TextField
-				label="Search settings"
-				type="search"
-				value={term}
-				onChange={(event) => setTerm(event.target.value)}
-				autoComplete="off"
-				maxLength={200}
+		<Stack gap="lg">
+			<ListToolbar
+				searchLabel="Search settings"
+				text={term}
+				onTextChange={setTerm}
+				end={
+					<Text role="status" aria-live="polite" tone="muted" size="sm">
+						{rows.length === 0 ? "" : `${visible.length} of ${rows.length} settings shown`}
+					</Text>
+				}
 			/>
-			<p role="status" aria-live="polite">
-				{rows.length === 0 ? "" : `${visible.length} of ${rows.length} settings shown`}
-			</p>
 			{rows.length === 0 ? (
-				<EmptyState title="No settings" description="This game's default profile defines no structured settings yet." />
+				<EmptyState level={level} title="No settings" description="This game's default profile defines no structured settings yet." />
 			) : visible.length === 0 ? (
-				<EmptyState title="No matching settings" description="Change the search to see more." />
+				<EmptyState level={level} title="No matching settings" description="Change the search to see more." />
 			) : (
-				<div className={classes.groups}>
-					{resources.map((resourceKey) => {
-						const inResource = visible.filter((row) => row.resourceKey === resourceKey);
-						const categories = [...new Set(inResource.map((row) => row.category))];
-						const path = inResource[0]?.resourcePath;
-						return (
-							<section key={resourceKey} className={classes.resource} aria-labelledby={`${headingId}-${resourceKey}`}>
-								<h3 id={`${headingId}-${resourceKey}`} className={classes.resourceTitle}>
-									{resourceKey} {path ? <span className={classes.path}>{path}</span> : null}
-								</h3>
-								{categories.map((category) => (
-									<Fragment key={category}>
-										{category ? <h4 className={classes.categoryTitle}>{category}</h4> : null}
-										<ul className={classes.items} aria-label={category ? `${resourceKey}, ${category}` : resourceKey}>
-											{inResource
-												.filter((row) => row.category === category)
-												.map((row) => {
-													const badge = PROVENANCE[row.provenance];
-													return (
-														<li key={row.id} className={classes.item}>
-															<TextField
-																label={row.label}
-																value={row.value}
-																readOnly={readOnly}
-																error={errors?.get(row.id)}
-																autoComplete="off"
-																spellCheck={false}
-																onChange={(event) => onChange(row, event.target.value)}
-															/>
-															<span className={classes.meta}>
-																<Badge tone={badge.tone}>{badge.label}</Badge>
-																{onReset && row.resettable && !readOnly ? (
-																	<Button
-																		intent="secondary"
-																		aria-label={`Reset ${row.label} to the inherited value`}
-																		onClick={() => onReset(row)}
-																	>
-																		Reset
-																	</Button>
-																) : null}
-															</span>
-														</li>
-													);
-												})}
-										</ul>
-									</Fragment>
-								))}
-							</section>
-						);
-					})}
-				</div>
+				resources.map((resourceKey) => {
+					const inResource = visible.filter((row) => row.resourceKey === resourceKey);
+					const categories = [...new Set(inResource.map((row) => row.category))];
+					const path = inResource[0]?.resourcePath;
+					return (
+						<Section key={resourceKey} title={resourceKey} level={level} id={`${headingId}-${resourceKey}`}>
+							{path && path !== resourceKey ? (
+								<Text tone="muted" size="sm" mono>
+									{path}
+								</Text>
+							) : null}
+							{categories.map((category) => (
+								<Fragment key={category}>
+									{category ? <CategoryHeading className={classes.categoryTitle}>{category}</CategoryHeading> : null}
+									<ul className={classes.items} aria-label={category ? `${resourceKey}, ${category}` : resourceKey}>
+										{inResource
+											.filter((row) => row.category === category)
+											.map((row) => {
+												const badge = PROVENANCE[row.provenance];
+												return (
+													<li key={row.id} className={classes.item}>
+														<TextField
+															label={row.label}
+															value={row.value}
+															readOnly={readOnly}
+															error={errors?.get(row.id)}
+															autoComplete="off"
+															spellCheck={false}
+															onChange={(event) => onChange(row, event.target.value)}
+														/>
+														<span className={classes.meta}>
+															<Badge tone={badge.tone}>{badge.label}</Badge>
+															{onReset && row.resettable && !readOnly ? (
+																<Button
+																	intent="neutral"
+																	aria-label={`Reset ${row.label} to the inherited value`}
+																	onClick={() => onReset(row)}
+																>
+																	Reset
+																</Button>
+															) : null}
+														</span>
+													</li>
+												);
+											})}
+									</ul>
+								</Fragment>
+							))}
+						</Section>
+					);
+				})
 			)}
-		</div>
+		</Stack>
 	);
 }

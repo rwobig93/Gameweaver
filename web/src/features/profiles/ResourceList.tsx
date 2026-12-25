@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { MdAdd, MdDelete, MdEdit } from "react-icons/md";
-import { Badge, Button, ConfirmDestructive, Dialog, DialogClose, EmptyState, IconButton, Select, Switch, TextField } from "@/components/ui";
+import { type SimpleColumn, SimpleTable } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
+import { Badge, Button, ConfirmDestructive, Dialog, DialogClose, EmptyState, IconButton, Select, Switch, Text, TextField } from "@/components/ui";
 import { CONTENT_TYPES, RESOURCE_KINDS, type Resource } from "./definition";
-import classes from "./shared.module.css";
 
 export interface ResourceListProps {
 	resources: Resource[];
@@ -42,7 +43,6 @@ function ResourceForm({ initial, isNew, taken, onSave }: ResourceFormProps) {
 
 	return (
 		<form
-			className={classes.form}
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!keyError) {
@@ -50,52 +50,60 @@ function ResourceForm({ initial, isNew, taken, onSave }: ResourceFormProps) {
 				}
 			}}
 		>
-			<TextField
-				label="Key"
-				value={draft.key}
-				readOnly={!isNew}
-				error={keyError}
-				hint="Stable name that profiles use to patch this resource"
-				onChange={(e) => set({ key: e.target.value })}
-			/>
-			<Select
-				label="Kind"
-				value={draft.kind}
-				options={RESOURCE_KINDS.map((value) => ({ value, label: value.replaceAll("_", " ") }))}
-				onValueChange={(kind) => set({ kind })}
-			/>
-			<Select
-				label="Content type"
-				value={draft.content}
-				options={CONTENT_TYPES.map((value) => ({ value, label: value }))}
-				onValueChange={(content) => set({ content })}
-			/>
-			<TextField
-				label="Path on Linux"
-				value={draft.path_linux ?? ""}
-				onChange={(e) => set({ path_linux: e.target.value })}
-				hint="Relative to the install directory"
-			/>
-			<TextField
-				label="Path on Windows"
-				value={draft.path_windows ?? ""}
-				onChange={(e) => set({ path_windows: e.target.value })}
-				hint="Relative to the install directory"
-			/>
-			<Switch label="Merge into the existing file" checked={draft.load_existing ?? true} onCheckedChange={(load_existing) => set({ load_existing })} />
-			<Switch
-				label="Changes need a restart"
-				checked={draft.restart_required ?? false}
-				onCheckedChange={(restart_required) => set({ restart_required })}
-			/>
-			<div className={classes.row}>
-				<Button type="submit" variant="filled" disabled={Boolean(keyError)}>
-					Apply
-				</Button>
-				<DialogClose asChild>
-					<Button intent="secondary">Cancel</Button>
-				</DialogClose>
-			</div>
+			<Stack>
+				<TextField
+					label="Key"
+					value={draft.key}
+					readOnly={!isNew}
+					error={keyError}
+					hint="Stable name that profiles use to patch this resource"
+					onChange={(e) => set({ key: e.target.value })}
+				/>
+				<Select
+					label="Kind"
+					showLabel
+					value={draft.kind}
+					options={RESOURCE_KINDS.map((value) => ({ value, label: value.replaceAll("_", " ") }))}
+					onValueChange={(kind) => set({ kind })}
+				/>
+				<Select
+					label="Content type"
+					showLabel
+					value={draft.content}
+					options={CONTENT_TYPES.map((value) => ({ value, label: value }))}
+					onValueChange={(content) => set({ content })}
+				/>
+				<TextField
+					label="Path on Linux"
+					value={draft.path_linux ?? ""}
+					onChange={(e) => set({ path_linux: e.target.value })}
+					hint="Relative to the install directory"
+				/>
+				<TextField
+					label="Path on Windows"
+					value={draft.path_windows ?? ""}
+					onChange={(e) => set({ path_windows: e.target.value })}
+					hint="Relative to the install directory"
+				/>
+				<Switch
+					label="Merge into the existing file"
+					checked={draft.load_existing ?? true}
+					onCheckedChange={(load_existing) => set({ load_existing })}
+				/>
+				<Switch
+					label="Changes need a restart"
+					checked={draft.restart_required ?? false}
+					onCheckedChange={(restart_required) => set({ restart_required })}
+				/>
+				<Stack direction="row" gap="sm">
+					<Button type="submit" variant="filled" disabled={Boolean(keyError)}>
+						Apply
+					</Button>
+					<DialogClose asChild>
+						<Button intent="neutral">Cancel</Button>
+					</DialogClose>
+				</Stack>
+			</Stack>
 		</form>
 	);
 }
@@ -114,76 +122,74 @@ export function ResourceList({ resources, onChange, readOnly = false }: Resource
 		setEditing(null);
 	};
 
+	const columns: SimpleColumn<Resource>[] = [
+		{ id: "key", header: "Key", primary: true, cell: (resource) => resource.key },
+		{ id: "kind", header: "Kind", cell: (resource) => resource.kind.replaceAll("_", " ") },
+		{ id: "content", header: "Content", cell: (resource) => <Badge>{resource.content}</Badge> },
+		{
+			id: "path",
+			header: "Path",
+			cell: (resource) => (
+				<Text as="span" mono size="sm">
+					{resource.path_linux || resource.path_windows || ""}
+				</Text>
+			),
+		},
+		{ id: "settings", header: "Settings", align: "end", cell: (resource) => resource.items.length },
+	];
+	if (!readOnly) {
+		columns.push({
+			id: "actions",
+			header: "Actions",
+			hideHeader: true,
+			align: "end",
+			cell: (resource) => (
+				<Stack direction="row" gap="sm">
+					<IconButton label={`Edit ${resource.key}`} intent="neutral" onClick={() => setEditing({ index: resources.indexOf(resource) })}>
+						<MdEdit />
+					</IconButton>
+					<ConfirmDestructive
+						targetName={resource.key}
+						verb="Remove"
+						consequences={`Removing the resource also removes its ${resource.items.length} settings from this profile when you save.`}
+						onConfirm={() => onChange(resources.filter((entry) => entry !== resource))}
+						trigger={
+							<IconButton label={`Remove ${resource.key}`} intent="error">
+								<MdDelete />
+							</IconButton>
+						}
+					/>
+				</Stack>
+			),
+		});
+	}
+
 	return (
-		<div className={classes.stack}>
-			{!readOnly ? (
-				<div>
-					<Button startIcon={<MdAdd aria-hidden="true" />} onClick={() => setEditing({ index: null })}>
-						Add resource
-					</Button>
-				</div>
-			) : null}
-			{resources.length === 0 ? (
-				<EmptyState title="No resources" description="Resources are the files and directories the game definition manages." />
-			) : (
-				<div className={classes.tableWrap}>
-					<table className={classes.table}>
-						<caption className={classes.muted}>Resources of this profile</caption>
-						<thead>
-							<tr>
-								<th scope="col">Key</th>
-								<th scope="col">Kind</th>
-								<th scope="col">Content</th>
-								<th scope="col">Path</th>
-								<th scope="col">Settings</th>
-								{readOnly ? null : (
-									<th scope="col">
-										<span className="gw-sr-only">Actions</span>
-									</th>
-								)}
-							</tr>
-						</thead>
-						<tbody>
-							{resources.map((resource, index) => (
-								<tr key={resource.key}>
-									<th scope="row">{resource.key}</th>
-									<td>{resource.kind.replaceAll("_", " ")}</td>
-									<td>
-										<Badge>{resource.content}</Badge>
-									</td>
-									<td className={classes.mono}>{resource.path_linux || resource.path_windows || ""}</td>
-									<td>{resource.items.length}</td>
-									{readOnly ? null : (
-										<td>
-											<span className={classes.row}>
-												<IconButton label={`Edit ${resource.key}`} intent="secondary" onClick={() => setEditing({ index })}>
-													<MdEdit />
-												</IconButton>
-												<ConfirmDestructive
-													targetName={resource.key}
-													verb="Remove"
-													consequences={`Removing the resource also removes its ${resource.items.length} settings from this profile when you save.`}
-													onConfirm={() => onChange(resources.filter((_, position) => position !== index))}
-													trigger={
-														<IconButton label={`Remove ${resource.key}`} intent="error">
-															<MdDelete />
-														</IconButton>
-													}
-												/>
-											</span>
-										</td>
-									)}
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
-			)}
+		<>
+			<Section
+				title="Resources"
+				flush={resources.length > 0}
+				actions={
+					readOnly ? undefined : (
+						<Button intent="neutral" startIcon={<MdAdd aria-hidden="true" />} onClick={() => setEditing({ index: null })}>
+							Add resource
+						</Button>
+					)
+				}
+			>
+				<SimpleTable
+					caption="Resources of this profile"
+					columns={columns}
+					rows={resources}
+					rowKey={(resource) => resource.key}
+					empty={<EmptyState level={3} title="No resources" description="Resources are the files and directories the game definition manages." />}
+				/>
+			</Section>
 			{editing ? (
 				<Dialog open title={current ? `Edit ${current.key}` : "Add resource"} onOpenChange={(open) => !open && setEditing(null)}>
 					<ResourceForm initial={current ?? BLANK} isNew={!current} taken={new Set(resources.map((resource) => resource.key))} onSave={save} />
 				</Dialog>
 			) : null}
-		</div>
+		</>
 	);
 }

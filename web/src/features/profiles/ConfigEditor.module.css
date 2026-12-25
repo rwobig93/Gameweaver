@@ -1,34 +1,8 @@
 @layer components {
-	.groups {
-		display: grid;
-		gap: var(--gw-space-5);
-		margin-top: var(--gw-space-4);
-	}
-
-	.resource {
-		display: grid;
-		gap: var(--gw-space-3);
-	}
-
-	.resourceTitle,
 	.categoryTitle {
 		margin: 0;
-	}
-
-	.resourceTitle {
-		font-size: 1.125rem;
-	}
-
-	.categoryTitle {
-		font-size: 0.9375rem;
+		font-size: var(--gw-text-md);
 		color: var(--gw-text-muted);
-	}
-
-	.path {
-		font-weight: 400;
-		color: var(--gw-text-muted);
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-		font-size: 0.875rem;
 	}
 
 	.items {
@@ -49,11 +23,13 @@
 	.meta {
 		display: flex;
 		align-items: center;
+		justify-content: flex-start;
 		gap: var(--gw-space-2);
-		padding-top: 1.75rem;
+		/* Clears the field label so the badge sits level with the input */
+		padding-top: calc(var(--gw-text-sm) * 1.5 + var(--gw-space-2));
 	}
 
-	@media (max-width: 599.98px) {
+	@container (max-width: 32rem) {
 		.item {
 			grid-template-columns: minmax(0, 1fr);
 		}

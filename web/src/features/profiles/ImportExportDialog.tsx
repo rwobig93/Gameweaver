@@ -1,9 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Badge, Button, Dialog, DialogClose, ErrorState, Field } from "@/components/ui";
+import { SimpleTable } from "@/components/data";
+import { Stack } from "@/components/layout";
+import { Alert, Badge, Button, Dialog, DialogClose, ErrorState, FileInput, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { type PortableReport, profilesApi } from "./api";
-import classes from "./shared.module.css";
+import classes from "./ImportExportDialog.module.css";
 
 export interface ImportExportDialogProps {
 	trigger: ReactNode;
@@ -22,14 +24,14 @@ function EntryList({ title, entries }: { title: string; entries: { slug: string;
 			<h3>
 				{title} ({entries.length})
 			</h3>
-			<ul className={classes.errors}>
+			<ul className={classes.entries}>
 				{entries.map((entry) => (
 					<li key={entry.slug}>
 						{entry.name} ({entry.slug}){entry.changed.length ? `: changes ${entry.changed.join(", ")}` : ""}
 						{entry.warnings.map((warning) => (
-							<div key={warning} className={classes.muted}>
+							<Text key={warning} as="div" tone="muted" size="sm">
 								{warning}
-							</div>
+							</Text>
 						))}
 					</li>
 				))}
@@ -42,13 +44,15 @@ function EntryList({ title, entries }: { title: string; entries: { slug: string;
 export function ImportReportView({ result }: { result: PortableReport }) {
 	const { report } = result;
 	return (
-		<section className={classes.stack} aria-label="Import report">
+		<section className={classes.report} aria-label="Import report">
 			<p>
 				<Badge tone={result.dry_run ? "info" : "success"}>{result.dry_run ? "Preview, nothing written" : "Imported"}</Badge> Document kind:{" "}
 				{result.kind}
 			</p>
 			{result.review_required ? (
-				<p role="note">The imported definitions come from an original export and need a review before servers use them.</p>
+				<Alert tone="warning" role="note">
+					The imported definitions come from an original export and need a review before servers use them.
+				</Alert>
 			) : null}
 			{result.shared_profile ? (
 				<p>
@@ -61,7 +65,7 @@ export function ImportReportView({ result }: { result: PortableReport }) {
 			{report.rejected.length > 0 ? (
 				<section>
 					<h3>Rejected ({report.rejected.length})</h3>
-					<ul className={classes.errors}>
+					<ul className={classes.entries}>
 						{report.rejected.map((rejection) => (
 							<li key={rejection.slug}>
 								{rejection.slug || "(no slug)"}: {rejection.reasons.join("; ")}
@@ -73,32 +77,31 @@ export function ImportReportView({ result }: { result: PortableReport }) {
 			{result.diff.length > 0 ? (
 				<section>
 					<h3>Differences to the stored default profile</h3>
-					<div className={classes.tableWrap}>
-						<table className={classes.table}>
-							<thead>
-								<tr>
-									<th scope="col">Change</th>
-									<th scope="col">Section</th>
-									<th scope="col">Key</th>
-								</tr>
-							</thead>
-							<tbody>
-								{result.diff.map((entry) => (
-									<tr key={`${entry.change}-${entry.section}-${entry.key}`}>
-										<td>{entry.change}</td>
-										<td>{entry.section}</td>
-										<td className={classes.mono}>{entry.key}</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
+					<SimpleTable
+						caption="Differences to the stored default profile"
+						rows={result.diff}
+						rowKey={(entry) => `${entry.change}-${entry.section}-${entry.key}`}
+						columns={[
+							{ id: "change", header: "Change", cell: (entry) => entry.change },
+							{ id: "section", header: "Section", cell: (entry) => entry.section },
+							{
+								id: "key",
+								header: "Key",
+								primary: true,
+								cell: (entry) => (
+									<Text as="span" mono size="sm">
+										{entry.key}
+									</Text>
+								),
+							},
+						]}
+					/>
 				</section>
 			) : null}
 			{result.issues.length > 0 ? (
 				<section>
 					<h3>Conversion notes</h3>
-					<ul className={classes.errors}>
+					<ul className={classes.entries}>
 						{result.issues.map((issue) => (
 							<li key={issue}>{issue}</li>
 						))}
@@ -158,7 +161,7 @@ export function ImportExportDialog({ trigger, subject, onImported }: ImportExpor
 			footer={
 				<>
 					<DialogClose asChild>
-						<Button intent="secondary">{applied ? "Close" : "Cancel"}</Button>
+						<Button intent="neutral">{applied ? "Close" : "Cancel"}</Button>
 					</DialogClose>
 					{!applied ? (
 						<Button
@@ -173,33 +176,29 @@ export function ImportExportDialog({ trigger, subject, onImported }: ImportExpor
 				</>
 			}
 		>
-			<div className={classes.stack}>
-				<Field label="Document file" hint="JSON, or gzip-compressed JSON">
-					{(control) => (
-						<input
-							{...control}
-							type="file"
-							accept=".json,.gz,application/json,application/gzip"
-							onChange={async (event) => {
-								const file = event.target.files?.[0];
-								setPreview(null);
-								setApplied(false);
-								apply.reset();
-								if (!file) {
-									setBytes(null);
-									return;
-								}
-								const data = await file.arrayBuffer();
-								setBytes(data);
-								check.mutate(data);
-							}}
-						/>
-					)}
-				</Field>
-				{check.isPending ? <p role="status">Checking the document...</p> : null}
+			<Stack>
+				<FileInput
+					label="Document file"
+					hint="JSON, or gzip-compressed JSON"
+					accept=".json,.gz,application/json,application/gzip"
+					onChange={async (event) => {
+						const file = event.target.files?.[0];
+						setPreview(null);
+						setApplied(false);
+						apply.reset();
+						if (!file) {
+							setBytes(null);
+							return;
+						}
+						const data = await file.arrayBuffer();
+						setBytes(data);
+						check.mutate(data);
+					}}
+				/>
+				{check.isPending ? <Text role="status">Checking the document...</Text> : null}
 				{described ? <ErrorState message={described.message} {...(described.requestId ? { requestId: described.requestId } : {})} /> : null}
 				{preview ? <ImportReportView result={preview} /> : null}
-			</div>
+			</Stack>
 		</Dialog>
 	);
 }

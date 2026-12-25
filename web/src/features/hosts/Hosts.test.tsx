@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { CardGrid } from "@/components/data";
 import type { EventPayload } from "@/lib/protocol/gen/browser/EventPayload";
 import { axeViolations } from "@/test/axe";
 import { renderWithApp } from "@/test/renderApp";
@@ -134,9 +135,9 @@ describe("HostCard", () => {
 
 	it("shows an offline notice instead of gauges", async () => {
 		const { container } = await renderWithApp(
-			<ul>
+			<CardGrid>
 				<HostCard host={summary({ status: "offline", last_seen_at: "2026-12-19T08:00:00Z" })} serverCount={0} now={() => NOW} />
-			</ul>,
+			</CardGrid>,
 		);
 		expect(await screen.findByText(/Offline since/)).toBeInTheDocument();
 		expect(screen.queryByRole("img", { name: /CPU/ })).not.toBeInTheDocument();

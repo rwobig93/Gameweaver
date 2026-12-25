@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { MdSystemUpdateAlt } from "react-icons/md";
-import { Button, Dialog, TextField } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Button, Checkbox, CheckboxGroup, Dialog, Text, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import type { HostSummary } from "./api";
@@ -146,42 +147,47 @@ export function WovenUpdateBulk({ hosts }: { hosts: HostSummary[] }) {
 				}
 			}}
 			trigger={
-				<Button intent="secondary" startIcon={<MdSystemUpdateAlt aria-hidden="true" />}>
+				<Button intent="neutral" startIcon={<MdSystemUpdateAlt aria-hidden="true" />}>
 					Update Woven
 				</Button>
 			}
 			title="Update Woven on several hosts"
 			description="Each host gets its own target version and build. Running game servers stay up; each Woven waits for its running commands first. Hosts that already failed a version are skipped."
 		>
-			<ul className={classes.stack} aria-label="Hosts with an update">
+			<CheckboxGroup label="Hosts with an update">
 				{candidates.map((host) => (
-					<li key={host.id}>
-						<label>
-							<input
-								type="checkbox"
-								checked={selected.has(host.id)}
-								disabled={running}
-								onChange={(event) => {
-									const next = new Set(selected);
-									if (event.target.checked) {
-										next.add(host.id);
-									} else {
-										next.delete(host.id);
-									}
-									setSelected(next);
-								}}
-							/>{" "}
-							{host.name}: {host.woven_version} to {host.update.version} ({describeSource(host.update)})
-							{host.update.previously_failed ? <span className={classes.warning}> failed before</span> : null}
-						</label>
-					</li>
+					<Checkbox
+						key={host.id}
+						checked={selected.has(host.id)}
+						disabled={running}
+						onCheckedChange={(checked) => {
+							const next = new Set(selected);
+							if (checked) {
+								next.add(host.id);
+							} else {
+								next.delete(host.id);
+							}
+							setSelected(next);
+						}}
+						label={
+							<>
+								{host.name}: {host.woven_version} to {host.update.version} ({describeSource(host.update)})
+								{host.update.previously_failed ? (
+									<Text as="span" tone="warning">
+										{" "}
+										failed before
+									</Text>
+								) : null}
+							</>
+						}
+					/>
 				))}
 				{blocked.map((host) => (
-					<li key={host.id} className={classes.muted}>
+					<Text key={host.id} tone="muted">
 						{host.name}: skipped, {describeReason(host.update.reason)}
-					</li>
+					</Text>
 				))}
-			</ul>
+			</CheckboxGroup>
 			{[...notes].map(([version, url]) => (
 				<ReleaseNotesLink key={version} url={url} version={version} />
 			))}
@@ -194,20 +200,22 @@ export function WovenUpdateBulk({ hosts }: { hosts: HostSummary[] }) {
 				onChange={(event) => setStage(event.target.value)}
 			/>
 			{lines.length > 0 ? (
-				<ul className={classes.stack} aria-label="Progress" aria-live="polite">
+				<ul className={classes.links} aria-label="Progress" aria-live="polite">
 					{lines.map((line) => (
-						<li key={line.id} className={line.failed ? classes.danger : undefined}>
-							{line.name ? `${line.name}: ` : null}
-							{line.text}
+						<li key={line.id}>
+							<Text as="span" tone={line.failed ? "error" : "default"}>
+								{line.name ? `${line.name}: ` : null}
+								{line.text}
+							</Text>
 						</li>
 					))}
 				</ul>
 			) : null}
-			<div>
+			<Stack direction="row" gap="sm">
 				<Button variant="filled" pending={running} disabled={Boolean(stageError) || selected.size === 0} onClick={() => void run()}>
 					Update {selected.size} {selected.size === 1 ? "host" : "hosts"}
 				</Button>
-			</div>
+			</Stack>
 		</Dialog>
 	);
 }

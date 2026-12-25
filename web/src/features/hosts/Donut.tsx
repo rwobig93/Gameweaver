@@ -1,3 +1,4 @@
+import { Text } from "@/components/ui";
 import classes from "./Hosts.module.css";
 
 export interface DonutProps {
@@ -24,12 +25,16 @@ export function Donut({ label, value, detail }: DonutProps) {
 					r={RADIUS}
 					strokeDasharray={`${((CIRCUMFERENCE * clamped) / 100).toFixed(2)} ${CIRCUMFERENCE.toFixed(2)}`}
 				/>
-				<text className={classes.donutText} x="18" y="18">
+				<text className={classes.donutText} x="18" y="18" fontSize="8">
 					{Math.round(clamped)}%
 				</text>
 			</svg>
 			<span>{label}</span>
-			{detail ? <span className={classes.muted}>{detail}</span> : null}
+			{detail ? (
+				<Text as="span" tone="muted" size="sm">
+					{detail}
+				</Text>
+			) : null}
 		</div>
 	);
 }

@@ -1,12 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { KeyValueList } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
-import { EmptyState, ErrorState, ProgressBar, SectionHeader, Skeleton } from "@/components/ui";
+import { Alert, EmptyState, ErrorState, ProgressBar, Skeleton, Text } from "@/components/ui";
 import { formatGiB, percent } from "@/features/dashboard/format";
 import { formatRate } from "@/features/metrics/format";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { PUBLIC_HOST_NOTE } from "./AllotmentPanel";
 import { type HostDetail, hostsApi } from "./api";
+import { formatUptime } from "./format";
 import { memoryPercent, memoryText } from "./HostBits";
 import { HostMetricsPanel } from "./HostMetricsPanel";
 import classes from "./Hosts.module.css";
@@ -14,15 +18,35 @@ import { useHostLive } from "./useHostLive";
 
 const SERVER_HREF = (id: string): string => `/servers/${encodeURIComponent(id)}`;
 
-/** Live gauges, the current network rate, history charts and the servers on the host. */
+/** Facts, live gauges, the current network rate, history charts and the servers on the host. */
 export function HostOverview({ host }: { host: HostDetail }) {
 	const online = host.status === "online";
 	const live = useHostLive(host.id, online);
 	const disks = host.metrics?.disks ?? host.inventory?.disks ?? [];
+	const uptime = online && host.metrics ? formatUptime(host.metrics.uptime_secs) : null;
 
 	return (
-		<div className={classes.stack}>
-			<section aria-label="Now" className={classes.stack}>
+		<Stack gap="lg">
+			<Section title="Details">
+				<KeyValueList
+					items={[
+						{ label: "System", value: `${host.os} ${host.arch}` },
+						{ label: "Woven", value: host.woven_version || "unknown" },
+						{ label: "Protocol", value: host.protocol ?? "-" },
+						{ label: "Uptime", value: uptime ?? "-" },
+						{
+							label: "Visibility",
+							value: (
+								<>
+									{host.visibility === "public" ? "Public" : "Private"}
+									{host.visibility === "public" ? <Text tone="muted">{PUBLIC_HOST_NOTE}</Text> : null}
+								</>
+							),
+						},
+					]}
+				/>
+			</Section>
+			<Section title="Now">
 				{online ? (
 					live ? (
 						<>
@@ -47,23 +71,23 @@ export function HostOverview({ host }: { host: HostDetail }) {
 									);
 								})}
 							</div>
-							<p className={classes.rate}>
+							<Stack direction="row">
 								<span>Network in {formatRate(live.rxBytesPerSec)}</span>
 								<span>Network out {formatRate(live.txBytesPerSec)}</span>
-							</p>
+							</Stack>
 						</>
 					) : (
-						<p className={classes.muted}>Waiting for the first sample</p>
+						<Text tone="muted">Waiting for the first sample</Text>
 					)
 				) : (
-					<p className={classes.offline} role="status">
+					<Alert tone="warning">
 						This host is <StatusBadge state={host.status} />. Live values return when Woven connects. History below stays available.
-					</p>
+					</Alert>
 				)}
-			</section>
+			</Section>
 			<HostMetricsPanel hostId={host.id} online={online} />
 			<HostServers hostId={host.id} />
-		</div>
+		</Stack>
 	);
 }
 
@@ -72,16 +96,15 @@ function HostServers({ hostId }: { hostId: string }) {
 	const error = query.isError ? describeError(query.error) : null;
 	const servers = query.data ?? [];
 	return (
-		<section aria-label="Servers on this host">
-			<SectionHeader title="Servers on this host" />
+		<Section title="Servers on this host">
 			{query.isPending ? (
 				<Skeleton shape="block" />
 			) : error ? (
 				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
 			) : servers.length === 0 ? (
-				<EmptyState title="No servers" description="No game server runs on this host yet." />
+				<EmptyState level={3} title="No servers" description="No game server runs on this host yet." />
 			) : (
-				<ul>
+				<ul className={classes.links}>
 					{servers.map((server) => (
 						<li key={server.id}>
 							<Link to={SERVER_HREF(server.id) as never}>{server.name}</Link>
@@ -89,6 +112,6 @@ function HostServers({ hostId }: { hostId: string }) {
 					))}
 				</ul>
 			)}
-		</section>
+		</Section>
 	);
 }

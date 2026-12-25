@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Dialog, DialogClose, Field, Select, Switch, TextField } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, Dialog, DialogClose, Select, Switch, TextArea, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { type CreateGame, type Game, gamesApi } from "./api";
-import classes from "./Games.module.css";
 
 export interface CreateGameDialogProps {
 	onCreated: (game: Game) => void;
@@ -66,7 +66,6 @@ export function CreateGameDialog({ onCreated }: CreateGameDialogProps) {
 			description="Manual games bring their own files and version check. Steam games are normally added by the Steam sync."
 		>
 			<form
-				className={classes.form}
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (!invalid) {
@@ -75,56 +74,50 @@ export function CreateGameDialog({ onCreated }: CreateGameDialogProps) {
 					}
 				}}
 			>
-				<TextField label="Name" value={name} maxLength={128} error={name === "" ? undefined : nameError} onChange={(e) => setName(e.target.value)} />
-				<Select
-					label="Source"
-					value={source}
-					options={[
-						{ value: "manual", label: "Manual" },
-						{ value: "steam", label: "Steam" },
-					]}
-					onValueChange={setSource}
-				/>
-				{steam ? (
-					<>
-						<TextField label="Steam app id" value={appId} inputMode="numeric" onChange={(e) => setAppId(e.target.value)} hint="Optional" />
-						<TextField
-							label="Dedicated server app id"
-							value={serverAppId}
-							inputMode="numeric"
-							error={serverAppId === "" ? undefined : serverAppError}
-							onChange={(e) => setServerAppId(e.target.value)}
-						/>
-					</>
-				) : null}
-				<TextField label="Store page" type="url" value={storeUrl} onChange={(e) => setStoreUrl(e.target.value)} hint="Optional, https only" />
-				<Field label="Description">
-					{(control) => (
-						<textarea
-							{...control}
-							maxLength={4000}
-							rows={3}
-							className={classes.textarea}
-							value={description}
-							onChange={(e) => setDescription(e.target.value)}
-						/>
-					)}
-				</Field>
-				<Switch label="Runs on Linux" checked={linux} onCheckedChange={setLinux} />
-				<Switch label="Runs on Windows" checked={windows} onCheckedChange={setWindows} />
-				{serverError ? (
-					<p role="alert" className={classes.alert}>
-						{serverError}
-					</p>
-				) : null}
-				<div className={classes.controls}>
-					<Button type="submit" variant="filled" pending={create.isPending} disabled={invalid}>
-						Create
-					</Button>
-					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
-					</DialogClose>
-				</div>
+				<Stack>
+					<TextField
+						label="Name"
+						value={name}
+						maxLength={128}
+						error={name === "" ? undefined : nameError}
+						onChange={(e) => setName(e.target.value)}
+					/>
+					<Select
+						label="Source"
+						showLabel
+						value={source}
+						options={[
+							{ value: "manual", label: "Manual" },
+							{ value: "steam", label: "Steam" },
+						]}
+						onValueChange={setSource}
+					/>
+					{steam ? (
+						<>
+							<TextField label="Steam app id" value={appId} inputMode="numeric" onChange={(e) => setAppId(e.target.value)} hint="Optional" />
+							<TextField
+								label="Dedicated server app id"
+								value={serverAppId}
+								inputMode="numeric"
+								error={serverAppId === "" ? undefined : serverAppError}
+								onChange={(e) => setServerAppId(e.target.value)}
+							/>
+						</>
+					) : null}
+					<TextField label="Store page" type="url" value={storeUrl} onChange={(e) => setStoreUrl(e.target.value)} hint="Optional, https only" />
+					<TextArea label="Description" maxLength={4000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+					<Switch label="Runs on Linux" checked={linux} onCheckedChange={setLinux} />
+					<Switch label="Runs on Windows" checked={windows} onCheckedChange={setWindows} />
+					{serverError ? <Alert tone="error">{serverError}</Alert> : null}
+					<Stack direction="row" gap="sm">
+						<Button type="submit" variant="filled" pending={create.isPending} disabled={invalid}>
+							Create
+						</Button>
+						<DialogClose asChild>
+							<Button intent="neutral">Cancel</Button>
+						</DialogClose>
+					</Stack>
+				</Stack>
 			</form>
 		</Dialog>
 	);

@@ -1,5 +1,7 @@
+import { EntityCard } from "@/components/data";
+import { Stack } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
-import { Card } from "@/components/ui";
+import { Text } from "@/components/ui";
 import { formatDuration } from "@/features/dashboard/format";
 import { formatDateTime } from "@/lib/format/dateTime";
 import type { HostSummary } from "./api";
@@ -22,44 +24,42 @@ export function HostCard({ host, serverCount, now = Date.now }: HostCardProps) {
 	const lastSeen = host.last_seen_at ? Date.parse(host.last_seen_at) : Number.NaN;
 
 	return (
-		<li>
-			<Card className={`${classes.card} ${online ? "" : "border-status-error"}`}>
-				<div className={classes.cardTitle}>
-					<span className={classes.cardName}>
-						<HostLink host={host} />
-					</span>
-					<StatusBadge state={host.status} />
-				</div>
-				<div className={classes.row}>
-					<span className={classes.muted}>
-						{host.os} {host.arch}
-					</span>
-					<span className={classes.muted}>Woven {host.woven_version || "unknown"}</span>
+		<EntityCard
+			level={2}
+			title={<HostLink host={host} />}
+			status={<StatusBadge state={host.status} />}
+			subtitle={`${host.os} ${host.arch} - Woven ${host.woven_version || "unknown"}`}
+			alertState={online ? undefined : "error"}
+		>
+			{host.update_available ? (
+				<div>
 					<UpdateBadge host={host} />
 				</div>
-				{online ? (
-					live ? (
-						<>
-							<div className={classes.donuts}>
-								<Donut label="CPU" value={live.cpuPercent} />
-								<Donut label="Memory" value={memoryPercent(live)} detail={memoryText(live)} />
-							</div>
-							<span>Network {rateText(live)}</span>
-						</>
-					) : (
-						<span className={classes.muted}>Waiting for the first sample</span>
-					)
+			) : null}
+			{online ? (
+				live ? (
+					<Stack gap="sm">
+						<div className={classes.donuts}>
+							<Donut label="CPU" value={live.cpuPercent} />
+							<Donut label="Memory" value={memoryPercent(live)} detail={memoryText(live)} />
+						</div>
+						<Text size="sm">Network {rateText(live)}</Text>
+					</Stack>
 				) : (
-					<p className={classes.offline} role="status">
-						{host.status === "disabled"
-							? "Disabled: this host cannot connect"
-							: Number.isNaN(lastSeen)
-								? "Never connected"
-								: `Offline since ${formatDateTime(lastSeen)} (down for ${formatDuration(now() - lastSeen)})`}
-					</p>
-				)}
-				<span className={classes.muted}>{serverCount === undefined ? "Servers: -" : `${serverCount} ${serverCount === 1 ? "server" : "servers"}`}</span>
-			</Card>
-		</li>
+					<Text tone="muted">Waiting for the first sample</Text>
+				)
+			) : (
+				<Text className={classes.offline} tone="muted" role="status">
+					{host.status === "disabled"
+						? "Disabled: this host cannot connect"
+						: Number.isNaN(lastSeen)
+							? "Never connected"
+							: `Offline since ${formatDateTime(lastSeen)} (down for ${formatDuration(now() - lastSeen)})`}
+				</Text>
+			)}
+			<Text tone="muted" size="sm">
+				{serverCount === undefined ? "Servers: -" : `${serverCount} ${serverCount === 1 ? "server" : "servers"}`}
+			</Text>
+		</EntityCard>
 	);
 }

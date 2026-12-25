@@ -1,8 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
-import { Button, ErrorState } from "@/components/ui";
+import { KeyValueList } from "@/components/data";
+import { Stack } from "@/components/layout";
+import { Alert, Button, ErrorState } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { gamesApi, type VersionCheckSetup } from "./api";
-import classes from "./Games.module.css";
 
 export interface VersionCheckTesterProps {
 	gameId: string;
@@ -17,9 +18,9 @@ export function VersionCheckTester({ gameId, setup }: VersionCheckTesterProps) {
 	const error = test.isError ? describeError(test.error) : null;
 
 	return (
-		<div className={classes.section}>
+		<Stack>
 			<div>
-				<Button pending={test.isPending} disabled={!setup} onClick={() => setup && test.mutate(setup)}>
+				<Button intent="neutral" pending={test.isPending} disabled={!setup} onClick={() => setup && test.mutate(setup)}>
 					Test the check
 				</Button>
 			</div>
@@ -27,30 +28,28 @@ export function VersionCheckTester({ gameId, setup }: VersionCheckTesterProps) {
 				{error ? <ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} /> : null}
 				{report ? (
 					<section aria-label="Check result">
-						<dl className={classes.report}>
-							<dt>Version</dt>
-							<dd>{report.version ?? "not found"}</dd>
-							<dt>Download URL</dt>
-							<dd>{report.download_url ?? "not selected"}</dd>
-							<dt>Published hash</dt>
-							<dd>{report.hash ?? "not selected"}</dd>
-							{report.follow_url ? (
-								<>
-									<dt>Second request</dt>
-									<dd>{report.follow_url}</dd>
-								</>
+						<Stack>
+							<KeyValueList
+								items={[
+									{ label: "Version", value: report.version ?? "not found" },
+									{ label: "Download URL", value: report.download_url ?? "not selected" },
+									{ label: "Published hash", value: report.hash ?? "not selected" },
+									...(report.follow_url ? [{ label: "Second request", value: report.follow_url }] : []),
+								]}
+							/>
+							{report.errors.length > 0 ? (
+								<Alert tone="error">
+									<ul>
+										{report.errors.map((message) => (
+											<li key={message}>{message}</li>
+										))}
+									</ul>
+								</Alert>
 							) : null}
-						</dl>
-						{report.errors.length > 0 ? (
-							<ul role="alert">
-								{report.errors.map((message) => (
-									<li key={message}>{message}</li>
-								))}
-							</ul>
-						) : null}
+						</Stack>
 					</section>
 				) : null}
 			</div>
-		</div>
+		</Stack>
 	);
 }

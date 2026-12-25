@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { MdAdd } from "react-icons/md";
-import { Button, CopyButton, Dialog, DialogClose, Select, Spinner, Tabs, TextField, useToast } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, CodeBlock, Dialog, DialogClose, Select, Spinner, Tabs, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { PUBLIC_HOST_NOTE } from "./AllotmentPanel";
@@ -13,9 +14,12 @@ import { WovenInstallFromServer } from "./WovenInstallFromServer";
 
 const DEFAULT_TTL = 30;
 const WATCH_INTERVAL_MS = 3000;
+const RELEASES_URL = "https://github.com/rwobig93/Gameweaver/releases";
 
 export interface AddHostDialogProps {
 	triggerLabel?: string;
+	/** `outlined` where the page header already offers the filled button. */
+	triggerVariant?: "filled" | "outlined";
 	/** Called with the host name once the new Woven has connected. */
 	onConnected?: (name: string) => void;
 }
@@ -41,7 +45,7 @@ function ttlError(value: string): string | null {
 }
 
 /** Creates an enrollment token and walks through installing Woven, then waits for the host to connect. */
-export function AddHostDialog({ triggerLabel = "Add host", onConnected }: AddHostDialogProps) {
+export function AddHostDialog({ triggerLabel = "Add host", triggerVariant = "filled", onConnected }: AddHostDialogProps) {
 	const [open, setOpen] = useState(false);
 	const [label, setLabel] = useState("");
 	const [ttl, setTtl] = useState(String(DEFAULT_TTL));
@@ -87,7 +91,7 @@ export function AddHostDialog({ triggerLabel = "Add host", onConnected }: AddHos
 			open={open}
 			onOpenChange={reset}
 			trigger={
-				<Button intent="primary" variant="filled" startIcon={<MdAdd aria-hidden="true" />}>
+				<Button intent="primary" variant={triggerVariant} startIcon={<MdAdd aria-hidden="true" />}>
 					{triggerLabel}
 				</Button>
 			}
@@ -101,32 +105,34 @@ export function AddHostDialog({ triggerLabel = "Add host", onConnected }: AddHos
 			{created ? (
 				<EnrollSteps created={created} onConnected={onConnected} />
 			) : (
-				<form className={classes.stack} onSubmit={(event) => void submit(event)} noValidate>
-					<TextField
-						label="Name"
-						hint="Optional. The host's own name is used when empty."
-						maxLength={64}
-						value={label}
-						onChange={(event) => setLabel(event.target.value)}
-					/>
-					<TextField
-						label="Token lifetime in minutes"
-						type="number"
-						inputMode="numeric"
-						min={1}
-						max={1440}
-						value={ttl}
-						error={ttlError(ttl)}
-						onChange={(event) => setTtl(event.target.value)}
-					/>
-					<div className={classes.row}>
-						<Button type="submit" intent="primary" variant="filled" pending={pending} disabled={ttlError(ttl) !== null}>
-							Create token
-						</Button>
-						<DialogClose asChild>
-							<Button intent="secondary">Cancel</Button>
-						</DialogClose>
-					</div>
+				<form onSubmit={(event) => void submit(event)} noValidate>
+					<Stack>
+						<TextField
+							label="Name"
+							hint="Optional. The host's own name is used when empty."
+							maxLength={64}
+							value={label}
+							onChange={(event) => setLabel(event.target.value)}
+						/>
+						<TextField
+							label="Token lifetime in minutes"
+							type="number"
+							inputMode="numeric"
+							min={1}
+							max={1440}
+							value={ttl}
+							error={ttlError(ttl)}
+							onChange={(event) => setTtl(event.target.value)}
+						/>
+						<Stack direction="row" gap="sm">
+							<Button type="submit" intent="primary" variant="filled" pending={pending} disabled={ttlError(ttl) !== null}>
+								Create token
+							</Button>
+							<DialogClose asChild>
+								<Button intent="neutral">Cancel</Button>
+							</DialogClose>
+						</Stack>
+					</Stack>
 				</form>
 			)}
 		</Dialog>
@@ -165,15 +171,22 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 		os === "windows" ? enrollment.commands.windows : linuxInstall === "package" ? enrollment.commands.linux_package : enrollment.commands.linux;
 
 	const methods = (os: OsKey) => (
-		<div className={classes.stack}>
-			<h2>From the release package</h2>
+		<Stack>
+			<h3 className={classes.method}>From the release package</h3>
 			<ol>
-				<li>Download the Woven package for {os === "linux" ? "Linux" : "Windows"} from the release page and install it.</li>
+				<li>
+					Download the Woven package for {os === "linux" ? "Linux" : "Windows"} from the{" "}
+					<a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
+						release page
+					</a>{" "}
+					and install it.
+				</li>
 				<li>{os === "linux" ? "Run this as root on the host." : "Run this in an elevated PowerShell on the host."}</li>
 			</ol>
 			{os === "linux" ? (
 				<Select
 					label="Installed from"
+					showLabel
 					value={linuxInstall}
 					onValueChange={(value) => setLinuxInstall(value === "package" ? "package" : "tarball")}
 					options={[
@@ -184,14 +197,18 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 			) : null}
 			<InstallCommand label="Enroll command" command={enrollCommand(os)} />
 			<InstallFromServerSlot os={os} enrollment={enrollment} />
-		</div>
+		</Stack>
 	);
 
 	return (
-		<div className={classes.stack}>
-			<p className={expired ? classes.warning : classes.muted} role={expired ? "alert" : undefined}>
-				{expired ? "This token has expired. Close the dialog and create a new one." : `Token expires in ${remaining}`}
-			</p>
+		<Stack>
+			{expired ? (
+				<Alert tone="warning" role="alert">
+					This token has expired. Close the dialog and create a new one.
+				</Alert>
+			) : (
+				<Text tone="muted">Token expires in {remaining}</Text>
+			)}
 			<Tabs
 				label="Operating system"
 				tabs={[
@@ -199,13 +216,12 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 					{ value: "windows", label: "Windows", content: methods("windows") },
 				]}
 			/>
-			<div>
-				<p className={classes.muted}>One-time token, for install scripts that ask for it</p>
-				<div className={classes.codeRow}>
-					<code className={classes.code}>{enrollment.token}</code>
-					<CopyButton text={enrollment.token} label="Copy one-time token" />
-				</div>
-			</div>
+			<Stack gap="sm">
+				<Text tone="muted" size="sm">
+					One-time token, for install scripts that ask for it
+				</Text>
+				<CodeBlock code={enrollment.token} label="one-time token" />
+			</Stack>
 			<div className={classes.waiting} role="status">
 				{connected ? (
 					<span>Connected: {connected.name}</span>
@@ -214,9 +230,9 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 						<Spinner />
 						<span>
 							Enrolled as {arrived.name}. Waiting for it to connect...{" "}
-							<span className={classes.muted}>
+							<Text as="span" tone="muted">
 								It starts as a {arrived.visibility} host.{arrived.visibility === "public" ? ` ${PUBLIC_HOST_NOTE}` : ""}
-							</span>
+							</Text>
 						</span>
 					</>
 				) : expired ? (
@@ -228,13 +244,13 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 					</>
 				)}
 			</div>
-			<div className={classes.row}>
+			<Stack direction="row" gap="sm">
 				<DialogClose asChild>
-					<Button intent={connected ? "primary" : "secondary"} variant={connected ? "filled" : "outlined"}>
+					<Button intent={connected ? "primary" : "neutral"} variant={connected ? "filled" : "outlined"}>
 						{connected ? "Done" : "Close"}
 					</Button>
 				</DialogClose>
-			</div>
-		</div>
+			</Stack>
+		</Stack>
 	);
 }

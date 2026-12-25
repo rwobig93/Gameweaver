@@ -10,20 +10,25 @@ export interface GameCardProps {
 	showName: boolean;
 }
 
-/** A poster card linking to the game, with the lift effect of the catalogue. */
+/** A poster card linking to the game; a game without art shows its name on a plain tile. */
 export function GameCard({ game, showName }: GameCardProps) {
 	const image = game.cover_image_url || game.header_image_url;
 	return (
 		<Card interactive className={classes.card}>
 			<Link to="/games/$gameId" params={{ gameId: game.id }} className={classes.link} aria-label={game.name}>
 				{image ? (
-					<img className={classes.poster} src={image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+					<>
+						<img className={classes.poster} src={image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+						{showName ? <span className={classes.name}>{game.name}</span> : null}
+					</>
 				) : (
-					<span className={classes.placeholder} aria-hidden="true">
-						<MdSportsEsports />
+					<span className={classes.placeholder}>
+						<span className={classes.glyph} aria-hidden="true">
+							<MdSportsEsports />
+						</span>
+						<span className={classes.title}>{game.name}</span>
 					</span>
 				)}
-				{showName || !image ? <span className={classes.name}>{game.name}</span> : null}
 			</Link>
 		</Card>
 	);

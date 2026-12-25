@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Dialog, DialogClose, Field, Switch, TextField } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, Dialog, DialogClose, Switch, TextArea, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { type Game, type GameChanges, gamesApi } from "./api";
-import classes from "./Games.module.css";
 
 export interface EditGameDialogProps {
 	game: Game;
@@ -148,7 +148,6 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 			description="Changes apply to the catalogue entry; servers keep running."
 		>
 			<form
-				className={classes.form}
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (!invalid && Object.keys(changes).length > 0) {
@@ -157,77 +156,64 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 					}
 				}}
 			>
-				<TextField label="Name" value={draft.name} maxLength={128} error={nameError} onChange={(e) => set({ name: e.target.value })} />
-				<TextField label="Slug" value={draft.slug} maxLength={64} error={slugError} onChange={(e) => set({ slug: e.target.value })} />
-				{steam ? (
-					<>
-						<TextField
-							label="Steam app id"
-							value={draft.appId}
-							inputMode="numeric"
-							error={appError}
-							onChange={(e) => set({ appId: e.target.value })}
-						/>
-						<TextField
-							label="Dedicated server app id"
-							value={draft.serverAppId}
-							inputMode="numeric"
-							error={serverAppError}
-							onChange={(e) => set({ serverAppId: e.target.value })}
-						/>
-					</>
-				) : null}
-				<Field label="Description">
-					{(control) => (
-						<textarea
-							{...control}
-							maxLength={4000}
-							rows={3}
-							className={classes.textarea}
-							value={draft.description}
-							onChange={(e) => set({ description: e.target.value })}
-						/>
-					)}
-				</Field>
-				<TextField
-					label="Store page"
-					type="url"
-					value={draft.storeUrl}
-					hint="https only; empty removes it"
-					onChange={(e) => set({ storeUrl: e.target.value })}
-				/>
-				<TextField
-					label="Cover image"
-					type="url"
-					value={draft.coverUrl}
-					hint="https only; empty removes it"
-					onChange={(e) => set({ coverUrl: e.target.value })}
-				/>
-				<TextField
-					label="Header image"
-					type="url"
-					value={draft.headerUrl}
-					hint="https only; empty removes it"
-					onChange={(e) => set({ headerUrl: e.target.value })}
-				/>
-				<TextField label="Developers" value={draft.developers} hint="Separated by commas" onChange={(e) => set({ developers: e.target.value })} />
-				<TextField label="Publishers" value={draft.publishers} hint="Separated by commas" onChange={(e) => set({ publishers: e.target.value })} />
-				<TextField label="Genres" value={draft.genres} hint="Separated by commas" onChange={(e) => set({ genres: e.target.value })} />
-				<Switch label="Runs on Linux" checked={draft.linux} onCheckedChange={(linux) => set({ linux })} />
-				<Switch label="Runs on Windows" checked={draft.windows} onCheckedChange={(windows) => set({ windows })} />
-				{serverError ? (
-					<p role="alert" className={classes.alert}>
-						{serverError}
-					</p>
-				) : null}
-				<div className={classes.controls}>
-					<Button type="submit" variant="filled" pending={save.isPending} disabled={invalid || Object.keys(changes).length === 0}>
-						Save
-					</Button>
-					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
-					</DialogClose>
-				</div>
+				<Stack>
+					<TextField label="Name" value={draft.name} maxLength={128} error={nameError} onChange={(e) => set({ name: e.target.value })} />
+					<TextField label="Slug" value={draft.slug} maxLength={64} error={slugError} onChange={(e) => set({ slug: e.target.value })} />
+					{steam ? (
+						<>
+							<TextField
+								label="Steam app id"
+								value={draft.appId}
+								inputMode="numeric"
+								error={appError}
+								onChange={(e) => set({ appId: e.target.value })}
+							/>
+							<TextField
+								label="Dedicated server app id"
+								value={draft.serverAppId}
+								inputMode="numeric"
+								error={serverAppError}
+								onChange={(e) => set({ serverAppId: e.target.value })}
+							/>
+						</>
+					) : null}
+					<TextArea label="Description" maxLength={4000} rows={3} value={draft.description} onChange={(e) => set({ description: e.target.value })} />
+					<TextField
+						label="Store page"
+						type="url"
+						value={draft.storeUrl}
+						hint="https only; empty removes it"
+						onChange={(e) => set({ storeUrl: e.target.value })}
+					/>
+					<TextField
+						label="Cover image"
+						type="url"
+						value={draft.coverUrl}
+						hint="https only; empty removes it"
+						onChange={(e) => set({ coverUrl: e.target.value })}
+					/>
+					<TextField
+						label="Header image"
+						type="url"
+						value={draft.headerUrl}
+						hint="https only; empty removes it"
+						onChange={(e) => set({ headerUrl: e.target.value })}
+					/>
+					<TextField label="Developers" value={draft.developers} hint="Separated by commas" onChange={(e) => set({ developers: e.target.value })} />
+					<TextField label="Publishers" value={draft.publishers} hint="Separated by commas" onChange={(e) => set({ publishers: e.target.value })} />
+					<TextField label="Genres" value={draft.genres} hint="Separated by commas" onChange={(e) => set({ genres: e.target.value })} />
+					<Switch label="Runs on Linux" checked={draft.linux} onCheckedChange={(linux) => set({ linux })} />
+					<Switch label="Runs on Windows" checked={draft.windows} onCheckedChange={(windows) => set({ windows })} />
+					{serverError ? <Alert tone="error">{serverError}</Alert> : null}
+					<Stack direction="row" gap="sm">
+						<Button type="submit" variant="filled" pending={save.isPending} disabled={invalid || Object.keys(changes).length === 0}>
+							Save
+						</Button>
+						<DialogClose asChild>
+							<Button intent="neutral">Cancel</Button>
+						</DialogClose>
+					</Stack>
+				</Stack>
 			</form>
 		</Dialog>
 	);

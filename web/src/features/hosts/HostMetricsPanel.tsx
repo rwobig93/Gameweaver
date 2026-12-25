@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Section } from "@/components/layout";
 import { ErrorState, Skeleton } from "@/components/ui";
 import { type MetricsRange, RANGES } from "@/features/metrics/api";
 import { formatBytes, formatPercent, formatRate, formatTime } from "@/features/metrics/format";
@@ -24,9 +25,7 @@ export function HostMetricsPanel({ hostId, online }: HostMetricsPanelProps) {
 	const error = metrics.error ? describeError(metrics.error) : null;
 
 	return (
-		<section className={metricClasses.panel} aria-label="Resource use">
-			<h2 className="gw-sr-only">Resource use</h2>
-			<RangeSelector value={range} onChange={setRange} />
+		<Section title="Resource use" actions={<RangeSelector value={range} onChange={setRange} />}>
 			{error ? (
 				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={metrics.refetch} />
 			) : metrics.isPending ? (
@@ -59,6 +58,6 @@ export function HostMetricsPanel({ hostId, online }: HostMetricsPanelProps) {
 					/>
 				</div>
 			)}
-		</section>
+		</Section>
 	);
 }

@@ -1,23 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PageHeader, PageLayout, Stack } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
-import { Button, ConfirmDestructive, ErrorState, Skeleton, Tabs, useToast } from "@/components/ui";
+import { Card, ErrorState, Skeleton, Tabs, useToast } from "@/components/ui";
 import { WatchToggle } from "@/features/notifications";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { useTopic } from "@/lib/ws/useTopic";
-import { AllotmentPanel, PUBLIC_HOST_NOTE } from "./AllotmentPanel";
+import { AllotmentPanel } from "./AllotmentPanel";
 import { HOST_VERBS, useHostAccess } from "./access";
-import { hostsApi } from "./api";
-import { formatUptime } from "./format";
-import { UpdateBadge } from "./HostBits";
+import { type HostDetail, hostsApi } from "./api";
+import { HostDangerZone } from "./HostDangerZone";
 import { HostDiagnostics } from "./HostDiagnostics";
+import { HostInventory } from "./HostInventory";
 import { HostOverview } from "./HostOverview";
 import { HostPermissions } from "./HostPermissions";
-import classes from "./Hosts.module.css";
 import { HostUpdateSlot } from "./HostUpdateSlot";
 import { HostWarnings } from "./HostWarnings";
-import { InventoryTabs } from "./InventoryTabs";
 import { PortRangesEditor } from "./PortRangesEditor";
 import { RenameHostDialog } from "./RenameHostDialog";
 
@@ -32,7 +32,6 @@ export function HostDetailPage({ hostId, onDeleted }: HostDetailPageProps) {
 	const client = useQueryClient();
 	const { toast } = useToast();
 	const host = useQuery({ queryKey: queryKeys.hosts.detail(hostId), queryFn: () => hostsApi.get(hostId) });
-	const online = host.data?.status === "online";
 	const access = useHostAccess(hostId);
 	const canManage = access.can(HOST_VERBS.manage);
 	useTopic(`host:${hostId}`, (payload) => {
@@ -72,82 +71,52 @@ export function HostDetailPage({ hostId, onDeleted }: HostDetailPageProps) {
 
 	if (host.isPending) {
 		return (
-			<div role="status" aria-label="Loading host">
-				<Skeleton shape="block" />
-				<Skeleton shape="block" />
-			</div>
+			<PageLayout>
+				<Card role="status" aria-label="Loading host">
+					<Stack>
+						<Skeleton shape="block" />
+						<Skeleton shape="block" />
+					</Stack>
+				</Card>
+			</PageLayout>
 		);
 	}
 	if (host.isError) {
 		const error = describeError(host.error);
 		const missing = host.error instanceof ApiError && host.error.status === 404;
 		return (
-			<ErrorState
-				message={missing ? "This host does not exist or you cannot see it." : error.message}
-				{...(error.requestId ? { requestId: error.requestId } : {})}
-				onRetry={() => void host.refetch()}
-			/>
+			<PageLayout>
+				<ErrorState
+					message={missing ? "This host does not exist or you cannot see it." : error.message}
+					{...(error.requestId ? { requestId: error.requestId } : {})}
+					onRetry={() => void host.refetch()}
+				/>
+			</PageLayout>
 		);
 	}
 
 	const data = host.data;
-	const uptime = online && data.metrics ? formatUptime(data.metrics.uptime_secs) : null;
 
 	return (
-		<div className={classes.stack}>
-			<header className={classes.stack}>
-				<div className={classes.heading}>
-					<h1>{data.name}</h1>
-					<StatusBadge state={data.status} />
-					<HostUpdateSlot host={data} />
-					<WatchToggle kind="hosts" id={data.id} name={data.name} />
-					{canManage ? <RenameHostDialog host={data} /> : null}
-					{data.enabled && canManage ? (
-						<ConfirmDestructive
-							trigger={<Button intent="warning">Disable</Button>}
-							targetName={data.name}
-							verb="Disable"
-							consequences="Its certificates are revoked and its connection is closed. A disabled host cannot reconnect and must be enrolled again with a new token."
-							onConfirm={() => disable.mutateAsync()}
-						/>
-					) : null}
-					{canManage ? (
-						<ConfirmDestructive
-							trigger={<Button intent="error">Delete</Button>}
-							targetName={data.name}
-							verb="Delete"
-							requireTyping
-							consequences="The host and the grants on it are removed and its certificates are revoked. Game servers on it are no longer managed."
-							onConfirm={() => remove.mutateAsync()}
-						/>
-					) : null}
-				</div>
-				<dl className={classes.facts}>
-					<dt>Woven</dt>
-					<dd>
-						{data.woven_version || "unknown"} <UpdateBadge host={data} />
-					</dd>
-					<dt>Protocol</dt>
-					<dd>{data.protocol ?? "-"}</dd>
-					<dt>Uptime</dt>
-					<dd>{uptime ?? "-"}</dd>
-					<dt>System</dt>
-					<dd>
-						{data.os} {data.arch}
-					</dd>
-					<dt>Visibility</dt>
-					<dd>
-						{data.visibility === "public" ? "Public" : "Private"}
-						{data.visibility === "public" ? <span className={classes.muted}>. {PUBLIC_HOST_NOTE}</span> : null}
-					</dd>
-				</dl>
-			</header>
+		<PageLayout>
+			<HostHeader host={data} canManage={canManage} />
 			<HostWarnings host={data} />
 			<Tabs
 				label="Host sections"
 				tabs={[
-					{ value: "overview", label: "Overview", content: <HostOverview host={data} /> },
-					{ value: "inventory", label: "Inventory", content: <InventoryTabs host={data} /> },
+					{
+						value: "overview",
+						label: "Overview",
+						content: (
+							<Stack gap="lg">
+								<HostOverview host={data} />
+								{canManage ? (
+									<HostDangerZone host={data} onDisable={() => disable.mutateAsync()} onDelete={() => remove.mutateAsync()} />
+								) : null}
+							</Stack>
+						),
+					},
+					{ value: "inventory", label: "Inventory", content: <HostInventory host={data} /> },
 					{ value: "ports", label: "Ports", content: <PortRangesEditor host={data} canEdit={canManage} /> },
 					{ value: "sharing", label: "Sharing and limits", content: <AllotmentPanel hostId={data.id} /> },
 					{
@@ -158,6 +127,24 @@ export function HostDetailPage({ hostId, onDeleted }: HostDetailPageProps) {
 					{ value: "diagnostics", label: "Diagnostics", content: <HostDiagnostics host={data} /> },
 				]}
 			/>
-		</div>
+		</PageLayout>
+	);
+}
+
+function HostHeader({ host, canManage }: { host: HostDetail; canManage: boolean }) {
+	const breadcrumbs = useBreadcrumbs();
+	return (
+		<PageHeader
+			title={host.name}
+			breadcrumbs={breadcrumbs}
+			meta={<StatusBadge state={host.status} />}
+			actions={
+				<>
+					<WatchToggle kind="hosts" id={host.id} name={host.name} />
+					{canManage ? <RenameHostDialog host={host} /> : null}
+					<HostUpdateSlot host={host} />
+				</>
+			}
+		/>
 	);
 }

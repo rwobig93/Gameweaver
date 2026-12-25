@@ -1,9 +1,9 @@
 @layer components {
 	.frame {
 		min-height: 12rem;
-		border: 1px solid var(--gw-border);
+		border: 1px solid var(--gw-border-control);
 		border-radius: var(--gw-radius);
-		background: var(--gw-surface);
+		background: var(--gw-surface-sunken);
 		color: var(--gw-text);
 	}
 
@@ -18,7 +18,7 @@
 	}
 
 	.frame :global(.cm-scroller) {
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		font-family: var(--gw-font-mono);
 	}
 
 	.frame :global(.cm-editor.cm-focused) {
@@ -30,12 +30,5 @@
 		align-items: center;
 		justify-content: center;
 		padding: var(--gw-space-6);
-	}
-
-	.notice {
-		padding: var(--gw-space-3);
-		margin: 0;
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
 	}
 }

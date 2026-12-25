@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Spinner } from "@/components/ui";
+import { Alert, Spinner } from "@/components/ui";
 import classes from "./RawFileEditor.module.css";
 
 export type EditorLanguage = "json" | "ini" | "xml" | "text";
@@ -22,9 +22,9 @@ const Editor = lazy(() => import("./RawFileEditorView").then((module) => ({ defa
 export function RawFileEditor({ binary = false, ...props }: RawFileEditorProps) {
 	if (binary) {
 		return (
-			<p className={classes.notice} role="note">
+			<Alert tone="info" role="note">
 				This file is binary and cannot be edited as text.
-			</p>
+			</Alert>
 		);
 	}
 	return (

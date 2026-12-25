@@ -3,14 +3,15 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
+import { PageHeader, PageLayout, Stack } from "@/components/layout";
 import { Badge, Button, Dialog, DialogClose, EmptyState, Select, TextField, useToast } from "@/components/ui";
 import { gamesApi } from "@/features/games/api";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { type ProfileSummary, profilesApi } from "./api";
 import { ImportExportDialog } from "./ImportExportDialog";
-import classes from "./shared.module.css";
 
 export const profilesSearchSchema = listSearchSchema({
 	sorts: ["name", "created_at", "updated_at", "kind"],
@@ -54,7 +55,6 @@ function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void })
 			description="A shared profile changes settings of a game's default profile and can be used by several servers."
 		>
 			<form
-				className={classes.form}
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (!nameError && gameId) {
@@ -62,28 +62,31 @@ function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void })
 					}
 				}}
 			>
-				<TextField
-					label="Name"
-					value={name}
-					maxLength={128}
-					error={name === "" ? undefined : nameError}
-					onChange={(event) => setName(event.target.value)}
-				/>
-				<Select
-					label="Game"
-					placeholder={games.isPending ? "Loading games" : "Choose a game"}
-					{...(gameId ? { value: gameId } : {})}
-					options={(games.data?.items ?? []).map((game) => ({ value: game.id, label: game.name }))}
-					onValueChange={setGameId}
-				/>
-				<div className={classes.row}>
-					<Button type="submit" variant="filled" pending={create.isPending} disabled={Boolean(nameError) || !gameId}>
-						Create
-					</Button>
-					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
-					</DialogClose>
-				</div>
+				<Stack>
+					<TextField
+						label="Name"
+						value={name}
+						maxLength={128}
+						error={name === "" ? undefined : nameError}
+						onChange={(event) => setName(event.target.value)}
+					/>
+					<Select
+						label="Game"
+						showLabel
+						placeholder={games.isPending ? "Loading games" : "Choose a game"}
+						{...(gameId ? { value: gameId } : {})}
+						options={(games.data?.items ?? []).map((game) => ({ value: game.id, label: game.name }))}
+						onValueChange={setGameId}
+					/>
+					<Stack direction="row" gap="sm">
+						<Button type="submit" variant="filled" pending={create.isPending} disabled={Boolean(nameError) || !gameId}>
+							Create
+						</Button>
+						<DialogClose asChild>
+							<Button intent="neutral">Cancel</Button>
+						</DialogClose>
+					</Stack>
+				</Stack>
 			</form>
 		</Dialog>
 	);
@@ -91,6 +94,7 @@ function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void })
 
 /** The profiles list: search, kind filter, sorting and paging in the URL, plus create and import. */
 export function ProfileList() {
+	const breadcrumbs = useBreadcrumbs();
 	const controls = useListSearch(profilesSearchSchema);
 	const { search } = controls;
 	const navigate = useNavigate();
@@ -125,10 +129,10 @@ export function ProfileList() {
 			header: "Kind",
 			sortField: "kind",
 			cell: (row) => (
-				<>
+				<Stack direction="row" gap="sm">
 					<Badge tone={row.kind === "default" ? "primary" : "info"}>{row.kind}</Badge>
 					{row.review_required ? <Badge tone="warning">needs review</Badge> : null}
-				</>
+				</Stack>
 			),
 		},
 		{ id: "updated", header: "Updated", sortField: "updated_at", cell: (row) => formatDateTime(row.updated_at) },
@@ -138,16 +142,21 @@ export function ProfileList() {
 	const error = query.isError ? describeError(query.error) : null;
 
 	return (
-		<>
-			<div className={classes.row}>
-				<h1>Profiles</h1>
-				<CreateProfileDialog onCreated={(profileId) => void navigate({ to: "/profiles/$profileId", params: { profileId } })} />
-				<ImportExportDialog
-					subject="profile"
-					trigger={<Button>Import</Button>}
-					onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() })}
-				/>
-			</div>
+		<PageLayout>
+			<PageHeader
+				title="Profiles"
+				breadcrumbs={breadcrumbs}
+				actions={
+					<>
+						<ImportExportDialog
+							subject="profile"
+							trigger={<Button intent="neutral">Import</Button>}
+							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() })}
+						/>
+						<CreateProfileDialog onCreated={(profileId) => void navigate({ to: "/profiles/$profileId", params: { profileId } })} />
+					</>
+				}
+			/>
 			<ListToolbar
 				searchLabel="Search profiles"
 				text={controls.text}
@@ -172,6 +181,6 @@ export function ProfileList() {
 				viewKey={JSON.stringify(search)}
 			/>
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
-		</>
+		</PageLayout>
 	);
 }

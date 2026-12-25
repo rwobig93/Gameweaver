@@ -1,0 +1,21 @@
+@layer components {
+	.report {
+		display: grid;
+		gap: var(--gw-space-3);
+		overflow-wrap: anywhere;
+	}
+
+	.report h3 {
+		margin: 0 0 var(--gw-space-2);
+		font-size: var(--gw-text-md);
+	}
+
+	.report p {
+		margin: 0;
+	}
+
+	.entries {
+		margin: 0;
+		padding-inline-start: var(--gw-space-5);
+	}
+}
