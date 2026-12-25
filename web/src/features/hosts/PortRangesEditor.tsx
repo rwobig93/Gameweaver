@@ -63,7 +63,7 @@ export function PortRangesEditor({ host, canEdit = true }: { host: HostDetail; c
 					<Stack>
 						<TextField
 							label="Port ranges"
-							hint="Ports and ranges the server may allocate from, such as 27015-27050,7777-7800. Empty allows any free port."
+							hint="Ports and ranges the server may allocate from, such as 27015-27050,7777-7800. Without ranges, new servers get no ports."
 							value={text}
 							error={checked.ok ? null : checked.message}
 							onChange={(event) => setText(event.target.value)}
