@@ -13,7 +13,8 @@
 #
 # Writes RELEASE_NOTES.md (commits since the latest release, without a title) and CHANGELOG.md
 # (every release, newest first). Both come from cliff.toml. A commit with a `Release-Note:`
-# footer shows that text instead of its subject. When any commit since the latest release has an
+# footer shows that text instead of its subject. Entries start with the commit scope and are
+# sorted by it within each section. When any commit since the latest release has an
 # `Upgrade-Note:` footer, RELEASE_NOTES.md starts with an "Upgrade notes" section listing them.
 # Commit text is untrusted: `<` is escaped so it cannot inject HTML into the Markdown.
 # Exit: 0 written; 1 no version, an invalid version or a failed git-cliff run.

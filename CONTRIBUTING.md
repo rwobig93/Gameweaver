@@ -49,7 +49,7 @@ A `!` before the colon marks a breaking change.
 
 The release version and notes are generated from the commits on `main` ([docs/dev/release.md](docs/dev/release.md#versioning-and-release-notes)). A `feat` makes a minor release and a `fix`, `perf` or `revert` a patch release; `docs`, `chore`, `ci`, `build`, `test` and `refactor` commits are not released or listed. While the major version is 0, a breaking change (`!` before the colon) also makes a minor release.
 
-Each entry shows the commit subject with a capital first letter, so write it for users. Add a `Release-Note:` footer when the subject is too technical; its text is shown instead.
+Each entry starts with the commit scope, the category readers see and the order of the list (`general` without a scope), followed by the subject with a capital first letter, so write both for users. Add a `Release-Note:` footer when the subject is too technical; its text is shown instead.
 
 ```text
 feat(web): add free-game filter to the Steam browser

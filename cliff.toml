@@ -8,6 +8,10 @@
 # breaking change (`!` before the colon or a `BREAKING CHANGE` footer) bumps the minor while
 # the major version is 0. Other types never release on their own. Switch
 # breaking_always_bump_major to true when v1.0.0 ships.
+#
+# Every parser of a listed commit sets default_scope: the notes sort by scope, and sorting fails
+# on a commit without one. The first parser takes any type, so that a breaking `refactor!:` or
+# `chore!:` does not fall through to the skip parser and end up without a group.
 
 [bump]
 initial_tag = "v0.1.0"
@@ -24,12 +28,12 @@ topo_order_commits = true
 sort_commits = "oldest"
 tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
 commit_parsers = [
-    { message = "^(feat|fix|perf|revert)(\\([^)]*\\))?!:", group = "0|Breaking changes" },
-    { footer = "^BREAKING[ -]CHANGE", group = "0|Breaking changes" },
-    { message = "^feat", group = "1|What's new" },
-    { message = "^fix", group = "2|Fixes" },
-    { message = "^perf", group = "3|Improvements" },
-    { message = "^revert", group = "2|Fixes" },
+    { message = "^[A-Za-z]+(\\([^)]*\\))?!:", group = "0|Breaking changes", default_scope = "general" },
+    { footer = "^BREAKING[ -]CHANGE", group = "0|Breaking changes", default_scope = "general" },
+    { message = "^feat", group = "1|What's new", default_scope = "general" },
+    { message = "^fix", group = "2|Fixes", default_scope = "general" },
+    { message = "^perf", group = "3|Improvements", default_scope = "general" },
+    { message = "^revert", group = "2|Fixes", default_scope = "general" },
     { message = "^(ci|chore|build|test|docs|refactor|style)", skip = true },
 ]
 
@@ -41,8 +45,9 @@ All notable changes to Gameweaver. Entries are generated from conventional commi
 
 """
 # Entry text is the Release-Note footer when a commit has one, otherwise the subject with the
-# first letter capitalised. Scopes are not shown. `<` is escaped so commit text cannot inject
-# HTML into the Markdown.
+# first letter capitalised. Every entry starts with its category, the commit scope (`general`
+# without one), and each section is sorted by it, oldest first within a category. `<` is escaped
+# so commit text cannot inject HTML into the Markdown.
 body = """
 {% if get_env(name="GW_NOTES_HEADING", default="1") == "1" -%}
 ## {% if version %}{{ version | trim_start_matches(pat="v") }} - {{ timestamp | date(format="%Y-%m-%d") }}{% else %}Unreleased{% endif %}
@@ -51,14 +56,14 @@ body = """
 {% for group, commits in commits | group_by(attribute="group") -%}
 ### {{ group | split(pat="|") | last }}
 
-{% for commit in commits -%}
+{% for commit in commits | sort(attribute="scope") -%}
 {% set_global text = commit.message | upper_first -%}
 {% for footer in commit.footers -%}
 {% if footer.token | lower == "release-note" -%}
 {% set_global text = footer.value | upper_first -%}
 {% endif -%}
 {% endfor -%}
-- {{ text | trim | replace(from="<", to="&lt;") }}{% if commit.remote.pr_number %} (!{{ commit.remote.pr_number }}){% endif %}
+- **{{ commit.scope | replace(from="<", to="&lt;") }}:** {{ text | trim | replace(from="<", to="&lt;") }}{% if commit.remote.pr_number %} (!{{ commit.remote.pr_number }}){% endif %}
 {% endfor %}
 {% endfor %}
 """
