@@ -1,15 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { MdDelete, MdEdit, MdSave, MdStar, MdStarBorder, MdSwapHoriz } from "react-icons/md";
+import { MdSave } from "react-icons/md";
 import { z } from "zod";
-import { CARD_QUERY } from "@/components/data";
-import { FloatingToolbar, type OverflowItem, OverflowMenu } from "@/components/layout";
-import { AlertDialog, Button, ErrorState, Skeleton, Tabs, useToast } from "@/components/ui";
+import { FloatingToolbar, PageLayout } from "@/components/layout";
+import { Alert, AlertDialog, Button, ErrorState, Skeleton, Tabs, Text, useToast } from "@/components/ui";
 import { ConsoleView, LogViewer } from "@/features/console";
 import { hostsApi } from "@/features/hosts/api";
 import { MetricsPanel } from "@/features/metrics";
 import { SchedulesPanel } from "@/features/schedules";
-import { useMediaQuery } from "@/features/theme/mediaStore";
 import { describeError } from "@/lib/api/describeError";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
@@ -21,7 +19,6 @@ import { useFailureToast } from "./notify";
 import { OwnershipDialog } from "./OwnershipDialog";
 import { useServerAccess, VERBS, type Viewer } from "./permissions";
 import { ServerHeader } from "./ServerHeader";
-import classes from "./Servers.module.css";
 import { ActivityTab } from "./tabs/ActivityTab";
 import { BackupsTab } from "./tabs/BackupsTab";
 import { ConfigTab } from "./tabs/ConfigTab";
@@ -49,12 +46,11 @@ export interface ServerDetailPageProps {
 	onGone: () => void;
 }
 
-/** One server: live status and controls, a floating action toolbar and URL-backed tabs. */
+/** One server: live status and controls, an edit bar in edit mode and URL-backed tabs. */
 export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }: ServerDetailPageProps) {
 	const client = useQueryClient();
 	const { toast } = useToast();
 	const fail = useFailureToast();
-	const narrow = useMediaQuery(CARD_QUERY);
 	const { server, query, players } = useServerLive(serverId, onGone);
 	const summary = useQuery({
 		queryKey: queryKeys.servers.permissions(serverId),
@@ -115,22 +111,26 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 
 	if (query.isPending) {
 		return (
-			<div role="status" aria-label="Loading server">
-				<Skeleton shape="block" />
-				<Skeleton shape="block" />
-			</div>
+			<PageLayout>
+				<div role="status" aria-label="Loading server">
+					<Skeleton shape="block" />
+					<Skeleton shape="block" />
+				</div>
+			</PageLayout>
 		);
 	}
 	if (query.isError || !server) {
 		const error = describeError(query.error);
 		const missing = query.error instanceof ApiError && query.error.status === 404;
 		return (
-			<ErrorState
-				message={missing ? "This server does not exist or you cannot see it." : error.message}
-				{...(error.requestId ? { requestId: error.requestId } : {})}
-				onRetry={() => void query.refetch()}
-				retryPending={query.isFetching}
-			/>
+			<PageLayout>
+				<ErrorState
+					message={missing ? "This server does not exist or you cannot see it." : error.message}
+					{...(error.requestId ? { requestId: error.requestId } : {})}
+					onRetry={() => void query.refetch()}
+					retryPending={query.isFetching}
+				/>
+			</PageLayout>
 		);
 	}
 
@@ -156,26 +156,11 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 		}
 	};
 
-	const overflow: OverflowItem[] = narrow
-		? [
-				{
-					id: "favorite",
-					label: server.favorite ? "Remove from favourites" : "Add to favourites",
-					icon: server.favorite ? <MdStar /> : <MdStarBorder />,
-					onSelect: () => favorite.mutate(!server.favorite),
-				},
-				...(isOwnerOrAdmin ? [{ id: "owner", label: "Transfer ownership", icon: <MdSwapHoriz />, onSelect: () => setTransferring(true) }] : []),
-				...(access.can(VERBS.delete)
-					? [{ id: "delete", label: "Delete server", icon: <MdDelete />, danger: true, onSelect: () => setDeleting(true) }]
-					: []),
-			]
-		: [];
-
 	const tabs = [
 		{
 			value: "overview",
 			label: "Overview",
-			content: <OverviewTab server={server} game={gameData} hostName={hostData?.name} access={access} onUpdate={() => setUpdating(true)} />,
+			content: <OverviewTab server={server} game={gameData} access={access} onUpdate={() => setUpdating(true)} />,
 		},
 		...(access.can(VERBS.consoleRead)
 			? [
@@ -214,7 +199,7 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 	const current = tabs.some((item) => item.value === tab) ? tab : "overview";
 
 	return (
-		<div className={classes.stack}>
+		<PageLayout>
 			<EditGuard dirty={draft.dirty || filesDirty} />
 			<ServerHeader
 				server={server}
@@ -226,74 +211,37 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 				onAct={actions.act}
 				onUpdate={() => setUpdating(true)}
 				updateAvailable={updateAvailable}
+				editing={draft.editing}
+				onEdit={() => {
+					draft.edit();
+					goTo("config");
+				}}
+				onFavorite={(next) => favorite.mutate(next)}
+				onTransfer={isOwnerOrAdmin ? () => setTransferring(true) : undefined}
+				onDelete={() => setDeleting(true)}
 			/>
 			{hostOffline ? (
-				<p className={classes.banner} role="status">
-					The host is {hostData.status}. Commands wait until it reconnects, and the state shown may be out of date.
-				</p>
+				<Alert tone="warning">The host is {hostData.status}. Commands wait until it reconnects, and the state shown may be out of date.</Alert>
 			) : null}
-			<FloatingToolbar
-				label="Server actions"
-				end={
-					narrow ? (
-						<OverflowMenu label="More page actions" items={overflow} />
-					) : (
-						<>
-							<Button
-								intent="secondary"
-								aria-pressed={server.favorite}
-								startIcon={server.favorite ? <MdStar aria-hidden="true" /> : <MdStarBorder aria-hidden="true" />}
-								pending={favorite.isPending}
-								onClick={() => favorite.mutate(!server.favorite)}
-							>
-								Favourite
-							</Button>
-							{isOwnerOrAdmin ? (
-								<Button intent="secondary" startIcon={<MdSwapHoriz aria-hidden="true" />} onClick={() => setTransferring(true)}>
-									Ownership
-								</Button>
-							) : null}
-							{access.can(VERBS.delete) ? (
-								<Button intent="error" startIcon={<MdDelete aria-hidden="true" />} onClick={() => setDeleting(true)}>
-									Delete
-								</Button>
-							) : null}
-						</>
-					)
-				}
-			>
-				{draft.editing ? (
-					<>
-						<Button
-							variant="filled"
-							startIcon={<MdSave aria-hidden="true" />}
-							pending={draft.saving}
-							disabled={!draft.dirty || draft.invalid.size > 0}
-							onClick={draft.save}
-						>
-							Save
-						</Button>
-						<Button intent="secondary" disabled={draft.saving} onClick={draft.cancel}>
-							Cancel
-						</Button>
-						<span role="status">{draft.dirty ? "Unsaved changes" : "Editing"}</span>
-					</>
-				) : (
-					!access.hidden(VERBS.edit) && (
-						<Button
-							startIcon={<MdEdit aria-hidden="true" />}
-							disabled={!access.can(VERBS.edit)}
-							title={access.can(VERBS.edit) ? undefined : access.reason(VERBS.edit)}
-							onClick={() => {
-								draft.edit();
-								goTo("config");
-							}}
-						>
-							Edit
-						</Button>
-					)
-				)}
-			</FloatingToolbar>
+			{draft.editing ? (
+				<FloatingToolbar label="Server actions">
+					<Button
+						variant="filled"
+						startIcon={<MdSave aria-hidden="true" />}
+						pending={draft.saving}
+						disabled={!draft.dirty || draft.invalid.size > 0}
+						onClick={draft.save}
+					>
+						Save
+					</Button>
+					<Button intent="neutral" disabled={draft.saving} onClick={draft.cancel}>
+						Cancel
+					</Button>
+					<Text as="span" tone="muted" role="status">
+						{draft.dirty ? "Unsaved changes" : "Editing"}
+					</Text>
+				</FloatingToolbar>
+			) : null}
 			<Tabs label="Server sections" value={current} onValueChange={(next) => goTo(next as ServerTab)} tabs={tabs} />
 			<UpdateDialog server={server} game={gameData} players={players} open={updating} onOpenChange={setUpdating} />
 			<DeleteServerDialog server={server} open={deleting} onOpenChange={setDeleting} onDelete={(deleteBackups) => remove.mutateAsync(deleteBackups)} />
@@ -315,6 +263,6 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 					}
 				}}
 			/>
-		</div>
+		</PageLayout>
 	);
 }

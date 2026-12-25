@@ -1,5 +1,6 @@
+import { KeyValueList } from "@/components/data";
+import { Alert, Text } from "@/components/ui";
 import type { PortPreviewData } from "./api";
-import classes from "./Wizard.module.css";
 
 const ROLE_LABELS = { game: "Game", peer: "Peer", query: "Query", rcon: "RCON" } as const;
 
@@ -11,34 +12,24 @@ export interface PortPreviewProps {
 /** The ports a new server would get on the chosen host. */
 export function PortPreview({ preview, loading = false }: PortPreviewProps) {
 	if (loading && !preview) {
-		return <p className={classes.note}>Checking free ports</p>;
+		return <Text tone="muted">Checking free ports</Text>;
 	}
 	if (!preview) {
-		return <p className={classes.note}>Choose a host to see its ports.</p>;
+		return <Text tone="muted">Choose a host to see its ports.</Text>;
 	}
 	switch (preview.state) {
 		case "not_needed":
-			return <p className={classes.note}>This game needs no ports.</p>;
+			return <Text tone="muted">This game needs no ports.</Text>;
 		case "no_ranges":
-			return <p className={classes.note}>The host has no port ranges set, so the server gets no ports until an admin sets them.</p>;
+			return <Text tone="muted">The host has no port ranges set, so the server gets no ports until an admin sets them.</Text>;
 		case "exhausted":
-			return (
-				<p className={classes.problem} role="alert">
-					The host has no free ports for this game.
-				</p>
-			);
+			return <Alert tone="error">The host has no free ports for this game.</Alert>;
 		case "ports":
 			return (
-				<dl className={classes.summary} aria-label="Ports the server would get">
-					{preview.ports.map((port) => (
-						<div key={port.role} className={classes.summaryRow}>
-							<dt>{ROLE_LABELS[port.role]}</dt>
-							<dd>
-								{port.port}/{port.transports.join("+")}
-							</dd>
-						</div>
-					))}
-				</dl>
+				<KeyValueList
+					label="Ports the server would get"
+					items={preview.ports.map((port) => ({ label: ROLE_LABELS[port.role], value: `${port.port}/${port.transports.join("+")}` }))}
+				/>
 			);
 		default:
 			return null;

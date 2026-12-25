@@ -22,6 +22,7 @@ vi.mock("@/lib/ws/useTopic", () => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
+	useRouterState: () => [],
 	Link: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
 		<a href={to} {...rest}>
 			{children}
@@ -92,7 +93,7 @@ describe("DashboardPage", () => {
 		render(wrap(<DashboardPage />));
 
 		const attention = await screen.findByRole("list", { name: "Needs attention" });
-		expect(within(attention).getByText("The server crashed (crash)")).toBeInTheDocument();
+		expect(within(attention).getByText("The server crashed: the process ended unexpectedly")).toBeInTheDocument();
 		expect(within(screen.getByRole("list", { name: "Summary" })).getByText("Crashed servers")).toBeInTheDocument();
 
 		await userEvent.click(within(attention).getByRole("button", { name: "Restart Beta" }));

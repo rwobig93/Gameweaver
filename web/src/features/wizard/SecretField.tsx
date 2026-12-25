@@ -32,7 +32,7 @@ export function SecretField({ value, onValueChange, ...rest }: SecretFieldProps)
 				<>
 					<IconButton
 						label={`Generate ${rest.label.toLowerCase()}`}
-						intent="secondary"
+						intent="neutral"
 						onClick={() => {
 							onValueChange(generateSecret());
 							setVisible(true);
@@ -42,7 +42,7 @@ export function SecretField({ value, onValueChange, ...rest }: SecretFieldProps)
 					</IconButton>
 					<IconButton
 						label={`${visible ? "Hide" : "Show"} ${rest.label.toLowerCase()}`}
-						intent="secondary"
+						intent="neutral"
 						aria-pressed={visible}
 						onClick={() => setVisible((current) => !current)}
 					>

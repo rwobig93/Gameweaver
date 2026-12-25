@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { MdAdd, MdDownload } from "react-icons/md";
+import { SimpleTable } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
 import {
 	Badge,
 	type BadgeTone,
@@ -10,9 +12,9 @@ import {
 	DialogClose,
 	EmptyState,
 	ErrorState,
-	SectionHeader,
 	Skeleton,
 	Switch,
+	Text,
 	TextField,
 	useToast,
 } from "@/components/ui";
@@ -58,7 +60,7 @@ function CreateBackup({ serverId, disabled }: { serverId: string; disabled: bool
 			footer={
 				<>
 					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
+						<Button intent="neutral">Cancel</Button>
 					</DialogClose>
 					<Button variant="filled" pending={create.isPending} onClick={() => create.mutate()}>
 						Start backup
@@ -100,39 +102,40 @@ function ScheduleForm({ serverId, settings }: { serverId: string; settings: Back
 	const keepValid = /^\d{1,4}$/.test(keep) && Number(keep) >= 1 && Number(keep) <= 1000;
 	return (
 		<form
-			className={classes.stack}
 			aria-label="Backup schedule"
 			onSubmit={(event) => {
 				event.preventDefault();
 				save.mutate();
 			}}
 		>
-			<div className={classes.fields}>
-				<TextField
-					label="Schedule (cron)"
-					hint="Five fields, for example 0 4 * * * for 04:00 every day. Empty turns scheduled backups off."
-					value={cron}
-					onChange={(event) => setCron(event.target.value)}
-					spellCheck={false}
-				/>
-				<TextField
-					label="Scheduled backups to keep"
-					inputMode="numeric"
-					value={keep}
-					error={keepValid ? undefined : "Enter a number from 1 to 1000"}
-					onChange={(event) => setKeep(event.target.value)}
-				/>
-			</div>
-			<Switch label="Back up before every update" checked={preUpdate} onCheckedChange={setPreUpdate} />
-			<p className={classes.muted}>
-				Next scheduled backup: {settings.next_run_at ? formatDateTime(settings.next_run_at) : "none"}. Last:{" "}
-				{settings.last_run_at ? formatDateTime(settings.last_run_at) : "never"}.
-			</p>
-			<div className={classes.row}>
-				<Button type="submit" pending={save.isPending} disabled={!keepValid}>
-					Save schedule
-				</Button>
-			</div>
+			<Stack>
+				<div className={classes.fields}>
+					<TextField
+						label="Schedule (cron)"
+						hint="Five fields, for example 0 4 * * * for 04:00 every day. Empty turns scheduled backups off."
+						value={cron}
+						onChange={(event) => setCron(event.target.value)}
+						spellCheck={false}
+					/>
+					<TextField
+						label="Scheduled backups to keep"
+						inputMode="numeric"
+						value={keep}
+						error={keepValid ? undefined : "Enter a number from 1 to 1000"}
+						onChange={(event) => setKeep(event.target.value)}
+					/>
+				</div>
+				<Switch label="Back up before every update" checked={preUpdate} onCheckedChange={setPreUpdate} />
+				<Text tone="muted">
+					Next scheduled backup: {settings.next_run_at ? formatDateTime(settings.next_run_at) : "none"}. Last:{" "}
+					{settings.last_run_at ? formatDateTime(settings.last_run_at) : "never"}.
+				</Text>
+				<div>
+					<Button type="submit" pending={save.isPending} disabled={!keepValid}>
+						Save schedule
+					</Button>
+				</div>
+			</Stack>
 		</form>
 	);
 }
@@ -165,98 +168,111 @@ export function BackupsTab({ server, canWrite }: { server: Server; canWrite: boo
 	});
 
 	return (
-		<div className={classes.stack}>
-			<SectionHeader title="Backups" level={2} actions={canWrite ? <CreateBackup serverId={server.id} disabled={server.deleting} /> : null} />
-			{query.isPending ? (
-				<div role="status" aria-label="Loading backups">
-					<Skeleton shape="block" />
-				</div>
-			) : query.isError ? (
-				<ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} retryPending={query.isFetching} />
-			) : query.data.length === 0 ? (
-				<EmptyState title="No backups yet" description="Take a backup now or set a schedule below." />
-			) : (
-				<div className={classes.tableWrap}>
-					<table className={classes.table}>
-						<caption className="gw-sr-only">Backups of {server.name}</caption>
-						<thead>
-							<tr>
-								<th scope="col">Taken</th>
-								<th scope="col">Kind</th>
-								<th scope="col">Status</th>
-								<th scope="col">Size</th>
-								<th scope="col">Note</th>
-								<th scope="col">
-									<span className="gw-sr-only">Actions</span>
-								</th>
-							</tr>
-						</thead>
-						<tbody>
-							{query.data.map((backup) => {
-								const when = formatDateTime(backup.created_at);
-								return (
-									<tr key={backup.id}>
-										<th scope="row">{when}</th>
-										<td>{KIND_LABEL[backup.kind] ?? backup.kind}</td>
-										<td>
-											<Badge tone={STATUS_TONE[backup.status] ?? "neutral"}>{backup.status}</Badge>
-											{backup.error ? <span className={classes.muted}> {backup.error}</span> : null}
-											{backup.skipped_total > 0 ? <span className={classes.muted}> {backup.skipped_total} entries left out</span> : null}
-										</td>
-										<td>{backup.status === "ready" ? formatBytes(backup.size) : "-"}</td>
-										<td>{backup.note}</td>
-										<td>
-											<div className={classes.row}>
-												{backup.status === "ready" ? (
+		<Stack gap="lg">
+			<Section title="Backups" flush actions={canWrite ? <CreateBackup serverId={server.id} disabled={server.deleting} /> : null}>
+				{query.isPending ? (
+					<div role="status" aria-label="Loading backups">
+						<Skeleton shape="block" />
+					</div>
+				) : query.isError ? (
+					<ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} retryPending={query.isFetching} />
+				) : (
+					<SimpleTable
+						caption={`Backups of ${server.name}`}
+						rows={query.data}
+						rowKey={(backup) => backup.id}
+						empty={
+							<EmptyState
+								level={3}
+								title="No backups yet"
+								description={canWrite ? "Take a backup now or set a schedule below." : "Nothing has been backed up."}
+							/>
+						}
+						columns={[
+							{ id: "taken", header: "Taken", primary: true, cell: (backup) => formatDateTime(backup.created_at) },
+							{ id: "kind", header: "Kind", cell: (backup) => KIND_LABEL[backup.kind] ?? backup.kind },
+							{
+								id: "status",
+								header: "Status",
+								cell: (backup) => (
+									<>
+										<Badge tone={STATUS_TONE[backup.status] ?? "neutral"}>{backup.status}</Badge>
+										{backup.error ? (
+											<Text as="span" tone="muted">
+												{" "}
+												{backup.error}
+											</Text>
+										) : null}
+										{backup.skipped_total > 0 ? (
+											<Text as="span" tone="muted">
+												{" "}
+												{backup.skipped_total} entries left out
+											</Text>
+										) : null}
+									</>
+								),
+							},
+							{ id: "size", header: "Size", cell: (backup) => (backup.status === "ready" ? formatBytes(backup.size) : "-") },
+							{ id: "note", header: "Note", cell: (backup) => backup.note },
+							{
+								id: "actions",
+								header: "Actions",
+								hideHeader: true,
+								align: "end",
+								cell: (backup) => {
+									const when = formatDateTime(backup.created_at);
+									return (
+										<Stack direction="row" gap="sm">
+											{backup.status === "ready" ? (
+												<Button asChild intent="neutral" startIcon={<MdDownload aria-hidden="true" />}>
 													<a href={backupsApi.downloadUrl(backup.id)} download aria-label={`Download backup from ${when}`}>
-														<MdDownload aria-hidden="true" /> Download
+														Download
 													</a>
-												) : null}
-												{canWrite && backup.status === "ready" ? (
-													<ConfirmDestructive
-														trigger={
-															<Button intent="warning" aria-label={`Restore backup from ${when}`}>
-																Restore
-															</Button>
-														}
-														targetName={server.name}
-														verb="Restore"
-														consequences={
-															isStopped(server)
-																? "The backed-up files replace the current ones on the host. The host checks the archive first."
-																: "The server is stopped, the backed-up files replace the current ones, and it starts again when it should run. Players are disconnected."
-														}
-														onConfirm={() => restore.mutateAsync(backup)}
-													/>
-												) : null}
-												{canWrite && backup.status !== "deleting" ? (
-													<ConfirmDestructive
-														trigger={
-															<Button intent="error" aria-label={`Delete backup from ${when}`}>
-																Delete
-															</Button>
-														}
-														targetName={`the backup from ${when}`}
-														verb="Delete"
-														consequences="The archive is removed from the host. This cannot be undone."
-														onConfirm={() => remove.mutateAsync(backup)}
-													/>
-												) : null}
-											</div>
-										</td>
-									</tr>
-								);
-							})}
-						</tbody>
-					</table>
-				</div>
-			)}
+												</Button>
+											) : null}
+											{canWrite && backup.status === "ready" ? (
+												<ConfirmDestructive
+													trigger={
+														<Button intent="neutral" aria-label={`Restore backup from ${when}`}>
+															Restore
+														</Button>
+													}
+													targetName={server.name}
+													verb="Restore"
+													consequences={
+														isStopped(server)
+															? "The backed-up files replace the current ones on the host. The host checks the archive first."
+															: "The server is stopped, the backed-up files replace the current ones, and it starts again when it should run. Players are disconnected."
+													}
+													onConfirm={() => restore.mutateAsync(backup)}
+												/>
+											) : null}
+											{canWrite && backup.status !== "deleting" ? (
+												<ConfirmDestructive
+													trigger={
+														<Button intent="error" aria-label={`Delete backup from ${when}`}>
+															Delete
+														</Button>
+													}
+													targetName={`the backup from ${when}`}
+													verb="Delete"
+													consequences="The archive is removed from the host. This cannot be undone."
+													onConfirm={() => remove.mutateAsync(backup)}
+												/>
+											) : null}
+										</Stack>
+									);
+								},
+							},
+						]}
+					/>
+				)}
+			</Section>
 			{canWrite ? (
-				<section className={classes.stack} aria-label="Schedule">
-					<SectionHeader title="Schedule" level={2} />
+				<Section title="Schedule">
 					<Schedule serverId={server.id} />
-				</section>
+				</Section>
 			) : null}
-		</div>
+		</Stack>
 	);
 }

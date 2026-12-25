@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, TextField, useToast } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Button, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { serversApi } from "../api";
-import classes from "../Servers.module.css";
 
 /** Phase an install or update reports while SteamCMD waits for a code. */
 export const STEAM_GUARD_PHASE = "awaiting_steam_guard";
@@ -33,7 +33,6 @@ export function SteamGuardPrompt({ activityId, serverId }: { activityId: string;
 
 	return (
 		<form
-			className={classes.stack}
 			aria-label="Steam Guard prompt"
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -42,23 +41,29 @@ export function SteamGuardPrompt({ activityId, serverId }: { activityId: string;
 				}
 			}}
 		>
-			<p>Steam wants a Steam Guard code before it continues. Enter the code from the email or the Steam mobile app.</p>
-			<TextField
-				label="Steam Guard code"
-				value={code}
-				autoComplete="one-time-code"
-				inputMode="text"
-				spellCheck={false}
-				maxLength={32}
-				error={invalid ? "Letters and digits only" : undefined}
-				onChange={(event) => setCode(event.target.value)}
-			/>
-			{error ? <p role="alert">{error}</p> : null}
-			<div>
-				<Button type="submit" variant="filled" pending={send.isPending} disabled={trimmed === "" || invalid}>
-					Send code
-				</Button>
-			</div>
+			<Stack>
+				<Text>Steam wants a Steam Guard code before it continues. Enter the code from the email or the Steam mobile app.</Text>
+				<TextField
+					label="Steam Guard code"
+					value={code}
+					autoComplete="one-time-code"
+					inputMode="text"
+					spellCheck={false}
+					maxLength={32}
+					error={invalid ? "Letters and digits only" : undefined}
+					onChange={(event) => setCode(event.target.value)}
+				/>
+				{error ? (
+					<Text tone="error" role="alert">
+						{error}
+					</Text>
+				) : null}
+				<div>
+					<Button type="submit" variant="filled" pending={send.isPending} disabled={trimmed === "" || invalid}>
+						Send code
+					</Button>
+				</div>
+			</Stack>
 		</form>
 	);
 }

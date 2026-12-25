@@ -42,3 +42,39 @@ export const hrefs = {
 	hosts: "/hosts",
 	newServer: "/servers/new",
 } as const;
+
+/** Reason codes a host reports with a server state; `user` adds nothing to the state itself. */
+const STATE_REASONS: Record<string, string> = {
+	user: "",
+	crash: "the process ended unexpectedly",
+	reconcile: "changed by the automatic state check",
+	boot: "changed when the host service started",
+	host_reboot: "the host restarted",
+	reattached: "kept running while the host service restarted",
+	stalled: "still starting after the expected time",
+	unresponsive: "not answering its health check",
+	heartbeat: "the host stopped responding",
+};
+
+/** A state reason in words; free text passes through and null means there is nothing worth saying. */
+export function describeReason(reason: string | null | undefined): string | null {
+	if (!reason) {
+		return null;
+	}
+	return (Object.hasOwn(STATE_REASONS, reason) ? STATE_REASONS[reason] : reason) || null;
+}
+
+/** Rewrites the codes inside an attention reason such as "The server crashed (crash)" or "server_start failed". */
+export function attentionReason(reason: string): string {
+	if (Object.hasOwn(STATE_REASONS, reason)) {
+		const words = describeReason(reason) ?? "";
+		return words.charAt(0).toUpperCase() + words.slice(1);
+	}
+	const coded = /^(The server \w+) \((\w+)\)$/.exec(reason);
+	if (coded) {
+		const words = describeReason(coded[2]);
+		return words ? `${coded[1]}: ${words}` : (coded[1] ?? reason);
+	}
+	const command = /^([a-z]+(?:_[a-z]+)+) failed$/.exec(reason)?.[1];
+	return command ? `${command.charAt(0).toUpperCase()}${command.slice(1).replaceAll("_", " ")} failed` : reason;
+}

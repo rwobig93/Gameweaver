@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Badge, Button, ErrorState, SectionHeader, Skeleton, Switch, TextField, useToast } from "@/components/ui";
+import { Section, Stack } from "@/components/layout";
+import { Alert, Button, ErrorState, Skeleton, Switch, Text, TextField, useToast } from "@/components/ui";
 import { ConfigEditor } from "@/features/profiles/ConfigEditor";
 import { DefinitionEdit } from "@/features/profiles/definition";
 import { SecretField } from "@/features/wizard/SecretField";
@@ -40,19 +41,19 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 		},
 	});
 	return (
-		<div className={classes.stack}>
+		<Stack gap="sm">
 			<SecretField label={label} hint={isSet ? "Set. Enter a new value to replace it." : "Not set."} value={value} onValueChange={setValue} />
-			<div className={classes.row}>
-				<Button pending={save.isPending} disabled={value === ""} onClick={() => save.mutate(value)}>
+			<Stack direction="row" gap="sm">
+				<Button intent="neutral" pending={save.isPending} disabled={value === ""} onClick={() => save.mutate(value)}>
 					Save {label.toLowerCase()}
 				</Button>
 				{isSet ? (
-					<Button intent="error" disabled={save.isPending} onClick={() => save.mutate(null)}>
+					<Button intent="neutral" disabled={save.isPending} onClick={() => save.mutate(null)}>
 						Clear
 					</Button>
 				) : null}
-			</div>
-		</div>
+			</Stack>
+		</Stack>
 	);
 }
 
@@ -72,9 +73,8 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 	const editableConfig = draft.editing && overlay !== null;
 
 	return (
-		<div className={classes.stack}>
-			<section className={classes.stack} aria-label="Server settings">
-				<SectionHeader title="Settings" level={2} actions={draft.editing ? <Badge tone="warning">Editing</Badge> : null} />
+		<Stack gap="lg">
+			<Section title="Server settings">
 				<div className={classes.fields}>
 					<TextField
 						label="Name"
@@ -116,10 +116,9 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 					disabled={readOnly}
 					onCheckedChange={(next) => draft.setField("isPrivate", next)}
 				/>
-			</section>
+			</Section>
 
-			<section className={classes.stack} aria-label="Passwords">
-				<SectionHeader title="Passwords" level={2} />
+			<Section title="Passwords">
 				{access.can(VERBS.edit) ? (
 					<div className={classes.fields}>
 						{SECRETS.map((secret) => (
@@ -134,12 +133,11 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						))}
 					</div>
 				) : (
-					<p className={classes.muted}>You need the edit permission to change passwords. Passwords are never shown.</p>
+					<Text tone="muted">You need the edit permission to change passwords. Passwords are never shown.</Text>
 				)}
-			</section>
+			</Section>
 
-			<section className={classes.stack} aria-label="Configuration">
-				<SectionHeader title="Configuration" level={2} />
+			<Section title="Configuration">
 				{config.isPending ? (
 					<div role="status" aria-label="Loading configuration">
 						<Skeleton shape="block" />
@@ -149,18 +147,16 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 				) : (
 					<>
 						{config.data.issues.length > 0 ? (
-							<ul className={classes.list} aria-label="Configuration problems">
-								{config.data.issues.map((issue) => (
-									<li key={`${issue.location}:${issue.message}`} className={classes.banner}>
-										{issue.message}
-									</li>
-								))}
-							</ul>
+							<Alert tone="warning">
+								<ul aria-label="Configuration problems">
+									{config.data.issues.map((issue) => (
+										<li key={`${issue.location}:${issue.message}`}>{issue.message}</li>
+									))}
+								</ul>
+							</Alert>
 						) : null}
 						{draft.overlayUnavailable ? (
-							<p className={classes.banner} role="status">
-								The server&apos;s own overrides could not be loaded, so values cannot be edited here.
-							</p>
+							<Alert tone="warning">The server&apos;s own overrides could not be loaded, so values cannot be edited here.</Alert>
 						) : null}
 						{draft.editing && overlay === null && !draft.overlayUnavailable ? <Skeleton shape="text" /> : null}
 						<ConfigEditor
@@ -170,11 +166,11 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 							onReset={(row) => draft.setOverlay(DefinitionEdit.resetOverlayValue(overlay ?? DefinitionEdit.emptyOverlay(), row))}
 						/>
 						{config.data.shared_profile_id ? (
-							<p className={classes.muted}>Values marked Shared come from the shared profile this server inherits from.</p>
+							<Text tone="muted">Values marked Shared come from the shared profile this server inherits from.</Text>
 						) : null}
 					</>
 				)}
-			</section>
-		</div>
+			</Section>
+		</Stack>
 	);
 }

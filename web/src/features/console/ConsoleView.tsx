@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { ErrorState, Select, Skeleton } from "@/components/ui";
+import { cx } from "@/components/ui/cx";
 import { ApiError } from "@/lib/api/errors";
 import { CommandInput } from "./CommandInput";
 import classes from "./Console.module.css";
@@ -36,11 +37,12 @@ export function ConsoleView({ serverId, serverName, running, canWrite, rconAvail
 	const name = serverName ? `${serverName} console` : "Console";
 
 	return (
-		<section className={classes.console} aria-label={name}>
+		<section className={cx(classes.console, classes.surface)} aria-label={name}>
 			{steps.length > 1 ? (
 				<div className={classes.steps}>
 					<Select
 						label="Output of"
+						showLabel
 						options={steps.map((item) => ({ value: item.key, label: item.label }))}
 						{...(choice ? { value: choice.key } : {})}
 						onValueChange={setSelected}

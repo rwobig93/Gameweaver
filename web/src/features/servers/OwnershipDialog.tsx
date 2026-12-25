@@ -5,7 +5,6 @@ import { type PersonMatch, UserPicker } from "@/features/people";
 import { queryKeys } from "@/lib/api/keys";
 import { type Server, serversApi } from "./api";
 import { useFailureToast } from "./notify";
-import classes from "./Servers.module.css";
 
 export interface OwnershipDialogProps {
 	server: Server;
@@ -39,7 +38,7 @@ export function OwnershipDialog({ server, open, onOpenChange }: OwnershipDialogP
 			footer={
 				<>
 					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
+						<Button intent="neutral">Cancel</Button>
 					</DialogClose>
 					<Button variant="filled" pending={transfer.isPending} disabled={person === null} onClick={() => transfer.mutate()}>
 						Transfer
@@ -47,9 +46,7 @@ export function OwnershipDialog({ server, open, onOpenChange }: OwnershipDialogP
 				</>
 			}
 		>
-			<div className={classes.stack}>
-				<UserPicker label="New owner" value={person} onChange={setPerson} />
-			</div>
+			<UserPicker label="New owner" value={person} onChange={setPerson} />
 		</Dialog>
 	);
 }

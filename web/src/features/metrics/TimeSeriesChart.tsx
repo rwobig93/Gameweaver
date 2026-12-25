@@ -22,7 +22,7 @@ export interface TimeSeriesChartProps {
 
 const WIDTH = 640;
 const HEIGHT = 180;
-const PAD = { left: 56, right: 12, top: 10, bottom: 24 };
+const PAD = { left: 72, right: 12, top: 10, bottom: 24 };
 
 /** Dependency-free SVG line chart themed by CSS tokens; it never animates. */
 export function TimeSeriesChart({ label, times, series, formatValue, formatTime, describedBy }: TimeSeriesChartProps) {

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { AlertDialog, Switch, useToast } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, AlertDialog, Switch, useToast } from "@/components/ui";
 import { queryKeys } from "@/lib/api/keys";
 import { backupsApi, type Game, type Server, serversApi } from "./api";
 import { useFailureToast } from "./notify";
-import classes from "./Servers.module.css";
 
 export interface UpdateDialogProps {
 	server: Server;
@@ -65,11 +65,11 @@ export function UpdateDialog({ server, game, players, open, onOpenChange }: Upda
 			actionPending={run.isPending}
 			onAction={() => run.mutate()}
 		>
-			<div className={classes.stack}>
+			<Stack>
 				{players !== null && players > 0 ? (
-					<p role="alert">
+					<Alert tone="warning" role="alert">
 						{players} {players === 1 ? "player is" : "players are"} online and may be disconnected.
-					</p>
+					</Alert>
 				) : null}
 				{installing ? null : automatic ? (
 					<p>A backup is taken automatically before the update.</p>
@@ -79,7 +79,7 @@ export function UpdateDialog({ server, game, players, open, onOpenChange }: Upda
 				{!installing && game?.source_kind === "steam" ? (
 					<Switch label="Verify game files while updating" checked={validate} onCheckedChange={setValidate} />
 				) : null}
-			</div>
+			</Stack>
 		</AlertDialog>
 	);
 }

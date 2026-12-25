@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { MdAdd, MdDns } from "react-icons/md";
-import { EmptyState, ErrorState, SectionHeader, Skeleton } from "@/components/ui";
+import { CardGrid } from "@/components/data";
+import { PageHeader, PageLayout, Section } from "@/components/layout";
+import { Button, EmptyState, ErrorState, Skeleton, Text } from "@/components/ui";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { AttentionList } from "./AttentionList";
 import { dashboardApi, type GameItem, type ServerScope } from "./api";
-import classes from "./Dashboard.module.css";
 import { hrefs } from "./format";
 import { HostCard } from "./HostCard";
 import { TopicWatch, useStableOrder } from "./Live";
@@ -23,7 +25,7 @@ function describe(error: unknown): { message: string; requestId?: string } {
 
 function Loading({ label }: { label: string }) {
 	return (
-		<div role="status" aria-label={label} className={classes.loading}>
+		<div role="status" aria-label={label}>
 			<Skeleton shape="block" />
 		</div>
 	);
@@ -33,8 +35,7 @@ function ServerSection({ scope, title, games }: { scope: ServerScope; title: str
 	const query = useQuery({ queryKey: queryKeys.dashboard.servers(scope), queryFn: () => dashboardApi.servers(scope) });
 	const { ordered, holdProps } = useStableOrder(query.data ?? []);
 	return (
-		<section>
-			<SectionHeader title={title} tone={scope === "favorites" ? "secondary" : "primary"} />
+		<Section title={title} tone={scope === "favorites" ? "secondary" : "primary"}>
 			{query.isPending ? (
 				<Loading label={`Loading ${title.toLowerCase()}`} />
 			) : query.isError ? (
@@ -42,26 +43,27 @@ function ServerSection({ scope, title, games }: { scope: ServerScope; title: str
 			) : ordered.length === 0 ? (
 				scope === "owned" ? (
 					<EmptyState
+						level={3}
 						title="No servers yet"
 						description="Create a game server on one of your hosts."
 						icon={<MdAdd />}
 						action={
-							<Link to={hrefs.newServer as never} className={classes.cta}>
-								Create a server
-							</Link>
+							<Button asChild>
+								<Link to={hrefs.newServer as never}>Create a server</Link>
+							</Button>
 						}
 					/>
 				) : (
-					<p className={classes.muted}>Mark a server as a favourite to pin it here.</p>
+					<Text tone="muted">Mark a server as a favourite to pin it here.</Text>
 				)
 			) : (
-				<ul className={classes.grid} {...holdProps}>
+				<CardGrid {...holdProps}>
 					{ordered.map((server) => (
 						<ServerCard key={server.id} server={server} game={games.get(server.game_id)} />
 					))}
-				</ul>
+				</CardGrid>
 			)}
-		</section>
+		</Section>
 	);
 }
 
@@ -69,31 +71,31 @@ function HostSection() {
 	const query = useQuery({ queryKey: queryKeys.dashboard.hosts(), queryFn: () => dashboardApi.hosts() });
 	const { ordered, holdProps } = useStableOrder(query.data ?? []);
 	return (
-		<section>
-			<SectionHeader title="Your hosts" tone="tertiary" />
+		<Section title="Your hosts" tone="tertiary">
 			{query.isPending ? (
 				<Loading label="Loading hosts" />
 			) : query.isError ? (
 				<ErrorState {...describe(query.error)} onRetry={() => void query.refetch()} retryPending={query.isFetching} />
 			) : ordered.length === 0 ? (
 				<EmptyState
+					level={3}
 					title="No hosts yet"
 					description="A host runs your game servers. Enroll the first one to get started."
 					icon={<MdDns />}
 					action={
-						<Link to="/hosts" className={classes.cta}>
-							Add your first host
-						</Link>
+						<Button asChild>
+							<Link to="/hosts">Add your first host</Link>
+						</Button>
 					}
 				/>
 			) : (
-				<ul className={classes.grid} {...holdProps}>
+				<CardGrid {...holdProps}>
 					{ordered.map((host) => (
 						<HostCard key={host.id} host={host} />
 					))}
-				</ul>
+				</CardGrid>
 			)}
-		</section>
+		</Section>
 	);
 }
 
@@ -101,12 +103,12 @@ export function DashboardPage() {
 	const summary = useQuery({ queryKey: queryKeys.dashboard.summary(), queryFn: () => dashboardApi.summary(), refetchInterval: FALLBACK_REFRESH_MS });
 	const gameList = useQuery({ queryKey: queryKeys.dashboard.games(), queryFn: () => dashboardApi.games() });
 	const games = new Map((gameList.data ?? []).map((game) => [game.id, game]));
+	const breadcrumbs = useBreadcrumbs();
 
 	return (
-		<div className={classes.page}>
-			<h1 className={classes.title}>Dashboard</h1>
-			<section>
-				<SectionHeader title="Status" tone="primary" />
+		<PageLayout>
+			<PageHeader title="Dashboard" breadcrumbs={breadcrumbs} />
+			<Section title="Status">
 				{summary.isPending ? (
 					<Loading label="Loading summary" />
 				) : summary.isError ? (
@@ -120,10 +122,10 @@ export function DashboardPage() {
 						))}
 					</>
 				)}
-			</section>
+			</Section>
 			<ServerSection scope="favorites" title="Favourites" games={games} />
 			<ServerSection scope="owned" title="Your servers" games={games} />
 			<HostSection />
-		</div>
+		</PageLayout>
 	);
 }

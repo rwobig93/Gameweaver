@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
 import { MdAutorenew } from "react-icons/md";
-import { Badge, Button, IconButton, Select, Switch, TextField } from "@/components/ui";
+import { KeyValueList } from "@/components/data";
+import { Stack } from "@/components/layout";
+import { Badge, Button, Checkbox, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
 import type { CreateOptions, GameView, PortRole, ProfileSummary } from "./api";
 import { HostPicker } from "./HostPicker";
 import { PortPreview } from "./PortPreview";
@@ -17,14 +19,6 @@ export interface StepProps {
 	blur: (field: string) => void;
 }
 
-function FieldError({ id, message }: { id: string; message: string | undefined }) {
-	return message ? (
-		<p id={id} className={classes.fieldError}>
-			{message}
-		</p>
-	) : null;
-}
-
 function osLabel(game: GameView): string[] {
 	return [game.supports_linux ? "Linux" : null, game.supports_windows ? "Windows" : null].filter((os): os is string => os !== null);
 }
@@ -36,46 +30,32 @@ export interface GameStepProps extends StepProps {
 /** Searchable list of games with the operating systems each supports. */
 export function GameStep({ values, errors, change, games }: GameStepProps) {
 	const [search, setSearch] = useState("");
-	const errorId = useId();
 	const needle = search.trim().toLowerCase();
 	const shown = needle ? games.filter((game) => game.name.toLowerCase().includes(needle)) : games;
 	return (
-		<div className={classes.stepBody}>
+		<Stack>
 			<TextField label="Search games" type="search" value={search} onChange={(event) => setSearch(event.target.value)} autoComplete="off" />
-			<div
-				role="radiogroup"
-				aria-label="Game"
-				aria-invalid={errors.gameId ? true : undefined}
-				aria-describedby={errors.gameId ? errorId : undefined}
-				tabIndex={-1}
-				className={classes.choices}
-			>
-				{shown.map((game) => (
-					// eslint-disable-next-line jsx-a11y/label-has-associated-control -- the game name sits in nested spans
-					<label key={game.id} className={classes.choice}>
-						<input
-							type="radio"
-							name="game"
-							value={game.id}
-							checked={values.gameId === game.id}
-							onChange={() => {
-								change({ gameId: game.id, hostId: "", sharedProfileId: "", eulaAccepted: false });
-							}}
-						/>
-						<span className={classes.choiceBody}>
-							<span className={classes.choiceTitle}>{game.name}</span>
-							<span className={classes.choiceMeta}>
-								{osLabel(game).map((os) => (
-									<Badge key={os}>{os}</Badge>
-								))}
-							</span>
+			<RadioGroup
+				label="Game"
+				hideLabel
+				variant="cards"
+				error={errors.gameId}
+				value={values.gameId}
+				onChange={(gameId) => change({ gameId, hostId: "", sharedProfileId: "", eulaAccepted: false })}
+				options={shown.map((game) => ({
+					value: game.id,
+					label: (
+						<span className={classes.choiceLabel}>
+							{game.name}{" "}
+							{osLabel(game).map((os) => (
+								<Badge key={os}>{os}</Badge>
+							))}
 						</span>
-					</label>
-				))}
-			</div>
-			{shown.length === 0 ? <p className={classes.note}>No game matches your search.</p> : null}
-			<FieldError id={errorId} message={errors.gameId} />
-		</div>
+					),
+				}))}
+			/>
+			{shown.length === 0 ? <Text tone="muted">No game matches your search.</Text> : null}
+		</Stack>
 	);
 }
 
@@ -86,9 +66,9 @@ export interface HostStepProps extends StepProps {
 export function HostStep({ values, errors, change, options }: HostStepProps) {
 	const errorId = useId();
 	return (
-		<div className={classes.stepBody}>
+		<Stack>
 			{options && options.hosts.length === 0 ? (
-				<p className={classes.note}>No host is available to you. Ask an admin for access to a host.</p>
+				<Text tone="muted">No host is available to you. Ask an admin for access to a host.</Text>
 			) : (
 				<HostPicker
 					hosts={options?.hosts ?? []}
@@ -101,8 +81,7 @@ export function HostStep({ values, errors, change, options }: HostStepProps) {
 					}}
 				/>
 			)}
-			<FieldError id={errorId} message={errors.hostId} />
-		</div>
+		</Stack>
 	);
 }
 
@@ -137,10 +116,11 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 		);
 	};
 	return (
-		<div className={classes.stepBody}>
+		<Stack>
 			<div>
 				<Select
 					label="Shared profile"
+					showLabel
 					value={values.sharedProfileId || DEFAULT_PROFILE}
 					onValueChange={(id) => change({ sharedProfileId: id === DEFAULT_PROFILE ? "" : id })}
 					options={[{ value: DEFAULT_PROFILE, label: "Game default" }, ...profiles.map((profile) => ({ value: profile.id, label: profile.name }))]}
@@ -150,11 +130,11 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 			{advanced.length > 0 ? (
 				<details className={classes.advanced} open={advanced.some((setting) => errors[settingKey(setting.name)])}>
 					<summary>Advanced</summary>
-					<div className={classes.stepBody}>{advanced.map(field)}</div>
+					<Stack>{advanced.map(field)}</Stack>
 				</details>
 			) : null}
-			{settings.length === 0 && profiles.length === 0 ? <p className={classes.note}>This game needs no extra settings.</p> : null}
-		</div>
+			{settings.length === 0 && profiles.length === 0 ? <Text tone="muted">This game needs no extra settings.</Text> : null}
+		</Stack>
 	);
 }
 
@@ -175,7 +155,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 	const roles = preview?.ports.map((port) => port.role) ?? [];
 	const setPort = (role: PortRole, text: string) => change({ ports: { ...values.ports, [role]: text } });
 	return (
-		<div className={classes.stepBody}>
+		<Stack>
 			<TextField
 				label="Server name"
 				value={values.name}
@@ -186,7 +166,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				onChange={(event) => change({ name: event.target.value })}
 				onBlur={() => blur("name")}
 				adornment={
-					<IconButton label="Generate a server name" intent="secondary" onClick={() => change({ name: randomName() })}>
+					<IconButton label="Generate a server name" intent="neutral" onClick={() => change({ name: randomName() })}>
 						<MdAutorenew />
 					</IconButton>
 				}
@@ -215,52 +195,48 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				error={errors.rconPassword}
 				hint="Leave empty to have one generated"
 			/>
-			<p className={classes.note}>
+			<Text tone="muted" size="sm">
 				Passwords are sent once when the server is created and are never kept in this browser. After a refresh, enter them again.
-			</p>
+			</Text>
 			<Switch label="Private (hide from users without access)" checked={values.isPrivate} onCheckedChange={(isPrivate) => change({ isPrivate })} />
-			<fieldset className={classes.stepBody}>
-				<legend>Ports</legend>
-				<label className={classes.checkRow}>
-					<input type="radio" name="port-mode" checked={values.portMode === "auto"} onChange={() => change({ portMode: "auto" })} />
-					<span>Assign free ports automatically</span>
-				</label>
-				<label className={classes.checkRow}>
-					<input
-						type="radio"
-						name="port-mode"
-						checked={values.portMode === "manual"}
-						onChange={() =>
-							change({
+			<RadioGroup
+				label="Ports"
+				variant="cards"
+				value={values.portMode}
+				onChange={(mode) =>
+					mode === "auto"
+						? change({ portMode: "auto" })
+						: change({
 								portMode: "manual",
 								ports: Object.fromEntries(
 									PORT_ROLES.map((role) => [role, values.ports[role] || String(preview?.ports.find((p) => p.role === role)?.port ?? "")]),
 								) as WizardValues["ports"],
 							})
-						}
-					/>
-					<span>Choose the ports</span>
-				</label>
-				{values.portMode === "auto" ? (
-					<PortPreview preview={preview} loading={optionsLoading} />
-				) : (
-					<div className={classes.portGrid}>
-						{roles.map((role) => (
-							<TextField
-								key={role}
-								label={`${role === "rcon" ? "RCON" : role[0]?.toUpperCase() + role.slice(1)} port`}
-								inputMode="numeric"
-								autoComplete="off"
-								value={values.ports[role]}
-								error={errors[`ports.${role}`]}
-								onChange={(event) => setPort(role, event.target.value)}
-								onBlur={() => blur(`ports.${role}`)}
-							/>
-						))}
-					</div>
-				)}
-			</fieldset>
-		</div>
+				}
+				options={[
+					{ value: "auto", label: "Assign free ports automatically" },
+					{ value: "manual", label: "Choose the ports" },
+				]}
+			/>
+			{values.portMode === "auto" ? (
+				<PortPreview preview={preview} loading={optionsLoading} />
+			) : (
+				<div className={classes.portGrid}>
+					{roles.map((role) => (
+						<TextField
+							key={role}
+							label={`${role === "rcon" ? "RCON" : role[0]?.toUpperCase() + role.slice(1)} port`}
+							inputMode="numeric"
+							autoComplete="off"
+							value={values.ports[role]}
+							error={errors[`ports.${role}`]}
+							onChange={(event) => setPort(role, event.target.value)}
+							onBlur={() => blur(`ports.${role}`)}
+						/>
+					))}
+				</div>
+			)}
+		</Stack>
 	);
 }
 
@@ -273,61 +249,59 @@ export interface ReviewStepProps extends StepProps {
 }
 
 export function ReviewStep({ values, errors, change, options, game, profileName, hostName, edit }: ReviewStepProps) {
-	const eulaId = useId();
 	const eulaRequired = options?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false;
 	const settings = options?.settings ?? [];
-	const row = (label: string, value: string, step: StepId) => (
-		<div className={classes.summaryRow} key={label}>
-			<dt>{label}</dt>
-			<dd>{value}</dd>
-			<Button intent="secondary" onClick={() => edit(step)} aria-label={`Edit ${STEP_LABELS[step].toLowerCase()}: ${label}`}>
-				Edit
-			</Button>
-		</div>
-	);
+	const row = (label: string, value: string, step: StepId) => ({
+		label,
+		value: (
+			<span className={classes.summaryValue}>
+				<span>{value}</span>
+				<Button intent="neutral" variant="text" onClick={() => edit(step)} aria-label={`Edit ${STEP_LABELS[step].toLowerCase()}: ${label}`}>
+					Edit
+				</Button>
+			</span>
+		),
+	});
 	const storeUrl = game?.store_url.startsWith("https://") ? game.store_url : "";
 	return (
-		<div className={classes.stepBody}>
-			<dl className={classes.summary}>
-				{row("Game", game?.name ?? "", "game")}
-				{row("Host", hostName, "host")}
-				{row("Profile", profileName, "settings")}
-				{settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || `${setting.default} (suggested)`, "settings"))}
-				{row("Name", values.name.trim(), "access")}
-				{row("Join password", values.password ? "Set" : "None", "access")}
-				{row("Admin password", values.adminPassword ? "Set" : "None", "access")}
-				{row("RCON password", values.rconPassword ? "Set" : "Generated", "access")}
-				{row("Private", values.isPrivate ? "Yes" : "No", "access")}
-				{row(
-					"Ports",
-					values.portMode === "auto"
-						? "Automatic"
-						: PORT_ROLES.filter((role) => values.ports[role])
-								.map((role) => `${role} ${values.ports[role]}`)
-								.join(", "),
-					"access",
-				)}
-			</dl>
+		<Stack>
+			<KeyValueList
+				items={[
+					row("Game", game?.name ?? "", "game"),
+					row("Host", hostName, "host"),
+					row("Profile", profileName, "settings"),
+					...settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || `${setting.default} (suggested)`, "settings")),
+					row("Name", values.name.trim(), "access"),
+					row("Join password", values.password ? "Set" : "None", "access"),
+					row("Admin password", values.adminPassword ? "Set" : "None", "access"),
+					row("RCON password", values.rconPassword ? "Set" : "Generated", "access"),
+					row("Private", values.isPrivate ? "Yes" : "No", "access"),
+					row(
+						"Ports",
+						values.portMode === "auto"
+							? "Automatic"
+							: PORT_ROLES.filter((role) => values.ports[role])
+									.map((role) => `${role} ${values.ports[role]}`)
+									.join(", "),
+						"access",
+					),
+				]}
+			/>
 			{eulaRequired ? (
-				<div className={classes.stepBody}>
-					<label className={classes.checkRow}>
-						<input
-							type="checkbox"
-							checked={values.eulaAccepted}
-							aria-invalid={errors.eulaAccepted ? true : undefined}
-							aria-describedby={errors.eulaAccepted ? eulaId : undefined}
-							onChange={(event) => change({ eulaAccepted: event.target.checked })}
-						/>
-						<span>I accept the end user licence agreement of {game?.name ?? "this game"}</span>
-					</label>
+				<Stack gap="sm">
+					<Checkbox
+						label={`I accept the end user licence agreement of ${game?.name ?? "this game"}`}
+						checked={values.eulaAccepted}
+						error={errors.eulaAccepted}
+						onCheckedChange={(eulaAccepted) => change({ eulaAccepted })}
+					/>
 					{storeUrl ? (
 						<a href={storeUrl} target="_blank" rel="noopener noreferrer">
 							Read about the game (opens in a new tab)
 						</a>
 					) : null}
-					<FieldError id={eulaId} message={errors.eulaAccepted} />
-				</div>
+				</Stack>
 			) : null}
-		</div>
+		</Stack>
 	);
 }

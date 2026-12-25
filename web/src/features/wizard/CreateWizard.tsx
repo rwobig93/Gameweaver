@@ -1,7 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { Button, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
+import { ActionBar, Section, Stack } from "@/components/layout";
+import { Alert, Button, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { type CreateBody, type PortRole, wizardApi } from "./api";
@@ -249,33 +250,30 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 					))}
 				</ol>
 			</nav>
-			<h2 ref={headingRef} tabIndex={-1} className={classes.stepHeading}>
-				Step {index + 1} of {STEPS.length}: {STEP_LABELS[step]}
-			</h2>
 			{errorFields.length > 0 || submitError ? <ErrorSummary summaryRef={summaryRef} errors={errors} submitError={submitError} onGoTo={goTo} /> : null}
 			{loadError ? <ErrorState message={messageOf(loadError).text} requestId={messageOf(loadError).requestId} /> : null}
-			<div ref={bodyRef}>{body}</div>
-			<div className={classes.footer}>
-				<Button onClick={back} disabled={index === 0 || create.isPending}>
+			<Section headingRef={headingRef} title={`Step ${index + 1} of ${STEPS.length}: ${STEP_LABELS[step]}`}>
+				<div ref={bodyRef}>{body}</div>
+			</Section>
+			<ActionBar sticky>
+				<Button intent="neutral" className={classes.back} onClick={back} disabled={index === 0 || create.isPending}>
 					Back
 				</Button>
-				<div className={classes.footerEnd}>
-					{step === "review" ? (
-						<>
-							<Button type="button" pending={create.isPending} onClick={() => submit(false)}>
-								Create
-							</Button>
-							<Button type="button" variant="filled" pending={create.isPending} onClick={() => submit(true)}>
-								Create and start
-							</Button>
-						</>
-					) : (
-						<Button type="submit" variant="filled">
-							Next
+				{step === "review" ? (
+					<>
+						<Button type="button" intent="neutral" pending={create.isPending} onClick={() => submit(false)}>
+							Create
 						</Button>
-					)}
-				</div>
-			</div>
+						<Button type="button" variant="filled" pending={create.isPending} onClick={() => submit(true)}>
+							Create and start
+						</Button>
+					</>
+				) : (
+					<Button type="submit" variant="filled">
+						Next
+					</Button>
+				)}
+			</ActionBar>
 		</form>
 	);
 }
@@ -289,25 +287,28 @@ interface ErrorSummaryProps {
 
 function ErrorSummary({ summaryRef, errors, submitError, onGoTo }: ErrorSummaryProps) {
 	return (
-		<div ref={summaryRef} tabIndex={-1} role="alert" className={classes.summaryError}>
-			<h3>{submitError ? "The server was not created" : "Fix these before continuing"}</h3>
-			{submitError ? (
-				<p>
-					{submitError.text}
-					{submitError.requestId ? ` (request ${submitError.requestId})` : ""}
-				</p>
-			) : null}
-			<ul>
-				{Object.entries(errors).map(([field, message]) => (
-					<li key={field}>{message}</li>
-				))}
-			</ul>
-			{submitError ? (
-				<Button intent="secondary" onClick={() => onGoTo("access")}>
-					Review the details
-				</Button>
-			) : null}
-		</div>
+		<Alert ref={summaryRef} tabIndex={-1} tone="error" title={submitError ? "The server was not created" : "Fix these before continuing"}>
+			<Stack gap="sm">
+				{submitError ? (
+					<span>
+						{submitError.text}
+						{submitError.requestId ? ` (request ${submitError.requestId})` : ""}
+					</span>
+				) : null}
+				<ul>
+					{Object.entries(errors).map(([field, message]) => (
+						<li key={field}>{message}</li>
+					))}
+				</ul>
+				{submitError ? (
+					<div>
+						<Button intent="neutral" onClick={() => onGoTo("access")}>
+							Review the details
+						</Button>
+					</div>
+				) : null}
+			</Stack>
+		</Alert>
 	);
 }
 

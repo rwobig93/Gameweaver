@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Badge, type BadgeTone, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui";
+import { Section, Stack } from "@/components/layout";
+import { Badge, type BadgeTone, Button, EmptyState, ErrorState, ProgressBar, Skeleton, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
@@ -53,16 +54,18 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 
 	return (
 		<li className={classes.activity} aria-labelledby={titleId}>
-			<div className={classes.row}>
+			<Stack direction="row" gap="sm">
 				<strong id={titleId}>{kindLabel(activity.kind)}</strong>
-				<Badge tone={STATE_TONE[activity.state] ?? "neutral"}>{activity.state}</Badge>
-				<span className={classes.muted}>{formatDateTime(activity.created_at)}</span>
+				<Badge tone={STATE_TONE[activity.state] ?? "neutral"}>{kindLabel(activity.state)}</Badge>
+				<Text as="span" tone="muted" size="sm">
+					{formatDateTime(activity.created_at)}
+				</Text>
 				{active && activity.cancellable ? (
-					<Button intent="secondary" pending={cancel.isPending} onClick={() => cancel.mutate()} aria-label={`Cancel ${kindLabel(activity.kind)}`}>
+					<Button intent="neutral" pending={cancel.isPending} onClick={() => cancel.mutate()} aria-label={`Cancel ${kindLabel(activity.kind)}`}>
 						Cancel
 					</Button>
 				) : null}
-			</div>
+			</Stack>
 			{active ? (
 				<>
 					<ol className={classes.phases} aria-label="Phases">
@@ -71,9 +74,8 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 						))}
 						{phase ? <li aria-current="step">{phaseLabel(phase)}</li> : <li aria-current="step">Waiting for the host</li>}
 					</ol>
-					<progress
-						aria-label={`${kindLabel(activity.kind)} progress`}
-						max={100}
+					<ProgressBar
+						label={`${kindLabel(activity.kind)} progress`}
 						{...(activity.percent !== null && activity.percent !== undefined ? { value: activity.percent } : {})}
 					/>
 					<span className="gw-sr-only" role="status" aria-live="polite">
@@ -82,8 +84,12 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 				</>
 			) : null}
 			{active && phase === STEAM_GUARD_PHASE ? <SteamGuardPrompt activityId={activity.id} serverId={activity.server_id ?? ""} /> : null}
-			{activity.message ? <p className={classes.muted}>{activity.message}</p> : null}
-			{activity.state === "failed" && activity.error_code ? <p role="alert">Failed: {activity.error_code}</p> : null}
+			{activity.message ? <Text tone="muted">{activity.message}</Text> : null}
+			{activity.state === "failed" && activity.error_code ? (
+				<Text tone="error" role="alert">
+					Failed: {activity.error_code}
+				</Text>
+			) : null}
 		</li>
 	);
 }
@@ -104,12 +110,12 @@ export function ActivityTab({ serverId }: { serverId: string }) {
 	}
 	const items = query.data.items;
 	return (
-		<div className={classes.stack}>
-			<p className={classes.muted}>
+		<Section title="Recent activity">
+			<Text tone="muted" size="sm">
 				Finished commands are removed after the retention period an administrator sets (30 days by default), so this list only goes back that far.
-			</p>
+			</Text>
 			{items.length === 0 ? (
-				<EmptyState title="No activity yet" description="Starting, stopping, installing and backing up this server show up here." />
+				<EmptyState level={3} title="No activity yet" description="Starting, stopping, installing and backing up this server show up here." />
 			) : (
 				<ul className={classes.list} aria-label="Activity">
 					{items.map((activity) => (
@@ -117,6 +123,6 @@ export function ActivityTab({ serverId }: { serverId: string }) {
 					))}
 				</ul>
 			)}
-		</div>
+		</Section>
 	);
 }

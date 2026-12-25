@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SimpleTable } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
 import { Badge, Button, ConfirmDestructive, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
 import { AddGrantForm } from "@/features/people";
 import { describeError } from "@/lib/api/describeError";
@@ -6,7 +8,6 @@ import { queryKeys } from "@/lib/api/keys";
 import { formatDate } from "@/lib/format/dateTime";
 import { type Grant, serversApi } from "../api";
 import { useFailureToast } from "../notify";
-import classes from "../Servers.module.css";
 
 function AddGrant({ serverId }: { serverId: string }) {
 	const client = useQueryClient();
@@ -62,36 +63,37 @@ export function PermissionsTab({ serverId, canManage }: { serverId: string; canM
 		return <ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />;
 	}
 	return (
-		<div className={classes.stack}>
-			{query.data.length === 0 ? (
-				<EmptyState title="No grants" description="Only administrators and the owner can use this server until a grant is added." />
-			) : (
-				<div className={classes.tableWrap}>
-					<table className={classes.table}>
-						<caption className="gw-sr-only">Grants on this server</caption>
-						<thead>
-							<tr>
-								<th scope="col">Who</th>
-								<th scope="col">Permission</th>
-								<th scope="col">Since</th>
-								{canManage ? (
-									<th scope="col">
-										<span className="gw-sr-only">Actions</span>
-									</th>
-								) : null}
-							</tr>
-						</thead>
-						<tbody>
-							{query.data.map((grant) => (
-								<tr key={grant.id}>
-									<th scope="row">
-										{grant.principal_type} <code>{grant.principal_id}</code> {grant.owner ? <Badge tone="primary">Owner</Badge> : null}
-									</th>
-									<td>{levelOf(grant.permission)}</td>
-									<td>{formatDate(grant.created_at)}</td>
-									{canManage ? (
-										<td>
-											{grant.owner ? null : (
+		<Stack gap="lg">
+			<Section title="Grants" flush>
+				<SimpleTable
+					caption="Grants on this server"
+					rows={query.data}
+					rowKey={(grant) => grant.id}
+					empty={
+						<EmptyState level={3} title="No grants" description="Only administrators and the owner can use this server until a grant is added." />
+					}
+					columns={[
+						{
+							id: "who",
+							header: "Who",
+							primary: true,
+							cell: (grant) => (
+								<>
+									{grant.principal_type} <code>{grant.principal_id}</code> {grant.owner ? <Badge tone="primary">Owner</Badge> : null}
+								</>
+							),
+						},
+						{ id: "permission", header: "Permission", cell: (grant) => levelOf(grant.permission) },
+						{ id: "since", header: "Since", cell: (grant) => formatDate(grant.created_at) },
+						...(canManage
+							? [
+									{
+										id: "actions",
+										header: "Actions",
+										hideHeader: true,
+										align: "end" as const,
+										cell: (grant: Grant) =>
+											grant.owner ? null : (
 												<ConfirmDestructive
 													trigger={
 														<Button intent="error" aria-label={`Remove grant of ${grant.principal_type} ${grant.principal_id}`}>
@@ -103,16 +105,18 @@ export function PermissionsTab({ serverId, canManage }: { serverId: string; canM
 													consequences="The grant is removed. Access that comes from other grants stays."
 													onConfirm={() => remove.mutateAsync(grant)}
 												/>
-											)}
-										</td>
-									) : null}
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
-			)}
-			{canManage ? <AddGrant serverId={serverId} /> : null}
-		</div>
+											),
+									},
+								]
+							: []),
+					]}
+				/>
+			</Section>
+			{canManage ? (
+				<Section title="Add a grant">
+					<AddGrant serverId={serverId} />
+				</Section>
+			) : null}
+		</Stack>
 	);
 }

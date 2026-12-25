@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { MdFileDownload, MdRefresh } from "react-icons/md";
-import { Button, EmptyState, ErrorState, Select, Skeleton } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorState, Select, Skeleton } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { consoleApi, MAX_TAIL, toStream } from "./api";
@@ -55,10 +55,10 @@ export function LogViewer({ serverId, serverName }: LogViewerProps) {
 	const label = `${serverName ? `${serverName} ` : ""}${name}`;
 
 	return (
-		<div className={classes.console}>
+		<Card className={classes.console}>
 			<div className={classes.logPicker}>
-				<Select label="Log" options={logs.map((log) => ({ value: log.key, label: log.name }))} value={key} onValueChange={setChoice} />
-				<Button startIcon={<MdRefresh aria-hidden="true" />} pending={tail.isFetching} onClick={() => void tail.refetch()}>
+				<Select label="Log" showLabel options={logs.map((log) => ({ value: log.key, label: log.name }))} value={key} onValueChange={setChoice} />
+				<Button intent="neutral" startIcon={<MdRefresh aria-hidden="true" />} pending={tail.isFetching} onClick={() => void tail.refetch()}>
 					Refresh
 				</Button>
 				{list.data && !list.data.host_online ? <span className={classes.reason}>The host is offline, so logs cannot be read right now</span> : null}
@@ -73,12 +73,16 @@ export function LogViewer({ serverId, serverName }: LogViewerProps) {
 					fileName={`log-${serverId}`}
 					emptyText={tail.isPending ? "Loading" : "This log is empty"}
 					actions={
-						<Button startIcon={<MdFileDownload aria-hidden="true" />} onClick={() => window.location.assign(consoleApi.downloadUrl(serverId, key))}>
+						<Button
+							intent="neutral"
+							startIcon={<MdFileDownload aria-hidden="true" />}
+							onClick={() => window.location.assign(consoleApi.downloadUrl(serverId, key))}
+						>
 							Download full log
 						</Button>
 					}
 				/>
 			)}
-		</div>
+		</Card>
 	);
 }

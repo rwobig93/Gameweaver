@@ -1,4 +1,4 @@
-import { formatDuration, percent, serverStatus } from "./format";
+import { attentionReason, describeReason, formatDuration, percent, serverStatus } from "./format";
 
 describe("dashboard format", () => {
 	it("maps server states to the shared vocabulary", () => {
@@ -15,6 +15,15 @@ describe("dashboard format", () => {
 		[-5, "under a minute"],
 	])("formats %d ms as %s", (ms, text) => {
 		expect(formatDuration(ms)).toBe(text);
+	});
+
+	it("says state reasons in words and drops the ones that add nothing", () => {
+		expect(describeReason("user")).toBeNull();
+		expect(describeReason("host_reboot")).toBe("the host restarted");
+		expect(describeReason("disk full")).toBe("disk full");
+		expect(attentionReason("The server crashed (crash)")).toBe("The server crashed: the process ended unexpectedly");
+		expect(attentionReason("The server failed (user)")).toBe("The server failed");
+		expect(attentionReason("server_start failed")).toBe("Server start failed");
 	});
 
 	it("keeps gauge values within 0 to 100", () => {

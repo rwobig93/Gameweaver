@@ -152,19 +152,20 @@ export function LogList({ items, label, id, total, truncated = false, fileName =
 	return (
 		<div className={classes.console}>
 			<div className={classes.toolbar}>
-				<TextField
-					className={classes.search}
-					label="Search output"
-					type="search"
-					value={query}
-					onChange={(event) => setQuery(event.target.value)}
-					autoComplete="off"
-					spellCheck={false}
-				/>
+				<div className={classes.search}>
+					<TextField
+						label="Search output"
+						type="search"
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+						autoComplete="off"
+						spellCheck={false}
+					/>
+				</div>
 				<Switch label="Matches only" checked={matchesOnly} onCheckedChange={setMatchesOnly} disabled={needle === ""} />
 				<Switch label="Wrap lines" checked={wrap} onCheckedChange={setWrap} />
 				<Switch label="Timestamps" checked={timestamps} onCheckedChange={setTimestamps} />
-				<Button startIcon={<MdDownload aria-hidden="true" />} onClick={download} disabled={visible.length === 0}>
+				<Button intent="neutral" startIcon={<MdDownload aria-hidden="true" />} onClick={download} disabled={visible.length === 0}>
 					Download visible
 				</Button>
 				{actions}
@@ -193,7 +194,7 @@ export function LogList({ items, label, id, total, truncated = false, fileName =
 					</Button>
 				)}
 			</div>
-			<span role="status" className={classes.hidden}>
+			<span role="status" className="gw-sr-only">
 				{following ? "Following latest output" : "Paused. Scroll to the end or use Jump to latest to follow again"}
 			</span>
 		</div>

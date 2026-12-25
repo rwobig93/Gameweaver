@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { EntityCard } from "@/components/data";
 import { StatusBadge } from "@/components/status";
-import { ProgressBar } from "@/components/ui";
+import { ProgressBar, Text } from "@/components/ui";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { useTopic } from "@/lib/ws/useTopic";
@@ -39,44 +40,40 @@ export function HostCard({ host, now = Date.now }: HostCardProps) {
 	const memory = load ? percent(load.memoryUsedBytes, load.memoryTotalBytes) : 0;
 
 	return (
-		<li className={`${classes.cardWrap} ${online ? "" : "border-status-error"}`}>
-			<div className={classes.card}>
-				<div className={classes.cardBody}>
-					<div className={classes.cardTitle}>
-						<Link to="/hosts/$hostId" params={{ hostId: host.id }} className={classes.cardName}>
-							{host.name}
-						</Link>
-						<StatusBadge state={host.status} />
+		<EntityCard
+			title={
+				<Link to="/hosts/$hostId" params={{ hostId: host.id }}>
+					{host.name}
+				</Link>
+			}
+			subtitle={`${host.os} ${host.arch}`}
+			status={<StatusBadge state={host.status} />}
+			alertState={online ? undefined : "error"}
+		>
+			{online ? (
+				load ? (
+					<div className={classes.gauges}>
+						<div className={classes.gauge}>
+							<span>CPU {Math.round(load.cpuPercent)}%</span>
+							<ProgressBar label={`CPU of ${host.name}`} value={load.cpuPercent} />
+						</div>
+						<div className={classes.gauge}>
+							<span>
+								Memory {formatGiB(load.memoryUsedBytes)} of {formatGiB(load.memoryTotalBytes)}
+							</span>
+							<ProgressBar label={`Memory of ${host.name}`} value={memory} />
+						</div>
 					</div>
-					<span className={classes.cardGame}>
-						{host.os} {host.arch}
-					</span>
-					{online ? (
-						load ? (
-							<div className={classes.gauges}>
-								<div className={classes.gauge}>
-									<span>CPU {Math.round(load.cpuPercent)}%</span>
-									<ProgressBar label={`CPU of ${host.name}`} value={load.cpuPercent} />
-								</div>
-								<div className={classes.gauge}>
-									<span>
-										Memory {formatGiB(load.memoryUsedBytes)} of {formatGiB(load.memoryTotalBytes)}
-									</span>
-									<ProgressBar label={`Memory of ${host.name}`} value={memory} />
-								</div>
-							</div>
-						) : (
-							<span className={classes.cardGame}>Waiting for the first sample</span>
-						)
-					) : (
-						<p className={classes.offline} role="status">
-							{Number.isNaN(lastSeen)
-								? "Never connected"
-								: `Went offline at ${formatDateTime(lastSeen)} (down for ${formatDuration(now() - lastSeen)})`}
-						</p>
-					)}
-				</div>
-			</div>
-		</li>
+				) : (
+					<Text tone="muted" size="sm">
+						Waiting for the first sample
+					</Text>
+				)
+			) : (
+				<Text tone="error" size="sm" role="status">
+					{Number.isNaN(lastSeen) ? "Never connected" : `Went offline at ${formatDateTime(lastSeen)} (down for ${formatDuration(now() - lastSeen)})`}
+				</Text>
+			)}
+		</EntityCard>
 	);
 }

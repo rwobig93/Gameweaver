@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Button, Dialog, DialogClose, Select, Switch, TextField, useToast } from "@/components/ui";
+import { Button, Dialog, DialogClose, Select, Switch, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
@@ -23,21 +23,21 @@ function Preview({ serverId, form }: { serverId: string; form: FormState }) {
 	}
 	if (query.isError) {
 		return (
-			<p className={classes.muted} role="status">
+			<Text tone="muted" role="status">
 				{describeError(query.error).message}
-			</p>
+			</Text>
 		);
 	}
 	if (!query.data) {
 		return (
-			<p className={classes.muted} role="status">
+			<Text tone="muted" role="status">
 				Working out the next runs
-			</p>
+			</Text>
 		);
 	}
 	return (
 		<div>
-			<p className={classes.muted}>Next runs, shown in your time zone:</p>
+			<Text tone="muted">Next runs, shown in your time zone:</Text>
 			<ol className={classes.preview} aria-label="Next runs">
 				{query.data.next_runs.map((at) => (
 					<li key={at}>{formatDateTime(at)}</li>
@@ -150,7 +150,7 @@ export function ScheduleDialog({ serverId, schedule, defaultTz, trigger }: Sched
 			footer={
 				<>
 					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
+						<Button intent="neutral">Cancel</Button>
 					</DialogClose>
 					<Button variant="filled" pending={save.isPending} disabled={!valid} onClick={() => save.mutate()}>
 						Save
@@ -170,14 +170,16 @@ export function ScheduleDialog({ serverId, schedule, defaultTz, trigger }: Sched
 			>
 				<TextField label="Name" value={form.name} maxLength={64} error={errors.name} onChange={(event) => set({ name: event.target.value })} />
 				<Select
+					showLabel
 					label="Action"
 					value={form.action}
 					options={ACTIONS.map((a) => ({ value: a.value, label: a.label }))}
 					onValueChange={(value) => set({ action: value as TaskAction })}
 				/>
-				<p className={classes.muted}>{ACTIONS.find((a) => a.value === form.action)?.hint}</p>
+				<Text tone="muted">{ACTIONS.find((a) => a.value === form.action)?.hint}</Text>
 				<ActionFields form={form} set={set} />
 				<Select
+					showLabel
 					label="Ready-made schedules"
 					placeholder="Pick a ready-made schedule"
 					options={PRESETS.map((p) => ({ value: p.value, label: p.label }))}
@@ -190,6 +192,7 @@ export function ScheduleDialog({ serverId, schedule, defaultTz, trigger }: Sched
 				/>
 				<div className={classes.fields}>
 					<Select
+						showLabel
 						label="Schedule type"
 						value={form.kind}
 						options={[
@@ -225,6 +228,7 @@ export function ScheduleDialog({ serverId, schedule, defaultTz, trigger }: Sched
 						onChange={(event) => set({ warnBeforeMinutes: event.target.value })}
 					/>
 					<Select
+						showLabel
 						label="Warn through"
 						value={form.warnVia}
 						options={[
@@ -245,6 +249,7 @@ export function ScheduleDialog({ serverId, schedule, defaultTz, trigger }: Sched
 					/>
 				) : null}
 				<Select
+					showLabel
 					label="If the run was missed"
 					value={form.missedPolicy}
 					options={[

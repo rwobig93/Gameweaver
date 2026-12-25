@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui";
+import { Badge, RadioGroup } from "@/components/ui";
 import type { HostOption } from "./api";
 import classes from "./Wizard.module.css";
 
@@ -23,57 +23,42 @@ export interface HostPickerProps {
 	value: string;
 	onValueChange: (id: string) => void;
 	error?: string | undefined;
+	/** Id of the group, so other content can point at it. */
 	errorId: string;
 }
 
 /** Host choice: hosts that cannot take the game stay visible, disabled, with the reason. */
 export function HostPicker({ hosts, currencyName, value, onValueChange, error, errorId }: HostPickerProps) {
 	return (
-		<div
-			role="radiogroup"
-			aria-label="Host"
-			aria-invalid={error ? true : undefined}
-			aria-describedby={error ? errorId : undefined}
-			tabIndex={-1}
-			className={classes.choices}
-		>
-			{hosts.map((host) => {
-				const reasonId = `host-${host.id}-reason`;
+		<RadioGroup
+			id={errorId}
+			label="Host"
+			hideLabel
+			variant="cards"
+			error={error}
+			value={value}
+			onChange={onValueChange}
+			options={hosts.map((host) => {
 				const unaffordable = host.eligible && !host.affordable;
-				const blocked = !host.eligible || unaffordable;
 				const note = host.reason
 					? (REASON_TEXT[host.reason] ?? "This host cannot take the game")
 					: unaffordable
 						? `Not enough ${currencyName ?? "currency"}: a server costs ${host.cost} here`
 						: currencyName && host.cost > 0
 							? `Costs ${host.cost} ${currencyName}`
-							: null;
-				return (
-					<label key={host.id} className={classes.choice} data-disabled={blocked ? "true" : undefined}>
-						<input
-							type="radio"
-							name="host"
-							value={host.id}
-							checked={value === host.id}
-							disabled={blocked}
-							aria-describedby={note ? reasonId : undefined}
-							onChange={() => onValueChange(host.id)}
-						/>
-						<span className={classes.choiceBody}>
-							<span className={classes.choiceTitle}>{host.name}</span>
-							<span className={classes.choiceMeta}>
-								<Badge tone={host.status === "online" ? "success" : "neutral"}>{host.status}</Badge>
-								{host.os ? <Badge>{host.os === "windows" ? "Windows" : "Linux"}</Badge> : null}
-							</span>
-							{note ? (
-								<span id={reasonId} className={classes.reason}>
-									{note}
-								</span>
-							) : null}
+							: undefined;
+				return {
+					value: host.id,
+					disabled: !host.eligible || unaffordable,
+					hint: note,
+					label: (
+						<span className={classes.choiceLabel}>
+							{host.name} <Badge tone={host.status === "online" ? "success" : "neutral"}>{host.status}</Badge>{" "}
+							{host.os ? <Badge>{host.os === "windows" ? "Windows" : "Linux"}</Badge> : null}
 						</span>
-					</label>
-				);
+					),
+				};
 			})}
-		</div>
+		/>
 	);
 }

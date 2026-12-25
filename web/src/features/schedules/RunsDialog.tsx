@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { SimpleTable } from "@/components/data";
 import { Badge, type BadgeTone, Button, Dialog, DialogClose, EmptyState, ErrorState, Skeleton } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { schedulesApi } from "./api";
-import classes from "./Schedules.module.css";
 
 /** Badge colours of the run outcomes. */
 export const OUTCOME_TONE: Record<string, BadgeTone> = { running: "info", succeeded: "success", failed: "error", skipped: "warning", missed: "warning" };
@@ -18,33 +18,18 @@ function Runs({ serverId, scheduleId }: { serverId: string; scheduleId: string }
 	if (query.isError) {
 		return <ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} retryPending={query.isFetching} />;
 	}
-	if (query.data.length === 0) {
-		return <EmptyState title="No runs yet" description="Runs appear here when the schedule fires." />;
-	}
 	return (
-		<div className={classes.tableWrap}>
-			<table className={classes.table}>
-				<caption className="gw-sr-only">Runs of the schedule, newest first</caption>
-				<thead>
-					<tr>
-						<th scope="col">Due</th>
-						<th scope="col">Outcome</th>
-						<th scope="col">Details</th>
-					</tr>
-				</thead>
-				<tbody>
-					{query.data.map((run) => (
-						<tr key={run.id}>
-							<th scope="row">{formatDateTime(run.scheduled_for)}</th>
-							<td>
-								<Badge tone={OUTCOME_TONE[run.outcome] ?? "neutral"}>{run.outcome}</Badge>
-							</td>
-							<td>{run.message}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
+		<SimpleTable
+			caption="Runs of the schedule, newest first"
+			rows={query.data}
+			rowKey={(run) => run.id}
+			empty={<EmptyState level={3} title="No runs yet" description="Runs appear here when the schedule fires." />}
+			columns={[
+				{ id: "due", header: "Due", primary: true, cell: (run) => formatDateTime(run.scheduled_for) },
+				{ id: "outcome", header: "Outcome", cell: (run) => <Badge tone={OUTCOME_TONE[run.outcome] ?? "neutral"}>{run.outcome}</Badge> },
+				{ id: "details", header: "Details", cell: (run) => run.message },
+			]}
+		/>
 	);
 }
 
@@ -60,7 +45,7 @@ export function RunsDialog({ serverId, scheduleId, name, trigger }: { serverId: 
 			trigger={trigger}
 			footer={
 				<DialogClose asChild>
-					<Button intent="secondary">Close</Button>
+					<Button intent="neutral">Close</Button>
 				</DialogClose>
 			}
 		>

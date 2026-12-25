@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Card, Switch } from "@/components/ui";
+import { Card, Switch, Text } from "@/components/ui";
 import { MetricSummary } from "./MetricSummary";
 import classes from "./Metrics.module.css";
 import { MetricTable } from "./MetricTable";
@@ -24,7 +24,7 @@ export function MetricChart({ title, times, series, formatValue, formatTime }: M
 				<Switch label="Show as table" checked={table} onCheckedChange={setTable} />
 			</div>
 			{times.length === 0 ? (
-				<p className={classes.empty}>No data for this range yet</p>
+				<Text tone="muted">No data for this range yet</Text>
 			) : table ? (
 				<MetricTable caption={title} times={times} series={series} formatValue={formatValue} formatTime={formatTime} />
 			) : (

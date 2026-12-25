@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { MdCheckCircle, MdRefresh } from "react-icons/md";
+import { MdRefresh } from "react-icons/md";
 import { StatusBadge } from "@/components/status";
-import { Button } from "@/components/ui";
+import { Alert, Button, Text } from "@/components/ui";
 import { type AttentionItem, dashboardApi } from "./api";
 import classes from "./Dashboard.module.css";
-import { serverStatus } from "./format";
+import { attentionReason, serverStatus } from "./format";
 import { refreshDashboard } from "./refresh";
 
 function badgeState(item: AttentionItem): string {
@@ -21,7 +21,6 @@ function RestartButton({ item }: { item: AttentionItem }) {
 	return (
 		<Button
 			intent="warning"
-			variant="filled"
 			startIcon={<MdRefresh aria-hidden="true" />}
 			pending={restart.isPending}
 			onClick={() => restart.mutate()}
@@ -32,14 +31,10 @@ function RestartButton({ item }: { item: AttentionItem }) {
 	);
 }
 
-/** Crashed servers, offline hosts, recent failures and updates, each with a reason and one primary action. */
+/** Crashed servers, offline hosts, recent failures and updates, each with a reason and one action. */
 export function AttentionList({ items }: { items: readonly AttentionItem[] }) {
 	if (items.length === 0) {
-		return (
-			<p className={classes.allGood} role="status">
-				<MdCheckCircle aria-hidden="true" /> Nothing needs attention
-			</p>
-		);
+		return <Alert tone="success">Nothing needs attention</Alert>;
 	}
 	return (
 		<ul className={classes.attention} aria-label="Needs attention">
@@ -48,19 +43,23 @@ export function AttentionList({ items }: { items: readonly AttentionItem[] }) {
 					<StatusBadge state={badgeState(item)} />
 					<div className={classes.attentionText}>
 						<span className={classes.attentionName}>{item.name || item.entity_id}</span>
-						<span className={classes.attentionReason}>{item.reason}</span>
+						<Text as="span" tone="muted" size="sm">
+							{attentionReason(item.reason)}
+						</Text>
 					</div>
 					<div className={classes.attentionActions}>
 						{item.kind === "server_crashed" ? <RestartButton item={item} /> : null}
-						{item.entity_kind === "server" ? (
-							<Link to="/servers/$serverId" params={{ serverId: item.entity_id }} className={classes.viewLink}>
-								View<span className={classes.srOnly}> {item.name}</span>
-							</Link>
-						) : (
-							<Link to="/hosts/$hostId" params={{ hostId: item.entity_id }} className={classes.viewLink}>
-								View<span className={classes.srOnly}> {item.name}</span>
-							</Link>
-						)}
+						<Button asChild intent="neutral">
+							{item.entity_kind === "server" ? (
+								<Link to="/servers/$serverId" params={{ serverId: item.entity_id }}>
+									View<span className="gw-sr-only"> {item.name}</span>
+								</Link>
+							) : (
+								<Link to="/hosts/$hostId" params={{ hostId: item.entity_id }}>
+									View<span className="gw-sr-only"> {item.name}</span>
+								</Link>
+							)}
+						</Button>
 					</div>
 				</li>
 			))}

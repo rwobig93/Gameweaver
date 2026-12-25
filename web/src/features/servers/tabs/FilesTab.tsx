@@ -1,17 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { MdArrowUpward, MdCreateNewFolder, MdDescription, MdDownload, MdFolder, MdUploadFile } from "react-icons/md";
+import { MdArrowUpward, MdCreateNewFolder, MdDelete, MdDescription, MdDownload, MdDriveFileRenameOutline, MdFolder, MdUploadFile } from "react-icons/md";
+import { Section, Stack } from "@/components/layout";
 import {
+	Alert,
 	AlertDialog,
 	Button,
+	Card,
 	ConfirmDestructive,
 	Dialog,
 	DialogClose,
 	EmptyState,
 	ErrorState,
-	SectionHeader,
+	IconButton,
+	ProgressBar,
 	Skeleton,
 	Switch,
+	Text,
 	TextField,
 	useToast,
 } from "@/components/ui";
@@ -47,18 +52,26 @@ export function languageOf(path: string): "json" | "ini" | "xml" | "text" {
 function Crumbs({ path, onOpen }: { path: string; onOpen: (path: string) => void }) {
 	const parts = path === "" ? [] : path.split("/");
 	return (
-		<nav aria-label="Folder path" className={classes.row}>
-			<Button intent="secondary" onClick={() => onOpen("")} aria-current={path === "" ? "location" : undefined}>
-				Server folder
-			</Button>
-			{parts.map((part, index) => {
-				const target = parts.slice(0, index + 1).join("/");
-				return (
-					<Button key={target} intent="secondary" onClick={() => onOpen(target)} aria-current={index === parts.length - 1 ? "location" : undefined}>
-						{part}
-					</Button>
-				);
-			})}
+		<nav aria-label="Folder path">
+			<Stack direction="row" gap="sm">
+				<Button intent="neutral" variant="text" onClick={() => onOpen("")} aria-current={path === "" ? "location" : undefined}>
+					Server folder
+				</Button>
+				{parts.map((part, index) => {
+					const target = parts.slice(0, index + 1).join("/");
+					return (
+						<Button
+							key={target}
+							intent="neutral"
+							variant="text"
+							onClick={() => onOpen(target)}
+							aria-current={index === parts.length - 1 ? "location" : undefined}
+						>
+							{part}
+						</Button>
+					);
+				})}
+			</Stack>
 		</nav>
 	);
 }
@@ -108,38 +121,45 @@ function Editor({ serverId, path, canWrite, onDirtyChange }: { serverId: string;
 		return <ErrorState message={error} onRetry={() => void query.refetch()} />;
 	}
 	return (
-		<div className={classes.stack}>
-			<div className={classes.row}>
+		<Stack>
+			<Stack direction="row" gap="sm">
 				<strong>{path}</strong>
-				<span className={classes.muted}>{formatBytes(query.data.size_bytes)}</span>
+				<Text as="span" tone="muted">
+					{formatBytes(query.data.size_bytes)}
+				</Text>
 				{dirty ? <span role="status">Unsaved changes</span> : null}
-			</div>
+			</Stack>
 			{stale ? (
-				<div className={classes.banner} role="alert">
-					<span>The file changed on the host after you opened it. Reload it to see the new content; your edit is kept until you do.</span>
-					<Button
-						onClick={() => {
-							setStale(false);
-							change(null);
-							void query.refetch();
-						}}
-					>
-						Reload and discard my edit
-					</Button>
-				</div>
+				<Alert
+					tone="error"
+					action={
+						<Button
+							intent="neutral"
+							onClick={() => {
+								setStale(false);
+								change(null);
+								void query.refetch();
+							}}
+						>
+							Reload and discard my edit
+						</Button>
+					}
+				>
+					The file changed on the host after you opened it. Reload it to see the new content; your edit is kept until you do.
+				</Alert>
 			) : null}
 			<RawFileEditor label={`Contents of ${path}`} value={content} language={languageOf(path)} readOnly={!canWrite} onChange={(next) => change(next)} />
 			{canWrite ? (
-				<div className={classes.row}>
+				<Stack direction="row" gap="sm">
 					<Button variant="filled" pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
 						Save file
 					</Button>
-					<Button intent="secondary" disabled={!dirty} onClick={() => change(null)}>
+					<Button intent="neutral" disabled={!dirty} onClick={() => change(null)}>
 						Discard changes
 					</Button>
-				</div>
+				</Stack>
 			) : null}
-		</div>
+		</Stack>
 	);
 }
 
@@ -181,7 +201,7 @@ function NameDialog({
 			footer={
 				<>
 					<DialogClose asChild>
-						<Button intent="secondary">Cancel</Button>
+						<Button intent="neutral">Cancel</Button>
 					</DialogClose>
 					<Button variant="filled" pending={pending} disabled={value.trim() === ""} onClick={() => void submit()}>
 						{action}
@@ -284,26 +304,29 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 		});
 
 	return (
-		<div className={classes.stack}>
-			<SectionHeader
-				title="Files"
-				level={2}
-				actions={
-					canWrite ? (
-						<div className={classes.row}>
-							<Button startIcon={<MdCreateNewFolder aria-hidden="true" />} onClick={() => setCreating(true)}>
-								New folder
-							</Button>
-							<Button startIcon={<MdUploadFile aria-hidden="true" />} pending={upload.isPending} onClick={() => picker.current?.click()}>
-								Upload
-							</Button>
-							<Button intent="secondary" pending={repair.isPending} onClick={() => repair.mutate()}>
-								Repair permissions
-							</Button>
-						</div>
-					) : null
-				}
-			/>
+		<Section
+			title="Files"
+			actions={
+				canWrite ? (
+					<Stack direction="row" gap="sm">
+						<Button intent="neutral" startIcon={<MdCreateNewFolder aria-hidden="true" />} onClick={() => setCreating(true)}>
+							New folder
+						</Button>
+						<Button
+							intent="neutral"
+							startIcon={<MdUploadFile aria-hidden="true" />}
+							pending={upload.isPending}
+							onClick={() => picker.current?.click()}
+						>
+							Upload
+						</Button>
+						<Button intent="neutral" pending={repair.isPending} onClick={() => repair.mutate()}>
+							Repair permissions
+						</Button>
+					</Stack>
+				) : null
+			}
+		>
 			<input
 				ref={picker}
 				type="file"
@@ -319,10 +342,10 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 				}}
 			/>
 			{canWrite ? <Switch label="Replace files that already exist when uploading" checked={replace} onCheckedChange={setReplace} /> : null}
-			{progress !== null ? <progress aria-label="Upload progress" max={1} value={progress} /> : null}
+			{progress !== null ? <ProgressBar label="Upload progress" max={1} value={progress} /> : null}
 			<Crumbs path={directory} onOpen={open} />
 			<div className={classes.split}>
-				<div>
+				<Card>
 					{listing.isPending ? (
 						<div role="status" aria-label="Loading files">
 							<Skeleton shape="block" />
@@ -333,7 +356,7 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 						<>
 							<ul className={classes.fileList} aria-label={`Files in ${directory || "the server folder"}`}>
 								{directory !== "" ? (
-									<li>
+									<li className={classes.fileRow}>
 										<button type="button" className={classes.fileButton} onClick={() => open(parentOf(directory))}>
 											<MdArrowUpward aria-hidden="true" /> Up one folder
 										</button>
@@ -343,7 +366,7 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 									const path = joinPath(directory, entry.name);
 									const isDir = entry.kind === "dir";
 									return (
-										<li key={entry.name} className={classes.row}>
+										<li key={entry.name} className={classes.fileRow}>
 											<button
 												type="button"
 												className={classes.fileButton}
@@ -363,25 +386,20 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 												{entry.kind === "file" ? <span className={classes.size}>{formatBytes(entry.size_bytes)}</span> : null}
 											</button>
 											{entry.kind === "file" ? (
-												<Button
-													intent="secondary"
-													aria-label={`Download ${entry.name}`}
-													onClick={() => void download(entry)}
-													startIcon={<MdDownload aria-hidden="true" />}
-												>
-													<span className="gw-sr-only">Download</span>
-												</Button>
+												<IconButton label={`Download ${entry.name}`} intent="neutral" onClick={() => void download(entry)}>
+													<MdDownload />
+												</IconButton>
 											) : null}
 											{canWrite && (entry.kind === "file" || isDir) ? (
 												<>
-													<Button intent="secondary" aria-label={`Rename ${entry.name}`} onClick={() => setRenaming(entry)}>
-														Rename
-													</Button>
+													<IconButton label={`Rename ${entry.name}`} intent="neutral" onClick={() => setRenaming(entry)}>
+														<MdDriveFileRenameOutline />
+													</IconButton>
 													<ConfirmDestructive
 														trigger={
-															<Button intent="error" aria-label={`Delete ${entry.name}`}>
-																Delete
-															</Button>
+															<IconButton label={`Delete ${entry.name}`} intent="error">
+																<MdDelete />
+															</IconButton>
 														}
 														targetName={entry.name}
 														verb="Delete"
@@ -399,19 +417,19 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 									);
 								})}
 							</ul>
-							{listing.data.entries.length === 0 ? <EmptyState title="Empty folder" description="This folder has no files." /> : null}
-							{listing.data.truncated ? <p className={classes.muted}>Only the first entries are shown.</p> : null}
-							{listing.data.skipped > 0 ? <p className={classes.muted}>{listing.data.skipped} entries with unusable names are hidden.</p> : null}
+							{listing.data.entries.length === 0 ? <EmptyState level={3} title="Empty folder" description="This folder has no files." /> : null}
+							{listing.data.truncated ? <Text tone="muted">Only the first entries are shown.</Text> : null}
+							{listing.data.skipped > 0 ? <Text tone="muted">{listing.data.skipped} entries with unusable names are hidden.</Text> : null}
 						</>
 					)}
-				</div>
-				<div>
+				</Card>
+				<Card>
 					{selected ? (
 						<Editor key={selected} serverId={serverId} path={selected} canWrite={canWrite} onDirtyChange={setEditorDirty} />
 					) : (
-						<p className={classes.muted}>Choose a file to view or edit it.</p>
+						<Text tone="muted">Choose a file to view or edit it.</Text>
 					)}
-				</div>
+				</Card>
 			</div>
 			{creating ? (
 				<NameDialog
@@ -465,6 +483,6 @@ export function FilesTab({ serverId, canWrite, onDirtyChange }: FilesTabProps) {
 					next?.();
 				}}
 			/>
-		</div>
+		</Section>
 	);
 }

@@ -36,7 +36,7 @@ export function MetricsPanel({ serverId, initialRange = "1h" }: MetricsPanelProp
 			) : metrics.isPending ? (
 				<Skeleton shape="block" />
 			) : (
-				<div className={classes.grid2}>
+				<div className={classes.pairs}>
 					<MetricChart
 						title="CPU use"
 						times={times}

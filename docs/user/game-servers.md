@@ -300,7 +300,7 @@ A server opens at `/servers/<id>`. The header shows the name, game, host, the li
 
 ![Server overview](../images/screenshots/server-overview.png)
 
-The bar below the header stays in view while you scroll. **Edit** switches the Config tab to edit mode; **Save** stores all changes together and **Cancel** drops them. Leaving the page with unsaved changes asks first. The header also has a **Watch** button (**Watching** once on; owners see **Owner - always notified**) that decides whether you are told when the server crashes or a backup fails. Favourite, Ownership and Delete sit in the same bar (in a menu on a narrow screen). Delete needs you to type the server name and says how many backups the server has; they are kept unless you tick the box
+The header holds the server's state and its actions. **Edit** opens the Config tab in edit mode, where a bar that stays in view while you scroll has **Save** (all changes together) and **Cancel**. Leaving the page with unsaved changes asks first. The header also has a **Watch** button (**Watching** once on; owners see **Owner - always notified**) that decides whether you are told when the server crashes or a backup fails. Favourites, **Transfer ownership**, **Kill process** and **Delete server** are in the menu at the end of the header. Delete needs you to type the server name and says how many backups the server has; they are kept unless you tick the box
 
 The tabs are part of the address (`?tab=`), so a reload or Back returns to the same tab
 

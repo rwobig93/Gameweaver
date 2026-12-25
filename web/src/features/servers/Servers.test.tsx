@@ -242,10 +242,10 @@ describe("ServerDetailPage", () => {
 		vi.spyOn(backupsApi, "list").mockResolvedValue([{ id: "b1" }, { id: "b2" }] as never);
 		const remove = vi.spyOn(serversApi, "remove").mockResolvedValue();
 		await renderWithApp(page());
-		await user.click(await screen.findByRole("button", { name: "Delete" }));
+		await user.click(await screen.findByRole("button", { name: "More server actions" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Delete server" }));
 		expect(await screen.findByLabelText("Also delete 2 backups")).not.toBeChecked();
-		const buttons = screen.getAllByRole("button", { name: "Delete" });
-		const action = buttons[buttons.length - 1] as HTMLElement;
+		const action = screen.getByRole("button", { name: "Delete" });
 		expect(action).toBeDisabled();
 		await user.type(screen.getByLabelText("Type Alpha to confirm"), "Alph");
 		expect(action).toBeDisabled();
@@ -353,9 +353,12 @@ describe("ServerDetailPage", () => {
 		await renderWithApp(page("overview", () => undefined, { userId: "u9", admin: false, verbs: [] }));
 		expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
 		expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("tab", { name: "Permissions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("tab", { name: "Console" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "More server actions" }));
+		expect(await screen.findByRole("menuitem", { name: "Add to favourites" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Delete server" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Transfer ownership" })).not.toBeInTheDocument();
 	});
 
 	it("offers nothing the session does not prove while the summary loads", async () => {

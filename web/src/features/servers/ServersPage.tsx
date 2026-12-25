@@ -4,11 +4,13 @@ import { useState } from "react";
 import { MdAdd, MdPlayArrow, MdStop } from "react-icons/md";
 import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
+import { PageHeader, PageLayout } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
-import { Button, EmptyState, useToast } from "@/components/ui";
+import { Button, Card, Checkbox, EmptyState, Text, useToast } from "@/components/ui";
 import { dashboardApi } from "@/features/dashboard/api";
 import { serverStatus } from "@/features/dashboard/format";
 import { hostsApi } from "@/features/hosts/api";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { useTopic } from "@/lib/ws/useTopic";
@@ -54,6 +56,7 @@ export function ServersPage() {
 	const { search } = controls;
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const [working, setWorking] = useState(false);
+	const breadcrumbs = useBreadcrumbs();
 
 	const query = useQuery({
 		queryKey: listQueryKey(queryKeys.servers.lists(), search),
@@ -119,12 +122,10 @@ export function ServersPage() {
 			id: "select",
 			header: "Select",
 			cell: (server) => (
-				<input
-					type="checkbox"
-					className={classes.select}
-					aria-label={`Select ${server.name}`}
+				<Checkbox
+					label={<span className="gw-sr-only">Select {server.name}</span>}
 					checked={selected.has(server.id)}
-					onChange={() => toggle(server.id)}
+					onCheckedChange={() => toggle(server.id)}
 				/>
 			),
 		},
@@ -158,23 +159,24 @@ export function ServersPage() {
 			title="No game servers"
 			description="Create a server to run a game on one of your hosts."
 			action={
-				<Link to="/servers/new">
-					<Button startIcon={<MdAdd aria-hidden="true" />}>Create a server</Button>
-				</Link>
+				<Button asChild startIcon={<MdAdd aria-hidden="true" />}>
+					<Link to="/servers/new">Create a server</Link>
+				</Button>
 			}
 		/>
 	);
 
 	return (
-		<div className={classes.stack}>
-			<div className={classes.heading}>
-				<h1>Servers</h1>
-				<Link to="/servers/new">
-					<Button variant="filled" startIcon={<MdAdd aria-hidden="true" />}>
-						New server
+		<PageLayout>
+			<PageHeader
+				title="Servers"
+				breadcrumbs={breadcrumbs}
+				actions={
+					<Button asChild variant="filled" startIcon={<MdAdd aria-hidden="true" />}>
+						<Link to="/servers/new">New server</Link>
 					</Button>
-				</Link>
-			</div>
+				}
+			/>
 			<ListToolbar
 				searchLabel="Search servers"
 				text={controls.text}
@@ -182,8 +184,10 @@ export function ServersPage() {
 				filters={filters}
 				onFilterChange={controls.setFilter}
 			/>
-			<div className={classes.row}>
-				<span role="status">{chosen.length === 0 ? "Select servers to start or stop several at once" : `${chosen.length} selected`}</span>
+			<Card className={classes.bulk}>
+				<Text as="span" tone="muted" role="status">
+					{chosen.length === 0 ? "Select servers to start or stop several at once" : `${chosen.length} selected`}
+				</Text>
 				<Button
 					intent="success"
 					startIcon={<MdPlayArrow aria-hidden="true" />}
@@ -194,7 +198,7 @@ export function ServersPage() {
 					Start selected
 				</Button>
 				<Button
-					intent="error"
+					intent="neutral"
 					startIcon={<MdStop aria-hidden="true" />}
 					pending={working}
 					disabled={chosen.length === 0 || !chosen.some((server) => isRunning(server))}
@@ -203,11 +207,11 @@ export function ServersPage() {
 					Stop selected
 				</Button>
 				{chosen.length > 0 ? (
-					<Button intent="secondary" onClick={() => setSelected(new Set())}>
+					<Button intent="neutral" onClick={() => setSelected(new Set())}>
 						Clear selection
 					</Button>
 				) : null}
-			</div>
+			</Card>
 			<DataTable
 				label="Servers"
 				columns={columns}
@@ -225,6 +229,6 @@ export function ServersPage() {
 				viewKey={JSON.stringify(search)}
 			/>
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
-		</div>
+		</PageLayout>
 	);
 }

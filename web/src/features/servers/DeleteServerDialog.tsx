@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { AlertDialog, Switch, TextField } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { AlertDialog, Switch, Text, TextField } from "@/components/ui";
 import { queryKeys } from "@/lib/api/keys";
 import { backupsApi, type Server } from "./api";
-import classes from "./Servers.module.css";
 
 export interface DeleteServerDialogProps {
 	server: Server;
@@ -53,7 +53,7 @@ export function DeleteServerDialog({ server, open, onOpenChange, onDelete }: Del
 			actionPending={pending}
 			onAction={() => void confirm()}
 		>
-			<div className={classes.stack}>
+			<Stack>
 				<TextField
 					label={`Type ${server.name} to confirm`}
 					value={typed}
@@ -66,10 +66,8 @@ export function DeleteServerDialog({ server, open, onOpenChange, onDelete }: Del
 					checked={alsoBackups}
 					onCheckedChange={setAlsoBackups}
 				/>
-				<p className={classes.muted}>
-					{alsoBackups ? "The backups are deleted with the server." : "The backups are kept and can still be downloaded."}
-				</p>
-			</div>
+				<Text tone="muted">{alsoBackups ? "The backups are deleted with the server." : "The backups are kept and can still be downloaded."}</Text>
+			</Stack>
 		</AlertDialog>
 	);
 }
