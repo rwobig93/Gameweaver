@@ -2,14 +2,20 @@
 
 Audience: people who install and run Gameweaver.
 
-This page covers the first sign-in on a new installation. Install the server first (see the install pages in the [user guide](README.md)).
+This page creates the first admin, sets up email and signs you in. Install the server first: [Docker](install-server-docker.md), [Linux](install-server-linux.md) or [Windows](install-server-windows.md).
 
 ## Create the first admin
 
-1. Open the server's address in a browser. A new installation has no accounts, so every page sends you to the setup page.
-2. Read the setup token from the `setup-token` file in the server's data directory. The server also printed it once to standard output on the first start (see [accounts](accounts.md#create-the-first-admin) for where that is per install).
-3. Enter the token, an admin username, an email address and a password. The password needs 12 to 128 characters; there are no other rules, so a long phrase works. You can paste into every field and use a password manager or the generate button.
-4. Select **Create admin account**. You are signed in and the setup continues with the email step.
+1. Open the server's address in a browser. A new installation has no accounts, so every page sends you to the setup page
+2. Get the setup token (table below)
+3. Enter the token, a username, an email address and a password of 12 to 128 characters
+4. Select **Create admin account**. You are signed in and the setup continues with email
+
+| Install | Where the setup token is |
+| --- | --- |
+| Linux | `sudo cat /var/lib/gameweaver/setup-token` |
+| Windows | `%ProgramData%\Gameweaver\data\setup-token` |
+| Docker | `docker compose logs gameweaver`, from the first start |
 
 The token works once. After setup the setup page no longer exists (it shows "Page not found") and the token file is deleted. A second factor is optional and can be turned on later.
 

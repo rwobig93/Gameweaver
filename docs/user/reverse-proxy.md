@@ -2,6 +2,21 @@
 
 Audience: people who run the Gameweaver server and want HTTPS in front of it.
 
+## Set it up
+
+1. Pick an example below and put your host name in it
+2. Set the two [server settings](#server-settings) and restart the server
+3. Start the proxy
+4. Check it:
+
+   ```bash
+   curl -fsS https://gameweaver.example.com/healthz
+   ```
+
+   The command ends without an error. Then sign in with a browser
+
+Allow game hosts to reach port 7443.
+
 ## When to use a proxy
 
 The server listens on `127.0.0.1:8080` over plain HTTP by default, so the web UI is only reachable from the same machine. Choose one way to serve it to browsers:
@@ -23,7 +38,7 @@ Set both keys in `server.toml` when a proxy is in front:
 
 | Key | Value | Why |
 | --- | --- | --- |
-| `http.public_url` | `https://gw.example.com` | The address users type. It limits the WebSocket origin in the Content-Security-Policy and is used for links. |
+| `http.public_url` | `https://gameweaver.example.com` | The address users type. It limits the WebSocket origin in the Content-Security-Policy and is used for links. |
 | `http.trusted_proxies` | `["127.0.0.1"]` or the proxy's address or CIDR range | Only these peers may set `X-Forwarded-For` and `X-Forwarded-Proto`. The server then uses the real client address and sends HSTS. Headers from any other peer are ignored. |
 
 Keep `http.bind` on the loopback address, or on a private interface the proxy reaches, so clients cannot bypass the proxy.

@@ -69,6 +69,9 @@ Cells that say `none` point at a numbered gap below. Command-line installs have 
 | Docker install | [Start the server](../user/install-server-docker.md#start-the-server) | none (command-line install) |
 | Linux install (tarball, deb, rpm) | [Install](../user/install-server-linux.md#install) | none (command-line install) |
 | Windows install (zip, setup program) | [Install](../user/install-server-windows.md#install) | none (command-line install) |
+| Download and check a release | [Check on Linux](../user/download-and-verify.md#check-on-linux), [Check on Windows](../user/download-and-verify.md#check-on-windows) | none (command-line install) |
+| Gameweaver backup and recovery | [Back up on Linux](../user/backup-and-recovery.md#back-up-on-linux), [Move to a new machine](../user/backup-and-recovery.md#move-to-a-new-machine) | none (command-line) |
+| Woven install from a release | [Install from a release](../user/install-woven.md#install-from-a-release) | none (command-line install) |
 | Reverse proxy | [Requirements for every proxy](../user/reverse-proxy.md#requirements-for-every-proxy) | none (configuration files) |
 
 ## Gaps

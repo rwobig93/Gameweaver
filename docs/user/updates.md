@@ -1,232 +1,182 @@
 # Updates
 
-Audience: people who run a Gameweaver server or a host with Woven
+Audience: people who run a Gameweaver server or a host with Woven.
 
-Gameweaver and Woven install their own updates through a small separate program, the update helper. This page explains how to update and roll back the server from the web UI, what the update check contacts, how to back up and restore the database, what the helper is allowed to do, where it keeps its records and how to recover after an interrupted update.
+This page shows how to update and roll back Gameweaver and Woven, and where updates come from.
 
 ## Update the server from the web UI
 
-You need the `system.update` permission (Admins have it). Apply and Rollback ask for a fresh MFA code when you use MFA.
+You need the `system.update` permission. Admins have it.
 
-1. Open **Admin > Updates**. The page shows the running version, how the server was installed and the latest release the last check found
-2. Press **Check now** to look for a release immediately, or wait for the check that runs every 12 hours
-3. Read the release notes, then press **Apply**. The page lists what happens before it starts and refuses early, before anything is downloaded or stopped, when the update cannot run
-4. Follow the progress: download, maintenance, database snapshot, hand-over to the helper, install, health check and confirmation. The page reconnects by itself while the server restarts
-5. When the page shows **Confirmed**, the update is done. When it shows **Rolled back**, the previous version is running again and the reason is shown
+1. Open **Admin > Updates**
+2. Choose **Check now**, or wait for the check that runs every 12 hours
+3. Read the release notes, then choose **Apply**
+4. Wait while the page follows the update. It reconnects by itself when the server restarts
+5. The update is done when the page shows **Confirmed**
 
-While an update or rollback runs, the server is in maintenance mode: pages and reads keep working, but changes are refused with "the server is being updated", background jobs pause and Woven hosts hold their reports until the server is back.
+**Rolled back** means the new version did not start properly. The previous version runs again and the page shows the reason.
 
-### What the update check contacts
+During an update you can read pages but cannot change anything.
 
-The check downloads two files over HTTPS: the release manifest at `updates.manifest_url` and its signature next to it (`<url>.minisig2`). Nothing about your server is sent: no telemetry, no install id, no usage data. A manifest whose signature or content fails verification is ignored and the holders of `system.update` get a notification. The check is on by default; turn it off with `updates.check_enabled` in **Admin > Settings > Updates**, and then nothing is fetched at all.
-
-When a newer version is found, everyone with `system.update` gets an `update_available` notification once per version, in the channels they chose in their notification preferences.
-
-### Where releases live
-
-Releases are published in the Gameweaver project's package registry on its GitLab server, where `<registry>` is `https://<gitlab-host>/api/v4/projects/<project id>/packages/generic`:
-
-| Address | Content |
+| Installed with | Update from the web page |
 | --- | --- |
-| `<registry>/gameweaver-latest/stable/manifest.json` | The newest release's manifest and, next to it, its signature. Release builds check this address by default |
-| `<registry>/gameweaver/<version>/<file>` | Every file of a release. Files never change once published |
-
-The project's **Deploy > Releases** page lists each version with its release notes and a link to every file. To check somewhere else, for example a mirror, set `updates.manifest_url` in **Admin > Settings > Updates**; the manifest and its files still have to be signed with the release keys.
-
-### Install kinds
-
-| Installed with | In-app update |
-| --- | --- |
-| `.deb` or `.rpm` package | Yes. The new package and the matching `gameweaver-update-helper` package are installed together |
-| Linux tarball (`install.sh`) | Yes |
-| Windows zip (`install.ps1`) or installer | Yes |
-| Docker image | No. Pull the new image by digest and recreate the container, see [Docker](#upgrade-a-docker-install) |
-| Anything else (built from source, copied by hand) | No. Update it the way you installed it |
-
-The install kind comes from the installer's `install-kind` file, which only root or Administrators can write.
-
-### Automatic install
-
-With `updates.auto_install` on, the update check installs a new release by itself. It never installs a version that failed on this server before, and on PostgreSQL it installs only when a database snapshot can be taken (it never gives the acknowledgement below for you).
-
-### PostgreSQL client tools
-
-On PostgreSQL the snapshot needs `pg_dump` and `pg_restore` of the same major version as the database server (or newer). The server uses them only from `updates.pg_bin_dir` in the config file or from `PATH` directories owned by root (Administrators on Windows) and not writable by others. The database role must own Gameweaver's schema and be allowed to create schemas in the database.
-
-When the tools or privileges are missing, Apply explains what is missing, with the version found and the version needed. You can then either install the tools (for example `postgresql-client-16`) and check again, or tick **I understand a rollback will not restore the database** to update without a snapshot. That acknowledgement is recorded in the audit log as `update.ack_no_db_rollback`.
-
-SQLite needs nothing extra.
-
-## Woven updates for hosts
-
-Every server install carries the signed Woven installers of its own release, the Woven bundle. By default hosts update to that bundled version, so the server needs no internet access for Woven updates and hosts stay on the server's release.
-
-Choose where hosts get Woven updates with `updates.woven_source` in **Admin > Settings > Updates** (needs `system.update`; a fresh MFA code when you use MFA):
-
-| `updates.woven_source` | Hosts are offered | "Update available" means |
-| --- | --- | --- |
-| `server` (default) | The Woven bundled with this server | The host runs an older Woven than this server, and the bundle has a package for the host's install kind and system |
-| `release` | The latest Woven release from the update manifest | The update check found a newer Woven release with a package for the host; needs `updates.check_enabled` |
-
-A host that already runs a newer Woven than the target (for example after a server rollback) is shown as newer, never offered a downgrade. Hosts whose Woven was not installed by an installer cannot update themselves.
-
-### Where the bundle lives
-
-| Server installed with | Bundle folder |
-| --- | --- |
-| Linux tarball | `/opt/gameweaver/share/woven-bundle/` |
-| `.deb` or `.rpm` package, Docker image | `/usr/share/gameweaver/woven-bundle/` |
-| Windows zip or installer | `%ProgramFiles%\Gameweaver\Server\woven-bundle\` |
-| Anything else | None, unless `updates.woven_bundle_dir` is set in the config file |
-
-The folder is owned by root (Administrators on Windows) and replaced together with the server by installs, updates and rollbacks. When the server starts, it checks the bundle in the background: the signature of `woven-bundle.json`, that it is for this server's version, and the size and SHA-256 of every file. **Admin > Updates** shows the result under **Woven for hosts**. A missing or failed bundle offers nothing from it, and everyone with `system.update` gets a notification. Woven, the update helper and the install scripts check the signature and the files again themselves.
-
-### Release fallback
-
-With `updates.woven_release_fallback` on, a host the bundle cannot serve (bundle missing, bundle failed its check, or no package for the host) is offered the latest Woven release instead. It is off by default. It only offers the release the update check already found, so it also needs `updates.check_enabled`; the server downloads that release's package from the release server only when you push it to a host. A fallback target can be newer than this server. While hosts use it, **Admin > Updates** shows "Release fallback in use for N hosts" with the reason, and everyone with `system.update` is told once. With `updates.woven_source` set to `release` the setting has no effect.
-
-### Update Woven on a host
-
-On a host's page, **Update Woven to <version>** shows where the version comes from: "Bundled with this server", "Latest release" or "Latest release (fallback)" with the reason the bundle cannot be used. It needs `host.manage` on the host and, when you use MFA, a fresh code (`auth.stepup.updates`). The confirmation says what happens:
-
-- running game servers keep running and are re-attached by the new Woven; a new shim version is used from each server's next restart
-- Woven first waits up to 15 minutes for running commands such as installs, updates and backups; if they are still running then, the update fails with `busy` and nothing changes
-- a version the host already failed or rolled back needs an extra confirmation
-- a release target can be newer than this server
-- a **Release notes** link opens the notes of the target version in a new tab; it comes from the signed manifest and is left out when the manifest has none
-
-The page then follows the update: verifying, downloading, staging, restarting. It succeeds when the host reconnects with the new version, fails when the host comes back on the old one, and expires after 15 minutes without either.
-
-On the hosts list, **Update Woven** pushes several hosts in stages of N at a time (5 by default). Each host gets its own target and package; hosts without an available update are listed as skipped with the reason, hosts that already failed a version are skipped, and a stage that fails stops the next ones. The dialog links the release notes of each target version when the manifest has them. The page must stay open while the stages run.
-
-How the server gets the package depends on the source. From the bundle, nothing is downloaded from the internet. From a release (the source `release` or the fallback), the server downloads the package from the release server after the push, checks its size and SHA-256 against the signed manifest, keeps only the newest version in `<data dir>/woven-release/`, and checks the file again on every download. Either way the host downloads the package from the server over its own certificate, only while its update runs, and Woven and the update helper check the signature, the hash, the version (never older than one they already saw) and that the package is for their own install kind and system.
-
-### What a Woven rollback restores
-
-The update helper keeps the previous Woven and a copy of Woven's settings database (`woven.db`: queued results, local secrets, settings) taken just before the update. If the new Woven does not report healthy within 6 minutes, the helper puts the previous Woven back and Woven restores that copy before it starts. The runtime database (`runtime.db`: running servers, their launch secrets and the command journal) is never copied or restored, so the previous Woven still re-attaches every running game server, including servers started by the new version. The host's page and the update's activity show the rolled back version and the reason, and the version is marked as failed on that host.
-
-For `.deb`, `.rpm` and Windows installer hosts, the helper rolls back by reinstalling the previous package, so it needs that package in its records; without it the update is refused before anything stops. See [keep the installed package for rollbacks](#keep-the-installed-package-for-rollbacks).
-
-### Automatic Woven updates
-
-With `updates.woven_auto_update` on (off by default; needs `system.update` and, when you use MFA, a fresh code), the server pushes the Woven bundled with it to hosts after a confirmed server update:
-
-1. The server runs the new version, its update is confirmed (or, after an upgrade outside the web UI, it started and passed its readiness check), and the bundle is verified.
-2. It waits 30 minutes from its start on that version, so you can roll the server back first. Turning the setting on later starts at once.
-3. It pushes one canary host. Once a host succeeded, it pushes up to 5 hosts at a time, each batch after the previous one finished.
-4. A failed or expired update pauses the rollout and everyone with `system.update` gets a notification. **Resume** or **Cancel** it under **Automatic Woven updates** in **Admin > Updates**. A host that was `busy` goes to the end of the queue, three tries at most.
-
-Only enabled, online hosts whose target is the bundled version are pushed; hosts on a release or fallback target, hosts that already failed the version, and newer or up-to-date hosts are listed as skipped with the reason. Hosts that come online later, including newly added ones with an older Woven, are queued while the rollout is open. Nothing is pushed in maintenance, while a server update or rollback runs, after a server rollback, or with `updates.woven_source` set to `release`. Turning the setting off cancels the queued hosts and lets running updates finish. A server restart does not lose the rollout: its queue is kept in the database, hosts already pushed are not pushed again, and the rollout continues when the hosts reconnect (or stays cancelled if you turned the setting off meanwhile). Automatic pushes are audited with the actor `system` and the reason `auto_update`, and reach hosts of every owner.
-
-## Roll back an update
-
-After a confirmed update, **Rollback** on the Updates page puts the previous version back:
-
-- Within 7 days of the update, the rollback also restores the database snapshot taken before the update. Changes made since then are undone, except the audit log, which keeps everything
-- After 7 days, the snapshot is no longer offered. When the update did not change the database schema, you can still roll back the program only, after ticking the acknowledgement. When it did change the schema, rollback is not offered because the old version cannot start on the newer database; restore a [backup](#back-up-and-restore-the-database) instead
-
-After a restore with a snapshot:
-
-- Everyone is signed out, and API tokens revoked after the snapshot stay revoked
-- The Updates page lists the account and permission changes the restore undid (new users, role and permission changes, MFA and token changes) so you can make them again. Dismiss the list when you are done
-- Woven hosts send again what they reported since the snapshot
-
-A failed update rolls back by itself in the same way.
+| Linux tarball, `.deb`, `.rpm` | Yes. Needs polkit |
+| Windows zip or setup program | Yes |
+| Docker | No, see [upgrade a Docker install](#upgrade-a-docker-install) |
+| Built from source or copied by hand | No. Update it the way you installed it |
 
 ## Upgrade a Docker install
 
-1. Read the release notes for the image digest of the new version
-2. Pull the image by digest:
+1. Read the release notes and [back up the database](backup-and-recovery.md#back-up-with-docker)
+2. Set the new version in the `.env` file next to the compose file:
 
-```bash
-docker pull <image>:<version>@sha256:<digest>
+   ```text
+   GAMEWEAVER_VERSION=<X.Y.Z>
+   ```
+
+3. Pull the image:
+
+   ```bash
+   docker compose pull
+   ```
+
+4. Start it:
+
+   ```bash
+   docker compose up -d
+   ```
+
+If your compose file names the image directly, change that line to `ghcr.io/rwobig93/gameweaver:<X.Y.Z>`.
+
+A container does not roll back by itself. To go back, [restore your backup](backup-and-recovery.md#restore-with-docker) and start the previous version.
+
+Then [update your hosts](#woven-updates-for-hosts).
+
+## Roll back an update
+
+After a confirmed update, choose **Rollback** on **Admin > Updates**.
+
+- Within 7 days, this also restores the database from before the update. Changes made since then are undone, except the audit log
+- After 7 days, you can roll back only the program, and only if the update did not change the database. Otherwise [restore a backup](backup-and-recovery.md)
+
+After a database restore, everyone is signed out. The page lists the account and permission changes that were undone, so you can make them again.
+
+A failed update rolls back by itself.
+
+## Automatic install
+
+Turn on `updates.auto_install` to install new releases without an admin. It never installs a version that failed on this server before. On PostgreSQL it installs only when it can save the database first.
+
+## PostgreSQL client tools
+
+SQLite needs nothing extra. On PostgreSQL, an update saves the database first and needs `pg_dump` and `pg_restore`, the same major version as the database server or newer.
+
+1. Install the tools, for example `postgresql-client-16`
+2. If they are not found, set `updates.pg_bin_dir` in the settings file to their folder. Only root (Administrators on Windows) may be able to write to it
+3. Make sure the database role owns Gameweaver's schema and can create schemas
+
+To update without saving the database, tick **I understand a rollback will not restore the database**. This is recorded in the audit log.
+
+## Where updates come from
+
+Releases are on [GitHub](https://github.com/rwobig93/Gameweaver/releases) and [GitLab](https://gitlab.wobig.tech/applications/gameweaver/-/releases).
+
+The server asks GitHub first. It asks GitLab only when GitHub gives no usable answer: no connection, a timeout, a broken download, an HTTP error, or a certificate the server does not trust. A release that fails a check is refused, and GitLab is not asked. You get a notification.
+
+Version 0.1.0 asks GitLab only, until you update it.
+
+### Use another address
+
+Set `updates.manifest_url` in **Admin > Settings**. The server then asks only that address. The release must still carry a valid Gameweaver signature. An update never changes an address you set. Choose **Restore default** to go back.
+
+The GitLab address is:
+
+```text
+https://gitlab.wobig.tech/api/v4/projects/111/packages/generic/gameweaver-latest/stable/manifest.json
 ```
 
-3. Recreate the container with the same volumes and environment (with Compose, change the image line and run `docker compose up -d`)
+Use it when a DNS filter answers for GitHub with a private or `0.0.0.0` address. See [updates are not found](troubleshooting.md#updates-are-not-found-or-do-not-download). The download of an update comes from the same place as the release information.
 
-Back up the database first: the container has no automatic rollback. The full steps, with the compose file, are in [install the server with Docker](install-server-docker.md).
+### What the update check contacts
 
-## Back up and restore the database
+The check downloads the release information and its signature over HTTPS. It sends nothing about your server. Turn it off with `updates.check_enabled`.
 
-`gw-server backup` writes a copy of the database: accounts, roles, servers, runtime settings and the audit log. It works while the server runs and writes a second file, `<file>.json`, with the checksum.
+## Woven updates for hosts
 
-```bash
-sudo -u gameweaver gw-server backup --out /var/backups/gameweaver/db-2026-12-19.sqlite3
-```
+The server carries the Woven installers of its own version. By default hosts update to that version, so they need no internet access.
 
-The backup does not contain the config file or the key-encryption key. Stored secrets, such as SMTP passwords, can only be read with the same key, so back up the key file (see [configuration](configuration.md)) separately and keep it safe.
+`updates.woven_source` chooses the version:
 
-To restore, stop the server, then run:
+| Value | Hosts get |
+| --- | --- |
+| `server` (default) | The Woven that comes with this server |
+| `release` | The latest release. Needs `updates.check_enabled` |
 
-```bash
-sudo -u gameweaver gw-server restore --from /var/backups/gameweaver/db-2026-12-19.sqlite3 --yes
-```
+A host is never downgraded. A host whose Woven was not installed by an installer cannot update itself.
 
-Restore refuses while something answers on the server's HTTP address. Like a rollback, it keeps the audit entries written since the backup, signs everyone out, revokes again the API tokens revoked since the backup and prints the account changes it undid. On PostgreSQL both commands need the client tools described above.
+### Update Woven on a host
 
+1. Open the host's page and choose **Update Woven to** the shown version. You need `host.manage`
+2. Read the confirmation, then confirm
 
-## How an update is applied
+Game servers keep running. Woven waits up to 15 minutes for running installs, updates and backups. If they are still running, the update fails with `busy` and nothing changes.
 
-1. The server or Woven downloads a signed release and checks it
-2. It places the release in its update folder and starts its update helper
-3. The helper checks the signature again with its own copy of the release keys, and refuses anything older than a release it has already seen
-4. The helper keeps a copy of the installed version, stops the service, installs the update and starts the service again
-5. The service reports that it is healthy on the new version. The update is then confirmed
+To update several hosts, use **Update Woven** on the hosts list. Keep the page open. A failed group stops the next ones.
 
-If the service does not report healthy in time (2 minutes for the server, 6 minutes for Woven), the helper puts the previous version back. When the update included a database snapshot, the service restores it first. The failed version is remembered and not installed automatically again.
+### Where the bundle lives
 
-## What runs with administrator rights
+| Server installed with | Folder with the Woven installers |
+| --- | --- |
+| Linux tarball | `/opt/gameweaver/share/woven-bundle/` |
+| `.deb`, `.rpm` or Docker | `/usr/share/gameweaver/woven-bundle/` |
+| Windows | `%ProgramFiles%\Gameweaver\Server\woven-bundle\` |
+| Anything else | None, unless `updates.woven_bundle_dir` is set |
 
-The helper is the only part of Gameweaver that runs as `root` (Linux) or `SYSTEM` (Windows). The server and Woven run as their own limited accounts.
+The server checks these files when it starts. **Admin > Updates** shows the result under **Woven for hosts**.
 
-| | Linux | Windows |
-| --- | --- | --- |
-| Helper | `gameweaver-update@server.service`, `gameweaver-update@woven.service` | Services `GameweaverUpdateServer`, `GameweaverUpdateWoven` |
-| Who may start it | Only the account of that component (`gameweaver` or `gameweaver-woven`), through a polkit rule | Only that component's service (`NT SERVICE\GameweaverServer` or `NT SERVICE\GameweaverWoven`) |
+### Release fallback
 
-- Each component can start only its own helper and cannot pass it any options
-- The helper installs only releases signed with the Gameweaver release keys, of the same package type that is installed (for example a `.deb` on a `.deb` install)
-- The helper only reads the component's update folder; it never writes there
+Turn on `updates.woven_release_fallback` to offer the latest release to hosts that the server's own Woven cannot serve. It is off by default and needs `updates.check_enabled`. The latest release can be newer than your server.
 
-## Where the helper keeps its records
+### Automatic Woven updates
 
-| | Linux | Windows |
-| --- | --- | --- |
-| Helper records and log (`helper.log`) | `/var/lib/gameweaver-update/server/`, `/var/lib/gameweaver-update/woven/` | `C:\ProgramData\Gameweaver\UpdateHelper\server\`, `C:\ProgramData\Gameweaver\UpdateHelper\woven\` |
-| Status the service reads | `/var/lib/gameweaver-update/status/` | `C:\ProgramData\Gameweaver\UpdateHelper\status\` |
+Turn on `updates.woven_auto_update` to update hosts after a confirmed server update. It works only with `updates.woven_source` set to `server`.
 
-Only `root` or Administrators can read the helper records. Do not edit them: they hold the list of releases already seen, which protects against installing an old release.
+- It starts 30 minutes after the server update, so you can roll back first
+- It updates one host, then up to 5 at a time
+- A failed update pauses the rollout. Choose **Resume** or **Cancel** under **Automatic Woven updates** on **Admin > Updates**
+
+### What a Woven rollback restores
+
+If the new Woven is not healthy within 6 minutes, the previous Woven and its settings come back. Running game servers are not touched. The host's page shows the reason, and that version is marked as failed for the host.
 
 ## Keep the installed package for rollbacks
 
-A `.deb` or `.rpm` install rolls an update back by reinstalling the package of the version that ran before, and the update helper never downloads anything. It keeps that package in its records folder (`installed/`):
+Only `.deb`, `.rpm` and Windows setup installs need this. They roll back by installing the previous package again, so a copy must be kept. Updates from the web page keep it for you. Keep it yourself after you install or upgrade a package by hand.
 
-- `install.sh --kind deb` or `--kind rpm`, from the server or from an offline copy with `--bundle-manifest`, puts the package it installed there after the helper checked it against the signed bundle manifest
-- every confirmed update keeps the package it installed, and a rollback keeps the restored one
-- the Windows setup program (`gameweaver-<component>-<version>-<arch>-setup.exe`) keeps itself there when `SHA256SUMS` and `SHA256SUMS.minisig2` sit in its folder (for Woven, `woven-bundle.json` and its signature work too), checked by the helper in the same way; without them it only says so in its log
-- after you install or upgrade a package yourself (`apt install ./...`, `dnf install ./...`, `rpm -U`, or `install.sh --from-file` without a manifest), put it there yourself
-
-Download the release's `SHA256SUMS` and `SHA256SUMS.minisig2` into the folder with the package, then run:
+Put `SHA256SUMS` and `SHA256SUMS.minisig2` of that release next to the package. On Linux:
 
 ```bash
-sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component woven --package ./gameweaver-woven-<version>-amd64.deb --sums ./SHA256SUMS
+sudo /usr/libexec/gameweaver/gw-update-helper seed-package --component woven --package ./gameweaver-woven-<X.Y.Z>-amd64.deb --sums ./SHA256SUMS
 ```
 
-On Windows, run the helper from the newest folder below `%ProgramFiles%\Gameweaver\<Server or Woven>\UpdateHelper\bin` in an elevated prompt, with the setup file as the package:
+On Windows, in an elevated PowerShell, with `<version>` the newest folder under `UpdateHelper\bin`:
 
 ```powershell
-& "$env:ProgramFiles\Gameweaver\Woven\UpdateHelper\bin\<version>\gw-update-helper.exe" seed-package --component woven --package .\gameweaver-woven-<version>-x86_64-setup.exe --sums .\SHA256SUMS
+& "$env:ProgramFiles\Gameweaver\Woven\UpdateHelper\bin\<version>\gw-update-helper.exe" seed-package --component woven --package .\gameweaver-woven-<X.Y.Z>-x86_64-setup.exe --sums .\SHA256SUMS
 ```
 
-Use `--component server` and the server package on a server. The helper checks the signature of `SHA256SUMS` with its own release keys, that it lists the package and that the package is the installed version, then copies it into its records; anything else is refused and nothing is kept. For Woven, the server's signed bundle manifest also works (`--bundle-manifest woven-bundle.json` instead of `--sums`) when it is for the installed version. Run it while no update is running.
+For the server, use `--component server`, the server package and the `Server` folder. Development builds have no signed `SHA256SUMS`, so their packages cannot be kept.
 
-Without the package, an update of the host is refused before anything stops, and the reason names this command. A server with internet access also downloads its previous package from the release server when it updates itself. Development snapshots have no signed `SHA256SUMS`, so their packages cannot be kept and package updates of a snapshot install are refused. Tarball and zip installs need nothing: the helper copies the installed files before each update.
+## Back up and restore the database
+
+See [back up and recover Gameweaver](backup-and-recovery.md).
 
 ## Recover from an interrupted update
 
-If the machine lost power or the helper was stopped during an update, start the helper again. It finishes the update or puts the previous version back; it never leaves a half-installed version.
+After a power cut or a stopped update, start the update helper again. It finishes the update or puts the previous version back.
 
-On Linux, for the server:
+Linux, for the server:
 
 ```bash
 sudo systemctl start gameweaver-update@server.service
@@ -238,7 +188,7 @@ For Woven:
 sudo systemctl start gameweaver-update@woven.service
 ```
 
-On Windows, in an Administrator PowerShell, for the server:
+Windows, in an elevated PowerShell, for the server:
 
 ```powershell
 sc.exe start GameweaverUpdateServer
@@ -250,27 +200,23 @@ For Woven:
 sc.exe start GameweaverUpdateWoven
 ```
 
-Read what the helper did on Linux:
-
-```bash
-sudo journalctl -u gameweaver-update@server.service -n 50
-```
-
-On Windows, read `helper.log` in the helper records folder.
+To see what happened, run `sudo journalctl -u gameweaver-update@server.service -n 50` on Linux. On Windows read `helper.log` in `%ProgramData%\Gameweaver\UpdateHelper\server` or `woven`.
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| The update was refused and nothing changed | The release failed a check: bad signature, older than a release already seen, or a package of another type | Read the reason in the helper log; download the release again |
-| The update was refused because the installed package is not in the update helper's cache | A `.deb` or `.rpm` was installed or upgraded by hand, so the helper has nothing to roll back to | Run the `seed-package` command from [keep the installed package for rollbacks](#keep-the-installed-package-for-rollbacks), then update again |
-| The update was rolled back | The service did not report healthy on the new version | Check the service log for the new version's startup error; the failed version is skipped by automatic updates |
-| Apply says `pg_tools_missing` or `pg_restore_not_permitted` | PostgreSQL client tools of the database's major version are missing or untrusted, or the role cannot recreate the schema | Install the tools and set `updates.pg_bin_dir`, fix the role, or update with the acknowledgement; see [PostgreSQL client tools](#postgresql-client-tools) |
-| The server does not start after a rollback and its log says restoring the database snapshot failed | A PostgreSQL restore was interrupted after Gameweaver renamed its schema aside; the data sits in a `<schema>_pre_restore_<time>` schema | Start the server again: it renames the schema back before retrying the restore. If it still fails, run `ALTER SCHEMA "<schema>_pre_restore_<time>" RENAME TO "<schema>"` as the database owner and start it |
-| Apply or restore says `database.pg_schema` is `public` | Restoring renames the schema aside and drops the old one, which would take other applications' objects in `public` with it | Move Gameweaver to a dedicated schema (the default is `gameweaver`) before updating |
-| Apply says the version failed on this server before | An earlier update to it rolled back | Read the earlier reason on the Updates page; confirm to try it again |
-| The server stays in maintenance after a restart | The helper's attempt is still open | Wait for the health check, or start the helper as described below |
-| The update failed and Woven is stopped | Restoring Woven's database snapshot failed, so Woven was not started on a database it cannot use | Read the helper and Woven logs, then start Woven again once the cause is fixed |
-| **Woven for hosts** shows the bundle as missing | The install has no bundle folder (a hand-copied or development build), or it was removed | Reinstall the server package, or set `updates.woven_bundle_dir` to a folder holding the bundle of this exact version |
-| **Woven for hosts** shows the bundle as invalid | A bundle file was changed, the bundle is from another release, or it is signed by a key this server does not trust | Reinstall the server package; the reason names the file or check that failed. A file changed while the server runs marks the bundle `bundle_changed` until the next start |
-| Hosts are offered a Woven newer than the server | The release fallback is on and the bundle cannot serve them | Fix the bundle, or turn `updates.woven_release_fallback` off |
+| Symptom | Fix |
+| --- | --- |
+| The update check fails or an update cannot download | See [updates are not found](troubleshooting.md#updates-are-not-found-or-do-not-download) |
+| The update was refused and nothing changed | Read the reason in `helper.log`, then download the release again |
+| The update was refused because the installed package is not in the update helper's cache | [Keep the installed package](#keep-the-installed-package-for-rollbacks), then update again |
+| The update was rolled back | Read the server log of the new version. Automatic updates skip that version |
+| Apply says `pg_tools_missing` or `pg_restore_not_permitted` | See [PostgreSQL client tools](#postgresql-client-tools) |
+| The log says restoring the database snapshot failed | Start the server again, it retries. If it still fails, rename the schema `<schema>_pre_restore_<time>` back to `<schema>` as the database owner |
+| Apply or restore says `database.pg_schema` is `public` | Move Gameweaver to its own schema (the default is `gameweaver`) |
+| Apply says the version failed on this server before | Read the earlier reason on the page, then confirm to try again |
+| The server stays in maintenance after a restart | Wait, or [start the update helper](#recover-from-an-interrupted-update) |
+| The update failed and Woven is stopped | Read the helper and Woven logs, fix the cause, then start Woven |
+| **Woven for hosts** shows the bundle as missing or invalid | Reinstall the server package |
+| Hosts are offered a Woven newer than the server | Turn `updates.woven_release_fallback` off |
+
+Back to the [user guide](README.md).

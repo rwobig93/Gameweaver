@@ -2,132 +2,132 @@
 
 Audience: people who install and run the Gameweaver server in a container.
 
-The server image is small, runs as a non-root user and has no shell. It carries the signed Woven bundle of its release, so the server can install and update Woven on your hosts without reaching the internet. Woven itself does not run in the container: it manages game servers on each host and is installed there (see [install Woven](install-woven.md)).
+This page runs the Gameweaver server with Docker Compose. Game servers do not run in this container. They run on hosts with [Woven](install-woven.md).
 
-The amd64 image is the tested one. The arm64 image is built from the same files but is not tested.
+## Requirements
 
-## Requirements and ports
-
-You need Docker Engine with the Compose plugin (`docker compose`) and a reverse proxy for HTTPS. Publish port 8080 (web interface and API) to the proxy only, and port 7443 (TCP, Woven listener) to your hosts. Plain HTTP carries sign-in cookies and passwords in the clear, so do not expose 8080 directly. The image also carries the Woven installers of its release (see [install Woven from the server](install-woven.md#install-woven-from-the-server)); **Admin > Updates** lists the size of each file.
-
-## Image tags
-
-Images are published to the Gameweaver project's container registry as `<registry>/gameweaver/server`, where `<registry>` is the registry host followed by the project's group, `<registry-host>/<group>`. The release page of each version names the image with its digest, for example `<registry>/gameweaver/server@sha256:<digest>`.
-
-| Tag | Meaning |
+| Need | Detail |
 | --- | --- |
-| `X.Y.Z` | One release, never changes. Pre-releases carry a suffix such as `0.2.0-rc.1` |
-| `latest-vX` | The newest release of major version X, for example `latest-v0` |
-| `develop` | The newest development build, overwritten on every build. For testing only |
+| Docker | Docker Engine with `docker compose` |
+| Image | `ghcr.io/rwobig93/gameweaver:<X.Y.Z>`. Pick a release on the [releases page](https://github.com/rwobig93/Gameweaver/releases). amd64 is tested, arm64 is not |
+| Port 8080 (TCP) | Web page and API. Reach it through a [reverse proxy](reverse-proxy.md) with HTTPS |
+| Port 7443 (TCP) | Game hosts connect here |
 
-The examples use `latest-v0`. For production, pin a version and its digest (`server:0.1.0@sha256:<digest>`) so a restart never changes the version by surprise. The release notes list each digest.
+## Prepare the folder
 
-## Prepare the directories
+1. Make a folder for Gameweaver and go into it
+2. Get the compose file:
 
-Create these next to your compose file:
+   ```bash
+   curl -fL -o compose.yaml https://raw.githubusercontent.com/rwobig93/Gameweaver/main/packaging/docker/compose.example.yaml
+   ```
 
-```text
-config/server.toml   settings, mounted read-only
-data/                database, backups and state, writable by the container user
-secrets/kek          the key-encryption key
-```
+3. Set the version in a file named `.env`:
 
-The container runs as user and group `65532`. It cannot write to a directory owned by someone else, so give it the data directory:
+   ```text
+   GAMEWEAVER_VERSION=<X.Y.Z>
+   ```
 
-```bash
-mkdir -p config data secrets
-sudo chown 65532:65532 data
-```
+4. Make the folders. The container runs as user `65532` and must own `data` and `secrets`:
 
-Create `config/server.toml` with at least the public address you will reach the server at:
+   ```bash
+   mkdir -p config
+   sudo install -d -o 65532 -g 65532 data
+   sudo install -d -o 65532 -g 65532 -m 0700 secrets
+   ```
 
-```toml
-[http]
-public_url = "https://gameweaver.example.com"
-# The address the reverse proxy connects from, as seen inside the container (the Docker network gateway)
-trusted_proxies = ["172.16.0.0/12"]
+5. Create `config/server.toml`. Use the address you will open in the browser:
 
-[woven]
-public_host = "gameweaver.example.com"
-```
+   ```toml
+   [http]
+   public_url = "https://gameweaver.example.com"
+   # Where the reverse proxy connects from, as the container sees it
+   trusted_proxies = ["172.16.0.0/12"]
 
-The image sets `http.bind` to `0.0.0.0:8080` and the data directory to `/data` through environment variables, which override the file. Every other setting is on the [configuration](configuration.md) page, and any setting can also be passed as an environment variable `GW__SECTION__KEY`.
+   [woven]
+   public_host = "gameweaver.example.com"
+   ```
 
-## Create the key-encryption key
+6. Create the key that encrypts stored secrets:
 
-The server encrypts stored secrets with one key-encryption key (KEK). Create it once, before the first start, from the image:
+   ```bash
+   docker run --rm --user 65532:65532 -v "$PWD/secrets:/out" \
+     --entrypoint /usr/local/bin/gw-server \
+     ghcr.io/rwobig93/gameweaver:<X.Y.Z> secrets init-kek --out /out/kek
+   ```
 
-```bash
-sudo install -d -o 65532 -g 65532 -m 0700 secrets
-docker run --rm --user 65532:65532 -v "$PWD/secrets:/out" \
-  --entrypoint /usr/local/bin/gw-server \
-  <registry>/gameweaver/server:latest-v0 secrets init-kek --out /out/kek
-```
-
-Compose mounts the file as the secret `gw_kek` at `/run/secrets/gw_kek`, which the server finds without any setting. The key must never be under `data/`: backups of the data directory would then carry the key that decrypts them. Back it up now and keep it apart from your data backups; without it the encrypted secrets cannot be recovered. See [security](security.md#where-the-key-lives).
+[Back up](backup-and-recovery.md) `secrets/kek` now. Keep it out of `data/` and apart from your database backups.
 
 ## Start the server
 
-Copy [compose.example.yaml](../../packaging/docker/compose.example.yaml), set the `image` line to your registry, and start it:
-
 ```bash
 docker compose up -d
+```
+
+```bash
 docker compose logs gameweaver
 ```
 
-The first start prints a one-time setup token to the log. Open the web UI through your proxy, enter the token and create the first admin (see [accounts](accounts.md#create-the-first-admin)). The container reports `healthy` in `docker compose ps` once the server answers its health check.
+The first start prints a setup token in the log.
 
-Put a reverse proxy with HTTPS in front of port 8080, see [reverse proxy](reverse-proxy.md). The example publishes it on `127.0.0.1` only. Woven hosts connect to port 7443, which must be reachable from them. The container health check uses plain HTTP on the container's own port 8080, so leave built-in TLS (`http.tls`) off and let the proxy terminate TLS.
+## Check that it works
 
-## What the example locks down
+```bash
+docker compose ps
+```
 
-| Setting | Why |
-| --- | --- |
-| `user: 65532:65532` | The server never needs root |
-| `read_only: true` and `tmpfs: /tmp` | Only `/data` and `/tmp` are writable, so a compromised process cannot change the image |
-| `cap_drop: [ALL]` and `no-new-privileges` | The server needs no Linux capabilities and cannot gain any |
-| `./config:/config:ro` | The server reads its settings and never changes them |
-| File secrets | Keys and passwords stay out of environment variables, `docker inspect` output and logs |
+The status is `healthy`.
 
-Never mount the Docker socket (`/var/run/docker.sock`) into the container, here or anywhere else. Whoever controls the socket controls every container and, in practice, the whole machine. The server does not need it: it does not start containers, and hosts are managed by Woven, not by Docker.
+## Next steps
+
+1. Set up a [reverse proxy](reverse-proxy.md) with HTTPS. The compose file publishes port 8080 on this machine only
+2. [Create the first admin](getting-started.md)
+3. [Install Woven](install-woven.md) on your game hosts
+
+## Settings
+
+Change `config/server.toml` or set environment variables `GW__SECTION__KEY`, then restart. See [configuration](configuration.md). Leave built-in TLS (`http.tls`) off. The proxy handles HTTPS.
+
+The compose file runs the server as a user without rights (`user`), with a read-only image (`read_only`, only `/data` and `/tmp` are writable), without Linux capabilities (`cap_drop`, `no-new-privileges`), with a read-only settings folder, and with keys and passwords as files instead of environment variables. Keep these.
+
+Never mount the Docker socket (`/var/run/docker.sock`) into the container. The server does not need it, and it gives control of the whole machine.
 
 ## Use PostgreSQL
 
-SQLite in `data/` is the default and is enough for most installs. To use PostgreSQL, write the password and the connection URL into the secret files and start the optional service:
+SQLite is the default and is enough for most installs.
 
-```bash
-umask 077
-printf '%s' "<password>" > secrets/db_password
-printf '%s' "postgres://gameweaver:<password>@postgres/gameweaver" > secrets/db_url
-sudo chown 65532 secrets/db_url
-```
+1. Write the secret files. Use a password without characters that need URL escaping:
 
-Uncomment the `environment` and `depends_on` lines of the `gameweaver` service in the compose file, then run `docker compose --profile postgres up -d`. Keep the password free of characters that need URL escaping, or escape them.
+   ```bash
+   umask 077
+   printf '%s' "<password>" > secrets/db_password
+   printf '%s' "postgres://gameweaver:<password>@postgres/gameweaver" > secrets/db_url
+   sudo chown 65532 secrets/db_url
+   ```
+
+2. Remove the `#` from the `environment` and `depends_on` lines of the `gameweaver` service in the compose file
+3. Start:
+
+   ```bash
+   docker compose --profile postgres up -d
+   ```
 
 ## Upgrade
 
-Docker installs cannot update themselves from the web UI. The Updates page shows when a new release is available; use the steps below.
-
-1. Back up first (next section)
-2. Change the `image` line to the new tag, ideally with its digest
-3. Run `docker compose pull` then `docker compose up -d`
-
-The new image carries the Woven bundle of its release, so a server upgrade also changes which Woven version the server offers to your hosts; update the hosts afterwards from the Updates page. The container has no automatic rollback: to go back, restore the backup and start the previous image tag. A release can change the database in a way an older version cannot read, so restore the backup you took before upgrading. See [updates](updates.md#upgrade-a-docker-install).
+The web page shows new releases but cannot update a container. Follow [upgrade a Docker install](updates.md#upgrade-a-docker-install).
 
 ## Back up
 
-Back up two things separately:
-
-- `data/`, copied while the container is stopped, or a database backup from `gw-server backup` run with `docker compose exec gameweaver /usr/local/bin/gw-server backup --out /data/backups/db.sqlite3` (see [updates](updates.md#back-up-and-restore-the-database)). The data directory holds the database, the backups the server made and the setup state
-- the KEK file (`secrets/kek`). Store it somewhere other than your data backups
-
-Restoring needs both: the data and the KEK that encrypted it.
+Follow [back up with Docker](backup-and-recovery.md#back-up-with-docker).
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| The container restarts and the log shows a permission error on `/data` | `sudo chown 65532:65532 data` |
-| The log reports the key-encryption key cannot be read | The file `secrets/kek` must be readable by uid 65532 (`chown 65532 secrets/kek`, mode 0400) |
-| `docker compose ps` shows `unhealthy` | The server is not answering `/healthz`; read `docker compose logs gameweaver`. Check that `http.tls` is not set |
-| Users appear to come from the Docker gateway address | Add the proxy's address as seen inside the container to `http.trusted_proxies` |
+| Compose says `GAMEWEAVER_VERSION` must be set | Create the `.env` file next to the compose file |
+| The log shows a permission error on `/data` | `sudo chown 65532:65532 data` |
+| The log says the key-encryption key cannot be read | `sudo chown 65532 secrets/kek` |
+| The status is `unhealthy` | Read `docker compose logs gameweaver`. Check that `http.tls` is not set |
+| All users seem to come from one Docker address | Add that address to `http.trusted_proxies` |
+
+Back to the [user guide](README.md).

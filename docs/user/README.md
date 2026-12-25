@@ -4,19 +4,19 @@ Audience: people who install and run Gameweaver.
 
 ## Install
 
-- Install the server with Docker - [install-server-docker](install-server-docker.md)
-- Install the server on Linux - [install-server-linux](install-server-linux.md)
-- Install the server on Windows - [install-server-windows](install-server-windows.md)
-- Configure the server - [configuration](configuration.md)
+- With Docker - [install-server-docker](install-server-docker.md)
+- On Linux - [install-server-linux](install-server-linux.md)
+- On Windows - [install-server-windows](install-server-windows.md)
 - Put the server behind a reverse proxy - [reverse-proxy](reverse-proxy.md)
 - Install Woven on a game host - [install-woven](install-woven.md)
+- Download and check release files - [download-and-verify](download-and-verify.md)
 
-## Get started
+## First steps
 
 - Create the first admin and sign in - [getting-started](getting-started.md)
 - Find your way around the interface - [getting-around](getting-around.md)
-- Choose a theme and motion setting - [themes](themes.md)
 - Create your first game server - [first-game-server](first-game-server.md)
+- Choose a theme and motion setting - [themes](themes.md)
 
 ## Use
 
@@ -26,23 +26,32 @@ Audience: people who install and run Gameweaver.
 - Layer game defaults, shared profiles and server overrides - [profiles](profiles.md)
 - Create, start, stop, delete and keep game servers running - [game-servers](game-servers.md)
 - Follow and cancel activities on your hosts - [activity](activity.md)
-- Back up and restore - [backups](backups.md)
+- Back up and restore game servers - [backups](backups.md)
 - Install, update and remove mods - [mods](mods.md)
 - Read notifications, get them by email and send alerts to a webhook or Discord - [notifications](notifications.md)
 - Charge server tokens for creating servers - [currency](currency.md)
-- How to update and roll back Gameweaver from the web UI, back up and restore the database, and recover from an interrupted update - [updates](updates.md)
 
-## Operate
+## Administer
 
-- Manage users and roles, change settings, set up email and sign-in providers, limit which addresses get in, show banners, and run background jobs - [admin](admin.md)
+- Update and roll back Gameweaver and Woven - [updates](updates.md)
+- Back up and recover the Gameweaver server - [backup-and-recovery](backup-and-recovery.md)
+- Manage users and roles, change settings, limit which addresses get in, show banners, and run background jobs - [admin](admin.md)
 - Set up email (SMTP) - [email](email.md)
 - Sign in with an identity provider (SSO) - [sso](sso.md)
-- Create the first admin and recover accounts - [accounts](accounts.md)
+- Manage and recover accounts - [accounts](accounts.md)
 - Roles, sharing and permission limits - [permissions](permissions.md)
 - Secure your installation - [security](security.md)
 - Read the audit log - [audit](audit.md)
+
+## Reference
+
+- All server settings - [configuration](configuration.md)
 - Use the REST API - [api](api.md)
+
+## Help
+
 - Fix common problems - [troubleshooting](troubleshooting.md)
+- Report a bug or ask for a feature - [GitHub issues](https://github.com/rwobig93/Gameweaver/issues/new/choose)
 
 ## Glossary
 

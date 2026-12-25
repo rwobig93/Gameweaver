@@ -2,6 +2,42 @@
 
 Audience: people who install and run Gameweaver
 
+Find your problem below. If it is not here, [report it](#report-a-problem)
+
+## An install fails
+
+The install scripts download from GitHub, and from GitLab when GitHub gives no usable answer. A failed check stops the install and nothing is installed
+
+| Message or symptom | Cause | Fix |
+| --- | --- | --- |
+| `warning: no usable answer from github.com ...; using gitlab.wobig.tech instead` | GitHub is blocked or down | None needed, the install continues from GitLab |
+| `cannot download the release from ...` | Neither host answers, or the version has no published files | Allow `github.com`, `release-assets.githubusercontent.com` or `gitlab.wobig.tech` in your firewall. Or [download the files yourself](download-and-verify.md) and use `--from-file` or `-ZipPath` |
+| `refusing ...: the certificate of the host is not trusted` | A proxy that inspects TLS, or a wrong clock | Fix the clock, or add your proxy's certificate authority to the machine. The script does not try GitLab |
+| `the signature of SHA256SUMS is not valid`, `hash mismatch for ...` or `the SHA-256 of ... does not match SHA256SUMS` | The download is damaged or was changed | Download again. Do not install it |
+| `no way to check the release signature` or `no signature checker matches this script` | The script has no signature checker of its own version | Use the script of the same release, pass `--verifier` or `-Verifier`, or install minisign 2.0 or newer |
+| `run as root` or `run this script from an elevated PowerShell` | Missing rights | Use `sudo`, or **Run as administrator** |
+| `polkit is required` | polkit is missing | Install `polkitd` |
+| PowerShell says running scripts is disabled | Windows execution policy | `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Component server` |
+| The server service stops right after it starts | Often a missing or unreadable key file | Linux: `journalctl -u gameweaver-server -n 50`. Windows: the newest file in `%ProgramData%\Gameweaver\logs` |
+
+For Docker, see [Docker troubleshooting](install-server-docker.md#troubleshooting)
+
+## Updates are not found or do not download
+
+| Message or symptom | Cause | Fix |
+| --- | --- | --- |
+| The check says it was refused, with `is a private address` or `is a reserved, link-local or unspecified address` | A DNS filter answers for GitHub with a local address. The server does not try GitLab | Set `updates.manifest_url` to the [GitLab address](updates.md#use-another-address), or stop filtering GitHub |
+| The check fails because neither address answers | No internet access to either host | Allow GitHub or GitLab in your firewall, or set `updates.manifest_url` to an address the server can reach |
+| `the download from ... failed ... Nothing was changed` | The host that offered the update is out of reach | Do what the message says, then check again |
+| You get **The update manifest failed verification** | The answer is not a valid signed release, for example a block page | Open the address from the notification in a browser and check what your network returns |
+| A certificate is not trusted | A proxy that inspects TLS | The update check asks GitLab instead. If both fail, fix the proxy |
+
+For other update problems, see [updates](updates.md#troubleshooting)
+
+## Report a problem
+
+[Open an issue on GitHub](https://github.com/rwobig93/Gameweaver/issues/new/choose). You need a GitHub account. Give the version from **Admin > Updates** and remove passwords, tokens, addresses and host names from logs. For security problems, follow the [security policy](../../SECURITY.md) instead
+
 ## Check a host's connection
 
 Run `diagnose` on the host to see whether Woven is enrolled, whether the server accepts it and what the service last reported about its connection. It never prints keys or tokens, and it exits non-zero when a check fails
@@ -10,7 +46,11 @@ Run `diagnose` on the host to see whether Woven is enrolled, whether the server 
 sudo gw-woven diagnose
 ```
 
-On Windows run `gw-woven.exe diagnose` from an elevated PowerShell
+On Windows, in an elevated PowerShell:
+
+```powershell
+& "$env:ProgramFiles\Gameweaver\Woven\gw-woven.exe" diagnose
+```
 
 The connection lines look like this on a healthy host:
 
