@@ -386,14 +386,30 @@ Read these job logs besides the report: `release:prepare` (the version), `packag
 
 Copy the sizes `dryrun:verify` prints ("sizes for docs/dev/release.md") and `release:assemble` logs from the dry run that gates the first release, with its date, then state whether the owner accepts the release storage they imply (the first release checklist asks for it)
 
-| Item | Bytes | Dry run date |
-| --- | --- | --- |
-| Woven bundle (manifest and every file it lists) | | |
-| Server tarball x86_64 | | |
-| Server tarball aarch64 | | |
-| Server deb x86_64 | | |
-| Server rpm x86_64 | | |
-| Server zip x64 | | |
-| Server setup x64 | | |
-| Server image (compressed, both platforms, from the registry tag list) | | |
-| Whole release directory | | |
+Dry run pipeline 1611 on commit `29823f8`, 2026-12-25, owner acceptance: pending
+
+| Item | Bytes |
+| --- | --- |
+| Woven bundle (`woven-bundle.json` itself is 4143) | 110482543 |
+| `gameweaver-server-0.1.0-aarch64-pc-windows-msvc.zip` | 131660065 |
+| `gameweaver-server-0.1.0-aarch64-setup.exe` | 123788476 |
+| `gameweaver-server-0.1.0-aarch64-unknown-linux-musl.tar.gz` | 131122131 |
+| `gameweaver-server-0.1.0-aarch64.rpm` | 131526817 |
+| `gameweaver-server-0.1.0-amd64.deb` | 131423914 |
+| `gameweaver-server-0.1.0-arm64.deb` | 130785272 |
+| `gameweaver-server-0.1.0-x86_64-pc-windows-msvc.zip` | 133108457 |
+| `gameweaver-server-0.1.0-x86_64-setup.exe` | 125723753 |
+| `gameweaver-server-0.1.0-x86_64-unknown-linux-musl.tar.gz` | 132081791 |
+| `gameweaver-server-0.1.0-x86_64.rpm` | 132335576 |
+| `gameweaver-woven-0.1.0-aarch64-pc-windows-msvc.zip` | 11333869 |
+| `gameweaver-woven-0.1.0-aarch64-setup.exe` | 7201406 |
+| `gameweaver-woven-0.1.0-aarch64-unknown-linux-musl.tar.gz` | 11183913 |
+| `gameweaver-woven-0.1.0-aarch64.rpm` | 10544288 |
+| `gameweaver-woven-0.1.0-amd64.deb` | 10855818 |
+| `gameweaver-woven-0.1.0-arm64.deb` | 10324242 |
+| `gameweaver-woven-0.1.0-x86_64-pc-windows-msvc.zip` | 11992547 |
+| `gameweaver-woven-0.1.0-x86_64-setup.exe` | 8159409 |
+| `gameweaver-woven-0.1.0-x86_64-unknown-linux-musl.tar.gz` | 11866697 |
+| `gameweaver-woven-0.1.0-x86_64.rpm` | 11177672 |
+| Total of the 20 release files above (without the Woven bundle) | 1408196113 |
+| Server image (compressed, both platforms, from the registry tag list) | not recorded |

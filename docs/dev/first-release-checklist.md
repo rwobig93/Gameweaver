@@ -39,7 +39,7 @@ Only the owner can set these; the pipeline cannot
 
 | # | Item | Check | Done |
 | --- | --- | --- | --- |
-| 3.1 | CI variables `GW_MINISIGN_SECRET_KEY` and `GW_MINISIGN_PASSWORD` exist: protected, masked, hidden, environment scope `production` | **Settings > CI/CD > Variables** | created, date: |
+| 3.1 | CI variables `GW_MINISIGN_SECRET_KEY` and `GW_MINISIGN_PASSWORD` exist: protected, masked, hidden, environment scope `production`; "Expand variable reference" is off for the signing variables (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE`), and the key value is exactly the second line of the secret key file without CR | **Settings > CI/CD > Variables** | created, date: |
 | 3.2 | CI variables `GW_RPM_SIGNING_KEY` and `GW_RPM_SIGNING_PASSPHRASE` exist with the same settings (the key in `keys/rpm-signing.asc`, ID `6AE0C302FC40B443`) | **Settings > CI/CD > Variables** | created 2026-12-21, scope production |
 | 3.3 | Offline backup of the minisign secret key, its password and the rpm key confirmed by the owner; the next key's backup too | the owner's own record (never in the repository) | |
 | 3.4 | No test or throwaway key variable exists in the project: the dry run makes its key in the job | **Settings > CI/CD > Variables** lists no variable other than the four above and the optional `GITLAB_TOKEN` | |
