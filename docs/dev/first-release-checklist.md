@@ -2,7 +2,9 @@
 
 Audience: the owner, who works through this list, and maintainers who keep it current.
 
-Every item must be done before the first merge of `develop` into `main`, which publishes the first release (`v0.1.0` unless the version series decision says otherwise). Record the date in the Done column when an item is verified. Items marked "after" are checked once the first release exists and are recorded the same way. The pipeline that produces the release is described in [release.md](release.md); the dry run in step 4 is [release.md#release-dry-run](release.md#release-dry-run)
+`v0.1.0` is out: this page is kept as the record of that release and for the items marked "after". For later releases follow [release.md](release.md).
+
+Every item must be done before the first merge of `develop` into `main`, which publishes the first release (`v0.1.0` unless the version series decision says otherwise). Record the date in the Done column when an item is verified. Items marked "after" are checked once the first release exists and are recorded the same way. The pipeline that produces the release is described in [release.md](release.md); the dry run in step 4 is [release-dry-run.md](release-dry-run.md)
 
 How to read the checks: `PROJECT` is the project path, `ID` its numeric id, `glab api projects/<PROJECT URL-encoded>` the Projects API GET (any authenticated client works)
 
@@ -48,12 +50,12 @@ Only the owner can set these; the pipeline cannot
 
 | # | Item | Check | Done |
 | --- | --- | --- | --- |
-| 4.1 | A dry run completed green within the last 24 hours, on the commit that will be merged (start it as in [release.md#start-it](release.md#start-it)) | every job of the dry-run pipeline green, including `dryrun:verify` | |
+| 4.1 | A dry run completed green within the last 24 hours, on the commit that will be merged (start it as in [release-dry-run.md#start-it](release-dry-run.md#start-it)) | every job of the dry-run pipeline green, including `dryrun:verify` | |
 | 4.2 | The dry run published nothing outside `gameweaver-dryrun` | `dryrun:verify` lines "no gameweaver package, tag or release exists" and "print-only tag, release and links" are `PASS`; the project has no `v0.1.0` tag, release or `gameweaver/0.1.0` package | |
 | 4.3 | `woven-bundle.json.minisig2` verified with the test key, every server package and both image platforms carry the same `woven-bundle.json`, no server packaging job started before the bundle was signed | `dryrun:verify` lines for signatures, bundle copies and order (a `SKIP` there means the owner read the pipeline graph and job times instead, noted here) | |
 | 4.4 | The checker assertions passed for all four targets and the install scripts are stamped for `gameweaver-dryrun` | `dryrun:verify` lines "checker stamps" (eight) and "the uploaded checker" (four) | |
 | 4.5 | The printed tag, release and links are as expected: tag `v<version>`, release `Gameweaver <version>`, one link per file in the groups described in [release.md#release-page](release.md#release-page) | read the print-only section of the `dryrun:publish` log | |
-| 4.6 | Bundle and package sizes from the dry run recorded in [release.md#recorded-sizes](release.md#recorded-sizes), and the owner accepts the release storage they imply (every release adds roughly the whole release directory to the generic package registry, plus two image platforms) | the table is filled with the dry run's date; the owner states acceptance and the storage budget here | |
+| 4.6 | Bundle and package sizes from the dry run recorded in [release-dry-run.md#recorded-sizes](release-dry-run.md#recorded-sizes), and the owner accepts the release storage they imply (every release adds roughly the whole release directory to the generic package registry, plus two image platforms) | the table is filled with the dry run's date; the owner states acceptance and the storage budget here | |
 | 4.7 | The image scan and SBOM validation passed in the dry run | `container:scan` and `release:sbom-validate` green | |
 
 ## 5. After the first release
@@ -64,7 +66,7 @@ Only the owner can set these; the pipeline cannot
 | 5.2 | A server installed from the release reports its Woven bundle `verified` and updates an enrolled Woven from the bundle with `updates.woven_source = server` | Settings > Updates in the server UI, then a Woven update of one enrolled host; record the date | |
 | 5.3 | On an Ubuntu host and a Windows 11 host without minisign, `install.sh` and `install.ps1` from the release verify `SHA256SUMS.minisig2` with the published checker, and server mode installs Woven from that server | run both scripts from the release assets; record the date and the two host versions | |
 | 5.4 | Real-package rollback: a forced health failure after updating with the release's `.deb`, `.rpm` and NSIS installer rolls back and keeps running game servers attached | Linux VMs and Windows 11, as described in [release-keys.md](release-keys.md#tests); record the results | |
-| 5.5 | Bundle and package sizes of the real release match the dry run (update the table in [release.md#recorded-sizes](release.md#recorded-sizes) if not) | `release:assemble` log | |
+| 5.5 | Bundle and package sizes of the real release match the dry run (update the table in [release-dry-run.md#recorded-sizes](release-dry-run.md#recorded-sizes) if not) | `release:assemble` log | |
 | 5.6 | Container tags: the registry holds `:<version>` and `:latest-v0` for the release, one `:develop`, and no `:dryrun` after the cleanup policy ran | **Deploy > Container registry** | |
 | 5.7 | Before the v1.0.0 release: `breaking_always_bump_major = true` set in `cliff.toml` (owner answer "A", 2026-12-21: before 1.0 a breaking change bumps the minor version, after 1.0 the major) | `cliff.toml` on the commit that is merged for v1.0.0 | |
 

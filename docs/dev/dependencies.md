@@ -59,7 +59,7 @@ The `unused_workspace_dependencies = "allow"` override was removed from `Cargo.t
 
 ### Licence inventory
 
-`THIRD_PARTY_LICENSES.md` is generated for every release and shipped in every package ([release.md](release.md#third-party-licences)). `packaging/licenses/about.toml` lists the same licences as the `deny.toml` allow list and the generator fails when the two differ, so a new allowed licence is added in both files in one change. `packaging/licenses/policy.json` holds the licences only the web packages use (Unlicense, OFL-1.1); a dual-licensed web package passes when one alternative is accepted. A new licence with no accepted alternative fails `package:licenses` instead of being left out of the file. Run `bash scripts/ci/licenses.sh --out temp/THIRD_PARTY_LICENSES.md` to check a dependency change locally (it installs `web/node_modules`).
+`THIRD_PARTY_LICENSES.md` is generated for every release and shipped in every package ([release-builds.md](release-builds.md#third-party-licences)). `packaging/licenses/about.toml` lists the same licences as the `deny.toml` allow list and the generator fails when the two differ, so a new allowed licence is added in both files in one change. `packaging/licenses/policy.json` holds the licences only the web packages use (Unlicense, OFL-1.1); a dual-licensed web package passes when one alternative is accepted. A new licence with no accepted alternative fails `package:licenses` instead of being left out of the file. Run `bash scripts/ci/licenses.sh --out temp/THIRD_PARTY_LICENSES.md` to check a dependency change locally (it installs `web/node_modules`).
 
 ## Web: `web/pnpm-workspace.yaml`
 

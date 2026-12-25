@@ -2,7 +2,7 @@
 # The release dry run: guards, publishing and checks of the jobs in the dryrun region of
 # .gitlab/ci/release.yml. A dry run is a web pipeline on develop with RELEASE_DRY_RUN=1; it runs the
 # main release path with a throwaway signing key and writes only to the gameweaver-dryrun packages.
-# docs/dev/release.md#release-dry-run.
+# docs/dev/release-dry-run.md.
 #
 # Usage: scripts/ci/dryrun.sh guard [prepare]
 #        scripts/ci/dryrun.sh publish
@@ -466,7 +466,7 @@ check_isolation() {
 
 report_sizes() {
     local file
-    log_info "sizes for docs/dev/release.md (bytes):"
+    log_info "sizes for docs/dev/release-dry-run.md (bytes):"
     {
         printf '  Woven bundle: %s (woven-bundle.json %s)\n' \
             "$(manifest_entries "$RELEASE_DIR/woven-bundle.json" | awk -v s="$(size_of "$RELEASE_DIR/woven-bundle.json")" '{ t += $4 } END { print t + s }')" \

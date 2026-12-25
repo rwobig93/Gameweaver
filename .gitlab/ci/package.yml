@@ -23,7 +23,7 @@
 # Only release:sign-woven-bundle, release:sign, release:rpm-woven and release:rpm-server declare
 # environment production, the scope of the protected signing variables; they run automatically on
 # main pushes only (scripts/ci/check-environment-scope.sh in lint:ci-config enforces this). The
-# release dry run (release.yml, docs/dev/release.md#release-dry-run) signs with a throwaway key in
+# release dry run (release.yml, docs/dev/release-dry-run.md) signs with a throwaway key in
 # dryrun:sign-woven-bundle (an optional need of wave 2) and dryrun:sign instead.
 # On a main push without a VERSION file (release:prepare found nothing to release) every job
 # here succeeds without output. Packaging and signing jobs are never interruptible and never

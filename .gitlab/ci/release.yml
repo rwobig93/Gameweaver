@@ -33,7 +33,7 @@
 # Release dry run (region dryrun below): a "Run pipeline" on develop with RELEASE_DRY_RUN=1 runs the
 # main path - release:prepare, the release builds, both packaging waves, the signing steps with a
 # throwaway key, the publishing scripts and the checks - without a tag, a release, the gameweaver
-# package, the real pointer or a protected variable. docs/dev/release.md#release-dry-run.
+# package, the real pointer or a protected variable. docs/dev/release-dry-run.md.
 
 variables:
   # The public mirror on GitHub, <owner>/<name> (scripts/lib/github.sh).
@@ -375,7 +375,7 @@ release:test-publish:
 # key generated in dryrun:sign-woven-bundle, which only the dry-run jobs receive (1 day artifact).
 # Release binaries embed only the real keys, so servers from the dry run report the test-key bundle
 # invalid: dryrun:verify checks the signatures with the test key instead.
-# docs/dev/release.md#release-dry-run, docs/dev/first-release-checklist.md.
+# docs/dev/release-dry-run.md, docs/dev/first-release-checklist.md.
 .dryrun-rules:
   rules:
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"

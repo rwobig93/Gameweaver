@@ -2,6 +2,8 @@
 
 GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only workflow rules, stages, shared variables and includes; jobs live in `.gitlab/ci/*.yml`, one file per concern. Job scripts call `scripts/ci/*.sh` so the same checks run locally and in CI.
 
+The Windows runner, tool preflight and bumping, cache bounds and runner-side tasks are in [ci-runners.md](ci-runners.md).
+
 ## Pipeline map
 
 | File | Contents |
@@ -23,7 +25,7 @@ GitLab CI at gitlab.wobig.tech (Free tier). The root `.gitlab-ci.yml` holds only
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
 | `scripts/ci/check-docs.sh` | Offline link, image and anchor check of the Markdown docs, and the external link report (see Documentation links) |
-| `scripts/ci/ci-cache.sh` | Keeps the cargo and pnpm caches bounded (see Runner storage) |
+| `scripts/ci/ci-cache.sh` | Keeps the cargo and pnpm caches bounded (see [runner storage](ci-runners.md#runner-storage)) |
 | `scripts/ci/fuzz.sh` | Builds, runs and reproduces the cargo-fuzz targets of `fuzz/` (see Security jobs) |
 
 The package and release stages are added to the `include:` list by the change that creates them; see [release.md](release.md) for the release flow.
@@ -51,52 +53,35 @@ Notes:
 
 ## Pipeline time budget
 
-Every pipeline that gates a merge or a release - merge request, `develop` push, `main` push and the release dry run - has a budget of 20 minutes wall clock. Checks that take longer and need not gate every change (coverage, fuzzing, the Windows TLS smoke test, re-scans, external links) run in the scheduled pipeline or as manual jobs; the scheduled pipeline has no budget.
+Every pipeline that gates a merge or a release (merge request, `develop` push, `main` push, release dry run) has a budget of 20 minutes wall clock. Checks that take longer and need not gate every change run in the scheduled pipeline (no budget) or as manual jobs.
 
-Times are measured on the linux docker runners (16 CPUs and 15.5 GB per host, several jobs at once) and the two Windows runners; "est." marks an estimate. The local times come from the pipeline image on a 16 CPU workstation with `CARGO_BUILD_JOBS=4`, where the third-party crates took about twice as long as on the runner.
-
-| Pipeline | Critical path | Wall clock |
+| Pipeline | Longest chain | Wall clock |
 | --- | --- | --- |
-| Merge request, before | `web:build` (78 s), then `build:linux-smoke` with the `dist` profile on a cold cache (1725 s: third-party crates 5.5 min, `gw-server` with fat LTO 23 min) | 1812 s (pipeline 1489) |
-| Merge request | `test:rust`: build 13 to 14 min on a cold cache, doc tests, SQLite run (131 s), PostgreSQL run (79 s). Windows in parallel: `lint:rust-windows` (169 to 194 s), then `test:rust-windows` (515 to 604 s) | 852 s (1486) to 1103 s (1489, beside the smoke build) |
-| Merge request, measured | `test:rust` (713 s: build, doc tests, SQLite and PostgreSQL runs); `lint:codegen-drift` (413 s) and the Windows jobs finish well before it | 714 s (pipeline 1566) |
-| Merge request that changes a build input | `test:rust` as above, beside `web:build` and `build:linux-smoke` with the `smoke` profile (915 s locally on a cold cache) | est. 15 to 18 min |
-| `develop` push, before | Windows (resource group `windows-build`, one job at a time at that time): `build:windows-smoke` (211 to 278 s), `build:windows-arm64-smoke` (242 to 372 s), `build:windows-tls-smoke` (329 s), then `build:windows` x64 and arm64 with fat LTO (est. 25 to 30 min each), then packaging. Linux: `build:linux` with fat LTO (est. 29 min, the profile of the 1725 s smoke build); `test:rust-coverage` 725 to 1100 s | est. over 60 min |
-| `develop` push, measured | `web:build` (97 to 221 s), `build:linux` with the `snapshot` profile (998 to 1164 s on a cold cache, 723 s on the one warm cache), `package:woven-linux` (23 to 29 s), `package:woven-bundle` (18 to 23 s), `package:nsis-server` (187 to 214 s, the longest wave 2 job), `release:assemble` (106 s), `release:snapshot` (195 s: 29 s artifact download, 140 s of uploads). The Windows chain (`build:windows` 282 to 444 s, then the Woven zips and `package:nsis-woven`) ends 6 to 11 minutes before the Linux builds | 1834 s (pipeline 1567, the first green run); 1333 s (1561) and 1581 s (1565) failed at `package:docker` |
-| `develop` push, expected | The same path with `package:nsis-server` building both setups at once (est. 105 to 115 s); `build:linux` keeps 4 build jobs (998 to 1164 s cold, 723 s warm); wave 2 then ends with `package:nsis-server` or `package:server-linux` (81 s) | est. 27 min on a cold cache, 20 min on a warm one |
-| `main` push | `release:prepare` (est. 30 s), `web:build` (about 100 s), then `build:linux-release` x86_64 and aarch64 with thin LTO, 16 codegen units, `CARGO_BUILD_JOBS=8` and no cache (to be measured) beside `build:windows` with thin LTO on a clean workspace (to be measured), then `package:woven-linux`, `package:woven-bundle`, `release:sign-woven-bundle`, wave 2 (est. 2 min), `release:assemble` (106 s), `release:sign` and `release:publish` (est. 3 to 4 min: the release is about 1.5 GB and `release:snapshot` uploads at about 13 MB/s) | to be measured, thin LTO |
-| Release dry run | As `main`, with `dryrun:sign-woven-bundle`, `dryrun:sign`, `dryrun:publish` and then `dryrun:verify` (est. 2 to 4 min) | to be measured, thin LTO |
-| Schedule | No budget: `test:rust-coverage` (725 to 1100 s), `fuzz:run`, `build:windows-tls-smoke` and the audits and re-scans run side by side | not measured |
+| Merge request | `test:rust` (build, doc tests, SQLite and PostgreSQL runs); the Windows jobs finish earlier | 714 s measured (pipeline 1566) |
+| Merge request that changes a build input | `test:rust` beside `web:build` and `build:linux-smoke` | est. 15 to 18 min |
+| `develop` push | `web:build`, `build:linux`, the Woven packages and bundle, wave 2, `release:assemble`, `release:snapshot` | 1834 s measured (pipeline 1567); est. 27 min on a cold cache, 20 min on a warm one |
+| `main` push and release dry run | `build:linux-release` and `build:windows` (`dist` profile, no cache), packaging, signing, publishing | not measured since `dist` moved to thin LTO |
 
-How the `develop` times were derived: job start and finish times of pipelines 1561, 1565 and 1567 (`/pipelines/<id>/jobs?include_retried=false`) along the `needs` chains of `.gitlab/ci/*.yml`. In pipeline 1567 the path was `web:build` 9851 (6 to 107 s after the pipeline was created), `build:linux` aarch64 9853 (110 to 1274 s), `package:woven-linux` 9859 (1276 to 1300 s), `package:woven-bundle` 9860 (1301 to 1323 s), `package:nsis-server` 9864 (1324 to 1539 s), `release:assemble` 9868 (1540 to 1647 s) and `release:snapshot` 9870 (1648 to 1844 s); `package:docker` (62 s) ran beside `package:nsis-server` and was not on it. Inside each `build:linux` job, `gw-server` compiles alone for 7.2 to 7.8 minutes, warm or cold, and a cold cache adds 5 to 7 minutes of third-party crates.
+Where the time goes:
 
-Changes made for the budget:
+- `gw-server` compiles alone for 7 to 8 minutes in every Linux build and is the largest step of `test:rust`; splitting the crate is in the backlog
+- Runner caches are local to each host and concurrent slot, so most `build:linux` jobs start with an empty `target/` (998 to 1164 s cold, 723 s warm). A cache that every slot shares would fix it, which is a runner change
+- `release:snapshot` uploads about 1.5 GB at about 13 MB/s; every server package carries the 115 MB Woven bundle
 
-- `build:linux-smoke` runs only when a merge request changes a build input, and with the unoptimised `smoke` profile: `test:rust` already compiles and links every workspace binary natively for the musl host of the pipeline image ([Build](#build))
-- `develop` snapshots use the `snapshot` profile instead of `dist`; the release dry run still builds with `dist`, so the release path keeps its rehearsal
-- `test:rust-coverage` runs in the scheduled pipeline, and `test:rust` runs both backends on `develop` pushes
-- The two Windows targets build in parallel: every Windows job that writes a `target/` subtree uses the resource group `windows-build-<target triple>` (the matrix jobs expand `$TARGET`), so the two separate Windows runners each take one target while two builds of the same target never run at once
-- Windows jobs set `core.longPaths` through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` (`.windows` in `.gitlab/ci/templates.yml`), so the runner's `git clean` can delete the deep paths under `.cache/cargo/registry/src/`; the clean flags keep `.cache/` and `target/` in every job except the `main` and dry-run release jobs
-- `build:windows-smoke` and `build:windows-arm64-smoke` no longer run on `develop` pushes, where `build:windows` builds the same binaries for both targets; `build:windows-tls-smoke` runs in the scheduled pipeline (manual on merge requests and web runs), and `test:rust-windows` runs the TLS tests on every pipeline
-- `scripts/ci/package-nsis.sh` builds the two architectures' setups at the same time (separate stage directories, logs and outputs, so the files are the same as before). In pipeline 1567 `package:nsis-server` built the x64 setup in 104 s and then the arm64 one in 93 s, on every pipeline that packages
-- `build:linux` keeps `CARGO_BUILD_JOBS=4`. A trial with 8 is the next lever after the first release: the snapshot profile has no LTO, and the build ends with `gw-server` compiling alone, whose 16 codegen units get as many threads as the job has build tokens. The jobs peaked at 4356 to 5278 MiB with 4, and both matrix targets can share one runner host, so watch the logged peak and revert on any OOM kill
+What keeps pipelines inside the budget:
 
-Remaining gaps, for the owner:
+| Measure | Detail |
+| --- | --- |
+| Profiles | `develop` builds use `snapshot`, merge request smoke builds use `smoke`; `dist` is for `main` and the dry run ([Build](#build)) |
+| `build:linux-smoke` | Only for merge requests that change a build input: `test:rust` already compiles and links every binary for the musl host |
+| Windows targets in parallel | Every Windows job that writes a `target/` subtree uses the resource group `windows-build-<target triple>`, so the two runners take one target each and never build one target twice at once |
+| Windows smoke builds | Not on `develop` pushes, where `build:windows` builds the same binaries; `test:rust-windows` runs the TLS tests on every pipeline |
+| Long paths | `.windows` sets `core.longPaths` through `GIT_CONFIG_*` so `git clean` can delete the deep cargo registry paths; `.cache/` and `target/` are kept except in `main` and dry-run release jobs |
+| NSIS | `package-nsis.sh` builds both architectures' setups at once |
 
-- `develop` stays over budget on a cold cache. Runner caches are local to each host and concurrent slot, so 5 of the 6 `build:linux` jobs in pipelines 1561, 1565 and 1567 started with an empty `target/`; the one warm job took 723 s against 998 to 1164 s. A cache that every slot shares (a host directory mounted as the runner's cache directory, or an S3-compatible cache server in the runner configuration) would let the third-party crates hit on every `develop` build: a runner change
-- `gw-server` compiles alone for 7.2 to 7.8 minutes in every Linux build and is the largest step of `test:rust` too; splitting the crate is in the backlog
-- `release:snapshot` uploads about 1.5 GB at about 13 MB/s (140 s); every server package carries the 115 MB Woven bundle, and the upload rate is the GitLab server's
-- The release pipelines (`main` push and the release dry run) are not measured since `dist` moved to thin LTO; see the owner decision below
+Build job counts: `build:linux` keeps `CARGO_BUILD_JOBS=4` (peak 4356 to 5278 MiB, and both targets can share one 15.5 GB host). Trying 8 is the next lever; revert on any OOM kill. Release builds use thin LTO with 16 codegen units and `CARGO_BUILD_JOBS=8` on `build:linux-release` (owner decision, 2026-12-23); do not raise it above 8. The Windows builds set no cap.
 
-Considered and not done:
-
-- Workspace crates at `opt-level = 0` in `snapshot`: larger binaries in every package, and each server package carries the Woven binaries again, so compression, assembly and upload grow
-- Third-party crates at `opt-level = 1` in `snapshot`: it helps only cold caches and invalidates every cached snapshot target once, including the Windows `develop` `target/` the runner keeps
-- Parallel uploads in `release:snapshot`: `upload-generic.sh` is shared with `release:publish`, and concurrent first uploads to a new version risk two package records
-- Dropping the `develop` aarch64 or rpm packages: they are the only `develop` coverage of those packages
-- More than 8 build jobs for `build:linux-release`: both targets can share one 15.5 GB host
-
-The single-threaded fat-LTO step of `gw-server` alone took 23 minutes (pipeline 1489), and the `gw-server` crate is the largest single compile step of every Rust job. Owner decision (2026-12-22, confirmed 2026-12-23 for v0.1.0): release builds use the `dist` profile with thin LTO and 16 codegen units, and `CARGO_BUILD_JOBS=8` on `build:linux-release` (8 is the conservative end of the owner's 8 to 16 range because both targets can share one host). An earlier local measurement of thin LTO with 16 codegen units (2454 s against 1725 s with fat LTO on the runner) did not show a gain; the runner measurement of the new setting is pending. Building the two Windows targets in parallel halves the Windows chain; nothing caps cargo jobs on the Windows builds, so they use every CPU of their VM. Splitting the `gw-server` crate is in the backlog.
+Considered and rejected: `opt-level = 0` workspace crates in `snapshot` (larger packages), `opt-level = 1` third-party crates there (helps only cold caches and invalidates every cached target), parallel uploads in `release:snapshot` (concurrent first uploads can make two package records) and dropping the `develop` aarch64 or rpm packages (their only `develop` coverage).
 
 Not run on every pipeline:
 
@@ -210,7 +195,7 @@ Run record: not yet run.
 
 The pipeline image ships rustup with a different stable release than `rust-toolchain.toml` pins, and the file lists four cross targets. Linux Rust jobs extend `.rust-host-toolchain` (in `lint.yml`), which exports `RUSTUP_TOOLCHAIN` to the pinned channel and runs `rustup toolchain install` for the host target and the components in `RUST_COMPONENTS` only. This avoids downloading the cross targets on every job and is a no-op once the image ships the pinned release. Build jobs that need a cross target run `rustup target add` themselves.
 
-Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `build:linux` (keys `snapshot-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`, and the scheduled `test:rust-coverage` refreshes key `coverage`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see Runner storage).
+Cache policy: merge request, `main` and web jobs pull only; on `develop` pushes `lint:rust` (key `clippy`), `lint:codegen-drift` (key `codegen`), `test:rust` (key `test`), `build:linux` (keys `snapshot-<target>`) and `lint:web` (pnpm) refresh their cache with `pull-push`, and the scheduled `test:rust-coverage` refreshes key `coverage`. Every job of the `.rust-host-toolchain` template also runs `ci-cache.sh cargo-prepare` after the preflight (see [runner storage](ci-runners.md#runner-storage)).
 
 ## Rust test jobs
 
@@ -234,54 +219,6 @@ Behaviour:
 Every job keeps `needs: []`. The merge request critical path is `test:rust`: the build (13 to 14 minutes on a cold cache with 4 build jobs in pipelines 1417 and 1418, expected lower with `CARGO_BUILD_JOBS=8` and one integration test binary per crate), the doc tests (about 15 s), the SQLite run (about 50 s) and the PostgreSQL run (423 s in pipeline 1417, before the template database harness). Before, `test:rust` and `test:rust-postgres` each compiled the same ~360 crates in parallel, and `test:rust-postgres` set the critical path at about 22 minutes.
 
 Reproduce locally with `just ci-ready --full --postgres`, a one-off check (see [testing.md](testing.md#check-readiness-before-pushing)), or on a host with `GW_TEST_PG_URL` set and `bash scripts/ci/test-rust.sh pipeline`.
-
-### Cargo cache hits
-
-Findings from pipelines 1415 to 1418:
-
-- The runners have no shared cache server ("No URL provided"), so caches are local to the runner host and to the docker executor's concurrent slot (`runner-<id>-project-111-concurrent-<n>`). A job only finds a cache written by an earlier job on the same host and slot; most Rust jobs missed both the registry and the target cache.
-- A hit can be stale. `test:rust-postgres` in pipeline 1418 extracted the slot's `cargo-target-test-develop` cache, last written two days earlier before `.rust-test-memory` set `CARGO_PROFILE_*_DEBUG=0`. The profile is part of every unit's fingerprint and file name hash, so all ~360 crates rebuilt. `ci-cache.sh cargo-prepare` now starts such a target clean on the saving job instead of carrying both generations (see Runner storage).
-- Merge request pipelines started by a Maintainer or Owner read the `-protected` cache entries that `develop` writes (the project keeps protected and unprotected caches separate); pipelines started by a Developer read `-non_protected` entries, which nothing writes.
-- Real reuse needs a cache shared across slots and hosts: a distributed cache for the runners (`[runners.cache]` with an S3-compatible store such as MinIO and `Shared = true`). With it, the `test` cache that `test:rust` writes on `develop` reaches every merge request, and its compile drops to the workspace crates.
-
-To see why cargo rebuilt, run a pipeline with the variable `CI_CARGO_FINGERPRINT_LOG=1` (Build > Pipelines > Run pipeline). `test-rust.sh` then sets `CARGO_LOG` for cargo's fingerprint module during the build and afterwards prints the number of rebuilt units and their first 40 reasons instead of the whole log. Units "without a usable fingerprint" were not in the restored target (a cache miss or a changed profile, toolchain or flags); "dirty" units name the changed input. Workspace crates are always dirty in CI: a fresh checkout gives every source file a newer mtime than the cached outputs.
-
-## Runner storage
-
-The runners keep caches on local docker volumes and GitLab never deletes a cache entry, so the pipeline is built not to add entries over time.
-
-Cache keys are stable, without a lockfile hash, ref or commit, so each save replaces the previous entry on that runner slot:
-
-| Key | Contents | Written by (`develop` pushes only) | Expected size |
-| --- | --- | --- | --- |
-| `cargo-registry` | `.cache/cargo/registry/index`, `registry/cache` (the `.crate` files `Cargo.lock` lists), `git/db` | every saving Rust job | Estimate 0.1 to 0.3 GB (76 MB for the gw-db dependency graph alone, 2026-12-20); extracted sources, about four times that, are not saved |
-| `cargo-target-<kind>` | `target/` of `clippy`, `codegen`, `test`, `coverage`, `snapshot-<target>` | the job of that kind (`coverage`: the scheduled pipeline; `smoke-<target>`, read by `build:linux-smoke`, is never written) | Estimate 1 to 2 GB per kind, third-party crates only (0.6 GB for the gw-db dependency graph alone); the workspace outputs it drops were about 2.2 GB of test binaries in `test` |
-| `pnpm-store` | `.cache/pnpm` | `lint:web` | the packages `web/pnpm-lock.yaml` uses |
-
-GitLab appends `-protected` or `-non_protected` to each key and stores it per runner and concurrent slot, so the most a runner holds is one entry per key, protection suffix and slot.
-
-Each job log prints the restored sizes (`cargo cache restored: ...`) and, on saving jobs, the sizes before and after pruning (`cargo cache saved: target A -> B, registry C -> D`), so the estimates can be replaced with measured values.
-
-Bounding each entry (`scripts/ci/ci-cache.sh`, only on jobs that save):
-
-- `cargo-prepare` (before the build) starts `target/` clean when the stamp `target/.gw-cache-stamp` shows another toolchain (`rustc -vV`), other profile or flag variables (`CARGO_PROFILE_*`, `RUSTFLAGS` and similar; not `CARGO_BUILD_JOBS`) or a generation older than 14 days (`GW_CACHE_MAX_AGE_DAYS`). The age limit bounds artifacts of dependency versions `Cargo.lock` no longer uses; a clean start costs one cold build on that `develop` job
-- `cargo-prune` (`after_script`, before the save) drops everything each pipeline rebuilds anyway: the workspace crates' libraries, test binaries, binaries, build script runs and fingerprints (each workspace package's unit directory `build/<package>/` in every profile directory, so test binary names do not matter; the older `deps/` layout is handled through dep-info files), `incremental/`, `examples/`, `target/tmp`, coverage `*.profraw` files and extracted registry sources (`registry/src`, `git/checkouts`), plus `.crate` files `Cargo.lock` no longer lists. It keeps `target/nextest` and `target/coverage` because artifacts upload after the cache is saved
-- `pnpm-prune` runs `pnpm store prune`, which removes packages no installed project references
-
-Artifacts hold only reports (JUnit, Cobertura) and expire after one week; no job passes build outputs between jobs.
-
-Windows jobs use no `cache:`. The shell executor keeps one checkout per runner slot, `target/` and `.cache/` survive between jobs (`GIT_CLEAN_FLAGS`), files are overwritten in place, and the daily scheduled `maintenance:windows-sweep` removes `target/` subtrees older than 14 days and unreferenced tool versions. Cargo's automatic cache cleaning removes registry files there that no build has used for one to three months.
-
-### Owner checks on the runner hosts
-
-These are runner-side tasks the pipeline cannot do. Schedule them on every linux runner host (docker executor):
-
-1. Once, after this change: remove the cache entries under the old key names (`cargo-registry-<hash>`, `cargo-target-*-develop`, `cargo-target-*-<branch>`, `pnpm-store-<hash>`). They sit in the runner's cache volumes (`docker volume ls --filter name=runner-`, under `<volume>/_data/applications/gameweaver/<key>/cache.zip`) and are never read again. Deleting the cache volumes with the weekly step below removes them too; the next `develop` pipeline rebuilds the caches
-2. Weekly (cron): `/usr/share/gitlab-runner/clear-docker-cache` (default `prune-volumes`: unused runner containers and volumes). It also removes the cache volumes of idle slots, including those of removed projects, so the next `develop` pipeline starts those caches cold. Run `clear-docker-cache space` first to see what it reclaims
-3. Weekly (cron): `docker image prune -f` for dangling images, such as the previous `pipeline-web:latest` after the tag moved
-4. Monthly: check `docker system df` and the size of each `runner-*-cache-*` volume against the expected sizes above; a volume that keeps growing points at a cache key or path that changed
-
-The Windows runner needs no extra schedule beyond the `maintenance:windows-sweep` pipeline schedule; check the free space of the runner's builds directory monthly.
 
 ## Rust test memory
 
@@ -422,7 +359,7 @@ Defined in `.gitlab/ci/build.yml`, stage `build`. The web bundle is built once a
 
 The script also:
 
-- stamps the version first (`scripts/ci/set-version.sh`, see [release.md](release.md#linux-release-builds))
+- stamps the version first (`scripts/ci/set-version.sh`, see [release-builds.md](release-builds.md#linux-release-builds))
 - sets `RUSTFLAGS=--remap-path-prefix=<checkout>=/build` (plus cargo and rustup home), `SOURCE_DATE_EPOCH` from the commit time, `CARGO_INCREMENTAL=0`, `AWS_LC_SYS_USE_SYSTEM=0` and `AWS_LC_SYS_NO_JITTER_ENTROPY=1`
 - fails when a binary is not static, when aws-lc was built with jitterentropy objects, or when `web/dist/build-id.txt` is missing
 - prints every file's size and SHA-256 and, on an x86_64 runner, checks `gw-server version` against the stamped version and prints `gw-verify keys`
@@ -431,7 +368,7 @@ The script also:
 
 ## Windows installers
 
-`package:nsis-woven` (end of `.gitlab/ci/build.yml`, stage `package`, `develop` and `main` pushes, `$PIPELINE_IMAGE_DIGEST`) needs both `build:windows` jobs, runs `scripts/ci/tests/package-nsis.sh` and then `scripts/ci/package-nsis.sh woven <version>` with `PREFLIGHT_TOOLS: "makensis git"`. The version is the first line of `dist/windows-version.txt` (what `build:windows` stamped, so a release on `main` and `0.0.0-dev.<commit>` elsewhere); a pre-release builds nothing. The artifact is `dist/packages/gameweaver-woven-<version>-<x86_64|aarch64>-setup.exe` for one week; the server setups come from a job in `package.yml` that has the signed Woven bundle. Details: [windows-packaging.md](windows-packaging.md#nsis-installers), NSIS version: [release.md](release.md#windows-installers-nsis).
+`package:nsis-woven` (end of `.gitlab/ci/build.yml`, stage `package`, `develop` and `main` pushes, `$PIPELINE_IMAGE_DIGEST`) needs both `build:windows` jobs, runs `scripts/ci/tests/package-nsis.sh` and then `scripts/ci/package-nsis.sh woven <version>` with `PREFLIGHT_TOOLS: "makensis git"`. The version is the first line of `dist/windows-version.txt` (what `build:windows` stamped, so a release on `main` and `0.0.0-dev.<commit>` elsewhere); a pre-release builds nothing. The artifact is `dist/packages/gameweaver-woven-<version>-<x86_64|aarch64>-setup.exe` for one week; the server setups come from a job in `package.yml` that has the signed Woven bundle. Details: [windows-packaging.md](windows-packaging.md#nsis-installers), NSIS version: [release-builds.md](release-builds.md#windows-installers-nsis).
 
 ## Packaging and signing
 
@@ -439,7 +376,7 @@ Defined in `.gitlab/ci/package.yml`, stage `package`, `develop` and `main` pushe
 
 | Job | Runs | Needs | Does |
 | --- | --- | --- | --- |
-| `package:licenses` | `develop`, `main` | - | `licenses.sh`: `THIRD_PARTY_LICENSES.md` (artifact for one day), an input of every package job below; fails on a licence outside the `deny.toml` allow list ([release.md](release.md#third-party-licences)) |
+| `package:licenses` | `develop`, `main` | - | `licenses.sh`: `THIRD_PARTY_LICENSES.md` (artifact for one day), an input of every package job below; fails on a licence outside the `deny.toml` allow list ([release-builds.md](release-builds.md#third-party-licences)) |
 | `package:woven-linux` | `develop`, `main` | `package:licenses`, Linux builds | Woven tarballs and Woven/helper debs; rpms too on `develop` (unsigned) |
 | `release:rpm-woven` | `main`, `production` | Linux builds | GPG-signed Woven and helper rpms (`REQUIRE_SIGNED_RPM=1`) |
 | `package:woven-bundle` | `develop`, `main` | every wave 1 job, Linux and Windows builds | `make-woven-bundle.sh` |
@@ -494,67 +431,6 @@ Release-producing jobs, the dind service, the Trivy jobs and the fuzz job use im
 
 Defined in `.gitlab/ci/release.yml`. `release:prepare` runs in stage `.pre` on `main` pushes only, on `$PIPELINE_IMAGE_DIGEST` with `GIT_DEPTH: 0` and `interruptible: false`, and runs `scripts/ci/release-prepare.sh`. Its artifact (`VERSION`, `RELEASE_NOTES.md`, `CHANGELOG.md`, 1 week) is read by `web:build` and the Linux build jobs through an optional `needs`, so they stamp the release version on `main` and `0.0.0-dev+<commit>` elsewhere. `release:test-scripts` (MR, `main` and `develop` pushes) runs `scripts/ci/tests/release-versioning.sh` on throwaway repositories. Version rules, files and the optional `GITLAB_TOKEN` variable: [release.md](release.md#versioning-and-release-notes).
 
-## Windows runner
-
-Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell executor, persistent workspace). Every job extends `.windows-preflight`, which runs `scripts/ci/windows-preflight.ps1` before the job script. The scripts are compatible with Windows PowerShell 5.1; `pwsh` 7 is only installed when a job asks for it (the `just` Windows shell).
-
-| Job | Runs | Notes |
-| --- | --- | --- |
-| `lint:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo clippy --locked --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` |
-| `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
-| `build:windows-smoke` | MR, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc`. Not on `develop` pushes, where `build:windows` builds the same binaries |
-| `build:windows-arm64-smoke` | Manual on MR | Same build for `aarch64-pc-windows-msvc`; best effort (build only, the binary is not run or validated) |
-| `build:windows` | `develop` and `main` pushes, release dry run | Release build, matrix over both MSVC targets (`scripts/ci/build-windows.ps1 -BuildProfile`: `snapshot` on `develop`, `dist` on `main` and in the dry run); `needs: [web:build]`; `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"`; artifact `dist/<target>/` for 1 week; on `main` `GIT_CLEAN_FLAGS: -ffdx`; not cancelled by new commits. Details: [release.md](release.md#windows-release-builds) |
-| `package:woven-windows-zip` | `develop` and `main` pushes | `scripts/ci/package-zip.ps1 -Component woven -VerifierDir dist` per target; `needs` both `build:windows` jobs; artifact `dist/packages/*.zip` for 1 week |
-| `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
-
-All jobs use `GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/` (from `.windows`) and `CARGO_INCREMENTAL=0`; the build and check jobs use `resource_group` (`windows-build-<target triple>`, `windows-rust-checks`) so jobs sharing a `target/` subtree run one at a time while the two targets build in parallel on the two runners. `.windows` also sets `GIT_CONFIG_COUNT=1` with `core.longPaths=true` so the runner's `git clean` can delete the deep cargo registry paths. `scripts/ci/rust-windows.ps1 -Task lint|test|build|sweep` holds the cargo commands; it lints and tests the whole workspace and has a switch to narrow both to the crates with `cfg(windows)` code.
-
-### Preflight
-
-`windows-preflight.ps1 -Require "<tool> ..."` (default `$env:PREFLIGHT_TOOLS`) ensures the listed tools and prepends them to `PATH` for the current process. Invoke it with `&` or `./`, not in a child process.
-
-| Tool | Source | Pin |
-| --- | --- | --- |
-| `rust` | `rustup`: toolchain, `rustfmt`, `clippy` and both Windows MSVC targets | `rust-toolchain.toml` |
-| `msvc-x64`, `msvc-arm64` | Detect only through `vswhere` (`VC.Tools.x86.x64`, `VC.Tools.ARM64`) | - |
-| `node` | nodejs.org zip | `.node-version` |
-| `pnpm` | GitHub release zip (standalone binary; Node 26 no longer ships corepack) | `web/package.json` `packageManager` |
-| `pwsh` | PowerShell zip | `windows-tools.psd1` |
-| `cargo-nextest`, `cargo-auditable` | GitHub release zips | `ci/tool-versions.env` |
-| `llvm`, `nasm` | Portable archives, installed for the `aws-lc-rs` feature (`-Require aws-lc-rs`): clang-cl for `aarch64-pc-windows-msvc`, NASM for x64 | `windows-tools.psd1` |
-| `cmake` | Portable archive, requested by name; only a FIPS build of aws-lc-rs needs it | `windows-tools.psd1` |
-
-Behaviour:
-
-- Fast path: the stamp in `GW_TOOLS_DIR` (the SHA256 of the manifest and every pin file) matches and each requested tool is present. Nothing is downloaded or spawned; about 1 s including PowerShell start-up.
-- Slow path: each missing tool is downloaded to a temporary directory, its SHA256 is compared with the hash pinned in `windows-tools.psd1`, and only then extracted to `GW_TOOLS_DIR\<tool>\<version>`. A mismatch aborts before extraction. A version with no pinned hash fails before any download.
-- It never installs machine-wide, never edits the system `PATH` and never runs a downloaded installer.
-- `-Check` reports what is missing without installing; `-Prune` removes cached versions the manifest no longer references (used by the sweep job).
-- The cache defaults to `%LOCALAPPDATA%\gameweaver-ci\tools` of the runner account and is shared by every job that runs as that account, including other projects. Run the runner under an account used only for trusted projects.
-
-### One-time owner steps
-
-Run once on each Windows runner machine, as an administrator (the preflight cannot elevate):
-
-1. Add the x64 and ARM64 C++ tools to the existing Visual Studio or Build Tools install through its installer (`vs_buildtools.exe` is only the download bootstrapper and is usually not on the machine):
-
-   ```powershell
-   $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
-   $path = & "$installer\vswhere.exe" -latest -products * -property installationPath
-   Start-Process -Wait -FilePath "$installer\setup.exe" -ArgumentList "modify", "--installPath", "`"$path`"", "--add", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "--add", "Microsoft.VisualStudio.Component.VC.Tools.ARM64", "--includeRecommended", "--passive", "--norestart"
-   ```
-
-   With no Visual Studio install at all, download the Build Tools bootstrapper from https://aka.ms/vs/stable/vs_buildtools.exe and run it with the same `--add` arguments.
-2. Make sure `rustup` is installed for the runner account. The preflight installs the pinned toolchain and targets itself.
-3. `build:windows-arm64-smoke` and any job that needs `llvm` need roughly 3 GB extra under the tool cache; enable long paths (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`) if an archive fails to extract.
-
-### Bumping a tool
-
-1. Change the pin: `ci/tool-versions.env` (nextest, auditable), `.node-version`, the `packageManager` field in `web/package.json`, or the `Version` field in `scripts/ci/windows-tools.psd1` (`pwsh`, `llvm`, `cmake`, `nasm`).
-2. Add the new version to that tool's `Sha256` table in `windows-tools.psd1`, using the hash the publisher lists (the `Source` comment on each tool says where) and never a hash computed from an untrusted mirror.
-3. Run `./scripts/ci/windows-preflight.ps1 -Require <tool> -Check` locally to confirm the entry is found, then let the first job install it. Remove the old `Sha256` entry once nothing references it; `maintenance:windows-sweep` deletes the old cached version.
-
 ## Publishing
 
 Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE_IMAGE_DIGEST`, are `interruptible: false` and uncached. The two GitHub jobs declare environment `github` for its [token](#github-token); the others declare no environment and use only the job token. Flow, registry layout, the GitLab settings they need and how to retry: [release.md](release.md#publishing)
@@ -598,13 +474,7 @@ https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab sta
 - Its reach is wider than this project: `repo` gives write access to every repository of the GitHub account. Treat a leak as a leak of the whole account and revoke it first
 - It has no `workflow` scope on purpose. A workflow on GitHub would run with access to the mirror, so do not add the scope to get a push through
 
-Rotate it before it expires, or at once after a suspected leak:
-
-1. After a leak, delete the old token first: GitHub > Settings > Developer settings > Personal access tokens > Tokens (classic)
-2. Create a new classic token there with the same three scopes and an expiry date
-3. In GitLab, Settings > CI/CD > Variables, replace the value of `WT_GITHUB_MIRROR_TOKEN`. Keep it protected, masked and hidden with "Expand variable reference" off
-4. Run the pipeline schedule and check that `mirror:github` passes. It checks the token even when there is nothing to push
-5. Delete the old token on GitHub
+To replace it, follow [rotate the GitHub token](release.md#rotate-the-github-token).
 
 ### Fixing a refused mirror push
 
@@ -617,8 +487,4 @@ Rotate it before it expires, or at once after a suspected leak:
 
 ## Release dry run
 
-A web pipeline on `develop` with the variable `RELEASE_DRY_RUN=1` runs the `main` release path without publishing a release. Procedure, isolation and checks: [release.md](release.md#release-dry-run); the gate before the first release: [first-release-checklist.md](first-release-checklist.md)
-
-- Rules: the jobs of the `main` path (`release:prepare`, `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan`) carry one extra rule, `$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"`, with variables that point every stamp, manifest URL and upload at `gameweaver-dryrun` (`GW_REGISTRY_PACKAGE`, `GW_RELEASE_MANIFEST_URL`, `PACKAGE_NAME`) and without the update fallback; `build:linux` leaves the run
-- Own jobs (`release.yml`, region `dryrun`, `$PIPELINE_IMAGE_DIGEST`, no environment): `dryrun:sign-woven-bundle`, `dryrun:sign`, `dryrun:publish` (`resource_group: dryrun`) and `dryrun:verify` (with the dind service); all call `scripts/ci/dryrun.sh`
-- Secrets: none of the production-scoped variables reach these jobs; `dryrun.sh guard` fails when one is set
+A web pipeline on `develop` with the variable `RELEASE_DRY_RUN=1` runs the `main` release path without publishing a release. Its jobs, rules, isolation and checks: [release-dry-run.md](release-dry-run.md).

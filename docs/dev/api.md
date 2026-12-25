@@ -121,7 +121,7 @@ The tests in `openapi.rs` fail when a route has no operation, an operation has n
 - `GET /api/v1/ip-rules` (`settings.manage`) returns `rules` (optionally filtered by `action` and `source`), `enabled`, `allowlist_mode`, and the caller's `your_ip` and `your_ip_local` as the server resolved them, and `local_bypassed_last_hour`, the requests from local clients the rules did not apply to
 - `POST /api/v1/ip-rules` (`settings.manage`, step-up `auth.stepup.users_roles`) adds a manual rule from `cidr`, `action`, `reason` and `expires_in_secs` (60 to 31,536,000 or null); it answers 201 with the stored, normalised rule. 400 `validation` for a bad range, reason or expiry; 409 `ip_rule_exists`, `ip_rule_limit` (1,000 manual rules) or `ip_rule_locks_out_caller` unless `confirm_lockout` is true. An automatic block of the same range is replaced
 - `DELETE /api/v1/ip-rules/{id}` (`settings.manage`, step-up `auth.stepup.users_roles`) removes a manual or automatic rule; 404 for an unknown id and 409 `ip_rule_locks_out_caller` unless `?confirm_lockout=true`
-- Every change is audited (`ip_rule.create`, `ip_rule.delete`) and applies at once (`api/ipfilter.rs`); the design is in [security.md](security.md#ip-rules)
+- Every change is audited (`ip_rule.create`, `ip_rule.delete`) and applies at once (`api/ipfilter.rs`); the design is in [security-accounts.md](security-accounts.md#ip-rules)
 
 ## Woven bundle and installers
 

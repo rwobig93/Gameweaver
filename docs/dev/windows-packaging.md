@@ -12,7 +12,7 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 | `packaging/windows/uninstall.ps1` | Stops game servers (Woven), removes services and program files, `-Purge` for data |
 | `packaging/windows/nsis/` | NSIS installer sources: `woven.nsi`, `server.nsi`, shared `common.nsh`, and `gw-setup.ps1` (accounts, config and game server steps NSIS cannot do) |
 | `scripts/ci/package-nsis.sh` | Builds `gameweaver-<component>-<version>-<arch>-setup.exe` with `makensis` |
-| `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1`; the zip carries `THIRD_PARTY_LICENSES.md` ([release.md](release.md#third-party-licences)) |
+| `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1`; the zip carries `THIRD_PARTY_LICENSES.md` ([release-builds.md](release-builds.md#third-party-licences)) |
 | `scripts/ci/test-windows-packaging.ps1` (`just test-windows-packaging`) | Unelevated tests of the script helpers, the pinned client and the packaging |
 | `crates/gw-server/src/service/windows.rs` | SCM entry point and `gw-server service install\|uninstall\|start\|stop\|status` |
 | `crates/gw-woven/src/service/windows.rs` | The same for Woven, plus `service prepare` |
