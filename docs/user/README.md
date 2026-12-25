@@ -20,28 +20,34 @@ Audience: people who install and run Gameweaver.
 
 ## Use
 
-- See your hosts, their hardware, metrics and Woven versions - [hosts](hosts.md)
-- Add and find games in the catalogue - [games](games.md)
-- Run manual (non-Steam) games - [manual-games](manual-games.md)
-- Layer game defaults, shared profiles and server overrides - [profiles](profiles.md)
-- Create, start, stop, delete and keep game servers running - [game-servers](game-servers.md)
-- Follow and cancel activities on your hosts - [activity](activity.md)
+- Create, start, stop and delete game servers - [game-servers](game-servers.md)
+- Read the console, send commands and manage files - [console-and-files](console-and-files.md)
+- Restart, back up and update on a schedule - [schedules](schedules.md)
 - Back up and restore game servers - [backups](backups.md)
-- Install, update and remove mods - [mods](mods.md)
-- Read notifications, get them by email and send alerts to a webhook or Discord - [notifications](notifications.md)
-- Charge server tokens for creating servers - [currency](currency.md)
+- Install and remove mods - [mods](mods.md)
+- Steam accounts, Steam Guard and install errors - [steam](steam.md)
+- Follow and cancel activities - [activity](activity.md)
+- Add, check, share and update hosts - [hosts](hosts.md)
+- Add and find games, game images and the Steam sync - [games](games.md)
+- Add non-Steam games such as Minecraft - [manual-games](manual-games.md)
+- Change game settings with profiles - [profiles](profiles.md)
+- Get notifications by email, webhook or Discord - [notifications](notifications.md)
+- Charge tokens for creating servers - [currency](currency.md)
 
 ## Administer
 
+- Admin pages, settings and banners - [admin](admin.md)
+- Invite people, manage accounts and get back in - [accounts](accounts.md)
+- Roles and sharing - [permissions](permissions.md)
+- Second factor, IP rules and the Woven port - [security](security.md)
+- Back up and rotate the encryption key - [secrets](secrets.md)
+- What game servers can reach - [game-isolation](game-isolation.md)
+- Set up email - [email](email.md)
+- Sign in with an identity provider (SSO) - [sso](sso.md)
+- Read the audit log - [audit](audit.md)
+- Run and schedule background jobs - [jobs](jobs.md)
 - Update and roll back Gameweaver and Woven - [updates](updates.md)
 - Back up and recover the Gameweaver server - [backup-and-recovery](backup-and-recovery.md)
-- Manage users and roles, change settings, limit which addresses get in, show banners, and run background jobs - [admin](admin.md)
-- Set up email (SMTP) - [email](email.md)
-- Sign in with an identity provider (SSO) - [sso](sso.md)
-- Manage and recover accounts - [accounts](accounts.md)
-- Roles, sharing and permission limits - [permissions](permissions.md)
-- Secure your installation - [security](security.md)
-- Read the audit log - [audit](audit.md)
 
 ## Reference
 
@@ -64,6 +70,13 @@ Audience: people who install and run Gameweaver.
 | Server | A game server: one installed and configured instance of a game on a host. See [game-servers](game-servers.md) |
 | Profile | A named set of configuration values for a game. A server layers the game default, an optional shared profile and its own override. See [profiles](profiles.md) |
 | Activity | A queued or running job on a host, such as an install, an update or a backup, with its progress. See [activity](activity.md) |
+| Desired state | Whether a server should be running or stopped. The host keeps it that way |
+| Grant | A permission given on one host, server or profile. See [permissions](permissions.md) |
+| API token | A secret that lets a script act as an account. See [api](api.md) |
+| Step-up | Asking for a second factor code again before a sensitive action |
+| KEK | The key that encrypts stored secrets. See [secrets](secrets.md) |
+| RCON | A game's remote control protocol |
+| SteamCMD | Valve's command-line downloader for Steam games |
 
 See every screen in the [screenshot gallery](../screenshots.md).
 

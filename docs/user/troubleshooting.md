@@ -119,11 +119,11 @@ TLS checks the certificate's dates against the host's clock. A host whose clock 
 
 ## Permission denied on server files
 
-A server that cannot write its files, or a file operation that fails with `ownership_failed`, usually has files with the wrong owner or permissions, for example after you copied files onto the host by hand. Open the server's **Files** tab and choose **Repair permissions** (needs `server.files.write`). The host then shows the finding as a warning until it is fixed. See [hosts](hosts.md#what-a-host-reports) and [game servers](game-servers.md#file-manager).
+A server that cannot write its files, or a file operation that fails with `ownership_failed`, usually has files with the wrong owner or permissions, for example after you copied files onto the host by hand. Open the server's **Files** tab and choose **Repair permissions** (needs `server.files.write`). The host then shows the finding as a warning until it is fixed. See [hosts](hosts.md#what-a-host-reports) and [console and files](console-and-files.md#manage-files).
 
 ## A game install fails
 
-Steam installs report a code such as `steam_login_failed`, `disk_full` or `steamcmd_missing_libraries`. The table of codes with the fix for each is in [when an install fails](game-servers.md#when-an-install-fails). Manual game installs fail with the codes in [manual games](manual-games.md#install-update-and-roll-back-on-a-host).
+Steam installs report a code such as `steam_login_failed`, `disk_full` or `steamcmd_missing_libraries`. The table of codes with the fix for each is in [when an install fails](steam.md#when-an-install-fails). Manual game installs fail with the codes in [manual games](manual-games.md#install-update-and-roll-back-on-a-host).
 
 ## Roll back an update
 

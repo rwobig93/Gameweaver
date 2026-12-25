@@ -13,7 +13,7 @@ Woven (`gw-woven`) is the service that runs your game servers. Install it on eve
 | Linux tools | polkit (`polkitd`). The install script also needs `curl` 7.55 or newer, `openssl` and `sha256sum` |
 | Network | The host connects out to the server on port 7443 (TCP). It needs no inbound port for Woven |
 | Game ports | Open them in the host's firewall yourself. The server's port test lists the commands, see [game servers](game-servers.md#ports-and-firewall) |
-| Steam games on Linux | SteamCMD needs 32-bit libraries, see [when an install fails](game-servers.md#when-an-install-fails) |
+| Steam games on Linux | SteamCMD needs 32-bit libraries, see [when an install fails](steam.md#when-an-install-fails) |
 | Java games | Install Java on the host, see [manual games](manual-games.md#example-minecraft-java-edition) |
 
 On the server, `woven.public_host` must be the name your hosts use to reach it, see [configuration](configuration.md).
