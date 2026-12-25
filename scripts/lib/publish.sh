@@ -99,6 +99,32 @@ check_release_dir() { # dir version signed
     log_ok "$dir: $(wc -l <<<"$names" | tr -d ' ') files match SHA256SUMS; manifest.json is for $version under $prefix"
 }
 
+# The description of a release: the notes file, then a "Downloads" section that says the server
+# packages carry the Woven bundle of the same version, lists the file groups, explains the checks
+# (the gameweaver-verify-<version>-<target> checker the install scripts use, with minisign 2.0 or
+# newer as the optional independent check) and names the server image <image>:<version>. <image>
+# is a repository without tag or digest; empty leaves the image out. A caller that needs other
+# links or mentions in the notes rewrites them in the notes file it passes.
+# shellcheck disable=SC2016 # the backticks are Markdown code spans
+write_release_description() { # notes out version image
+    local notes="$1" out="$2" version="$3" image="$4" moving=""
+    # docker-build.sh moves latest-v<major> for X.Y.Z releases only
+    if is_plain_release "$version"; then moving=", also tagged \`latest-v${version%%.*}\`"; fi
+    {
+        cat "$notes"
+        printf '\n\n## Downloads\n\n'
+        printf 'Every server package (tarball, .deb, .rpm, zip, setup program and the server image) includes the Woven bundle of the same version, %s, so the server can install and update Woven on your hosts.\n\n' "$version"
+        printf -- '- Linux: server, Woven and update helper tarballs, .deb and .rpm packages for x86_64 (tested) and aarch64\n'
+        printf -- '- Windows: server and Woven zips and setup programs for x64 (tested) and arm64\n'
+        printf -- '- Checksums and signatures: `SHA256SUMS` with its signature `SHA256SUMS.minisig2`, the update manifest `manifest.json`, the Woven bundle manifest `woven-bundle.json` with their signatures, and the rpm signing key `RPM-GPG-KEY-gameweaver`\n'
+        printf -- '- `gameweaver-verify-%s-<target>`: the signature checker the install scripts use. Run `gameweaver-verify-%s-<target> verify SHA256SUMS SHA256SUMS.minisig2`, then `sha256sum --check --ignore-missing SHA256SUMS`. minisign 2.0 or newer is an optional independent check with `release-signing.pub` from the repository: `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -p release-signing.pub`\n' "$version" "$version"
+        printf -- '- SBOMs: CycloneDX files for every shipped crate and the web app\n'
+        if [[ -n "$image" ]]; then
+            printf -- '- Server image (linux/amd64 tested, linux/arm64): `%s:%s`%s\n' "$image" "$version" "$moving"
+        fi
+    } >"$out"
+}
+
 # "<link_type> <name>" of a release asset link: the name carries the group shown on the release
 # page (Linux, Windows, checksums and signatures, SBOM, provenance, Docker image, changelog).
 release_link() { # file

@@ -8,10 +8,9 @@
 #   extra files   the other uploaded files (CHANGELOG.md); only their names are used
 #   --dry-run     print every request instead of sending it (same as GW_DRY_RUN=1)
 #
-# Description: RELEASE_NOTES.md, then a "Downloads" section that says the server packages carry the
-# Woven bundle of the same version, names the server image with its digest (image-digest.txt) and
-# explains the checks: the gameweaver-verify-<version>-<target> checker the install scripts use,
-# with minisign 2.0 or newer as the optional independent check.
+# Description: RELEASE_NOTES.md, then the "Downloads" section of write_release_description
+# (scripts/lib/publish.sh). It names the server image by its version tag; image-digest.txt must
+# hold the pushed digest reference, whose repository is that image.
 # Links point at <registry base>/<package>/<version>/<file>, grouped by name prefix: Linux
 # (tarballs, deb, rpm), Windows (zips, setups), Checksums and signatures (SHA256SUMS, manifests,
 # the Woven bundle manifest, the checkers, the rpm key), SBOM, Provenance, Changelog, and the
@@ -36,25 +35,6 @@ source "$GW_ROOT/scripts/lib/publish.sh"
 usage() { die "usage: scripts/ci/create-release.sh [--dry-run] <dir> [<extra file>...]"; }
 
 readonly IMAGE_REF_PATTERN='^[a-z0-9.:-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$'
-
-# shellcheck disable=SC2016 # the backticks are Markdown code spans
-write_description() { # notes out version image
-    local notes="$1" out="$2" version="$3" image="$4"
-    {
-        cat "$notes"
-        printf '\n\n## Downloads\n\n'
-        printf 'Every server package (tarball, .deb, .rpm, zip, setup program and the server image) includes the Woven bundle of the same version, %s, so the server can install and update Woven on your hosts.\n\n' "$version"
-        printf -- '- Linux: server, Woven and update helper tarballs, .deb and .rpm packages for x86_64 (tested) and aarch64\n'
-        printf -- '- Windows: server and Woven zips and setup programs for x64 (tested) and arm64\n'
-        printf -- '- Checksums and signatures: `SHA256SUMS` with its signature `SHA256SUMS.minisig2`, the update manifest `manifest.json`, the Woven bundle manifest `woven-bundle.json` with their signatures, and the rpm signing key `RPM-GPG-KEY-gameweaver`\n'
-        printf -- '- `gameweaver-verify-%s-<target>`: the signature checker the install scripts use. Run `gameweaver-verify-%s-<target> verify SHA256SUMS SHA256SUMS.minisig2`, then `sha256sum --check --ignore-missing SHA256SUMS`. minisign 2.0 or newer is an optional independent check with `release-signing.pub` from the repository: `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -p release-signing.pub`\n' "$version" "$version"
-        printf -- '- SBOMs: CycloneDX files for every shipped crate and the web app\n'
-        if [[ -n "$image" ]]; then
-            printf -- '- Server image (linux/amd64 tested, linux/arm64): `%s`, also tagged `%s` and `latest-v%s`\n' \
-                "$image" "$version" "${version%%.*}"
-        fi
-    } >"$out"
-}
 
 # Adds or updates one link; existing links come from $WORK/links.
 ensure_link() { # type name url [direct path]
@@ -98,7 +78,7 @@ main() {
     WORK="$(mktemp -d)"
     trap 'gitlab_cleanup; rm -rf "${WORK:-}"' EXIT
 
-    local version package base tag notes image="" project="${CI_PROJECT_URL:-}"
+    local version package base tag notes reference image="" project="${CI_PROJECT_URL:-}"
     version="$(package_version)"
     is_dev_snapshot "$version" && die "develop snapshots get no GitLab release"
     package="$(registry_package "$version")"
@@ -109,14 +89,15 @@ main() {
     [[ -s "$notes" ]] || die "no release notes at $notes"
     [[ -d "$dir" ]] || die "no release directory $dir"
     if [[ -f "$dir/image-digest.txt" ]]; then
-        image="$(head -n 1 "$dir/image-digest.txt" | tr -d '[:space:]')"
-        [[ "$image" =~ $IMAGE_REF_PATTERN ]] || die "image-digest.txt does not hold <image>@sha256:<digest>"
+        reference="$(head -n 1 "$dir/image-digest.txt" | tr -d '[:space:]')"
+        [[ "$reference" =~ $IMAGE_REF_PATTERN ]] || die "image-digest.txt does not hold <image>@sha256:<digest>"
+        image="${reference%@*}"
         [[ "$project" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$ ]] || die "CI_PROJECT_URL is not a plain https URL"
     else
         log_warn "no image-digest.txt: the release names no server image"
     fi
 
-    write_description "$notes" "$WORK/description.md" "$version" "$image"
+    write_release_description "$notes" "$WORK/description.md" "$version" "$image"
     local release_url code
     release_url="$(gitlab_project_url)/releases/$tag"
     code="$(gitlab_request GET "$release_url")" || exit 1
@@ -148,7 +129,7 @@ main() {
         ensure_link "${link%% *}" "${link#* }" "$base/$package/$version/$name" "$path"
     done <<<"$names"
     if [[ -n "$image" ]]; then
-        ensure_link image "Docker image: $image" "$project/container_registry"
+        ensure_link image "Docker image: $image:$version" "$project/container_registry"
     fi
     log_ok "release $tag: $ADDED link(s) added, $UNCHANGED unchanged"
 }

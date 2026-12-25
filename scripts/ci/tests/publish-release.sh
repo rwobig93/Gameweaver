@@ -170,8 +170,16 @@ check "links carry the registry URL and the groups" \
     test "$(stub_state 's.releases[0].links.filter(l => l.name === "Linux: gameweaver-server-0.1.0-x86_64-unknown-linux-musl.tar.gz" && l.link_type === "package" && l.url === "'"$GW_REGISTRY_BASE"'/gameweaver/0.1.0/gameweaver-server-0.1.0-x86_64-unknown-linux-musl.tar.gz").length')" = 1
 check "the checker link says what it is" \
     test "$(stub_state 's.releases[0].links.some(l => l.name.startsWith("Checksums and signatures: gameweaver-verify-0.1.0-x86_64-unknown-linux-musl (signature checker"))')" = true
-check "the description has the notes, the bundle sentence, the checker and the image digest" \
-    test "$(stub_state '["A feature", "includes the Woven bundle of the same version", "gameweaver-verify-0.1.0-<target>", "minisign 2.0 or newer", "@sha256:"].every(x => s.releases[0].description.includes(x))')" = true
+# shellcheck disable=SC2016 # the backticks are Markdown code spans
+check "the description has the notes, the bundle sentence, the checker and the version tag of the image" \
+    test "$(stub_state '["A feature", "includes the Woven bundle of the same version", "gameweaver-verify-0.1.0-<target>", "minisign 2.0 or newer", "`registry.example.test/group/gameweaver/server:0.1.0`, also tagged `latest-v0`"].every(x => s.releases[0].description.includes(x))')" = true
+image_name="Docker image: registry.example.test/group/gameweaver/server:0.1.0"
+image_links() { stub_state 's.releases[0].links.filter(l => l.url.endsWith("/container_registry")).map(l => l.name).join()'; }
+no_digest() {
+    [[ "$(stub_state 's.releases.some(r => [r.description, ...r.links.map(l => l.name)].some(x => x.includes("@sha256:")))')" == false ]]
+}
+check "the image link is named after the version tag" test "$(image_links)" = "$image_name"
+check "neither the notes nor a link name holds a digest" no_digest
 check "the pointer holds the 0.1.0 manifest and signature" \
     test "$(stub_state 's.packages.find(p => p.name === "gameweaver-latest" && p.version === "stable").files.map(f => f.file_name).sort().join(",")')" = "manifest.json,manifest.json.minisig2"
 
@@ -181,6 +189,13 @@ after_writes="$(writes)"
 check "the rerun uploads nothing and adds no link (only the release description update)" \
     test "$((after_writes - before_writes))" = 1
 check "the rerun leaves one release" test "$(stub_state 's.releases.length')" = 1
+
+image_link_id="$(stub_state 's.releases[0].links.find(l => l.url.endsWith("/container_registry")).id')"
+curl -sS --fail -X PUT --header "JOB-TOKEN: $STUB_TOKEN" --header "Content-Type: application/json" \
+    --data-binary "{\"name\": \"Docker image: $(cat "$T/r1/image-digest.txt")\"}" \
+    "$STUB/api/v4/projects/7/releases/v0.1.0/assets/links/$image_link_id" >/dev/null
+check "a rerun over a digest-named image link succeeds" quiet bash "$CI_DIR/create-release.sh" "$T/r1" "$T/CHANGELOG.md"
+check "it renames that link and adds no second one" test "$(image_links)" = "$image_name"
 
 checker_url="$STUB/api/v4/projects/7/packages/generic/gameweaver/0.1.0/gameweaver-verify-0.1.0-x86_64-unknown-linux-musl"
 curl -sS --fail --header "JOB-TOKEN: $STUB_TOKEN" -o "$T/checker" "$checker_url" || true

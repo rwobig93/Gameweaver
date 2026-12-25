@@ -3,9 +3,9 @@
 
 services:
   gameweaver:
-    # Replace the registry with the one that hosts your release. Pin by digest for production:
-    # <registry>/gameweaver/server:0.1.0@sha256:<digest>
-    image: registry.example.com/gameweaver/server:latest-v0
+    # Put GAMEWEAVER_VERSION=X.Y.Z, a release from https://github.com/rwobig93/Gameweaver/releases,
+    # in a .env file next to this file. Change it to update.
+    image: ghcr.io/rwobig93/gameweaver:${GAMEWEAVER_VERSION:?set it to a release version X.Y.Z in .env}
     restart: unless-stopped
     # The image already runs as uid 65532; keep it explicit so a changed image cannot run as root.
     user: "65532:65532"

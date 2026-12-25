@@ -9,6 +9,8 @@
 - `GW_INSTALL_KIND=docker` selects the bundle location `/usr/share/gameweaver/woven-bundle/` and makes self-update answer 409 (see [architecture.md](architecture.md#self-update)). Environment sets `GW__HTTP__BIND=0.0.0.0:8080` and `GW__PATHS__DATA_DIR=/data`; the entrypoint reads `/config/server.toml` when present rather than requiring it
 - The health check runs `gw-server healthcheck` against plain HTTP on 127.0.0.1:8080, so built-in TLS breaks it
 - The Docker socket is never mounted anywhere: the server starts no containers and the socket is root on the host
+- `compose.example.yaml` pulls `ghcr.io/rwobig93/gameweaver:${GAMEWEAVER_VERSION}` and stops with a message when the variable is unset. The reader sets it to a release in `.env`, so the file holds no version and no release step has to stamp it
+- The `org.opencontainers.image.source` label names the GitHub repository, which is how GHCR links the package to it
 - The build context is deny-by-default (`Dockerfile.server.dockerignore`, which BuildKit reads next to the Dockerfile)
 - `just docker-build` (`scripts/docker-build-local.sh`) builds one architecture from a local binary and bundle for testing; an unsigned bundle is reported `invalid` by the server. Users: [install-server-docker.md](../user/install-server-docker.md)
 
@@ -162,7 +164,8 @@ The rpms of a release are signed in `release:rpm-woven` and `release:rpm-server`
 - `develop`: `:develop` only, pushed while the commit is still the head of `develop`, so a late older pipeline cannot move it back
 - Release `X.Y.Z`: pushed by digest, then tagged `:X.Y.Z` and `:latest-vX`. When `:X.Y.Z` exists, its two platform digests must equal the new build (a rerun is a no-op), otherwise the job fails and no tag moves. A pre-release gets only its own tag
 - Attestations: provenance `mode=max` and an SBOM from `docker/buildkit-syft-scanner` (pinned by digest). If the build or push with them fails, the job retries once without them and says so in the log
-- The digest goes to `image-digest.txt` and into the release
+- The digest goes to `image-digest.txt`, a release file that `container:scan` and the dry run read
+- Release notes, asset links and the compose example name the image by version tag, not by digest. Only the pipeline keeps a version tag immutable (the check above); the registry does not. Whoever needs a content address takes the reference from `image-digest.txt`
 
 ### SBOM and release features
 
@@ -222,7 +225,7 @@ A job reads them with `needs: [{job: release:prepare, artifacts: true, optional:
 
 ### Notes and changelog
 
-- Sections in order: Breaking changes, What's new (`feat`), Fixes (`fix`, `revert`), Improvements (`perf`). Scopes are not shown and the first letter is capitalised
+- Sections in order: Breaking changes, What's new (`feat`), Fixes (`fix`, `revert`), Improvements (`perf`). Every entry starts with its category, the commit scope (`general` without one), and the first letter of the text is capitalised. Each section is sorted by category, oldest first within one. Every releasable commit is listed, `fix(ci)` and similar included
 - A `Release-Note:` footer replaces the subject, so the notes read well for users; see [CONTRIBUTING.md](../../CONTRIBUTING.md#release-notes)
 - When the GitLab API run that links merge requests fails, `release-notes.sh` logs a warning with git-cliff's error (token masked) and writes the notes and changelog again without the links
 - An `Upgrade-Note:` footer adds a line to the "Upgrade notes" section at the top of `RELEASE_NOTES.md`
@@ -264,7 +267,7 @@ The checker names and path `<registry>/gameweaver/<version>/gameweaver-verify-<v
 
 ### Release page
 
-The release is named `Gameweaver <version>`. Its description is `RELEASE_NOTES.md` followed by a "Downloads" section: every server package includes the Woven bundle of the same version, the file groups, how to check the files with the `gameweaver-verify-<version>-<target>` checker the install scripts use (minisign 2.0 or newer as the optional independent check) and the server image reference with its digest from `image-digest.txt`. Asset links point at the generic registry and are grouped by name prefix:
+The release is named `Gameweaver <version>`. Its description is `RELEASE_NOTES.md` followed by a "Downloads" section: every server package includes the Woven bundle of the same version, the file groups, how to check the files with the `gameweaver-verify-<version>-<target>` checker the install scripts use (minisign 2.0 or newer as the optional independent check) and the server image as `<image>:<version>`, with `latest-v<major>` for an `X.Y.Z` release. `<image>` is the repository of the reference in `image-digest.txt`. `write_release_description` in `scripts/lib/publish.sh` writes the description. Asset links point at the generic registry and are grouped by name prefix:
 
 | Prefix | Files | Link type |
 | --- | --- | --- |
@@ -272,7 +275,7 @@ The release is named `Gameweaver <version>`. Its description is `RELEASE_NOTES.m
 | `Windows:` | zips, setup programs | package |
 | `Checksums and signatures:` | `SHA256SUMS`, `manifest.json`, `woven-bundle.json`, their `.minisig2`, `RPM-GPG-KEY-gameweaver`, the four checkers | other |
 | `SBOM:`, `Provenance:`, `Changelog:` | `*.cdx.json`, `*-metadata.json`, `CHANGELOG.md` | other |
-| `Docker image:` | `image-digest.txt`, and a link named after `<image>@sha256:<digest>` to the project's container registry | image |
+| `Docker image:` | `image-digest.txt`, and a link named after `<image>:<version>` to the project's container registry | image |
 
 Links with plain file names also get a direct asset path, so `<project>/-/releases/permalink/latest/downloads/<file>` resolves to the newest release's file
 

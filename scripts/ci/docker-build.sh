@@ -52,6 +52,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 source "$GW_ROOT/scripts/lib/package.sh"
 
 readonly DOCKERFILE="$GW_ROOT/packaging/docker/Dockerfile.server"
+# GHCR links a package to the repository that the source label names.
+readonly SOURCE_URL="https://github.com/rwobig93/Gameweaver"
 # docker/buildkit-syft-scanner:stable-1, pinned by index digest (resolved 2026-12-21).
 readonly SBOM_GENERATOR="docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430"
 readonly PLATFORMS="linux/amd64,linux/arm64"
@@ -159,7 +161,7 @@ build_push() { # output
     local args=(
         --platform "$PLATFORMS" -f "$DOCKERFILE"
         --build-arg "VERSION=$VERSION_PKG" --build-arg "REVISION=${CI_COMMIT_SHA:-unknown}"
-        --build-arg "SOURCE_URL=${CI_PROJECT_URL:-}" --build-arg "SOURCE_DATE_EPOCH=$EPOCH"
+        --build-arg "SOURCE_URL=$SOURCE_URL" --build-arg "SOURCE_DATE_EPOCH=$EPOCH"
         --metadata-file "$metadata" --output "$1"
     )
     args+=(--builder "$BUILDER")
