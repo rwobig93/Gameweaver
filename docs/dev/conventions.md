@@ -42,6 +42,7 @@ scripts/ci/                                   pipeline scripts shared with local
 scripts/lib/                                  shared shell and PowerShell helpers
 .gitlab-ci.yml, .gitlab/ci/                   pipeline split by concern
 .gitlab/merge_request_templates/              merge request templates
+.github/                                      issue forms and pull request template of the GitHub mirror
 ci/image-pins.env, ci/tool-versions.env       pinned CI images and tool versions
 docs/                                         human-only docs: user/, dev/ (adr/), images/screenshots/, screenshots.md
 temp/                                         local scratch, plans and throwaway tests; never committed

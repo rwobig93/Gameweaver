@@ -1,0 +1,74 @@
+name: Bug report
+description: Something is broken or behaves wrongly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not report security vulnerabilities here** - everyone can read this page. Follow the [security policy](https://github.com/rwobig93/Gameweaver/blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Gameweaver version
+      description: Shown under Admin > Updates. For a Woven problem, also give the version shown on the host's page.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Which part has the problem?
+      multiple: true
+      options:
+        - Server
+        - Woven (the service on a game host)
+        - Web interface
+        - Installer
+        - Update
+    validations:
+      required: true
+  - type: dropdown
+    id: install-type
+    attributes:
+      label: How did you install it?
+      options:
+        - Docker
+        - deb or rpm package
+        - Linux tarball
+        - Windows zip
+        - Windows setup
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Ubuntu 24.04, Windows Server 2025
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove passwords, tokens, keys, IP addresses and host names before you paste. This page is public.
+      render: text

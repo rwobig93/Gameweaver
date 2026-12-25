@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/rwobig93/Gameweaver/blob/main/SECURITY.md
+    about: Do not open a public issue. Read how to report it privately.
+  - name: User guide
+    url: https://github.com/rwobig93/Gameweaver/blob/main/docs/user/README.md
+    about: How to install, run and troubleshoot Gameweaver.

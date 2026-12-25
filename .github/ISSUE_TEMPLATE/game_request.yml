@@ -1,0 +1,47 @@
+name: Game request
+description: Ask for a game server to be supported
+labels: ["game request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill in what you know. This page is public, so remove passwords, tokens, keys and addresses from anything you paste.
+  - type: input
+    id: game
+    attributes:
+      label: Game
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Steam app id or download address
+      description: Of the dedicated server, not the game itself.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating systems the game server runs on
+      placeholder: Linux, Windows
+  - type: textarea
+    id: launch
+    attributes:
+      label: Start command
+      description: How you start the server by hand, with its options.
+      render: text
+  - type: textarea
+    id: ports
+    attributes:
+      label: Ports
+      description: Port numbers, TCP or UDP, and what each one is for.
+  - type: textarea
+    id: config-files
+    attributes:
+      label: Settings files
+      description: Which files hold the server settings, and where they are.
+  - type: textarea
+    id: licence
+    attributes:
+      label: Licence or EULA
+      description: Link to the server's terms, and say if you must accept them before it starts.
