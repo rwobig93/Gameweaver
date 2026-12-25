@@ -19,7 +19,8 @@
 #   - release:test-publish: MR, main and develop pushes; the publishing and GitHub scripts against stubs
 #   - mirror:github: main and develop pushes and schedules; pushes main, develop and the v* tags to
 #     GitHub (region github)
-#   - release:github: main pushes, after release:publish; publishes the same release on GitHub
+#   - release:github: main pushes, after release:publish; copies the server image to GHCR
+#     (scripts/ci/copy-image-github.sh), then publishes the same release on GitHub
 #     (scripts/ci/publish-github.sh). Update checks see a release only once it passed
 #   - release:github-backfill: a "Run pipeline" on develop with GITHUB_BACKFILL_VERSION=X.Y.Z; fetches
 #     that release from GitLab and publishes it on GitHub
@@ -277,6 +278,7 @@ mirror:github:
   script:
     - bash scripts/ci/mirror-github.sh
 
+# The image copy talks to the two registries only, so neither GitHub job needs the dind service.
 # A job of its own, so GitHub being down never holds the GitLab release back; a failure fails the
 # pipeline, because no install sees the release before this passed. Retrying is safe: the release
 # stays a draft until every file is there and verified. It shares the resource group of
@@ -306,11 +308,12 @@ release:github:
     GIT_STRATEGY: clone
     GIT_DEPTH: "0"
     GW_API_MAX_TIME: "600"
-    PREFLIGHT_TOOLS: "git node curl minisign"
+    PREFLIGHT_TOOLS: "git node curl minisign docker"
   rules:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
   # publish-github.sh makes the release public: whatever its notes name must exist before it runs.
   script:
+    - bash scripts/ci/copy-image-github.sh dist/release
     - bash scripts/ci/publish-github.sh dist/release CHANGELOG.md
 
 # Publishes a release that GitLab has and GitHub lacks: one from before the mirror, or one whose
@@ -333,12 +336,13 @@ release:github-backfill:
     GIT_STRATEGY: clone
     GIT_DEPTH: "0"
     GW_API_MAX_TIME: "600"
-    PREFLIGHT_TOOLS: "git git-cliff node curl minisign"
+    PREFLIGHT_TOOLS: "git git-cliff node curl minisign docker"
   rules:
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $GITHUB_BACKFILL_VERSION
   # From the second line on the same as release:github.
   script:
     - bash scripts/ci/fetch-release.sh "$GITHUB_BACKFILL_VERSION"
+    - bash scripts/ci/copy-image-github.sh dist/release
     - bash scripts/ci/publish-github.sh dist/release CHANGELOG.md
 #endregion
 

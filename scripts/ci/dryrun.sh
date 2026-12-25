@@ -12,8 +12,8 @@
 #            and manifest URL is stamped for gameweaver-dryrun
 #   publish  clears the previous dry-run upload, uploads dist/release to gameweaver-dryrun and the
 #            pointer to gameweaver-dryrun-latest (real requests), and runs create-tag.sh,
-#            create-release.sh and publish-github.sh with --dry-run (print-only); the output goes to
-#            dryrun-publish.log
+#            create-release.sh, copy-image-github.sh and publish-github.sh with --dry-run (print-only);
+#            the output goes to dryrun-publish.log
 #   verify   reads back what the dry run produced and writes dryrun-report.txt (one PASS, FAIL or
 #            SKIP line per check); exits 1 on any FAIL
 #
@@ -28,6 +28,8 @@
 #     release key IDs
 #   - the jobs ran in order: wave 1, bundle, bundle signature, every server package, assembly, signing
 #   - dryrun-publish.log holds the expected tag, release and links and no gameweaver request
+#   - it would copy the image of image-digest.txt to the version and latest-v<major> tags on GHCR,
+#     before anything on GitHub
 #   - its GitHub part would push main and the tag, make a draft, upload every file and publish last
 #   - the uploaded files match dist/release, the dry-run pointer holds manifest.json, and no
 #     gameweaver package, tag or release exists for the version
@@ -93,6 +95,7 @@ cmd_publish() {
         bash "$ci/create-tag.sh" --dry-run
         bash "$ci/create-release.sh" --dry-run "$RELEASE_DIR" CHANGELOG.md
         bash "$ci/upload-generic.sh" latest "$RELEASE_DIR"
+        bash "$ci/copy-image-github.sh" --dry-run "$RELEASE_DIR"
         bash "$ci/publish-github.sh" --dry-run "$RELEASE_DIR" CHANGELOG.md
     } 2>&1 | tee "$PUBLISH_LOG"
 }
@@ -358,6 +361,20 @@ check_publish_log() {
     log_info "release v$VERSION_PKG: $links links under $prefix"
 }
 
+# The plan of copy-image-github.sh: exactly the two tags, from the reference of this dry run.
+check_image_plan() {
+    local image source expected planned
+    [[ -s "$PUBLISH_LOG" ]] || die "no $PUBLISH_LOG from dryrun:publish"
+    image="$(github_image)" || exit 1
+    source="$(<"$RELEASE_DIR/image-digest.txt")"
+    [[ "$source" =~ ^[^[:space:]]+/server@sha256:[0-9a-f]{64}$ ]] || die "image-digest.txt holds no image digest"
+    expected="[dry-run] docker buildx imagetools create --tag $image:$VERSION_PKG $source
+[dry-run] docker buildx imagetools create --tag $image:latest-v${VERSION_PKG%%.*} $source (unless it holds a newer version)"
+    planned="$(gitlab_log | grep -F '[dry-run] docker ' || true)"
+    [[ "$planned" == "$expected" ]] || die "the planned image copy is '${planned:-missing}', expected '$expected'"
+    log_info "GHCR: $image:$VERSION_PKG and latest-v${VERSION_PKG%%.*}"
+}
+
 # The plan of publish-github.sh: the refs, a draft, every file, and only then the release.
 check_github_log() {
     local log="$WORK/github.log" api="https://api.github.com/repos/${GW_GITHUB_REPOSITORY:-}" uploads create publish names name
@@ -482,6 +499,7 @@ cmd_verify() {
     check "the x86_64 checker prints the current and next release key IDs" check_checker_keys
     check "jobs ran in order: bundle signed before any server package" check_job_order
     check "print-only tag, release and links match the release files" check_publish_log
+    check "print-only image copy to GHCR names the image of this release" check_image_plan
     check "print-only GitHub release is published after every release file" check_github_log
     check "uploads and the dry-run pointer match the release" check_uploads
     check "no gameweaver package, tag or release exists for the version" check_isolation

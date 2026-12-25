@@ -562,15 +562,16 @@ Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE
 | Job | Runs | Needs | Does |
 | --- | --- | --- | --- |
 | `release:publish` | `main` pushes, `resource_group: release` | `release:prepare`, `release:assemble`, `release:sign` (artifacts), every packaging and signing job and the audits and container scan, and the lint, test and security jobs listed in `.publish-gate` (no artifacts) | `upload-generic.sh release`, `create-tag.sh`, `create-release.sh`, `upload-generic.sh latest` |
-| `release:github` | `main` pushes, `resource_group: release` | `release:publish` (no artifacts), `release:prepare`, `release:assemble`, `release:sign` (artifacts) | `publish-github.sh`: the same release on GitHub, public only when complete ([release.md](release.md#github-release)) |
-| `release:github-backfill` | web run on `develop` with `GITHUB_BACKFILL_VERSION`, `resource_group: release` | none | `fetch-release.sh`, `publish-github.sh` for a release GitLab already has |
+| `release:github` | `main` pushes, `resource_group: release` | `release:publish` (no artifacts), `release:prepare`, `release:assemble`, `release:sign` (artifacts) | `copy-image-github.sh` (server image to GHCR), then `publish-github.sh`: the same release on GitHub, public only when complete ([release.md](release.md#github-release)) |
+| `release:github-backfill` | web run on `develop` with `GITHUB_BACKFILL_VERSION`, `resource_group: release` | none | `fetch-release.sh`, `copy-image-github.sh`, `publish-github.sh` for a release GitLab already has |
 | `release:snapshot` | `develop` pushes | `release:assemble`, `dev:sign` (optional) | `upload-generic.sh release` to `gameweaver-dev` |
 | `release:cleanup` | scheduled pipelines | none | `cleanup-snapshots.sh`: snapshots and dry-run uploads older than 7 days, superseded pointer copies |
-| `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab and `scripts/ci/tests/github.sh` against a stub GitHub |
+| `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab and `scripts/ci/tests/github.sh` against a stub GitHub and a stub docker |
 
 - `needs` ignores stage order, so a job that is not listed does not hold publishing back. `.publish-gate` (hidden job in `release.yml`) lists every lint, test and security job that runs in both a `main` push and the release dry run (`lint:*`, `test:*`, `security:gate`, `container:config-scan`, `release:test-*`); `release:publish` and `dryrun:publish` both take it with `!reference`, so a failing test or SAST finding blocks publishing. A need on a job the pipeline does not contain fails pipeline creation, so a new lint, test or security job with `.mr-and-protected` rules must be added to the list, and merge-request-only or develop-only jobs must not be
 - `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is the `manifest-github.json` of the newest release on GitHub; `build:linux-release` and the `main` rule of `build:windows` pass it as `GW_UPDATE_MANIFEST_URL`, and `release:assemble` checks every release `gw-server` carries it. `GW_DOWNLOAD_BASE`, in the `main` rules of `.package-rules` and `.windows-release-rules`, stamps the install scripts with the GitHub address ([release.md](release.md#two-manifests-and-the-addresses-they-use))
 - `release:github` is a job of its own, so a GitHub outage does not hold the GitLab release back. It still fails the pipeline, because update checks do not see the release before it passed
+- The image copy to GHCR (`release:github`, `release:github-backfill`) uses `docker buildx imagetools` and `docker login`, which talk to the registries and no daemon. The jobs therefore have no dind service, and the script points `DOCKER_HOST` at a socket that does not exist, so a runner that mounts its own daemon socket never receives the logins ([release.md](release.md#server-image-on-ghcr))
 - `release:cleanup` runs in every scheduled pipeline, so the schedule owner needs the Maintainer role to delete packages
 - The tag push does not start a pipeline: GitLab starts none for job token pushes, and `workflow:rules` has no tag rule
 
@@ -592,7 +593,7 @@ https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab sta
 
 ### GitHub token
 
-`WT_GITHUB_MIRROR_TOKEN` is a classic personal access token with the scopes `repo`, `write:packages` and `read:project`.
+`WT_GITHUB_MIRROR_TOKEN` is a classic personal access token with the scopes `repo`, `write:packages` and `read:project`. `write:packages` is for the image copy to GHCR ([release.md](release.md#server-image-on-ghcr)).
 
 - Its reach is wider than this project: `repo` gives write access to every repository of the GitHub account. Treat a leak as a leak of the whole account and revoke it first
 - It has no `workflow` scope on purpose. A workflow on GitHub would run with access to the mirror, so do not add the scope to get a push through

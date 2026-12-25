@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests the GitHub library (scripts/lib/github.sh), the mirror (mirror-github.sh) and the releases
 # (publish-github.sh, fetch-release.sh) against the GitHub stub (stub-github.mjs), which serves git over
-# HTTP from local bare repositories, and the GitLab stub (stub-gitlab.mjs). No network beyond
-# 127.0.0.1, no real token; nothing outside a temporary directory is written.
+# HTTP from local bare repositories, the GitLab stub (stub-gitlab.mjs) and, for the image copy
+# (copy-image-github.sh), the docker stub (stub-docker.sh). No network beyond 127.0.0.1, no real
+# token; nothing outside a temporary directory is written.
 #
 # Usage: scripts/ci/tests/github.sh
 # Needs: node, git, git-cliff, curl, minisign (2.x), sha256sum. CI job: release:test-publish.
@@ -13,8 +14,10 @@
 # credential helper answering for one host only; the request helpers; refused settings.
 # Releases: the dry run; draft, upload and publish; a rerun; every kind of failed upload and lost answer
 # and the rerun after it; a published file that differs; older versions and pre-releases never the
-# latest; refused release directories; a release fetched from GitLab and published. Last, the
-# tokens are absent from the output and the arguments of every command.
+# latest; refused release directories; a release fetched from GitLab and published.
+# Image copy: the dry run; first copy and rerun; a version tag with other content; latest-v<major>
+# never moving back; a digest that changes; an image GitLab no longer has; a private package.
+# Last, the tokens are absent from the output and the arguments of every command.
 # Exit: 0 every case passed; 1 a case failed.
 # shellcheck source=../../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -536,8 +539,109 @@ check "a main pipeline without VERSION publishes nothing" run env CI_COMMIT_BRAN
 check "it says so" grep -q "nothing to release" "$T/out.log"
 #endregion
 
+#region image copy
+readonly COPY="$GW_ROOT/scripts/ci/copy-image-github.sh"
+export STUB_DOCKER="$T/docker"
+mkdir "$STUB_DOCKER"
+printf '%s' "$TOKEN" >"$STUB_DOCKER/password"
+cp "$GW_ROOT/scripts/ci/tests/stub-docker.sh" "$T/bin/docker"
+chmod +x "$T/bin/docker"
+export CI_REGISTRY=registry.example.test CI_REGISTRY_USER=gitlab-ci-token CI_REGISTRY_PASSWORD="$TOKEN"
+export CI_REGISTRY_IMAGE="$CI_REGISTRY/group/gameweaver"
+readonly SOURCE_IMAGE="$CI_REGISTRY_IMAGE/server"
+
+# with_image <dir> <version> [salt]: an image of the version in the GitLab registry, and the release
+# directory signed again so that image-digest.txt names it.
+with_image() {
+    local hex
+    printf 'index\n%s\n%s\n' "$2" "${3:-a}" >"$T/manifest"
+    hex="$(sha256sum <"$T/manifest" | cut -d' ' -f1)"
+    mkdir -p "$STUB_DOCKER/manifests/$SOURCE_IMAGE"
+    cp "$T/manifest" "$STUB_DOCKER/manifests/$SOURCE_IMAGE/$hex"
+    printf '%s@sha256:%s\n' "$SOURCE_IMAGE" "$hex" >"$1/image-digest.txt"
+    seal "$1"
+}
+copy() { # dir version [command prefix...]
+    under_test env GW_VERSION="$2" "${@:3}" bash "$COPY" "$1"
+}
+digest_of() { sed 's/.*@sha256://' "$1/image-digest.txt"; }
+ghcr_tag() { cat "$STUB_DOCKER/tags/$1/$2" 2>/dev/null || true; }
+holds() { [[ "$(ghcr_tag "$GHCR_IMAGE" "$1")" == "$(digest_of "$2")" ]]; } # tag dir
+copies() { grep -c '^buildx imagetools create ' "$STUB_DOCKER/args" || true; }
+config_gone() { local dir; while read -r dir; do [[ ! -e "$dir" ]] || return 1; done <"$STUB_DOCKER/configs"; }
+refused_copy() { # pattern command...
+    local before
+    before="$(copies)"
+    fails_with "$@" && [[ "$(copies)" == "$before" ]]
+}
+
+GHCR_IMAGE="ghcr.io/stub/publish"
+cp -R "$T/r2" "$T/i2"
+with_image "$T/i2" 0.2.0
+: >"$STUB_DOCKER/args"
+check "a dry run of the copy succeeds without a token or a login" \
+    run env -u WT_GITHUB_MIRROR_TOKEN -u CI_REGISTRY_PASSWORD GW_VERSION=0.2.0 bash "$COPY" --dry-run "$T/i2"
+check "it prints the version tag and latest-v0 with the signed reference" test "$(grep '^\[dry-run\]' "$T/out.log")" = \
+    "[dry-run] docker buildx imagetools create --tag $GHCR_IMAGE:0.2.0 $(cat "$T/i2/image-digest.txt")
+[dry-run] docker buildx imagetools create --tag $GHCR_IMAGE:latest-v0 $(cat "$T/i2/image-digest.txt") (unless it holds a newer version)"
+check "it calls no docker" not test -s "$STUB_DOCKER/args"
+
+check "the first copy succeeds" run copy "$T/i2" 0.2.0
+check "the version tag has the digest of GitLab" holds 0.2.0 "$T/i2"
+check "latest-v0 has it too" holds latest-v0 "$T/i2"
+check "a private package is warned about and does not fail the run" grep -q "CANNOT BE PULLED WITHOUT A LOGIN" "$T/out.log"
+check "no daemon is reachable for the logins" test "$(sort -u "$STUB_DOCKER/hosts")" = unix:///nonexistent/docker.sock
+check "the logins are removed" config_gone
+before="$(copies)"
+touch "$STUB_DOCKER/public"
+check "a rerun succeeds" run copy "$T/i2" 0.2.0
+check "the rerun copies nothing" test "$(copies)" = "$before"
+check "a public package is reported as such" grep -q "can be pulled without a login" "$T/out.log"
+
+cp -R "$T/r2" "$T/i2b"
+with_image "$T/i2b" 0.2.0 b
+check "a version tag with other content is refused" refused_copy "release tags are never overwritten" copy "$T/i2b" 0.2.0
+check "the tag keeps its content" holds 0.2.0 "$T/i2"
+
+with_image "$T/r3" 0.3.0
+check "a newer version is copied" run copy "$T/r3" 0.3.0
+check "latest-v0 moves to it" holds latest-v0 "$T/r3"
+rm -r "$STUB_DOCKER/tags/$GHCR_IMAGE/0.2.0"
+check "an older version is copied after it" run copy "$T/i2" 0.2.0
+check "it has its version tag" holds 0.2.0 "$T/i2"
+check "latest-v0 does not move back" holds latest-v0 "$T/r3"
+with_image "$T/rc" 0.4.0-rc.1
+check "a pre-release is copied" run copy "$T/rc" 0.4.0-rc.1
+check "it does not move latest-v0" holds latest-v0 "$T/r3"
+with_image "$T/r1" 0.1.0
+printf '%s' "$(digest_of "$T/rc")" >"$STUB_DOCKER/tags/$GHCR_IMAGE/latest-v0"
+cp "$STUB_DOCKER/manifests/$SOURCE_IMAGE/$(digest_of "$T/rc")" "$STUB_DOCKER/manifests/$GHCR_IMAGE/"
+check "a latest-v0 without a release version stops the run" fails_with "not a 0.x.y release" copy "$T/r1" 0.1.0
+check "and is left alone" holds latest-v0 "$T/rc"
+
+with_image "$T/r5" 0.5.0
+touch "$STUB_DOCKER/broken"
+check "a tag that cannot be read is not written" refused_copy "could not read $GHCR_IMAGE:0.5.0" copy "$T/r5" 0.5.0
+rm "$STUB_DOCKER/broken"
+touch "$STUB_DOCKER/corrupt"
+check "a digest that changes in the copy fails the run" fails_with "after the copy, not sha256:$(digest_of "$T/r5")" copy "$T/r5" 0.5.0
+rm "$STUB_DOCKER/corrupt" "$STUB_DOCKER/tags/$GHCR_IMAGE/0.5.0"
+check "a wrong token fails with a hint" refused_copy "check WT_GITHUB_MIRROR_TOKEN" copy "$T/r5" 0.5.0 WT_GITHUB_MIRROR_TOKEN="x$TOKEN"
+check "the logins are removed after failures too" config_gone
+printf '%s@sha256:%064d\n' "$SOURCE_IMAGE" 7 >"$T/i2b/image-digest.txt"
+seal "$T/i2b"
+check "an image GitLab no longer has fails clearly" refused_copy "GitLab's registry no longer has $SOURCE_IMAGE@sha256:" copy "$T/i2b" 0.2.0
+printf 'evil.example.test/x@sha256:%064d\n' 1 >"$T/i2b/image-digest.txt"
+seal "$T/i2b"
+check "a reference to another repository is refused" refused_copy "image-digest.txt must hold" copy "$T/i2b" 0.2.0
+printf '%s@sha256:%064d\n' "$SOURCE_IMAGE" 1 >"$T/i2b/image-digest.txt"
+check "an unsigned change of the reference is refused" refused_copy "does not match SHA256SUMS" copy "$T/i2b" 0.2.0
+#endregion
+
 #region backfill
 world backfill
+GHCR_IMAGE="ghcr.io/stub/backfill"
+rm -f "$STUB_DOCKER/public"
 GITHUB_RELEASES="https://github.com/stub/backfill/releases"
 JOB="job-$RANDOM-$RANDOM-$$"
 STUB_TOKEN="$JOB" node "$GW_ROOT/scripts/ci/tests/stub-gitlab.mjs" "$T/gitlab-port" "$T/gitlab-requests.log" &
@@ -563,6 +667,7 @@ git -C "$CHECKOUT" checkout -q --detach v0.3.0
 printf '# Changelog as published\n' >"$T/CHANGELOG.md"
 for version in 0.1.0 0.2.0; do
     make_release "$T/gitlab-$version" "$version"
+    with_image "$T/gitlab-$version" "$version"
     GW_VERSION="$version" run bash "$GW_ROOT/scripts/ci/upload-generic.sh" release "$T/gitlab-$version" "$T/CHANGELOG.md" ||
         fail "seeding GitLab with $version"
 done
@@ -570,8 +675,8 @@ done
 fetch() { # version out
     under_test env GW_OUT_DIR="$2" bash "$GW_ROOT/scripts/ci/fetch-release.sh" "$1"
 }
-backfill() { # version out: the two lines of release:github-backfill
-    fetch "$1" "$2" && publish_fetched "$1" "$2"
+backfill() { # version out: the three lines of release:github-backfill
+    fetch "$1" "$2" && copy "$2/dist/release" "$1" && publish_fetched "$1" "$2"
 }
 publish_fetched() {
     under_test env GW_VERSION="$(cat "$2/VERSION")" GW_RELEASE_NOTES="$2/RELEASE_NOTES.md" bash "$PUBLISH" "$2/dist/release" "$2/CHANGELOG.md"
@@ -581,6 +686,7 @@ before="$(grep -cv '^GET ' "$T/gitlab-requests.log")"
 check "a release is copied from GitLab to GitHub" run backfill 0.2.0 "$T/back2"
 check "the fetched files are the ones of GitLab" diff -r "$T/gitlab-0.2.0" "$T/back2/dist/release"
 check "GitHub has the same bytes" has_files v0.2.0 "$T/gitlab-0.2.0"
+check "the image is on GHCR with its digest" holds 0.2.0 "$T/gitlab-0.2.0"
 check "the changelog is the published one" cmp "$T/CHANGELOG.md" "$T/back2/CHANGELOG.md"
 check "the notes are made from the commits of the tag, with their category" \
     test "$(grep '^- ' "$T/back2/RELEASE_NOTES.md")" = "- **api:** Second release"
@@ -588,7 +694,12 @@ check "nothing was written to GitLab" test "$(grep -cv '^GET ' "$T/gitlab-reques
 check "the first release is copied after it" run backfill 0.1.0 "$T/back1"
 check "it has notes too" grep -q '^- \*\*general:\*\* A$' "$T/back1/RELEASE_NOTES.md"
 check "the newer one stays the latest" public "v0.1.0,v0.2.0 latest v0.2.0"
+check "latest-v0 stays at the newer image" holds latest-v0 "$T/gitlab-0.2.0"
 check "a second backfill changes nothing" unchanged run backfill 0.1.0 "$T/back1b"
+rm "$STUB_DOCKER/manifests/$SOURCE_IMAGE/$(digest_of "$T/gitlab-0.1.0")"
+before="$(writes)"
+check "a backfill without the image on GitLab fails" fails_with "GitLab's registry no longer has" backfill 0.1.0 "$T/back1c"
+check "and writes nothing to GitHub" test "$(writes)" = "$before"
 
 before="$(wc -l <"$T/gitlab-requests.log")"
 check "the notes alone need no token" run env -u CI_JOB_TOKEN GW_OUT_DIR="$T/notes-only" bash "$GW_ROOT/scripts/ci/fetch-release.sh" --notes-only 0.2.0
@@ -615,6 +726,8 @@ printf 'Authorization: Basic %s\n' "$(printf 'x-access-token:%s' "$TOKEN" | base
 check "the leak check finds a Basic header" leaks "$T/planted"
 check "the output of the runs was recorded" test "$(wc -l <"$T/all.log")" -gt 50
 check "the arguments of git and curl were recorded" grep -q " push .*:refs/heads/main$" "$T/args.log"
+check "the arguments of docker were recorded" grep -q "^login --username stub --password-stdin ghcr.io$" "$STUB_DOCKER/args"
+check "the token is in no argument of docker" not leaks "$STUB_DOCKER/args"
 check "curl was recorded" grep -q "api/repos/stub/requests" "$T/args.log"
 check "the uploads of the releases were recorded" grep -q "uploads/repos/stub/backfill/releases/.*name=SHA256SUMS$" "$T/args.log"
 check "the token is in no output" not leaks "$T/all.log"

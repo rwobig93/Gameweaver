@@ -189,6 +189,7 @@ The rpms of a release are signed in `release:rpm-woven` and `release:rpm-server`
 - Release `X.Y.Z`: pushed by digest, then tagged `:X.Y.Z` and `:latest-vX`. When `:X.Y.Z` exists, its two platform digests must equal the new build (a rerun is a no-op), otherwise the job fails and no tag moves. A pre-release gets only its own tag
 - Attestations: provenance `mode=max` and an SBOM from `docker/buildkit-syft-scanner` (pinned by digest). If the build or push with them fails, the job retries once without them and says so in the log
 - The digest goes to `image-digest.txt`, a release file that `container:scan` and the dry run read
+- These tags are in the GitLab registry. A release is also copied to `ghcr.io/rwobig93/gameweaver` ([Server image on GHCR](#server-image-on-ghcr))
 - Release notes, asset links and the compose example name the image by version tag, not by digest. Only the pipeline keeps a version tag immutable (the check above); the registry does not. Whoever needs a content address takes the reference from `image-digest.txt`
 
 ### SBOM and release features
@@ -308,7 +309,7 @@ Links with plain file names also get a direct asset path, so `<project>/-/releas
 
 ### GitHub release
 
-`release:github` runs `scripts/ci/publish-github.sh dist/release CHANGELOG.md` after `release:publish`. Servers and install scripts read the newest published release on GitHub, so the script makes a release public only when it is complete:
+`release:github` runs after `release:publish`. It first [copies the server image to GHCR](#server-image-on-ghcr), because the release notes name it, then runs `scripts/ci/publish-github.sh dist/release CHANGELOG.md`. Servers and install scripts read the newest published release on GitHub, so that script makes a release public only when it is complete:
 
 1. Checks the release directory and its signatures, as before the upload to GitLab
 2. Pushes `main` and the annotated tag ([GitHub mirror](ci.md#github-mirror)). Without the tag, GitHub would create a lightweight one
@@ -327,6 +328,34 @@ The files are the same as on GitLab. The description is the same text with three
 | `is no file of this release` | GitHub renamed an upload, or somebody added a file. Delete the asset on GitHub when you know where it is from |
 | `the latest release on GitHub is`, `is the latest release on GitHub although` | The release is public, but another one is marked as the latest. Edit the newest version on GitHub and select **Set as the latest release** |
 
+### Server image on GHCR
+
+Users pull `ghcr.io/rwobig93/gameweaver`. `scripts/ci/copy-image-github.sh dist/release` copies the image there from the GitLab registry, by the digest in `image-digest.txt`, after checking the release directory and its signatures. `docker buildx imagetools` copies between the two registries, so the job needs no dind service and pulls nothing to the runner. The index digest is the same on both, and so are the platform images and attestations; the script reads each tag back and fails when the digest differs
+
+| Tag | Rule |
+| --- | --- |
+| `X.Y.Z` | written once; a tag with other content fails the job |
+| `latest-v<major>` | `X.Y.Z` releases only; moves only to a newer version, judged by the `org.opencontainers.image.version` label of the image it holds, so a backfill or a retried older pipeline leaves it |
+
+Develop and dry-run images stay on GitLab, so GHCR needs no cleanup. The login is `WT_GITHUB_MIRROR_TOKEN` (scope `write:packages`), sent on stdin into a `DOCKER_CONFIG` that the script removes. Retrying is safe
+
+| Message | Meaning |
+| --- | --- |
+| `release tags are never overwritten` | GHCR holds another image under this version. Find out where it is from before you delete the tag on GitHub |
+| `GitLab's registry no longer has` | The image named by the release was deleted on GitLab, for example with its tag. This release cannot be published on GitHub without it |
+| `CANNOT BE PULLED WITHOUT A LOGIN` (warning) | The package is private, or GHCR did not answer. The job passes; [make the package public](#make-the-image-package-public) |
+
+#### Make the image package public
+
+Once, after the first copy. A new package of a user account is private, and until it is public nobody can pull the image the release notes name
+
+1. On GitHub, open your profile, then **Packages > gameweaver**
+2. Select **Package settings**
+3. Under **Danger Zone**, select **Change visibility**, then **Public**, and confirm with the package name. **This cannot be undone**
+4. Check from a machine without a GHCR login: `docker buildx imagetools inspect ghcr.io/rwobig93/gameweaver:<version>`
+
+The first copy should be a [backfill](#publish-an-older-release-on-github) from `develop`, so the package is public before `main` publishes the next release
+
 ### Publish an older release on GitHub
 
 `release:github-backfill` copies a release that GitLab already has: `0.1.0`, which is older than the mirror, or one whose `release:github` can no longer be retried because its artifacts expired
@@ -335,7 +364,7 @@ The files are the same as on GitLab. The description is the same text with three
 2. Select the branch `develop` and add the variable `GITHUB_BACKFILL_VERSION` with the version, for example `0.1.0`, without a `v`
 3. Follow the job `release:github-backfill`. The lint and test jobs of a web pipeline run too, and the job does not wait for them
 
-`scripts/ci/fetch-release.sh` (`--notes-only` makes just the notes, from the tag, without a token) downloads the files from `gameweaver/<version>`, compares each with the SHA-256 of the registry and verifies `SHA256SUMS` and the signatures. It makes the notes again from the commits of the tag with the present `cliff.toml`, so they can differ from the notes on GitLab. `publish-github.sh` then does the steps above; an older version never becomes the latest. Retrying is safe
+`scripts/ci/fetch-release.sh` (`--notes-only` makes just the notes, from the tag, without a token) downloads the files from `gameweaver/<version>`, compares each with the SHA-256 of the registry and verifies `SHA256SUMS` and the signatures. `copy-image-github.sh` then copies the image to GHCR; the GitLab registry must still hold the digest of `image-digest.txt`. It makes the notes again from the commits of the tag with the present `cliff.toml`, so they can differ from the notes on GitLab. `publish-github.sh` then does the steps above; an older version never becomes the latest. Retrying is safe
 
 ### Latest pointer
 
@@ -375,13 +404,13 @@ When a later job of the pipeline must change a release file, publish a new versi
 
 ### Dry run
 
-Every publishing script prints its requests instead of sending them with `--dry-run` or `GW_DRY_RUN=1`, and needs no token then: `[dry-run] PUT <url> (file, size, sha256)`, the JSON body of every POST and PUT, and the `git tag` and `git push` it would run. `GW_REGISTRY_PACKAGE=gameweaver-dryrun` diverts real uploads to `gameweaver-dryrun` and the pointer to `gameweaver-dryrun-latest`; `release:assemble` must then run with the same value so the URLs of `manifest.json` match, and `GW_RELEASE_MANIFEST_URL` must name the dry-run pointer. `GW_RELEASE_PUBKEY` selects the key the signatures must verify with (a dry-run test key)
+Every publishing script prints its requests instead of sending them with `--dry-run` or `GW_DRY_RUN=1`, and needs no token then: `[dry-run] PUT <url> (file, size, sha256)`, the JSON body of every POST and PUT, the `git tag` and `git push` it would run and the image copy to GHCR. `GW_REGISTRY_PACKAGE=gameweaver-dryrun` diverts real uploads to `gameweaver-dryrun` and the pointer to `gameweaver-dryrun-latest`; `release:assemble` must then run with the same value so the URLs of `manifest.json` match, and `GW_RELEASE_MANIFEST_URL` must name the dry-run pointer. `GW_RELEASE_PUBKEY` selects the key the signatures must verify with (a dry-run test key)
 
 ### Test locally
 
 ```bash
 bash scripts/ci/tests/publish-release.sh   # stub GitLab and a local bare repository (CI job release:test-publish)
-bash scripts/ci/tests/github.sh            # stub GitHub: mirror, releases and the backfill (same CI job)
+bash scripts/ci/tests/github.sh            # stub GitHub and docker: mirror, releases, image copy and backfill (same CI job)
 ```
 
 They need node, git, git-cliff, curl and minisign 2; when they are missing, run it in the pipeline image (`<pipeline image>` is `PIPELINE_IMAGE` from [ci.md](ci.md#global-variables)):
