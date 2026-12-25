@@ -21,8 +21,34 @@
 		box-sizing: border-box;
 	}
 
+	:root,
+	[data-theme] {
+		accent-color: var(--gw-color-primary);
+	}
+
+	a {
+		color: var(--gw-link);
+	}
+
+	h1 {
+		font-size: var(--gw-text-2xl);
+		font-weight: 500;
+		line-height: 1.25;
+	}
+
+	fieldset {
+		min-width: 0;
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+
+	legend {
+		padding: 0;
+	}
+
 	:focus-visible {
-		outline: 2px solid var(--gw-color-primary);
+		outline: var(--gw-focus-ring);
 		outline-offset: 2px;
 	}
 

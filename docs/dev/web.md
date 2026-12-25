@@ -58,40 +58,67 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 
 ### Tokens and themes
 
-- `tokens.css` defines the Dark palette on `:root` as `--mud-palette-*` (the names the ported effect CSS reads, plus `-rgb` triplets for accents), semantic aliases `--gw-*`, a 4px spacing scale (`--gw-space-N`), radii (`--gw-radius` 3px, `--gw-radius-lg` 8px) and elevation shadows. New code uses the `--gw-*` aliases. Aliases are declared on `:root, [data-theme]`, so a nested element with its own `data-theme` re-resolves them.
-- `themes.css` has one `[data-theme="..."]` block per theme: `dark`, `darker`, `hackerman`, `bright`, `custom-1`, `custom-2`, `custom-3`. Values come from the original app; unspecified tokens use the MudBlazor 8.11 palette defaults. `--mud-palette-border-opacity` (0.5) is a chosen value.
-- Custom themes carry default colours in `themes.css` and are overridden at runtime by `CustomThemeStyle` in `features/theme/themes.ts`, which validates each value as `#RRGGBB` and writes it with `style.setProperty`. No `<style>` element and no `style` attribute is used, so the app's own styles need no `unsafe-inline`; only the library-injected `<style>` elements described under "CSP smoke result" need `style-src-elem 'unsafe-inline'`.
+- `tokens.css` defines the Dark palette on `:root` as `--mud-palette-*` (the names the ported effect CSS reads, plus `-rgb` triplets for accents) and the `--gw-*` tokens below. New code uses the `--gw-*` names. Tokens that follow the theme are declared on `:root, [data-theme]`, so a nested element with its own `data-theme` re-resolves them.
+- `themes.css` has one `[data-theme="..."]` block per theme: `dark`, `darker`, `hackerman`, `bright`, `custom-1`, `custom-2`, `custom-3`. Accent values come from the original app; unspecified tokens use the MudBlazor 8.11 palette defaults. `--mud-palette-border-opacity` (0.5) is a chosen value.
+- Custom themes carry default colours in `themes.css` and are overridden at runtime by `CustomThemeStyle` in `features/theme/themes.ts`, which validates each value as `#RRGGBB` and writes it, with the values derived from it, through `style.setProperty`. No `<style>` element and no `style` attribute is used, so the app's own styles need no `unsafe-inline`; only the library-injected `<style>` elements described under "CSP smoke result" need `style-src-elem 'unsafe-inline'`.
 - `ThemeProvider` writes `data-theme`, `data-gamer`, `data-motion` (`system`, `reduced`, `full`) and `data-hidden` on `<html>`. Choices persist in `localStorage` (`gw.theme`, `gw.gamer`, `gw.motion`) until the user preferences API replaces the store.
+- `base.css` holds the element rules in the `base` layer, so any component class wins: link colour (`--gw-link`), one `h1` size, a borderless `fieldset`, `accent-color` for native controls and the focus outline.
+
+| Token | Use |
+| --- | --- |
+| `--gw-surface-canvas`, `--gw-surface-1`, `--gw-surface-2`, `--gw-surface-overlay` | Page; sections, cards and tables; header rows and insets; dialogs, menus and toasts |
+| `--gw-surface-sunken`, `--gw-surface-code` | Input fill; code blocks |
+| `--gw-text`, `--gw-text-muted`, `--gw-link` | Body text, secondary text, links |
+| `--gw-color-primary` and the other accents | The palette accents |
+| `--gw-border-subtle`, `--gw-border`, `--gw-border-control` | Dividers, containers, inputs (3:1) |
+| `--gw-scrim`, `--gw-scrim-media`, `--gw-on-media` | Modal backdrop; backdrop and text over images |
+| `--gw-elevation-raised`, `--gw-elevation-hover`, `--gw-elevation-overlay` | Shadows. The numbered `--gw-elevation-N` shadows remain for existing components |
+| `--gw-state-hover`, `--gw-state-selected`, `--gw-disabled-opacity`, `--gw-focus-ring` | Interaction states; the focus ring is an `outline` shorthand |
+| `--gw-text-xs` to `--gw-text-2xl`, `--gw-font-sans`, `--gw-font-mono` | Type |
+| `--gw-space-N`, `--gw-radius-sm`, `--gw-radius`, `--gw-radius-lg` | 4px spacing scale; radii of 4, 6 and 8px |
+| `--gw-content-wide`, `--gw-content-form` | Content column widths |
+
+`--gw-ink` (black on light themes, white on dark ones) only feeds other tokens.
+
+### Custom theme derivation
+
+The account stores a name and 11 colours per custom theme. `CustomThemeStyle` derives the rest in the browser:
+
+- The scheme (`color-scheme`, shadows, scrim) is light when black reads better on the surface colour than white, else dark
+- Text is the primary colour and muted text the secondary colour when they reach 4.5:1 on every surface; otherwise black or white, and a mix of it for muted text
+- Title and navigation bar text is checked against its own bar in the same way
+- Surfaces 2 and overlay are tints of the surface colour; borders are mixes of it with black or white, and input borders are strengthened until they reach 3:1
+- A page background too far from the surface colour to share a text colour is left out of these checks
+- The `custom-1` to `custom-3` blocks in `themes.css` hold the derived values of their default colours
 
 ### Bright theme contrast changes
 
-Bright is a real light theme (white surface, `#fafafa` background). The original light theme reused the dark palette slot with a `#616161` surface. These values were darkened because the original accents fail WCAG AA (4.5:1) as text on the light surfaces; a unit test (`themes.test.ts`) keeps them passing.
+Bright is a real light theme (white surface, `#f4f5f7` background). The original light theme reused the dark palette slot with a `#616161` surface. These values were darkened because the original accents fail WCAG AA (4.5:1) as text on the light surfaces; a unit test (`themes.test.ts`) keeps them passing, and checks text, muted text, links and input borders on every surface of every theme.
 
 | Token | Original or default | Bright |
 | --- | --- | --- |
-| primary and app bar | `#1E88E5` (3.5:1) | `#1a75c5` |
-| secondary | `#ff4081` | `#ce3468` |
+| primary | `#1E88E5` (3.5:1) | `#1565ae` (app bar `#1a75c5`) |
+| secondary | `#ff4081` | `#c22f61` |
 | tertiary | `#1ec8a5` | `#137f68` |
-| info | `#3299ff` | `#2674c2` |
-| warning | `#ffa800` | `#9d6700` |
-| error | `#f64e62` | `#c73f4f` |
+| info | `#3299ff` | `#1d66b0` |
+| warning | `#ffa800` | `#8a5a00` |
+| error | `#f64e62` | `#b8303f` |
 | surface | `#616161` | `#ffffff` |
 
-Dark and Hackerman also keep their text at AA, enforced by the same test; only the failing values changed:
+Hackerman keeps its green and purple with two values changed for contrast:
 
-| Theme | Token | Original | Now |
-| --- | --- | --- | --- |
-| Dark | secondary text | `rgba(255, 255, 255, 0.5)` (4.4:1 on background) | `rgba(255, 255, 255, 0.55)` (5.0:1) |
-| Hackerman | secondary text and secondary | `#800080` (2.2:1 on black) | `#c933c9` (4.8:1) |
-| Hackerman | success | `#800080` (purple) | `#00d000` (green, 10:1) |
+| Token | Original | Now |
+| --- | --- | --- |
+| secondary text and secondary | `#800080` (2.2:1 on black) | `#d440d4` |
+| success | `#800080` (purple) | `#00d000` (green, 10:1) |
 
-Darker keeps the original values.
+Dark and Darker use their own opaque surface, text and border colours, with cards lighter than the page.
 
 ### Effects
 
 - `background.css`: the fixed dot-matrix background (`.background-perlin-noise`, rendered by `ThemeBackground`: `aria-hidden`, `pointer-events: none`, behind content) and the alternative colour-shift background. The mask image is `public/images/perlin-noise-mask.png`.
 - `animations.css`: alert pulses and glows, status borders, and the Gamer Mode rainbow effects.
-- `effects.css`: card tilt and lift, `darken-content`, section header borders, overlay helpers.
+- `effects.css`: hover elevation for interactive cards (`.game-card-lift`), the media scrim for cards with a cover image (`.darken-content`), host card tilt, overlay helpers.
 - `reduced-motion.css`: disables animations when the OS asks for reduced motion (unless `data-motion="full"`) or `data-motion="reduced"`, and pauses animations while `data-hidden` is set.
 
 Gamer Mode effects (`.rainbow-text`, `.border-rainbow`, `.border-rainbow-glow`) only apply under `:root[data-gamer]`. Blurred halos (`.border-rainbow-glow`, `.border-status-default`) render on hover, and the rainbow glow also when the element has `data-running`; `.border-status-success` and `.border-status-error` always animate.

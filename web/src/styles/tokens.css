@@ -15,9 +15,9 @@
 		--mud-palette-action-default: #adadb1;
 		--mud-palette-action-disabled: rgba(255, 255, 255, 0.26);
 		--mud-palette-action-disabled-background: rgba(255, 255, 255, 0.12);
-		--mud-palette-lines-default: rgba(255, 255, 255, 0.12);
-		--mud-palette-lines-inputs: rgba(255, 255, 255, 0.3);
-		--mud-palette-divider: rgba(255, 255, 255, 0.12);
+		--mud-palette-lines-default: #41424e;
+		--mud-palette-lines-inputs: #7b7d8b;
+		--mud-palette-divider: #34353f;
 		--mud-palette-table-striped: rgba(255, 255, 255, 0.2);
 		--mud-palette-skeleton: rgba(255, 255, 255, 0.11);
 		--mud-palette-primary: #bb86fc;
@@ -26,16 +26,16 @@
 		--mud-palette-secondary-rgb: 3, 218, 198;
 		--mud-palette-success: #007e33;
 		--mud-palette-success-rgb: 0, 126, 51;
-		--mud-palette-background: #32333d;
+		--mud-palette-background: #1c1d23;
 		--mud-palette-background-gray: #27272f;
-		--mud-palette-surface: #222222;
+		--mud-palette-surface: #25262e;
 		--mud-palette-drawer-background: #27272f;
 		--mud-palette-drawer-text: rgba(255, 255, 255, 0.5);
 		--mud-palette-drawer-icon: rgba(255, 255, 255, 0.5);
 		--mud-palette-appbar-background: #373740;
 		--mud-palette-appbar-text: rgba(255, 255, 255, 0.7);
-		--mud-palette-text-primary: rgba(255, 255, 255, 0.7);
-		--mud-palette-text-secondary: rgba(255, 255, 255, 0.5);
+		--mud-palette-text-primary: #e6e6eb;
+		--mud-palette-text-secondary: #a9abb6;
 		--mud-palette-border-opacity: 0.5;
 	}
 
@@ -60,6 +60,32 @@
 		--gw-appbar-text: var(--mud-palette-appbar-text);
 		--gw-drawer-bg: var(--mud-palette-drawer-background);
 		--gw-drawer-text: var(--mud-palette-drawer-text);
+
+		/* Surfaces from the page up; canvas and surface-1 are the palette background and surface */
+		--gw-surface-canvas: var(--mud-palette-background);
+		--gw-surface-1: var(--mud-palette-surface);
+		--gw-surface-2: #2e2f38;
+		--gw-surface-overlay: #31323c;
+		--gw-surface-sunken: #17181d;
+		--gw-surface-code: #17181d;
+
+		/* Containers use --gw-border; inputs need the stronger --gw-border-control */
+		--gw-border-subtle: var(--mud-palette-divider);
+		--gw-border-control: var(--mud-palette-lines-inputs);
+
+		/* Dark scheme values; light themes override them */
+		--gw-ink: #ffffff;
+		--gw-scrim: rgb(0 0 0 / 0.6);
+		--gw-scrim-media: rgb(0 0 0 / 0.72);
+		--gw-on-media: #ffffff;
+		--gw-elevation-raised: 0 1px 2px rgb(0 0 0 / 0.4);
+		--gw-elevation-hover: 0 4px 12px rgb(0 0 0 / 0.45);
+		--gw-elevation-overlay: 0 12px 32px rgb(0 0 0 / 0.55);
+
+		--gw-link: var(--gw-color-primary);
+		--gw-state-hover: color-mix(in srgb, var(--gw-ink) 6%, transparent);
+		--gw-state-selected: color-mix(in srgb, var(--gw-color-primary) 14%, transparent);
+		--gw-focus-ring: 2px solid var(--gw-color-primary);
 	}
 
 	:root {
@@ -73,8 +99,23 @@
 		--gw-space-8: 32px;
 
 		/* Radii */
-		--gw-radius: 3px;
+		--gw-radius-sm: 4px;
+		--gw-radius: 6px;
 		--gw-radius-lg: 8px;
+
+		/* Type scale */
+		--gw-text-xs: 0.75rem;
+		--gw-text-sm: 0.875rem;
+		--gw-text-md: 1rem;
+		--gw-text-lg: 1.125rem;
+		--gw-text-xl: 1.25rem;
+		--gw-text-2xl: 1.75rem;
+
+		/* Content column widths */
+		--gw-content-wide: 90rem;
+		--gw-content-form: 56rem;
+
+		--gw-disabled-opacity: 0.5;
 
 		/* Elevation shadows (Material levels) */
 		--gw-elevation-1: 0 2px 1px -1px rgb(0 0 0 / 0.2), 0 1px 1px 0 rgb(0 0 0 / 0.14), 0 1px 3px 0 rgb(0 0 0 / 0.12);
@@ -84,6 +125,7 @@
 		--gw-elevation-16: 0 8px 10px -5px rgb(0 0 0 / 0.2), 0 16px 24px 2px rgb(0 0 0 / 0.14), 0 6px 30px 5px rgb(0 0 0 / 0.12);
 
 		--gw-font-sans: "Roboto", system-ui, -apple-system, "Segoe UI", sans-serif;
+		--gw-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 		--perlin-noise-dot-size: 20px;
 	}
 

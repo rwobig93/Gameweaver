@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { CustomThemeStyle, THEME_IDS } from "./themes";
+import { ThemeFile } from "@/features/account/themeFile";
+import { type CustomThemeColors, CustomThemeStyle, THEME_IDS } from "./themes";
 
 const themesCss = readFileSync(resolve(process.cwd(), "src/styles/themes.css"), "utf8");
+const tokensCss = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
 
 function themeBlock(id: string): Map<string, string> {
 	const match = new RegExp(`\\[data-theme="${id}"\\]\\s*\\{([^}]*)\\}`).exec(themesCss);
@@ -31,6 +33,45 @@ function luminance(hex: string): number {
 function contrast(a: string, b: string): number {
 	const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
 	return (hi + 0.05) / (lo + 0.05);
+}
+
+/** The surface tokens of a built-in theme: the defaults of `tokens.css` with the theme's own values on top. */
+function themeValues(id: string): (name: string) => string {
+	const block = new RegExp(`\\[data-theme="${id}"\\]\\s*\\{([^}]*)\\}`).exec(themesCss)?.[1] ?? "";
+	const values = new Map<string, string>();
+	for (const source of [tokensCss, block]) {
+		for (const [, name = "", value = ""] of source.matchAll(/(--gw-[\w-]+): (#[0-9a-f]{6});/g)) {
+			values.set(name, value);
+		}
+	}
+	const palette = themeBlock(id);
+	return (name) => (name.startsWith("--gw-") ? values.get(name) : palette.get(name.slice("--mud-palette-".length))) ?? "";
+}
+
+/** Text, muted text and links need 4.5:1 and control borders 3:1 on every surface. */
+function expectReadable(get: (name: string) => string, label: string): void {
+	const surfaces = [
+		"--mud-palette-background",
+		"--mud-palette-surface",
+		"--gw-surface-2",
+		"--gw-surface-overlay",
+		"--gw-surface-sunken",
+		"--gw-surface-code",
+	];
+	const link = get("--gw-link");
+	const foregrounds: readonly [string, string, number][] = [
+		["text", get("--mud-palette-text-primary"), 4.5],
+		["muted text", get("--mud-palette-text-secondary"), 4.5],
+		["link", link.startsWith("#") ? link : get("--mud-palette-primary"), 4.5],
+		["control border", get("--mud-palette-lines-inputs"), 3],
+	];
+	for (const surface of surfaces) {
+		const background = get(surface);
+		expect(background, `${label} ${surface}`).toMatch(/^#[0-9a-f]{6}$/);
+		for (const [role, color, minimum] of foregrounds) {
+			expect(contrast(color, background), `${label} ${role} ${color} on ${surface} ${background}`).toBeGreaterThanOrEqual(minimum);
+		}
+	}
 }
 
 /** Flattens an rgba text colour over an opaque background. */
@@ -67,6 +108,10 @@ describe("theme stylesheet", () => {
 		}
 		expect(contrast(flatten(get("appbar-text"), get("appbar-background")), get("appbar-background"))).toBeGreaterThanOrEqual(4.5);
 		expect(contrast(flatten(get("drawer-text"), get("drawer-background")), get("drawer-background"))).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it.each(THEME_IDS)("keeps %s readable on every surface", (id) => {
+		expectReadable(themeValues(id), id);
 	});
 
 	it("draws the Hackerman success colour in green", () => {
@@ -135,6 +180,96 @@ describe("CustomThemeStyle", () => {
 		expect(root.style.getPropertyValue("--mud-palette-primary-rgb")).toBe("201, 227, 2");
 		expect(root.style.getPropertyValue("--mud-palette-appbar-background")).toBe("#1f1f1f");
 		style.clear();
-		expect(root.style.getPropertyValue("--mud-palette-primary")).toBe("");
+		expect(root.getAttribute("style") ?? "").toBe("");
+	});
+});
+
+describe("derived custom theme", () => {
+	const light: CustomThemeColors = {
+		primary: "#1565ae",
+		secondary: "#ce3468",
+		tertiary: "#137f68",
+		surface: "#ffffff",
+		background: "#f4f5f7",
+		titleBar: "#1a75c5",
+		navBar: "#ffffff",
+		success: "#007430",
+		info: "#1d66b0",
+		warning: "#8a5a00",
+		error: "#b8303f",
+	};
+	const dark: CustomThemeColors = { ...light, primary: "#7e6fff", surface: "#1e1e2d", background: "#1a1a27", titleBar: "#1a1a27", navBar: "#1a1a27" };
+	const lowContrast: CustomThemeColors = {
+		...light,
+		primary: "#888888",
+		secondary: "#808080",
+		surface: "#7f7f7f",
+		background: "#777777",
+		titleBar: "#777777",
+		navBar: "#808080",
+	};
+
+	function applied(colors: CustomThemeColors): (name: string) => string {
+		const root = document.createElement("div");
+		new CustomThemeStyle(root).apply(colors);
+		return (name) => root.style.getPropertyValue(name);
+	}
+
+	it.each([
+		["light", light, "light"],
+		["dark", dark, "dark"],
+		["low-contrast", lowContrast, "light"],
+	])("keeps a %s theme readable on every surface", (label, colors, scheme) => {
+		const get = applied(colors);
+		expect(get("color-scheme")).toBe(scheme);
+		expectReadable(get, label);
+		for (const [text, bar] of [
+			["--mud-palette-appbar-text", colors.titleBar],
+			["--mud-palette-drawer-text", colors.navBar],
+		] as const) {
+			expect(contrast(get(text), bar), `${label} ${text}`).toBeGreaterThanOrEqual(4.5);
+		}
+	});
+
+	it("keeps readable accent colours as text and replaces unreadable ones", () => {
+		expect(applied(light)("--mud-palette-text-primary")).toBe("#1565ae");
+		expect(applied(dark)("--mud-palette-text-primary")).toBe("#ffffff");
+		expect(applied(dark)("--mud-palette-primary")).toBe("#7e6fff");
+	});
+
+	it("keeps text readable on the surfaces when the page background has the opposite scheme", () => {
+		const get = applied({ ...light, background: "#000000" });
+		expect(get("color-scheme")).toBe("light");
+		for (const surface of ["--mud-palette-surface", "--gw-surface-2", "--gw-surface-overlay", "--gw-surface-sunken"]) {
+			expect(contrast(get("--mud-palette-text-primary"), get(surface)), surface).toBeGreaterThanOrEqual(4.5);
+		}
+	});
+
+	it("loads a saved theme without changing its colours", () => {
+		const stored = {
+			name: "Saved",
+			primary: "#c9e302",
+			secondary: "#eb7003",
+			tertiary: "#bcb9b6",
+			surface: "#222222",
+			background: "#000000",
+			title_bar: "#1f1f1f",
+			nav_bar: "#2f2f2f",
+			success: "#007e33",
+			error: "#df0808",
+			info: "#2196f3",
+			warning: "#ff9800",
+		};
+		const theme = ThemeFile.clean(stored);
+		expect(theme).toEqual(stored);
+		if (!theme) {
+			return;
+		}
+		const get = applied(ThemeFile.toColors(theme));
+		for (const name of ["primary", "secondary", "tertiary", "surface", "background", "success", "info", "warning", "error"] as const) {
+			expect(get(`--mud-palette-${name}`), name).toBe(stored[name]);
+		}
+		expect(get("--mud-palette-appbar-background")).toBe(stored.title_bar);
+		expect(get("--mud-palette-drawer-background")).toBe(stored.nav_bar);
 	});
 });
