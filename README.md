@@ -1,47 +1,71 @@
 # Gameweaver
 
-<p align="center"><img src="assets/brand/gameweaver-transparent.svg" alt="Gameweaver" width="160" height="160"></p>
+<p align="center"><img src="assets/brand/gameweaver-transparent.svg" alt="Gameweaver logo" width="160" height="160"></p>
 
-Gameweaver is a self-hosted manager for game servers. A web interface and API control game servers on one or more Windows and Linux hosts. Steam games install through SteamCMD; manual (non-Steam) games such as Minecraft run from a game definition. Each host runs Woven (`gw-woven`), a service that installs, runs, backs up and monitors the game servers on that host.
+Run game servers on your own Windows and Linux machines, and manage them all from one web page.
+
+Gameweaver is a ground-up rebuild of the [original C# and Blazor version](https://github.com/rwobig93/GameWeaver-OG).
 
 [![Dashboard](docs/images/screenshots/dashboard.png)](docs/screenshots.md)
 
-| Server detail | Create server wizard |
+| A game server | Create a server |
 | --- | --- |
 | [![Server overview](docs/images/screenshots/server-overview.png)](docs/screenshots.md) | [![Create server wizard](docs/images/screenshots/wizard-game.png)](docs/screenshots.md) |
 
-See every screen in the [screenshot gallery](docs/screenshots.md).
+See more in the [screenshot gallery](docs/screenshots.md).
 
-## Features
+## What you can do
 
-- Create, start, stop, update and delete game servers from a five-step wizard, with a live console, metrics and a configuration editor
-- Steam and manual games, a game catalogue you can extend and share, and mod management
-- Several hosts from one place; each game server runs in its own isolated unit under a separate account
-- Backups and restores of game servers and of the Gameweaver database
-- Roles and per-server sharing, an optional second factor, sign-in with an identity provider and an audit log
-- Notifications by email, webhook and Discord
-- Updates from the web interface with rollback, and Woven updates pushed from the server without internet access on the hosts
-- A REST API for everything the interface does
-- Signed releases that you can check with the standalone `gameweaver-verify`
+- Create, start, stop and update game servers, with a live console, usage graphs and a settings editor
+- Run Steam games, and games from outside Steam such as Minecraft, with mods
+- Manage several machines from one place
+- Back up and restore your game servers and Gameweaver itself
+- Share servers with other people, control what each of them can do, and see who changed what
+- Update Gameweaver from the web page, and roll back if something goes wrong
+- Get notified by email, webhook or Discord
 
 ## Quick start
 
-1. Install the server with one of
-   - [Docker](docs/user/install-server-docker.md) (container image)
-   - [Linux](docs/user/install-server-linux.md) (tarball, `.deb` or `.rpm`)
-   - [Windows](docs/user/install-server-windows.md) (zip or setup program)
-2. [Create the first admin and set up email](docs/user/getting-started.md)
-3. [Install Woven on each game host](docs/user/install-woven.md) and enroll it with the token from **Hosts > Add host**
+You need a machine for the Gameweaver server and a Windows or Linux machine for your games. Each game machine (a host) runs Woven, the Gameweaver service that runs your game servers.
+
+1. Install the server with [Docker](docs/user/install-server-docker.md), on [Linux](docs/user/install-server-linux.md) or on [Windows](docs/user/install-server-windows.md)
+2. Open it in your browser and [create the first admin](docs/user/getting-started.md)
+3. [Install Woven](docs/user/install-woven.md) on each host, using the token from **Hosts > Add host**
 4. [Create your first game server](docs/user/first-game-server.md)
 
-Put a [reverse proxy](docs/user/reverse-proxy.md) with TLS in front of the server before anyone else uses it.
+Put a [reverse proxy](docs/user/reverse-proxy.md) with HTTPS in front of the server before anyone else uses it.
 
-Ubuntu 24.04, Windows 11 (x86_64) and the amd64 server container are tested. Other systems and architectures are built and may work, but are best effort.
+## Supported platforms
+
+| Platform | Support |
+| --- | --- |
+| Ubuntu 24.04 (x86_64) | Tested |
+| Windows 11 (x86_64) | Tested |
+| Server container (amd64) | Tested |
+| Other systems, and arm64 | Built and may work, but best effort |
+
+## Downloads
+
+- [GitHub releases](https://github.com/rwobig93/Gameweaver/releases): packages for Linux and Windows
+- Server container image: `ghcr.io/rwobig93/gameweaver:<version>`, where `<version>` is a release number such as `1.2.3`
+
+Releases are signed. The install guides show how to check your download.
 
 ## Documentation
 
-- [User guide](docs/user/README.md): install, configure, operate
-- [Developer docs](docs/dev/README.md): architecture, conventions, setup, release process
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [License](LICENSE) (MIT)
+- [User guide](docs/user/README.md): install, use and look after Gameweaver
+- [Developer docs](docs/dev/README.md): architecture, setup and releases
+
+## Feedback and security
+
+[Open an issue](https://github.com/rwobig93/Gameweaver/issues/new/choose) to report a bug, ask for a feature or ask for a game. You need a GitHub account.
+
+Do not open a public issue for a security problem. Follow the [security policy](SECURITY.md) instead.
+
+## Development
+
+The code and pipelines are on [GitLab](https://gitlab.wobig.tech/applications/gameweaver). Pipelines are visible to project members only. The [GitHub repository](https://github.com/rwobig93/Gameweaver) is a mirror, and pull requests there are not merged. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Gameweaver is released under the [MIT License](LICENSE).

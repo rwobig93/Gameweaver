@@ -102,7 +102,7 @@ Comments explain ambiguity or a decision. They never reference plans, phases, to
 - Keep secrets out of code, logs, fixtures, commit messages and CI output. Examples use placeholders such as `<token>`.
 - Untrusted input never reaches a shell; validate it at every boundary and confine paths.
 - Verify every download by hash or signature before use.
-- Do not commit host details such as addresses or hostnames.
+- Do not commit host details such as addresses or hostnames. The public project addresses (the GitLab project and its container registry, and the GitHub repository) and the security contact address are the exception; the contact address appears only in [SECURITY.md](../../SECURITY.md).
 - Report vulnerabilities as described in [SECURITY.md](../../SECURITY.md).
 
 ## Workflow

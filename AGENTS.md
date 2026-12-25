@@ -32,4 +32,4 @@ Record every new or moved path in `.agents/project-map.md` in the same change. T
 - Security first: validate input at every boundary, confine paths, and deny by default.
 - Never copy secrets, tokens, keys or `temp/access/` content into committed files, memories, logs or commit messages.
 - Never log secrets, tokens or credentials.
-- Do not put host details (addresses, hostnames, credentials) in committed files.
+- Do not put host details (addresses, hostnames, credentials) in committed files. The public project addresses (the GitLab project and its container registry, and the GitHub repository) and the security contact address are the exception; the contact address appears only in [SECURITY.md](SECURITY.md).

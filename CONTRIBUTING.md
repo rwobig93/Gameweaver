@@ -1,8 +1,10 @@
 # Contributing
 
-Audience: maintainers and contributors with access to the GitLab project.
+Audience: anyone reporting a problem, and maintainers and contributors with access to the GitLab project.
 
-External merge requests are not accepted. If you find a bug or want a feature, open an issue. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+If you find a bug or want a feature, [open an issue on GitHub](https://github.com/rwobig93/Gameweaver/issues/new/choose). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+Code changes go through merge requests in the [GitLab project](https://gitlab.wobig.tech/applications/gameweaver). External merge requests are not accepted. GitHub is a mirror, and pull requests there are not merged.
 
 ## Before you start
 

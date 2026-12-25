@@ -4,7 +4,7 @@
 
 Do not open a public issue for a vulnerability.
 
-Report it privately by opening a confidential issue in the GitLab project (tick "This issue is confidential"). Include:
+Report it privately by email to [security@wobigtech.net](mailto:security@wobigtech.net). Include:
 
 - affected component (web server, Woven host service, installer) and version
 - steps to reproduce or a proof of concept
