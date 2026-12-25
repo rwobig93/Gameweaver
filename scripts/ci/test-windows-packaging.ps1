@@ -4,11 +4,13 @@ Tests the Windows install script helpers and the zip packaging script without el
 
 .DESCRIPTION
 Dot-sources packaging/windows/install.ps1 and checks its pure helpers (service SID, quoting, zip
-confinement, certificate public-key hash, stamp placeholders, download URL layouts), then runs
+confinement, certificate public-key hash, stamp placeholders, download addresses), then runs
 scripts/ci/package-zip.ps1 against a fake release layout and checks the stamped script. When
 openssl is on PATH it also starts a local TLS 1.3 server and checks that the pinned client
 accepts the pinned certificate authority, refuses another pin and refuses a wrong host name, and
-checks the redirect rules of release downloads and that the pinned client follows none.
+checks the redirect rules of release downloads and that the pinned client follows none. The
+fallback to the second download address is checked against two such servers: every answer that
+switches hosts and every one that stops.
 
 Exit: 0 all checks passed; 1 a check failed.
 Set GW_REQUIRE_TLS_CASES=1 to fail instead of skipping the pinned client cases when openssl is missing.
@@ -50,6 +52,58 @@ class Check {
 	}
 }
 
+# A release on two hosts, as files of complete HTTP responses that openssl s_server -HTTP sends
+# as they are. The first host has the GitHub layout, the fallback the generic registry layout.
+class ReleaseNet {
+	static [string] $Name = "gameweaver-server-1.2.3-x86_64-pc-windows-msvc.zip"
+	static [string] $CheckerName = "gameweaver-verify-1.2.3-x86_64-pc-windows-msvc.exe"
+	[string] $Root
+	[string] $Checker
+
+	ReleaseNet([string]$root, [string]$checker) {
+		$this.Root = $root
+		$this.Checker = $checker
+	}
+
+	[string] Dir([string]$hostName) {
+		$layout = if ($hostName -eq "gh") { "gh\releases\download\v1.2.3" } else { "gl\gameweaver\1.2.3" }
+		return Join-Path $this.Root $layout
+	}
+
+	[void] Respond([string]$hostName, [string]$file, [string]$head, [byte[]]$body) {
+		$bytes = New-Object Collections.Generic.List[byte]
+		$bytes.AddRange([Text.Encoding]::ASCII.GetBytes("HTTP/1.0 $head`r`n`r`n"))
+		$bytes.AddRange($body)
+		[IO.File]::WriteAllBytes((Join-Path $this.Dir($hostName) $file), $bytes.ToArray())
+	}
+
+	[void] Publish([string]$hostName, [string]$file, [byte[]]$body) {
+		$this.Respond($hostName, $file, "200 OK", $body)
+	}
+
+	# The zip with its signed checksums; the stand-in signature is the SHA-256 of the signed file.
+	[void] Release([string]$hostName, [string]$content) {
+		$zip = [Text.Encoding]::ASCII.GetBytes($content)
+		$sums = [Text.Encoding]::ASCII.GetBytes("$([ReleaseNet]::Hash($zip))  $([ReleaseNet]::Name)`n")
+		$this.Publish($hostName, [ReleaseNet]::Name, $zip)
+		$this.Publish($hostName, "SHA256SUMS", $sums)
+		$this.Publish($hostName, "SHA256SUMS.minisig2", [Text.Encoding]::ASCII.GetBytes([ReleaseNet]::Hash($sums)))
+	}
+
+	[void] Reset() {
+		foreach ($hostName in @("gh", "gl")) {
+			[void][IO.Directory]::CreateDirectory($this.Dir($hostName))
+			$this.Release($hostName, "release zip")
+			$this.Publish($hostName, [ReleaseNet]::CheckerName, [IO.File]::ReadAllBytes($this.Checker))
+		}
+	}
+
+	static [string] Hash([byte[]]$bytes) {
+		$sha = [Security.Cryptography.SHA256]::Create()
+		return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant()
+	}
+}
+
 #endregion Classes
 
 #region Script Execution
@@ -59,7 +113,9 @@ try {
 	$install = Join-Path $root "packaging\windows\install.ps1"
 	$work = Join-Path ([IO.Path]::GetTempPath()) ("gw-pkgtest-" + [Guid]::NewGuid().ToString("N"))
 	New-Item -ItemType Directory -Path $work | Out-Null
-	Remove-Item -Path "Env:GW_DOWNLOAD_BASE" -ErrorAction SilentlyContinue
+	foreach ($name in @("GW_DOWNLOAD_BASE", "GW_REGISTRY_BASE", "CI_API_V4_URL", "CI_PROJECT_ID")) {
+		Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
+	}
 	. $install -Component server
 
 	[Native]::Load()
@@ -78,10 +134,16 @@ try {
 	$registry = [Stamp]::Registry
 	$package_ = [Stamp]::Package
 	[Stamp]::Package = "gameweaver"
-	[Stamp]::Registry = "https://registry.example.test/packages/generic"
-	[Check]::That(([Stamp]::Url("1.2.3", "a.zip") -ceq "https://registry.example.test/packages/generic/gameweaver/1.2.3/a.zip"), "a registry base takes the package and version segments")
-	[Stamp]::Registry = "https://github.example.test/owner/repo/releases/download/"
-	[Check]::That(([Stamp]::Url("1.2.3", "a.zip") -ceq "https://github.example.test/owner/repo/releases/download/v1.2.3/a.zip"), "a release download base takes the v<version> segment")
+	[Check]::That(([Stamp]::Url("https://registry.example.test/packages/generic", "1.2.3", "a.zip") -ceq "https://registry.example.test/packages/generic/gameweaver/1.2.3/a.zip"), "a registry base takes the package and version segments")
+	[Check]::That(([Stamp]::Url("https://github.example.test/owner/repo/releases/download/", "1.2.3", "a.zip") -ceq "https://github.example.test/owner/repo/releases/download/v1.2.3/a.zip"), "a release download base takes the v<version> segment")
+	[Stamp]::Registry = "https://one.example.test"
+	foreach ($none in @("", "@FALLBACK@")) {
+		[Stamp]::Fallback = $none
+		[Check]::That((@([Stamp]::Bases()) -join " ") -ceq "https://one.example.test", "'$none' stamps no fallback")
+	}
+	[Stamp]::Fallback = "https://two.example.test"
+	[Check]::That((@([Stamp]::Bases()) -join " ") -ceq "https://one.example.test https://two.example.test", "a stamped fallback comes second")
+	[Stamp]::Fallback = "@FALLBACK@"
 	[Stamp]::Registry = $registry
 	[Stamp]::Package = $package_
 
@@ -199,12 +261,15 @@ try {
 	[Check]::That(($x64 -match ('"' + [Platform]::Sha256((Join-Path $verify "gw-verify-aarch64-pc-windows-msvc.exe")) + ':\d+" # stamp:verifier-aarch64')), "the arm64 checker hash is stamped")
 	[Check]::That(($x64 -match '"https://registry.example.test/packages/generic" # stamp:registry'), "the registry is stamped")
 	[Check]::That(($x64 -notmatch '"@[A-Z_0-9]+@" # stamp:(?!registry)'), "every other marked line is stamped")
+	[Check]::That(($x64 -cmatch '"" # stamp:fallback'), "a zip for an explicit address has no fallback")
 
 	# GW_DOWNLOAD_BASE stamps release packages that are given no registry address.
 	$base = "https://github.example.test/owner/repo/releases/download"
+	$fallbackBase = "https://registry.example.test/api/v4/projects/7/packages/generic"
 	$build = {
-		param([string]$packageName, [string]$downloadBase)
+		param([string]$packageName, [string]$downloadBase, [string]$registryBase = "$fallbackBase/")
 		$env:GW_DOWNLOAD_BASE = $downloadBase
+		$env:GW_REGISTRY_BASE = $registryBase
 		$previousPreference = $ErrorActionPreference
 		$ErrorActionPreference = "Continue"
 		try {
@@ -213,13 +278,19 @@ try {
 		} finally {
 			$ErrorActionPreference = $previousPreference
 			Remove-Item -Path "Env:GW_DOWNLOAD_BASE"
+			Remove-Item -Path "Env:GW_REGISTRY_BASE" -ErrorAction SilentlyContinue
 		}
 	}
 	$built = Join-Path $out "gameweaver-woven-1.2.4-x86_64-pc-windows-msvc.zip"
 	[Check]::That(((& $build "gameweaver" "$base/") -eq 0), "a release zip builds with a download base")
 	[Check]::That(((Read-Installer $built) -cmatch ('"' + [regex]::Escape($base) + '" # stamp:registry')), "a release zip is stamped with the download base")
+	[Check]::That(((Read-Installer $built) -cmatch ('"' + [regex]::Escape($fallbackBase) + '" # stamp:fallback')), "a release zip is stamped with the registry as the fallback")
 	[Check]::That(((& $build "gameweaver-dev" $base) -eq 0), "a snapshot zip builds with a download base set")
 	[Check]::That(((Read-Installer $built) -notmatch [regex]::Escape($base)), "a snapshot zip does not take the download base")
+	[Check]::That(((Read-Installer $built) -cmatch '"" # stamp:fallback'), "a snapshot zip has no fallback")
+	foreach ($bad in @($base, "$base/", "http://registry.example.test/generic", "https://user@registry.example.test/generic")) {
+		[Check]::That(((& $build "gameweaver" $base $bad) -ne 0), "a release zip with the fallback $bad is refused")
+	}
 	[Check]::That(((& $build "gameweaver" "http://github.example.test/owner/repo/releases/download") -ne 0), "an http download base is refused")
 	[Check]::That(((& $build "gameweaver" "https://github.example.test/owner/repo/releases") -ne 0), "a download base that is not a release download URL is refused")
 
@@ -343,9 +414,216 @@ try {
 			[Check]::That(($status -eq 302 -and -not (Test-Path -LiteralPath $unfollowed)), "the pinned client follows no redirect ($status)")
 			$session = [ServerSession]::new($url, $expected, "token")
 			[Check]::Throws({ $session.Fetch("moved", (Join-Path $work "moved"), 1MB) }, "HTTP 302", "a server download refuses a redirect")
+			[Check]::Throws({ [Native]::TryDownloadPublic($client, "$url/ok", (Join-Path $work "no-such-dir\file"), 1MB) }, "no-such-dir|Could not find", "a file that cannot be written is not a host without an answer")
 		} finally {
 			if (-not $listener.HasExited) { $listener.Kill() }
 			$listener.Dispose()
+		}
+		# The fallback to the second download address.
+		$source = Join-Path $work "checker.cs"
+		$checkerExe = Join-Path $work "checker.exe"
+		Set-Content -LiteralPath $source -Value @'
+using System;
+using System.IO;
+using System.Security.Cryptography;
+class Checker {
+	static int Main(string[] args) {
+		if (args.Length != 3 || args[0] != "verify") {
+			return 2;
+		}
+		byte[] digest = SHA256.Create().ComputeHash(File.ReadAllBytes(args[1]));
+		return BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant() == File.ReadAllText(args[2]).Trim() ? 0 : 1;
+	}
+}
+'@
+		$null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$checkerExe" $source
+		$net = [ReleaseNet]::new((Join-Path $work "net"), $checkerExe)
+		$net.Reset()
+		$checkerStamp = "$([Platform]::Sha256($checkerExe)):$((Get-Item -LiteralPath $checkerExe).Length)"
+		[Stamp]::Version = "1.2.3"
+		[Stamp]::Package = "gameweaver"
+		[Stamp]::VerifierX64 = $checkerStamp
+		[Stamp]::VerifierArm64 = $checkerStamp
+		[Stamp]::KeyCurrent = "RWTESTKEY"
+		$firstPort = $port + 1001
+		$secondPort = $port + 1002
+		$first = "https://localhost:$firstPort/gh/releases/download"
+		$second = "https://localhost:$secondPort/gl"
+		$servers = @()
+		foreach ($listen in @($firstPort, $secondPort)) {
+			$info.Arguments = "s_server -accept $listen -cert `"$(& $at leaf.pem)`" -key `"$(& $at leaf.key)`" -cert_chain `"$(& $at ca.pem)`" -tls1_3 -HTTP -quiet"
+			$info.WorkingDirectory = $net.Root
+			$servers += [Diagnostics.Process]::Start($info)
+		}
+		$silent = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+		$silent.Start()
+		$silentPort = ([Net.IPEndPoint]$silent.LocalEndpoint).Port
+		$defaultTimeout = [GwHttp]::IdleTimeout
+		try {
+			Start-Sleep -Milliseconds 800
+			$trusting = [Native]::PinnedClient($expected)
+			$script:attempt = 0
+			# Sets $script:got to the zip, or $null with the error in $script:failure; $script:said
+			# holds the messages and $script:switched whether the fallback was asked.
+			$fetch = {
+				param([string]$one = $first, [string]$two = $second, [object]$with = $trusting, [string]$minisign = "")
+				[Stamp]::Registry = $one
+				[Stamp]::Fallback = $two
+				$script:attempt++
+				$dir = Join-Path $work "attempt-$($script:attempt)"
+				New-Item -ItemType Directory -Path $dir | Out-Null
+				$resolver = [CheckerResolver]::new($dir, $dir, "", $minisign)
+				$script:got = $null
+				$script:failure = ""
+				$all = @()
+				try {
+					Get-ReleaseZip -Resolver $resolver -Client $with -Work $dir -Release "1.2.3" -Name ([ReleaseNet]::Name) 6>&1 | ForEach-Object {
+						if ($_ -is [Management.Automation.InformationRecord]) { $all += "$_" } else { $script:got = $_ }
+						$script:said = $all -join "`n"
+					}
+				} catch {
+					$script:failure = $_.Exception.Message
+				}
+				$script:switched = Test-Path -LiteralPath (Join-Path $dir "release-1")
+			}
+			$firstName = "localhost:$firstPort"
+			$secondName = "localhost:$secondPort"
+			$fromFirst = { $script:got -and $script:got -match "release-0" -and -not $script:switched }
+			$fallsBack = {
+				param([string]$why, [string]$name)
+				$want = "no usable answer from $why; using $secondName instead and downloading every release file again from there"
+				[Check]::That(($script:got -match "release-1" -and $script:said.Contains($want)), "$name falls back and says why ($($script:failure)$($script:said))")
+			}
+			$stops = {
+				param([string]$pattern, [string]$name)
+				[Check]::That((-not $script:got -and -not $script:switched -and $script:failure -match $pattern), "$name stops without the fallback ($($script:failure))")
+			}
+
+			& $fetch
+			[Check]::That((& $fromFirst), "a good release comes from the first address ($($script:failure))")
+
+			$body = [Text.Encoding]::ASCII.GetBytes("short")
+			$none = [byte[]]@()
+			foreach ($case in @(
+					@("404 Not Found", $body, "HTTP 404"),
+					@("503 Unavailable`r`nContent-Length: 90000000", $body, "HTTP 503"),
+					@("302 Found", $none, "HTTP 302"),
+					@("200 OK`r`nContent-Length: 100", $body, "the connection broke off"))) {
+				$net.Reset()
+				$net.Respond("gh", "SHA256SUMS", $case[0], $case[1])
+				& $fetch
+				& $fallsBack "$firstName (SHA256SUMS: $($case[2]))" "an answer '$($case[0] -replace "\s+", " ")'"
+			}
+			$net.Reset()
+			& $fetch "https://localhost:1/releases/download"
+			& $fallsBack "localhost:1 (SHA256SUMS: cannot connect)" "a closed port"
+			& $fetch "https://no-such-host.invalid/releases/download"
+			& $fallsBack "no-such-host.invalid (SHA256SUMS: the host name cannot be resolved)" "an unknown host"
+			[GwHttp]::IdleTimeout = [TimeSpan]::FromSeconds(3)
+			& $fetch "https://localhost:$silentPort/releases/download" $second ([Native]::PlainClient())
+			# The plain client does not trust the test CA, so reaching the fallback ends there.
+			[Check]::That(($script:said.Contains("localhost:$silentPort (SHA256SUMS: timed out)") -and $script:failure -match "from ${secondName}: the certificate of the host is not trusted"), "a silent host times out and the fallback's certificate is checked ($($script:failure) $($script:said))")
+			[GwHttp]::IdleTimeout = $defaultTimeout
+
+			# Headers and part of a body, then silence: s_server sends its standard input.
+			$stallPort = $port + 1003
+			$info.Arguments = "s_server -accept $stallPort -cert `"$(& $at leaf.pem)`" -key `"$(& $at leaf.key)`" -cert_chain `"$(& $at ca.pem)`" -tls1_3 -quiet"
+			$info.RedirectStandardInput = $true
+			$stall = [Diagnostics.Process]::Start($info)
+			try {
+				$stall.StandardInput.Write("HTTP/1.0 200 OK`r`nContent-Length: 100`r`n`r`npartial")
+				$stall.StandardInput.Flush()
+				Start-Sleep -Milliseconds 800
+				[GwHttp]::IdleTimeout = [TimeSpan]::FromSeconds(3)
+				$waited = [Diagnostics.Stopwatch]::StartNew()
+				& $fetch "https://localhost:$stallPort/releases/download"
+				& $fallsBack "localhost:$stallPort (SHA256SUMS: timed out)" "a body that stalls"
+				[Check]::That(($waited.Elapsed.TotalSeconds -lt 20), "the idle limit ends a stalled body ($([int]$waited.Elapsed.TotalSeconds) s)")
+			} finally {
+				[GwHttp]::IdleTimeout = $defaultTimeout
+				$info.RedirectStandardInput = $false
+				if (-not $stall.HasExited) { $stall.Kill() }
+				$stall.Dispose()
+			}
+
+			$net.Reset()
+			$net.Respond("gh", "SHA256SUMS", "302 Found`r`nLocation: http://localhost:$firstPort/x", $none)
+			& $fetch
+			& $stops "refusing SHA256SUMS from ${firstName}: the download address is not https" "a redirect to http"
+			$net.Respond("gh", "SHA256SUMS", "302 Found`r`nLocation: SHA256SUMS", $none)
+			& $fetch
+			& $stops "redirected more than 5 times" "a redirect loop"
+			$net.Reset()
+			$net.Respond("gh", "SHA256SUMS.minisig2", "200 OK`r`nContent-Length: 16385", $body)
+			& $fetch
+			& $stops "larger than the expected 16384 bytes" "a declared size over the limit"
+			$net.Publish("gh", "SHA256SUMS.minisig2", (New-Object byte[] 16385))
+			& $fetch
+			& $stops "larger than the expected 16384 bytes" "a body over the limit"
+			$net.Reset()
+			& $fetch $first $second ([Native]::PlainClient())
+			& $stops "refusing SHA256SUMS from ${firstName}: the certificate of the host is not trusted" "an untrusted certificate"
+			$net.Publish("gh", "SHA256SUMS.minisig2", $body)
+			& $fetch
+			& $stops "signature of SHA256SUMS is not valid" "a bad signature"
+			$net.Reset()
+			$net.Publish("gh", [ReleaseNet]::Name, $body)
+			& $fetch
+			& $stops "does not match SHA256SUMS" "a zip with another hash"
+			$net.Reset()
+			$net.Publish("gh", [ReleaseNet]::CheckerName, $body)
+			& $fetch
+			& $stops "does not match the checker stamped into this script" "a checker with another hash"
+			$net.Publish("gh", [ReleaseNet]::CheckerName, (New-Object byte[] ((Get-Item -LiteralPath $checkerExe).Length + 1)))
+			& $fetch
+			& $stops "larger than the expected" "a checker over its stamped size"
+
+			# The fallback is checked like the first host, and its files are never mixed with the first's.
+			$net.Reset()
+			$net.Respond("gh", "SHA256SUMS", "404 Not Found", $body)
+			$net.Publish("gl", [ReleaseNet]::Name, $body)
+			& $fetch
+			[Check]::That((-not $script:got -and $script:failure -match "does not match SHA256SUMS"), "a zip with another hash on the fallback stops ($($script:failure))")
+			$net.Reset()
+			$net.Release("gl", "another build of the release")
+			$net.Respond("gh", [ReleaseNet]::Name, "200 OK`r`nContent-Length: 100", $body)
+			& $fetch
+			& $fallsBack "$firstName ($([ReleaseNet]::Name): the connection broke off)" "a zip that breaks off"
+			[Check]::That(($script:got -and (Get-Content -LiteralPath $script:got -Raw) -ceq "another build of the release"), "the zip and its checksums both come from the fallback")
+
+			$net.Reset()
+			$net.Respond("gh", [ReleaseNet]::CheckerName, "404 Not Found", $body)
+			& $fetch
+			& $fallsBack "$firstName ($([ReleaseNet]::CheckerName): HTTP 404)" "a missing checker"
+			$minisign = Join-Path $work "minisign.cmd"
+			Set-Content -LiteralPath $minisign -Value @("@echo off", "if `"%1`"==`"-v`" echo minisign 2.0.1", "exit /b 0")
+			& $fetch $first $second $trusting $minisign
+			[Check]::That((& $fromFirst), "with minisign a missing checker does not switch hosts ($($script:failure))")
+
+			$net.Reset()
+			$net.Respond("gh", "SHA256SUMS", "404 Not Found", $body)
+			& $fetch $first "https://localhost:1/gl"
+			$want = "cannot download the release from $firstName (SHA256SUMS: HTTP 404) or from localhost:1 (SHA256SUMS: cannot connect); nothing was installed"
+			[Check]::That(($script:failure.Contains($want) -and $script:failure -match "install with -ZipPath"), "both hosts failing names both and -ZipPath ($($script:failure))")
+			& $fetch $first ""
+			[Check]::That(($script:failure.Contains("cannot download the release from $firstName (SHA256SUMS: HTTP 404); nothing") -and -not $script:switched), "without a fallback the one host is named ($($script:failure))")
+
+			# Server mode takes only the checker from a release host, with the same rules.
+			$dir = Join-Path $work "server-mode"
+			New-Item -ItemType Directory -Path $dir | Out-Null
+			[Stamp]::Registry = "https://localhost:1/releases/download"
+			[Stamp]::Fallback = $second
+			[Check]::Throws({ [CheckerResolver]::new($dir, $dir, "", "").Resolve($true) }, "from ${secondName}: the certificate of the host is not trusted", "server mode asks the fallback for the checker")
+			[Stamp]::Registry = $first
+			[Stamp]::Fallback = "https://localhost:1/gl"
+			[Check]::Throws({ [CheckerResolver]::new($dir, $dir, "", "").Resolve($true) }, "from ${firstName}: the certificate of the host is not trusted", "server mode does not fall back after a refusal")
+		} finally {
+			[GwHttp]::IdleTimeout = $defaultTimeout
+			$silent.Stop()
+			foreach ($listening in $servers) {
+				if (-not $listening.HasExited) { $listening.Kill() }
+				$listening.Dispose()
+			}
 		}
 	} else {
 		Write-Host "SKIP openssl is not available; the pinned client was not exercised"

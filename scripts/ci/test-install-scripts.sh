@@ -202,7 +202,7 @@ check_not "a tarball without the licence inventory is refused" env GW_THIRD_PART
 # --- the stamped download address ---------------------------------------------------------------
 
 GITHUB_BASE=https://github.invalid/owner/repo/releases/download
-stamped_registry() { # package download-base ; sets STAMPED, RC and OUT
+stamped_registry() { # package download-base ; sets STAMPED, STAMPED_FALLBACK, RC and OUT
     rm -rf "$WORK/dist-gh" "$WORK/unpack-gh"
     mkdir -p "$WORK/dist-gh" "$WORK/unpack-gh"
     set +e
@@ -210,18 +210,32 @@ stamped_registry() { # package download-base ; sets STAMPED, RC and OUT
     RC=$?
     set -e
     STAMPED=""
+    STAMPED_FALLBACK=""
     [[ $RC -eq 0 ]] || return 0
     tar -xzf "$WORK/dist-gh/gameweaver-woven-$VERSION-$TARGET.tar.gz" -C "$WORK/unpack-gh"
-    STAMPED="$(sed -n "s/^GW_STAMP_REGISTRY='\([^']*\)'.*/\1/p" "$WORK/unpack-gh/gameweaver-woven-$VERSION-$TARGET/install.sh")"
+    local script="$WORK/unpack-gh/gameweaver-woven-$VERSION-$TARGET/install.sh"
+    STAMPED="$(sed -n "s/^GW_STAMP_REGISTRY='\([^']*\)'.*/\1/p" "$script")"
+    STAMPED_FALLBACK="$(sed -n "s/^GW_STAMP_FALLBACK='\([^']*\)'.*/\1/p" "$script")"
 }
 stamped_registry gameweaver-dev "$GITHUB_BASE"
 check_text "$STAMPED" "$GW_REGISTRY_BASE" "a snapshot package keeps the registry"
+check_text "$STAMPED_FALLBACK" "" "a snapshot package has no fallback"
+stamped_registry gameweaver ""
+check_text "$STAMPED_FALLBACK" "" "without a download base there is no fallback"
 stamped_registry gameweaver "http://github.invalid/owner/repo/releases/download"
 rc_not0 "an http download base is refused"
 stamped_registry gameweaver "https://github.invalid/owner/repo/releases"
 rc_not0 "a download base that is not a release download URL is refused"
+for bad in "$GITHUB_BASE" "$GITHUB_BASE/" "http://registry.invalid/packages/generic" "https://user@registry.invalid/generic"; do
+    GW_REGISTRY_BASE="$bad" stamped_registry gameweaver "$GITHUB_BASE"
+    rc_not0 "a release package with the fallback $bad is refused"
+done
+GW_REGISTRY_BASE="" stamped_registry gameweaver "$GITHUB_BASE"
+rc_is 0 "a release package without a registry base is written ($OUT)"
+check_text "$STAMPED_FALLBACK" "" "without a registry base there is no fallback"
 stamped_registry gameweaver "$GITHUB_BASE/"
 check_text "$STAMPED" "$GITHUB_BASE" "a release package is stamped with the download base"
+check_text "$STAMPED_FALLBACK" "$GW_REGISTRY_BASE" "a release package is stamped with the registry as the fallback"
 GITHUB_SCRIPT="$WORK/github-lone"
 mkdir -p "$GITHUB_SCRIPT"
 cp "$WORK/unpack-gh/gameweaver-woven-$VERSION-$TARGET/install.sh" "$GITHUB_SCRIPT/install.sh"
@@ -455,55 +469,230 @@ sign "$REG/SHA256SUMS"
 cp "$WORK/verifiers/gameweaver-verify-$VERSION-$TARGET" "$REG/"
 
 # A script on its own (no tarball directory, no checker next to it), as downloaded by a user,
-# with the download function replaced by a copy from a local directory.
-mkdir -p "$WORK/woven-lone"
+# with curl replaced by one that serves $NET/<host>/<file name>. A <file name>.fault or all.fault
+# file there holds the exit status and HTTP status to answer with instead.
+NET="$WORK/net"
+FAKE_CURL="$WORK/fake-curl"
+mkdir -p "$WORK/woven-lone" "$FAKE_CURL"
 cp "$WOVEN_DIR/install.sh" "$WORK/woven-lone/install.sh"
-cat >"$WORK/woven-lone/run.sh" <<'RUN'
-GW_INSTALL_SOURCE_ONLY=1
-. "$(dirname "$0")/install.sh"
-fetch_public() { printf '%s\n' "$1" >>"$URLS"; cp "$REG/${1##*/}" "$2" || return 1; }
-main woven --yes "$@"
-RUN
-cp "$WORK/woven-lone/run.sh" "$GITHUB_SCRIPT/run.sh"
+cat >"$FAKE_CURL/curl" <<'CURL'
+#!/bin/sh
+out='' previous='' url=''
+for arg in "$@"; do
+    [ "$previous" = --output ] && out=$arg
+    previous=$arg
+    url=$arg
+done
+printf '%s\n' "$url" >>"$URLS"
+rest=${url#https://}
+dir=$NET/${rest%%/*}
+name=${url##*/}
+[ -d "$dir" ] || { printf 000; exit 6; }
+fault=$dir/$name.fault
+[ -f "$fault" ] || fault=$dir/all.fault
+if [ -f "$fault" ]; then
+    read -r rc status <"$fault"
+    printf 'partial' >"$out"
+    printf '%s' "$status"
+    exit "$rc"
+fi
+[ -f "$dir/$name" ] || { printf 404; exit 22; }
+cp "$dir/$name" "$out"
+printf 200
+CURL
+chmod 0755 "$FAKE_CURL/curl"
+
+GH=github.invalid
+GL=registry.invalid
+NAME="gameweaver-woven-$VERSION-$TARGET.tar.gz"
+CHECKER="gameweaver-verify-$VERSION-$TARGET"
+new_net() { # both hosts carry the release
+    rm -rf "$NET"
+    mkdir -p "$NET"
+    cp -R "$REG" "$NET/$GH"
+    cp -R "$REG" "$NET/$GL"
+}
+fault() { printf '%s\n' "$3" >"$NET/$1/$2.fault"; } # host file|all "exit status"
+
 URLS="$WORK/urls"
-registry_case() { # description registry-dir expected-rc needle [script-dir [args...]]
-    local script="${5:-$WORK/woven-lone}"
+registry_case() { # description expected-rc needle [script-dir [args...]]
+    local script="${4:-$GITHUB_SCRIPT}"
     new_prefix reg
     rm -f "$URLS"
+    touch "$URLS"
     set +e
-    OUT="$(GW_INSTALL_ROOT="$PREFIX" TMPDIR="$WORK" REG="$2" URLS="$URLS" sh "$script/run.sh" "${@:6}" 2>&1)"
+    OUT="$(PATH="$FAKE_CURL:$PATH" GW_INSTALL_ROOT="$PREFIX" TMPDIR="$WORK" NET="$NET" URLS="$URLS" \
+        sh "$script/install.sh" woven --yes "${@:5}" 2>&1)"
     RC=$?
     set -e
-    if [[ $RC -eq $3 ]]; then pass; else fail "$1: exit $RC, wanted $3 ($OUT)"; fi
-    [[ -z "$4" ]] || expect_in "$1" "$OUT" "$4"
+    if [[ $RC -eq $2 ]]; then pass; else fail "$1: exit $RC, wanted $2 ($OUT)"; fi
+    [[ -z "$3" ]] || expect_in "$1" "$OUT" "$3"
+    check_not "$1: no temporary files are left" leftover_temp
 }
-registry_case "a good release installs" "$REG" 0 ""
-check "the registry install lays out the binary" test -f "$PREFIX/opt/gameweaver/bin/gw-woven"
-urls_are() { # base-of-the-release description
-    local name wanted=""
-    for name in SHA256SUMS SHA256SUMS.minisig2 "gameweaver-verify-$VERSION-$TARGET" "gameweaver-woven-$VERSION-$TARGET.tar.gz"; do
-        wanted+="$1/$name"$'\n'
+release_urls() { # base-of-the-release ; the four requests of one host
+    local name
+    for name in SHA256SUMS SHA256SUMS.minisig2 "$CHECKER" "$NAME"; do
+        printf '%s/%s\n' "$1" "$name"
     done
-    check_text "$(cat "$URLS")" "${wanted%$'\n'}" "$2"
 }
-urls_are "$GW_REGISTRY_BASE/gameweaver/$VERSION" "a registry base takes the package and version segments"
-registry_case "a release downloads from the stamped GitHub base" "$REG" 0 "" "$GITHUB_SCRIPT"
-urls_are "$GITHUB_BASE/v$VERSION" "a release download base takes the v<version> segment"
-registry_case "--registry-base overrides a GitHub stamp" "$REG" 0 "" "$GITHUB_SCRIPT" --registry-base https://mirror.invalid/generic/
-urls_are "https://mirror.invalid/generic/gameweaver/$VERSION" "--registry-base keeps the registry layout"
-registry_case "--registry-base takes a release download URL" "$REG" 0 "" "$WORK/woven-lone" --registry-base "$GITHUB_BASE/"
-urls_are "$GITHUB_BASE/v$VERSION" "--registry-base with a release download URL takes the v<version> segment"
+urls_are() { # description url...
+    local description="$1"
+    shift
+    check_text "$(cat "$URLS")" "$(printf '%s\n' "$@")" "$description"
+}
+installed() { check "$1: the binary is installed" test -f "$PREFIX/opt/gameweaver/bin/gw-woven"; }
+not_installed() { check_not "$1: nothing is installed" test -e "$PREFIX/opt/gameweaver/bin/gw-woven"; }
+GH_RELEASE="$GITHUB_BASE/v$VERSION"
+GL_RELEASE="$GW_REGISTRY_BASE/gameweaver/$VERSION"
+mapfile -t FROM_GH < <(release_urls "$GH_RELEASE")
+mapfile -t FROM_GL < <(release_urls "$GL_RELEASE")
 
-BAD_REG="$WORK/registry-bad-tar"
-cp -R "$REG" "$BAD_REG"
-printf 'x' >>"$BAD_REG/gameweaver-woven-$VERSION-$TARGET.tar.gz"
-registry_case "a tampered tarball stops" "$BAD_REG" 1 "hash mismatch"
-check_not "nothing is installed after a hash mismatch" test -e "$PREFIX/opt/gameweaver/bin/gw-woven"
+new_net
+registry_case "a release downloads from the stamped GitHub base" 0 "from $GH"
+urls_are "a good GitHub release never asks GitLab" "${FROM_GH[@]}"
+installed "from GitHub"
+registry_case "a stamp without a fallback uses the registry" 0 "" "$WORK/woven-lone"
+urls_are "a registry base takes the package and version segments" "${FROM_GL[@]}"
+registry_case "--registry-base overrides the stamps" 0 "" "$GITHUB_SCRIPT" --registry-base "https://$GL/packages/generic/"
+urls_are "--registry-base keeps the registry layout" "${FROM_GL[@]}"
+registry_case "--registry-base takes a release download URL" 0 "" "$WORK/woven-lone" --registry-base "$GITHUB_BASE/"
+urls_are "--registry-base with a release download URL takes the v<version> segment" "${FROM_GH[@]}"
 
-BAD_SUMS="$WORK/registry-bad-sums"
-cp -R "$REG" "$BAD_SUMS"
-printf '%s  %s\n' "$(printf 'a%.0s' {1..64})" "gameweaver-woven-$VERSION-$TARGET.tar.gz" >"$BAD_SUMS/SHA256SUMS"
-registry_case "a tampered SHA256SUMS stops" "$BAD_SUMS" 1 "signature of SHA256SUMS is not valid"
+# No usable answer: every curl status of that kind reaches GitLab and says why.
+while IFS='|' read -r answer why; do
+    new_net
+    fault "$GH" all "$answer"
+    registry_case "GitHub answering '$answer' falls back" 0 \
+        "no usable answer from $GH (SHA256SUMS: $why); using $GL instead and downloading every release file again from there"
+    urls_are "after '$answer' every file comes from GitLab" "$GH_RELEASE/SHA256SUMS" "${FROM_GL[@]}"
+    installed "after '$answer'"
+done <<'CASES'
+5 000|the host name cannot be resolved
+6 000|the host name cannot be resolved
+7 000|cannot connect
+97 000|cannot connect
+28 200|timed out
+35 000|the TLS connection failed
+16 200|the connection broke off
+18 200|the connection broke off
+52 000|the connection broke off
+55 000|the connection broke off
+56 200|the connection broke off
+92 200|the connection broke off
+22 404|HTTP 404
+22 429|HTTP 429
+22 503|HTTP 503
+0 302|HTTP 302
+63 502|HTTP 502
+CASES
+
+# Refused: the install stops and GitLab is never asked.
+while IFS='|' read -r answer why; do
+    new_net
+    fault "$GH" all "$answer"
+    registry_case "GitHub answering '$answer' stops" 1 "refusing SHA256SUMS from $GH: $why; nothing was installed"
+    urls_are "after '$answer' GitLab is not asked" "$GH_RELEASE/SHA256SUMS"
+    not_installed "after '$answer'"
+done <<'CASES'
+1 302|the download address is not https
+47 302|the download was redirected more than 5 times
+60 000|the certificate of the host is not trusted
+51 000|the certificate of the host is not trusted
+63 200|the download is larger than the expected 1048576 bytes
+3 302|curl exit 3
+8 000|curl exit 8
+23 200|curl exit 23
+99 000|curl exit 99
+CASES
+
+stops_at_github() { # description needle last-github-request-count
+    registry_case "$1" 1 "$2"
+    urls_are "$1: GitLab is not asked" "${FROM_GH[@]:0:$3}"
+    not_installed "$1"
+}
+new_net
+head -c 16385 /dev/zero >"$NET/$GH/SHA256SUMS.minisig2"
+stops_at_github "a signature over the size limit stops" "larger than the expected 16384 bytes" 2
+new_net
+printf '%s  %s\n' "$(printf 'a%.0s' {1..64})" "$NAME" >"$NET/$GH/SHA256SUMS"
+stops_at_github "a bad signature stops" "signature of SHA256SUMS is not valid" 3
+new_net
+printf '#!/bin/sh\nexit 0\n' >"$NET/$GH/$CHECKER"
+stops_at_github "a checker with another hash stops" "does not match the checker stamped into this script" 3
+new_net
+head -c 4096 /dev/zero >"$NET/$GH/$CHECKER"
+stops_at_github "a checker over its stamped size stops" "larger than the expected" 3
+new_net
+printf 'x' >>"$NET/$GH/$NAME"
+stops_at_github "a tampered tarball stops" "hash mismatch" 4
+
+# The fallback is checked like the first host.
+new_net
+fault "$GH" all "7 000"
+printf 'x' >>"$NET/$GL/$NAME"
+registry_case "a tampered tarball on GitLab stops" 1 "hash mismatch"
+not_installed "a tampered tarball on GitLab"
+
+# A host given up later is left entirely: GitLab's own checksums go with its own archive, here
+# another compression of the same files.
+new_net
+gzip -dc "$REG/$NAME" | gzip -1n >"$NET/$GL/$NAME"
+(cd "$NET/$GL" && sha256sum "$NAME" >SHA256SUMS)
+sign "$NET/$GL/SHA256SUMS"
+fault "$GH" "$NAME" "18 200"
+registry_case "an archive that breaks off switches hosts" 0 "($NAME: the connection broke off); using $GL"
+urls_are "every file is fetched again from GitLab" "${FROM_GH[@]}" "${FROM_GL[@]}"
+installed "after a broken archive"
+
+new_net
+rm "$NET/$GH/$CHECKER"
+registry_case "a missing checker switches hosts" 0 "($CHECKER: HTTP 404); using $GL"
+urls_are "the checker comes from GitLab with the rest" "${FROM_GH[@]:0:3}" "${FROM_GL[@]}"
+new_net
+rm "$NET/$GH/$CHECKER"
+printf '#!/bin/sh\nif [ "$1" = -v ]; then echo "minisign 2.0.1"; exit 0; fi\n[ "$1" = -V ] && [ "$(sha256sum "$3" | cut -d" " -f1)" = "$(cat "$5")" ]\n' >"$FAKE_CURL/minisign"
+chmod 0755 "$FAKE_CURL/minisign"
+registry_case "with minisign a missing checker does not switch hosts" 0 ""
+urls_are "minisign checks GitHub's files" "${FROM_GH[@]}"
+rm "$FAKE_CURL/minisign"
+
+new_net
+fault "$GH" all "22 404"
+fault "$GL" all "7 000"
+registry_case "both hosts failing names both" 1 \
+    "cannot download the release from $GH (SHA256SUMS: HTTP 404) or from $GL (SHA256SUMS: cannot connect); nothing was installed"
+expect_in "both hosts failing points to --from-file" "$OUT" "install with --from-file"
+urls_are "each host is asked once" "$GH_RELEASE/SHA256SUMS" "$GL_RELEASE/SHA256SUMS"
+not_installed "both hosts failing"
+new_net
+fault "$GL" all "22 404"
+registry_case "a single host failing is named" 1 "cannot download the release from $GL (SHA256SUMS: HTTP 404)" "$WORK/woven-lone"
+registry_case "--registry-base has no fallback" 1 "cannot download the release from $GL (SHA256SUMS: HTTP 404)" \
+    "$GITHUB_SCRIPT" --registry-base "https://$GL/packages/generic"
+urls_are "--registry-base is the only source" "$GL_RELEASE/SHA256SUMS"
+
+# Server mode takes only the checker from a release host, with the same rules.
+server_checker() { # ; sets OUT and RC to those of resolve_registry_verifier
+    rm -f "$URLS"
+    touch "$URLS"
+    set +e
+    OUT="$(PATH="$FAKE_CURL:$PATH" TMPDIR="$WORK" NET="$NET" URLS="$URLS" GW_INSTALL_SOURCE_ONLY=1 sh -c '
+        . "$1"; detect_target; TMP=$(mkprivate); trap cleanup EXIT
+        resolve_registry_verifier; [ -n "$VERIFIER" ] && echo resolved' sh "$GITHUB_SCRIPT/install.sh" 2>&1)"
+    RC=$?
+    set -e
+}
+new_net
+fault "$GH" all "6 000"
+server_checker
+expect_in "server mode takes the checker from GitLab" "$OUT" "resolved"
+expect_in "server mode says which host it uses" "$OUT" "no usable answer from $GH ($CHECKER: the host name cannot be resolved); using $GL instead"
+urls_are "server mode asks only for the checker" "$GH_RELEASE/$CHECKER" "$GL_RELEASE/$CHECKER"
+new_net
+fault "$GH" all "60 000"
+server_checker
+rc_not0 "server mode stops on an untrusted certificate"
+urls_are "server mode does not fall back after a refusal" "$GH_RELEASE/$CHECKER"
 
 # --- server mode against a local TLS listener ---------------------------------------------------
 
@@ -639,6 +828,47 @@ if command -v openssl >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     fetch_case to-http
     rc_is 1 "a redirect to http is refused"
     check_not "nothing is downloaded from an http target" test -s "$WORK/fetched"
+
+    # What the real curl reports for each kind of answer.
+    release_dir="$HOPS/gameweaver/$VERSION"
+    mkdir -p "$release_dir"
+    printf 'HTTP/1.0 200 OK\r\n\r\npayload' >"$release_dir/ok"
+    printf 'HTTP/1.0 404 Not Found\r\n\r\nno' >"$release_dir/missing"
+    { printf 'HTTP/1.0 503 Unavailable\r\nContent-Length: 4000\r\n\r\n'; head -c 4000 /dev/zero; } >"$release_dir/big-error"
+    printf 'HTTP/1.0 200 OK\r\nContent-Length: 100\r\n\r\nshort' >"$release_dir/cut-off"
+    printf 'HTTP/1.0 200 OK\r\nContent-Length: 4000\r\n\r\nshort' >"$release_dir/declared-big"
+    { printf 'HTTP/1.0 200 OK\r\n\r\n'; head -c 4000 /dev/zero; } >"$release_dir/sent-big"
+    printf 'HTTP/1.0 302 Found\r\nLocation: http://127.0.0.1:%s/ok\r\n\r\n' "$REDIRECT_PORT" >"$release_dir/to-http"
+    printf 'HTTP/1.0 302 Found\r\nLocation: %s/hop-5\r\n\r\n' "$REDIRECT_URL" >"$release_dir/six-hops"
+    release_case() { # base name ca-bundle ; sets OUT and RC to those of fetch_release_file
+        set +e
+        OUT="$(CURL_CA_BUNDLE="$3" GW_INSTALL_SOURCE_ONLY=1 sh -c '. "$1"; rc=0
+            fetch_release_file "$2" "$3" "$4" "$5" 1024 || rc=$?
+            printf "\n%s" "$FAILED_WHY"; exit "$rc"' sh "$ALONE/install.sh" "$1" "$VERSION" "$2" "$WORK/release-file" 2>&1)"
+        RC=$?
+        set -e
+    }
+    release_case "$REDIRECT_URL" ok "$TLS/ca.pem"
+    rc_is 0 "a release file is downloaded"
+    for case in "missing|HTTP 404" "big-error|HTTP 503" "cut-off|the connection broke off"; do
+        release_case "$REDIRECT_URL" "${case%|*}" "$TLS/ca.pem"
+        rc_is 1 "${case%|*} is no usable answer"
+        expect_in "${case%|*} says why" "$OUT" "${case%|*}: ${case#*|}"
+        check_not "${case%|*} leaves no file" test -e "$WORK/release-file"
+    done
+    release_case "https://127.0.0.1:1" ok "$TLS/ca.pem"
+    expect_in "a closed port is no usable answer" "$OUT" "ok: cannot connect"
+    release_case "https://no-such-host.invalid" ok "$TLS/ca.pem"
+    expect_in "an unknown host is no usable answer" "$OUT" "ok: the host name cannot be resolved"
+    for case in "declared-big|larger than the expected 1024 bytes" "sent-big|larger than the expected 1024 bytes" \
+        "to-http|the download address is not https" "six-hops|redirected more than 5 times"; do
+        release_case "$REDIRECT_URL" "${case%|*}" "$TLS/ca.pem"
+        rc_is 1 "${case%|*} stops"
+        expect_in "${case%|*} is refused" "$OUT" "refusing ${case%|*} from 127.0.0.1:$REDIRECT_PORT: "
+        expect_in "${case%|*} says why" "$OUT" "${case#*|}"
+    done
+    release_case "$REDIRECT_URL" ok ""
+    expect_in "an untrusted certificate is refused" "$OUT" "the certificate of the host is not trusted"
 
     # The pinned download of server mode takes a redirect as a failure.
     set +e

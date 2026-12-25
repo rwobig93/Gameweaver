@@ -9,7 +9,10 @@ data and (for Woven) running game servers on upgrade.
 
 Verification is fail closed. The release zip comes from the stamped download address (GitHub
 releases or a package registry; redirects are followed only to https, at most five) with its
-SHA256SUMS and SHA256SUMS.minisig2: the signature is checked with the release's own checker
+SHA256SUMS and SHA256SUMS.minisig2. When that address gives no usable answer (no connection, a
+timeout, a broken transfer or an HTTP error), all of them are fetched again from the stamped
+fallback address; a failed check (certificate, signature, hash, size, redirect) stops the
+install instead. The signature is checked with the release's own checker
 (gw-verify.exe, whose SHA-256 and size are stamped into this script) or with minisign 2.0 or
 newer, and then the zip is compared with its line in SHA256SUMS. A zip given with -ZipPath is
 installed as given, without a signature check, unless -BundleManifest names a signed
@@ -157,6 +160,7 @@ class Stamp {
 	static [string] $Version = "@VERSION@" # stamp:version
 	static [string] $Package = "@PACKAGE@" # stamp:package
 	static [string] $Registry = "@REGISTRY@" # stamp:registry
+	static [string] $Fallback = "@FALLBACK@" # stamp:fallback
 	static [string] $KeyCurrent = "@KEY_CURRENT@" # stamp:key-current
 	static [string] $KeyNext = "@KEY_NEXT@" # stamp:key-next
 	static [string] $VerifierX64 = "@VERIFIER_X64@" # stamp:verifier-x86_64-pc-windows-msvc
@@ -166,14 +170,23 @@ class Stamp {
 		return -not ($value -match "^@[A-Z0-9_]+@$")
 	}
 
+	# The download address and, when one is stamped, the fallback.
+	static [string[]] Bases() {
+		$bases = @([Stamp]::Registry)
+		if ([Stamp]::Fallback -and [Stamp]::IsSet([Stamp]::Fallback)) {
+			$bases += [Stamp]::Fallback
+		}
+		return $bases
+	}
+
 	# A base ending in /releases/download is GitHub releases (tag v<version>, no package
 	# segment); any other base is a generic package registry.
-	static [string] Url([string]$version, [string]$name) {
-		$base = [Stamp]::Registry.TrimEnd("/")
-		if ($base -cmatch "/releases/download$") {
-			return "$base/v$version/$name"
+	static [string] Url([string]$base, [string]$version, [string]$name) {
+		$root = $base.TrimEnd("/")
+		if ($root -cmatch "/releases/download$") {
+			return "$root/v$version/$name"
 		}
-		return "$base/$([Stamp]::Package)/$version/$name"
+		return "$root/$([Stamp]::Package)/$version/$name"
 	}
 
 	# "sha256hex:size" of the checker for target, or $null when unstamped.
@@ -356,6 +369,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -364,13 +378,24 @@ using System.Security.Cryptography.X509Certificates;
 public static class GwHttp {
 	public static string LastRetryAfter = "";
 	const int MaxRedirects = 5;
+	// How long a release host may stay silent, before the headers and between parts of a body.
+	public static TimeSpan IdleTimeout = TimeSpan.FromSeconds(100);
+	static bool certificateRefused = false;
 
+	// The client of release downloads: the system's certificate check, whose refusals it records
+	// so that they are told apart from a connection that failed.
 	public static HttpClient Plain() {
 		HttpClientHandler handler = new HttpClientHandler();
 		handler.AllowAutoRedirect = false;
 		handler.SslProtocols = SslProtocols.Tls12 | (SslProtocols)12288;
+		handler.ServerCertificateCustomValidationCallback = delegate (HttpRequestMessage message, X509Certificate2 leaf, X509Chain presented, SslPolicyErrors errors) {
+			if (errors != SslPolicyErrors.None) {
+				certificateRefused = true;
+			}
+			return errors == SslPolicyErrors.None;
+		};
 		HttpClient client = new HttpClient(handler);
-		client.Timeout = TimeSpan.FromMinutes(15);
+		client.Timeout = IdleTimeout;
 		return client;
 	}
 
@@ -397,7 +422,7 @@ public static class GwHttp {
 				request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 			}
 			using (HttpResponseMessage response = Send(client, request)) {
-				return Save(response, path, maxBytes);
+				return Save(response, path, maxBytes, System.Threading.Timeout.InfiniteTimeSpan);
 			}
 		}
 	}
@@ -409,7 +434,7 @@ public static class GwHttp {
 		Uri address = new Uri(url);
 		for (int redirects = 0; ; redirects++) {
 			if (address.Scheme != Uri.UriSchemeHttps) {
-				throw new InvalidOperationException("refusing a download address that is not https");
+				throw new InvalidOperationException("the download address is not https");
 			}
 			using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, address))
 			using (HttpResponseMessage response = Send(client, request)) {
@@ -417,7 +442,7 @@ public static class GwHttp {
 				Uri location = response.Headers.Location;
 				bool redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
 				if (!redirect || location == null) {
-					return Save(response, path, maxBytes);
+					return Save(response, path, maxBytes, IdleTimeout);
 				}
 				if (redirects >= MaxRedirects) {
 					throw new InvalidOperationException("the download was redirected more than " + MaxRedirects + " times");
@@ -427,11 +452,60 @@ public static class GwHttp {
 		}
 	}
 
+	// DownloadPublic for one release host: null on success, else why the host gave no usable
+	// answer (no connection, a timeout, a broken transfer or an HTTP error). Everything that
+	// refuses the answer, and every failure to write the file, is thrown.
+	public static string TryDownloadPublic(HttpClient client, string url, string path, long maxBytes) {
+		certificateRefused = false;
+		string why;
+		try {
+			int status = DownloadPublic(client, url, path, maxBytes);
+			if (status == 200) {
+				return null;
+			}
+			why = "HTTP " + status;
+		} catch (OperationCanceledException) {
+			why = "timed out";
+		} catch (HttpRequestException error) {
+			if (certificateRefused) {
+				throw new InvalidOperationException("the certificate of the host is not trusted");
+			}
+			why = Unreachable(error);
+		} catch (GwBrokenTransfer error) {
+			why = error.Message;
+		}
+		File.Delete(path);
+		return why;
+	}
+
+	static string Unreachable(Exception error) {
+		for (Exception cause = error; cause != null; cause = cause.InnerException) {
+			SocketException socket = cause as SocketException;
+			WebException web = cause as WebException;
+			if (web != null && web.Status == WebExceptionStatus.TrustFailure) {
+				throw new InvalidOperationException("the certificate of the host is not trusted");
+			}
+			if ((web != null && web.Status == WebExceptionStatus.NameResolutionFailure) || (socket != null && (socket.SocketErrorCode == SocketError.HostNotFound || socket.SocketErrorCode == SocketError.NoData || socket.SocketErrorCode == SocketError.TryAgain))) {
+				return "the host name cannot be resolved";
+			}
+			if ((web != null && web.Status == WebExceptionStatus.Timeout) || (socket != null && socket.SocketErrorCode == SocketError.TimedOut)) {
+				return "timed out";
+			}
+			if ((web != null && web.Status == WebExceptionStatus.ConnectFailure) || socket != null && (socket.SocketErrorCode == SocketError.ConnectionRefused || socket.SocketErrorCode == SocketError.NetworkUnreachable || socket.SocketErrorCode == SocketError.HostUnreachable)) {
+				return "cannot connect";
+			}
+			if (cause is AuthenticationException || (web != null && web.Status == WebExceptionStatus.SecureChannelFailure)) {
+				return "the TLS connection failed";
+			}
+		}
+		return "the connection broke off";
+	}
+
 	static HttpResponseMessage Send(HttpClient client, HttpRequestMessage request) {
 		return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
 	}
 
-	static int Save(HttpResponseMessage response, string path, long maxBytes) {
+	static int Save(HttpResponseMessage response, string path, long maxBytes, TimeSpan idle) {
 		int status = (int)response.StatusCode;
 		LastRetryAfter = "";
 		if (status != 200) {
@@ -449,16 +523,40 @@ public static class GwHttp {
 			byte[] buffer = new byte[81920];
 			long total = 0;
 			int read;
-			while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) {
+			while ((read = Read(stream, buffer, idle)) > 0) {
 				total += read;
 				if (total > maxBytes) {
 					throw new InvalidOperationException("the download is larger than the expected " + maxBytes + " bytes");
 				}
 				file.Write(buffer, 0, read);
 			}
+			if (length.HasValue && total < length.Value) {
+				throw new GwBrokenTransfer("the connection broke off");
+			}
 		}
 		return 200;
 	}
+
+	// One part of a response body; only failures of the network side are a broken transfer.
+	static int Read(Stream stream, byte[] buffer, TimeSpan idle) {
+		try {
+			System.Threading.Tasks.Task<int> part = stream.ReadAsync(buffer, 0, buffer.Length);
+			if (!part.Wait(idle)) {
+				throw new GwBrokenTransfer("timed out");
+			}
+			return part.Result;
+		} catch (AggregateException) {
+			throw new GwBrokenTransfer("the connection broke off");
+		} catch (IOException) {
+			throw new GwBrokenTransfer("the connection broke off");
+		} catch (WebException) {
+			throw new GwBrokenTransfer("the connection broke off");
+		}
+	}
+}
+
+public sealed class GwBrokenTransfer : Exception {
+	public GwBrokenTransfer(string message) : base(message) {}
 }
 
 public static class GwPin {
@@ -647,6 +745,11 @@ public static class GwLsa {
 		return $type::DownloadPublic($client, $url, $path, $maxBytes)
 	}
 
+	static [string] TryDownloadPublic([object]$client, [string]$url, [string]$path, [int64]$maxBytes) {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::TryDownloadPublic($client, $url, $path, $maxBytes)
+	}
+
 	static [string] RetryAfter() {
 		$type = [Native]::Lookup("GwHttp")
 		return $type::LastRetryAfter
@@ -734,6 +837,28 @@ class Checker {
 	}
 }
 
+# The files of a release, from the stamped download address or its fallback. A host that gives
+# no usable answer is reported by the caller; a refused answer is thrown here.
+class ReleaseHost {
+	static [string] Name([string]$base) {
+		return ($base -replace "^https://", "" -replace "/.*$", "")
+	}
+
+	# "" on success, else "<file>: <why>" for a host that gave no usable answer.
+	static [string] Fetch([object]$client, [string]$base, [string]$version, [string]$name, [string]$path, [int64]$limit) {
+		$why = ""
+		try {
+			$why = [Native]::TryDownloadPublic($client, [Stamp]::Url($base, $version, $name), $path, $limit)
+		} catch {
+			throw "refusing $name from $([ReleaseHost]::Name($base)): $($_.Exception.GetBaseException().Message); nothing was installed"
+		}
+		if ($why) {
+			return "${name}: $why"
+		}
+		return ""
+	}
+}
+
 # Finds a checker whose hash matches the stamped value. A candidate is copied into the private
 # directory, hashed there and run from there, so what was hashed is what runs.
 class CheckerResolver {
@@ -774,7 +899,8 @@ class CheckerResolver {
 		return [Checker]::new("gw-verify", $copy)
 	}
 
-	[object] Resolve([bool]$allowRegistry) {
+	# A checker given with -Verifier or lying next to the script, or $null.
+	[object] Local() {
 		if ($this.Explicit) {
 			$found = $this.TryCopy($this.Explicit)
 			if ($null -eq $found) {
@@ -782,7 +908,51 @@ class CheckerResolver {
 			}
 			return $found
 		}
-		$found = $this.TryCopy((Join-Path $this.ScriptDir "gw-verify.exe"))
+		return $this.TryCopy((Join-Path $this.ScriptDir "gw-verify.exe"))
+	}
+
+	# The script's own release publishes its checker; it is used only after the hash check.
+	# Why holds the reason when the host gave no usable answer.
+	[object] FromRelease([object]$client, [string]$base) {
+		$result = [pscustomobject]@{ Checker = $null; Why = "" }
+		if (-not $this.Pinned()) {
+			return $result
+		}
+		$name = "gameweaver-verify-$([Stamp]::Version)-$($this.Target).exe"
+		$download = Join-Path $this.Work ("release-verify-" + [Guid]::NewGuid().ToString("N") + ".exe")
+		$result.Why = [ReleaseHost]::Fetch($client, $base, [Stamp]::Version, $name, $download, $this.Pinned().Size)
+		if (-not $result.Why) {
+			$result.Checker = $this.TryCopy($download)
+			if ($null -eq $result.Checker) {
+				throw "refusing $name from $([ReleaseHost]::Name($base)): it does not match the checker stamped into this script; nothing was installed"
+			}
+		}
+		return $result
+	}
+
+	# minisign 2.0 or newer, or $null.
+	[object] FromMinisign() {
+		$minisign = $this.MinisignPath
+		if (-not $minisign) {
+			$command = Get-Command minisign.exe -ErrorAction SilentlyContinue
+			if ($command) {
+				$minisign = $command.Source
+			}
+		}
+		if ($minisign -and [Checker]::MinisignIsRecent($minisign) -and [Stamp]::IsSet([Stamp]::KeyCurrent)) {
+			return [Checker]::new("minisign", $minisign)
+		}
+		return $null
+	}
+
+	[string] NoCheckerMessage() {
+		return ("no signature checker matches this script (version $([Stamp]::Version)). Fixes: download install.ps1 from the " +
+			"server's Add host dialog (it always matches that server), pass -Verifier with the gw-verify.exe of this release, " +
+			"or install minisign 2.0 or newer.")
+	}
+
+	[object] Resolve([bool]$allowRegistry) {
+		$found = $this.Local()
 		if ($found) {
 			return $found
 		}
@@ -800,34 +970,25 @@ class CheckerResolver {
 			}
 		}
 		if ($allowRegistry -and [Stamp]::IsSet([Stamp]::Registry) -and $this.Pinned()) {
-			$name = "gameweaver-verify-$([Stamp]::Version)-$($this.Target).exe"
-			$url = [Stamp]::Url([Stamp]::Version, $name)
-			$download = Join-Path $this.Work "registry-verify.exe"
-			try {
-				$client = [Native]::PlainClient()
-				if ([Native]::DownloadPublic($client, $url, $download, $this.Pinned().Size) -eq 200) {
-					$found = $this.TryCopy($download)
-					if ($found) {
-						return $found
-					}
+			$client = [Native]::PlainClient()
+			$bases = @([Stamp]::Bases())
+			for ($i = 0; $i -lt $bases.Count; $i++) {
+				$got = $this.FromRelease($client, $bases[$i])
+				if ($got.Checker) {
+					return $got.Checker
 				}
-			} catch {
-				[Logger]::Debug("registry checker not available: $($_.Exception.Message)")
+				$next = ""
+				if ($i + 1 -lt $bases.Count) {
+					$next = "; using $([ReleaseHost]::Name($bases[$i + 1])) instead"
+				}
+				[Logger]::Warn("no usable answer from $([ReleaseHost]::Name($bases[$i])) ($($got.Why))$next")
 			}
 		}
-		$minisign = $this.MinisignPath
-		if (-not $minisign) {
-			$command = Get-Command minisign.exe -ErrorAction SilentlyContinue
-			if ($command) {
-				$minisign = $command.Source
-			}
+		$found = $this.FromMinisign()
+		if ($found) {
+			return $found
 		}
-		if ($minisign -and [Checker]::MinisignIsRecent($minisign) -and [Stamp]::IsSet([Stamp]::KeyCurrent)) {
-			return [Checker]::new("minisign", $minisign)
-		}
-		throw ("no signature checker matches this script (version $([Stamp]::Version)). Fixes: download install.ps1 from the " +
-			"server's Add host dialog (it always matches that server), pass -Verifier with the gw-verify.exe of this release, " +
-			"or install minisign 2.0 or newer.")
+		throw $this.NoCheckerMessage()
 	}
 }
 
@@ -1092,6 +1253,78 @@ function Install-Woven {
 	[Logger]::Success("Woven $Version is running as NT SERVICE\$($Deployer.ServiceName)")
 }
 
+# Downloads and checks every file of a release from one host into Dir, so that no file of another
+# host is used. Returns "" on success, else why the host gave no usable answer; with HasNext
+# (another host remains) that includes a missing checker when there is no minisign either.
+function Get-ReleaseFromHost {
+	param([object]$Resolver, [object]$Client, [string]$Base, [string]$Release, [string]$Name, [string]$Dir, [bool]$HasNext)
+	[void][IO.Directory]::CreateDirectory($Dir)
+	$zip = Join-Path $Dir $Name
+	$sums = Join-Path $Dir "SHA256SUMS"
+	$signature = Join-Path $Dir "SHA256SUMS.minisig2"
+	[Logger]::Info("Downloading the signed checksums of release $Release from $([ReleaseHost]::Name($Base))")
+	foreach ($item in @(@("SHA256SUMS", $sums, 1MB), @("SHA256SUMS.minisig2", $signature, 16KB))) {
+		$why = [ReleaseHost]::Fetch($Client, $Base, $Release, $item[0], $item[1], [int64]$item[2])
+		if ($why) {
+			return $why
+		}
+	}
+	$checker = $Resolver.Local()
+	if (-not $checker) {
+		$got = $Resolver.FromRelease($Client, $Base)
+		$checker = $got.Checker
+		if (-not $checker) {
+			$checker = $Resolver.FromMinisign()
+		}
+		if (-not $checker) {
+			if ($got.Why -and $HasNext) {
+				return $got.Why
+			}
+			throw $Resolver.NoCheckerMessage()
+		}
+	}
+	if (-not $checker.Verify($sums, $signature)) {
+		throw "the signature of SHA256SUMS is not valid; nothing was installed"
+	}
+	$line = Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64}) [ *](.+)$" -and $Matches[2] -eq $Name } | Select-Object -First 1
+	if (-not $line) {
+		throw "SHA256SUMS does not list $Name"
+	}
+	$expected = ($line -split " ")[0]
+	[Logger]::Info("Downloading $Name")
+	$why = [ReleaseHost]::Fetch($Client, $Base, $Release, $Name, $zip, 2GB)
+	if ($why) {
+		return $why
+	}
+	if ([Platform]::Sha256($zip) -ne $expected) {
+		throw "the SHA-256 of $Name does not match SHA256SUMS; nothing was installed"
+	}
+	return ""
+}
+
+# The verified release zip, from the stamped download address or, when that gives no usable
+# answer, from the fallback.
+function Get-ReleaseZip {
+	param([object]$Resolver, [object]$Client, [string]$Work, [string]$Release, [string]$Name)
+	$bases = @([Stamp]::Bases())
+	$failures = @()
+	for ($i = 0; $i -lt $bases.Count; $i++) {
+		$dir = Join-Path $Work "release-$i"
+		$hasNext = $i + 1 -lt $bases.Count
+		$why = Get-ReleaseFromHost -Resolver $Resolver -Client $Client -Base $bases[$i] -Release $Release -Name $Name -Dir $dir -HasNext $hasNext
+		if (-not $why) {
+			[Logger]::Success("Signature and SHA-256 verified")
+			return Join-Path $dir $Name
+		}
+		$failures += "$([ReleaseHost]::Name($bases[$i])) ($why)"
+		if ($hasNext) {
+			[Logger]::Warn("no usable answer from $($failures[-1]); using $([ReleaseHost]::Name($bases[$i + 1])) instead and downloading every release file again from there")
+		}
+	}
+	throw ("cannot download the release from $($failures -join ' or from '); nothing was installed. A develop snapshot or an unknown " +
+		"version has no published release files. Download the release files yourself and install with -ZipPath")
+}
+
 function Resolve-ReleaseZip {
 	param([object]$Resolver, [string]$Work, [string]$Target)
 	if ($ZipPath) {
@@ -1112,30 +1345,7 @@ function Resolve-ReleaseZip {
 	}
 	$release = if ($Version) { $Version } else { [Stamp]::Version }
 	$name = "gameweaver-$Component-$release-$Target.zip"
-	$client = [Native]::PlainClient()
-	$zip = Join-Path $Work $name
-	$sums = Join-Path $Work "SHA256SUMS"
-	$signature = Join-Path $Work "SHA256SUMS.minisig2"
-	foreach ($item in @(@($name, $zip, 2GB), @("SHA256SUMS", $sums, 1MB), @("SHA256SUMS.minisig2", $signature, 64KB))) {
-		[Logger]::Info("Downloading $($item[0])")
-		if ([Native]::DownloadPublic($client, [Stamp]::Url($release, $item[0]), $item[1], [int64]$item[2]) -ne 200) {
-			throw "cannot download $($item[0]) of release $release"
-		}
-	}
-	$checker = $Resolver.Resolve($true)
-	if (-not $checker.Verify($sums, $signature)) {
-		throw "the signature of SHA256SUMS is not valid; nothing was installed"
-	}
-	$line = Get-Content -LiteralPath $sums | Where-Object { $_ -match "^([0-9a-f]{64}) [ *](.+)$" -and $Matches[2] -eq $name } | Select-Object -First 1
-	if (-not $line) {
-		throw "SHA256SUMS does not list $name"
-	}
-	$expected = ($line -split " ")[0]
-	if ([Platform]::Sha256($zip) -ne $expected) {
-		throw "the SHA-256 of $name does not match SHA256SUMS; nothing was installed"
-	}
-	[Logger]::Success("Signature and SHA-256 verified")
-	return $zip
+	return Get-ReleaseZip -Resolver $Resolver -Client ([Native]::PlainClient()) -Work $Work -Release $release -Name $name
 }
 
 function Confirm-OfflineFile {

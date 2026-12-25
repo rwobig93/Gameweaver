@@ -7,8 +7,13 @@
 #   --server URL --ca-sha256 HEX   Woven only: download from the server's bundle after pinning its CA
 #   --from-file FILE               a tarball (or, with --bundle-manifest, any file of the bundle)
 #   (nothing)                      run from an unpacked tarball: install the directory this script is in
-#   --version X                    download release X from the generic registry and verify SHA256SUMS
-#   (no source and no tarball dir) download this script's own release from the registry
+#   --version X                    download release X and verify SHA256SUMS
+#   (no source and no tarball dir) download this script's own release
+#
+# Release files come from the stamped download address. When it gives no usable answer (no
+# connection, a timeout, a broken transfer or an HTTP error), all of them are fetched again from
+# the stamped fallback address. A failed check (certificate, signature, hash, size, redirect)
+# stops the install instead.
 #
 # Options:
 #   --bundle-manifest FILE   woven-bundle.json signed next to it (.minisig2); offline checks of --from-file
@@ -18,14 +23,14 @@
 #   --minisign PATH          minisign 2.0 or newer, used when no pinned checker is available
 #   --registry-base URL      download base (https); defaults to the stamped one. A base ending in
 #                            /releases/download is read as GitHub releases, any other as a
-#                            generic package registry
+#                            generic package registry. It is then the only source
 #   --no-enroll              server mode: install but do not enroll
 #   --uninstall [--purge]    run uninstall.sh from next to this script
 #   --yes                    do not ask for confirmation
 #
 # The token for server mode comes from GW_ENROLL_TOKEN or a hidden prompt, never an argument.
-# Everything below the stamped lines is the same in every release; the stamp (version, registry,
-# release public keys, checker hashes) is written by scripts/ci/package-tarball.sh.
+# Everything below the stamped lines is the same in every release; the stamp (version, download
+# addresses, release public keys, checker hashes) is written by scripts/ci/package-tarball.sh.
 set -eu
 # Tracing would print the token and every variable; refuse it.
 case $- in *x*) set +x ;; esac
@@ -35,6 +40,7 @@ umask 022
 GW_STAMP_VERSION='@GW_VERSION@' # stamp:version
 GW_STAMP_PACKAGE='@GW_PACKAGE@' # stamp:package
 GW_STAMP_REGISTRY='@GW_REGISTRY_BASE@' # stamp:registry
+GW_STAMP_FALLBACK='@GW_FALLBACK_BASE@' # stamp:fallback
 GW_STAMP_KEY_CURRENT='@GW_KEY_CURRENT@' # stamp:key-current
 GW_STAMP_KEY_NEXT='@GW_KEY_NEXT@' # stamp:key-next
 GW_STAMP_VERIFIER_X86_64_SHA='@GW_VERIFIER_X86_64_SHA@' # stamp:verifier-x86_64-sha
@@ -97,6 +103,10 @@ SERVER_FETCH_VERIFIER=0
 SERVER_HOST=''
 SERVER_PORT=''
 CURL_RC=0
+HOST_1=''
+HOST_2=''
+FAILED_WHY=''
+VERIFIER_DOWNLOADED=0
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -367,42 +377,123 @@ resolve_local_verifier() {
     try_verifier "$SCRIPT_DIR/gw-verify" || true
 }
 
+# Prints the HTTP status; the exit status is curl's.
 fetch_public() {
     # url out max-bytes
     curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' \
         --tlsv1.2 --max-redirs 5 --max-filesize "$3" --connect-timeout 15 --max-time 1800 \
-        --output "$2" -- "$1"
+        --write-out '%{http_code}' --output "$2" -- "$1"
 }
 
-registry_url() {
-    base=${REGISTRY_ARG:-$GW_STAMP_REGISTRY}
-    if ! is_stamped "$base"; then
-        die "this script has no registry address; use --registry-base, --from-file or --server"
-    fi
-    case $base in
+check_base() {
+    case $1 in
     https://*) ;;
     *) die "the registry address must start with https://" ;;
     esac
-    case $base in
+    case $1 in
     *[!A-Za-z0-9.:/_~-]* | *@*) die "the registry address has unexpected characters or credentials" ;;
-    esac
-    base=${base%/}
-    case $base in
-    */releases/download) printf '%s/v%s/%s' "$base" "$1" "$2" ;;
-    *) printf '%s/%s/%s/%s' "$base" "$GW_STAMP_PACKAGE" "$1" "$2" ;;
     esac
 }
 
-# The script's own release publishes its checker; it is used only after the hash check.
+# Sets HOST_1 (empty when there is no address) and HOST_2, the fallback. An address given with
+# --registry-base is the only source.
+release_hosts() {
+    HOST_1=''
+    HOST_2=''
+    if [ -n "$REGISTRY_ARG" ]; then
+        HOST_1=$REGISTRY_ARG
+    elif is_stamped "$GW_STAMP_REGISTRY"; then
+        HOST_1=$GW_STAMP_REGISTRY
+        if is_stamped "$GW_STAMP_FALLBACK"; then
+            HOST_2=$GW_STAMP_FALLBACK
+            check_base "$HOST_2"
+        fi
+    else
+        return 0
+    fi
+    check_base "$HOST_1"
+}
+
+release_url() {
+    # base version name
+    base=${1%/}
+    case $base in
+    */releases/download) printf '%s/v%s/%s' "$base" "$2" "$3" ;;
+    *) printf '%s/%s/%s/%s' "$base" "$GW_STAMP_PACKAGE" "$2" "$3" ;;
+    esac
+}
+
+host_of() {
+    name_part=${1#https://}
+    printf '%s' "${name_part%%/*}"
+}
+
+# Downloads release file $3 of version $2 from base $1 to $4 (at most $5 bytes). Returns 1, with
+# FAILED_WHY set, when the host gave no usable answer; only then may another host be asked. Any
+# other failure stops the install: an unknown curl exit status counts as refused.
+fetch_release_file() {
+    rc=0
+    status=$(fetch_public "$(release_url "$1" "$2" "$3")" "$4" "$5") || rc=$?
+    refused=''
+    why=''
+    case $rc in
+    0) [ "$status" = 200 ] || why="HTTP $status" ;;
+    5 | 6) why='the host name cannot be resolved' ;;
+    7 | 97) why='cannot connect' ;;
+    28) why='timed out' ;;
+    35) why='the TLS connection failed' ;;
+    16 | 18 | 52 | 55 | 56 | 92) why='the connection broke off' ;;
+    22) why="HTTP $status" ;;
+    1) refused='the download address is not https' ;;
+    47) refused='the download was redirected more than 5 times' ;;
+    51 | 60) refused='the certificate of the host is not trusted' ;;
+    63)
+        # The size of an error page says nothing about the file.
+        case $status in
+        [45]??) why="HTTP $status" ;;
+        *) refused="the download is larger than the expected $5 bytes" ;;
+        esac
+        ;;
+    *) refused="curl exit $rc" ;;
+    esac
+    # curl before 8.4 does not limit a body of unknown length.
+    if [ -z "$refused$why" ] && [ "$(size_of "$4")" -gt "$5" ]; then
+        refused="the download is larger than the expected $5 bytes"
+    fi
+    if [ -n "$refused" ]; then
+        die "refusing $3 from $(host_of "$1"): $refused; nothing was installed"
+    fi
+    [ -n "$why" ] || return 0
+    rm -f -- "$4"
+    FAILED_WHY="$3: $why"
+    return 1
+}
+
+# The script's own release publishes its checker; it is used only after the hash check. Returns 1
+# when the host gave no usable answer.
+fetch_release_verifier() {
+    name=gameweaver-verify-$GW_STAMP_VERSION-$TARGET
+    fetch_release_file "$1" "$GW_STAMP_VERSION" "$name" "$TMP/verifier-download" "$V_SIZE" || return 1
+    try_verifier "$TMP/verifier-download" ||
+        die "refusing $name from $(host_of "$1"): it does not match the checker stamped into this script; nothing was installed"
+    rm -f -- "$TMP/verifier-download"
+    VERIFIER_DOWNLOADED=1
+}
+
+checker_published() {
+    is_stamped "$GW_STAMP_VERSION" && is_stamped "$V_SHA"
+}
+
+# Server mode: only the checker comes from a release host.
 resolve_registry_verifier() {
     [ -z "$VERIFIER" ] || return 0
-    is_stamped "$GW_STAMP_VERSION" || return 0
-    is_stamped "$V_SHA" || return 0
+    checker_published || return 0
     command -v curl >/dev/null 2>&1 || return 0
-    url=$(registry_url "$GW_STAMP_VERSION" "gameweaver-verify-$GW_STAMP_VERSION-$TARGET") || return 0
-    if fetch_public "$url" "$TMP/verifier-download" "$V_SIZE" 2>/dev/null; then
-        try_verifier "$TMP/verifier-download" || true
-        rm -f -- "$TMP/verifier-download"
+    release_hosts
+    [ -n "$HOST_1" ] || return 0
+    if ! fetch_release_verifier "$HOST_1" && [ -n "$HOST_2" ]; then
+        warn "no usable answer from $(host_of "$HOST_1") ($FAILED_WHY); using $(host_of "$HOST_2") instead"
+        fetch_release_verifier "$HOST_2" || warn "no usable answer from $(host_of "$HOST_2") ($FAILED_WHY)"
     fi
 }
 
@@ -741,31 +832,64 @@ check_stage() {
     fi
 }
 
+# Downloads and checks every file of release $2 from base $1 into $3, so that no file of another
+# host is used. Returns 1 when the host gave no usable answer; with $4 (another host remains) that
+# includes a missing checker when there is no minisign either.
+download_from() {
+    mkdir -p -- "$3" || die "cannot create $3"
+    say "Downloading the signed checksums of release $2 from $(host_of "$1")"
+    fetch_release_file "$1" "$2" SHA256SUMS "$3/SHA256SUMS" "$MAX_SMALL" || return 1
+    fetch_release_file "$1" "$2" SHA256SUMS.minisig2 "$3/SHA256SUMS.minisig2" "$MAX_SIGNATURE" || return 1
+    resolve_local_verifier
+    if [ -z "$VERIFIER" ] && checker_published && ! fetch_release_verifier "$1"; then
+        if ! find_minisign && [ -n "$4" ]; then
+            return 1
+        fi
+    fi
+    [ -n "$VERIFIER" ] || find_minisign || no_verifier_message
+    verify_signature "$3/SHA256SUMS" "$3/SHA256SUMS.minisig2" || die "the signature of SHA256SUMS is not valid; nothing was installed"
+    expected=$(awk -v f="$name_of_release" '{ n = $2; sub(/^\*/, "", n); if (n == f) { print $1; found = 1; exit } } END { exit !found }' "$3/SHA256SUMS") ||
+        die "SHA256SUMS does not list $name_of_release"
+    is_hex64 "$expected" || die "SHA256SUMS has an invalid entry for $name_of_release"
+    say "Downloading $name_of_release"
+    fetch_release_file "$1" "$2" "$name_of_release" "$3/$name_of_release" "$MAX_TARBALL" || return 1
+    (cd "$3" && printf '%s  %s\n' "$expected" "$name_of_release" | sha256sum -c - >/dev/null 2>&1) ||
+        die "hash mismatch for $name_of_release; nothing was installed"
+}
+
+# Drops a checker that came from the host being given up.
+forget_downloaded_verifier() {
+    [ "$VERIFIER_DOWNLOADED" -eq 1 ] || return 0
+    VERIFIER=''
+    VERIFIER_DOWNLOADED=0
+    if [ -n "${NOEXEC_DIR:-}" ]; then
+        rm -rf -- "$NOEXEC_DIR"
+    fi
+}
+
+no_release_message() {
+    die "cannot download the release from $1; nothing was installed. A develop snapshot or an unknown version has no published release files. Download the release files yourself and install with --from-file"
+}
+
 download_release() {
     command -v curl >/dev/null 2>&1 || die "curl is required to download"
     version=${WANT_VERSION:-$GW_STAMP_VERSION}
     is_stamped "$version" || die "this script is not stamped with a version; pass --version, --from-file or run it from an unpacked tarball"
     is_version "$version" || die "invalid version: $version"
-    name=gameweaver-$COMPONENT-$version-$TARGET.tar.gz
-    mkdir -p -- "$TMP/dl"
-    say "Downloading the signed checksums of release $version"
-    url=$(registry_url "$version" SHA256SUMS)
-    fetch_public "$url" "$TMP/dl/SHA256SUMS" "$MAX_SMALL" ||
-        die "cannot download SHA256SUMS (a develop snapshot or an unknown version); use --from-file for snapshots"
-    url=$(registry_url "$version" SHA256SUMS.minisig2)
-    fetch_public "$url" "$TMP/dl/SHA256SUMS.minisig2" "$MAX_SIGNATURE" ||
-        die "cannot download the signature of SHA256SUMS; develop snapshots are unsigned, install them with --from-file"
-    ensure_verifier
-    verify_signature "$TMP/dl/SHA256SUMS" "$TMP/dl/SHA256SUMS.minisig2" || die "the signature of SHA256SUMS is not valid; nothing was installed"
-    expected=$(awk -v f="$name" '{ n = $2; sub(/^\*/, "", n); if (n == f) { print $1; found = 1; exit } } END { exit !found }' "$TMP/dl/SHA256SUMS") ||
-        die "SHA256SUMS does not list $name"
-    is_hex64 "$expected" || die "SHA256SUMS has an invalid entry for $name"
-    say "Downloading $name"
-    url=$(registry_url "$version" "$name")
-    fetch_public "$url" "$TMP/dl/$name" "$MAX_TARBALL" || die "cannot download $name"
-    (cd "$TMP/dl" && printf '%s  %s\n' "$expected" "$name" | sha256sum -c - >/dev/null 2>&1) ||
-        die "hash mismatch for $name; nothing was installed"
-    safe_extract "$TMP/dl/$name" "$TMP/stage"
+    name_of_release=gameweaver-$COMPONENT-$version-$TARGET.tar.gz
+    release_hosts
+    [ -n "$HOST_1" ] || die "this script has no registry address; use --registry-base, --from-file or --server"
+    dir=$TMP/dl/first
+    if ! download_from "$HOST_1" "$version" "$dir" "$HOST_2"; then
+        first="$(host_of "$HOST_1") ($FAILED_WHY)"
+        [ -n "$HOST_2" ] || no_release_message "$first"
+        warn "no usable answer from $first; using $(host_of "$HOST_2") instead and downloading every release file again from there"
+        forget_downloaded_verifier
+        dir=$TMP/dl/second
+        download_from "$HOST_2" "$version" "$dir" '' ||
+            no_release_message "$first or from $(host_of "$HOST_2") ($FAILED_WHY)"
+    fi
+    safe_extract "$dir/$name_of_release" "$TMP/stage"
 }
 
 use_from_file() {

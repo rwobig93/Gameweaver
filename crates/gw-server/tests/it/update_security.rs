@@ -536,12 +536,13 @@ fn the_checker_runs_only_after_its_hash_matched_the_stamp() {
     let sh = repo_file("packaging/linux/install.sh");
     let lines = code_lines(&sh);
 
+    let first = lines.iter().find(|(_, l)| l.starts_with("VERIFIER="));
+    assert_eq!(first.unwrap().1, "VERIFIER=''", "the checker starts unset");
     let assign: Vec<_> = lines
         .iter()
-        .filter(|(_, l)| l.starts_with("VERIFIER="))
+        .filter(|(_, l)| l.starts_with("VERIFIER=") && *l != "VERIFIER=''")
         .collect();
-    assert_eq!(assign.len(), 3, "{assign:?}");
-    assert_eq!(assign[0].1, "VERIFIER=''");
+    assert_eq!(assign.len(), 2, "{assign:?}");
     let before = |n: usize, needle: &str| {
         let from = n.saturating_sub(8);
         sh.lines()
@@ -550,11 +551,11 @@ fn the_checker_runs_only_after_its_hash_matched_the_stamp() {
             .any(|l| l.contains(needle))
     };
     assert!(before(
-        assign[1].0,
+        assign[0].0,
         "sha_of \"$TMP/verifier/candidate\")\" = \"$V_SHA\""
     ));
     assert!(before(
-        assign[2].0,
+        assign[1].0,
         "sha_of \"$NOEXEC_DIR/gw-verify\")\" = \"$V_SHA\""
     ));
 

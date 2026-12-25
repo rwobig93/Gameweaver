@@ -7,8 +7,8 @@ Collects the release binaries, the update helper, the signature checker (gw-veri
 target, the example configuration, LICENSE, a short README and the install and uninstall scripts
 into one zip with a fixed entry order and timestamps, so the same inputs give the same bytes.
 
-install.ps1 is stamped on its marked lines with the version, the registry location and package
-name, both release public keys and the SHA-256 and size of the Windows checker of both targets,
+install.ps1 is stamped on its marked lines with the version, the download address, its fallback
+and the package name, both release public keys and the SHA-256 and size of the Windows checker of both targets,
 so the x64 and arm64 zips carry byte-identical scripts.
 
 The server zip also carries the signed Woven bundle as woven-bundle\ (the manifest, its
@@ -54,7 +54,8 @@ gameweaver-dryrun.
 Base URL of the generic package registry (https, no trailing slash) stamped into install.ps1;
 defaults to GW_DOWNLOAD_BASE (a GitHub release download URL ending in /releases/download, used
 only for the gameweaver package), else the GitLab API of the running pipeline. Without one the
-script cannot download.
+script cannot download. When GW_DOWNLOAD_BASE is used, the generic registry (GW_REGISTRY_BASE,
+else that of the running pipeline) is stamped as the fallback.
 
 .PARAMETER KeyCurrentFile
 The current release public key file; defaults to keys\release-signing.pub.
@@ -68,7 +69,7 @@ The next release public key file; defaults to keys\release-signing-next.pub.
 .NOTES
 Author: Gameweaver contributors
 Source: scripts/ci/package-zip.ps1
-Env: SOURCE_DATE_EPOCH (entry timestamps), REQUIRE_SIGNED_BUNDLE, GW_THIRD_PARTY_LICENSES, GW_DOWNLOAD_BASE, CI_API_V4_URL, CI_PROJECT_ID.
+Env: SOURCE_DATE_EPOCH (entry timestamps), REQUIRE_SIGNED_BUNDLE, GW_THIRD_PARTY_LICENSES, GW_DOWNLOAD_BASE, GW_REGISTRY_BASE, CI_API_V4_URL, CI_PROJECT_ID.
 #>
 [CmdletBinding()]
 param(
@@ -287,15 +288,25 @@ try {
 	if (-not (Test-Path -LiteralPath $LicensesFile -PathType Leaf) -or (Get-Item -LiteralPath $LicensesFile).Length -eq 0) {
 		throw "missing or empty $LicensesFile; generate it with scripts/ci/licenses.sh (the package:licenses job)"
 	}
+	$pipelineRegistry = ""
+	if ($env:CI_API_V4_URL -and $env:CI_PROJECT_ID) {
+		$pipelineRegistry = "$($env:CI_API_V4_URL)/projects/$($env:CI_PROJECT_ID)/packages/generic"
+	}
+	$fallback = ""
 	# Snapshot and dry-run files are never published there, so only release packages take it.
 	if (-not $RegistryUrl -and $env:GW_DOWNLOAD_BASE -and $Package -ceq "gameweaver") {
 		$RegistryUrl = $env:GW_DOWNLOAD_BASE.TrimEnd("/")
 		if ($RegistryUrl -cnotmatch "^https://[A-Za-z0-9.:/_~-]+/releases/download\z") {
 			throw "GW_DOWNLOAD_BASE must be an https URL without credentials that ends in /releases/download"
 		}
+		$fallback = if ($env:GW_REGISTRY_BASE) { $env:GW_REGISTRY_BASE } else { $pipelineRegistry }
+		$fallback = $fallback.TrimEnd("/")
+		if ($fallback -and ($fallback -cnotmatch "^https://[A-Za-z0-9.:/_~-]+\z" -or $fallback -cmatch "/releases/download\z")) {
+			throw "GW_REGISTRY_BASE is the fallback of GW_DOWNLOAD_BASE and must be a generic registry at an https URL without credentials"
+		}
 	}
-	if (-not $RegistryUrl -and $env:CI_API_V4_URL -and $env:CI_PROJECT_ID) {
-		$RegistryUrl = "$($env:CI_API_V4_URL)/projects/$($env:CI_PROJECT_ID)/packages/generic"
+	if (-not $RegistryUrl) {
+		$RegistryUrl = $pipelineRegistry
 	}
 	$requireSigned = $env:REQUIRE_SIGNED_BUNDLE -eq "1"
 	$epoch = if ($env:SOURCE_DATE_EPOCH) { [int64]$env:SOURCE_DATE_EPOCH } else { 315619200 }
@@ -329,6 +340,7 @@ try {
 		$stamps = @{
 			"version" = $Version
 			"package" = $Package
+			"fallback" = $fallback
 			"key-current" = [Packager]::KeyLine($KeyCurrentFile)
 			"key-next" = [Packager]::KeyLine($KeyNextFile)
 		}
