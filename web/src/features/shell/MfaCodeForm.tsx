@@ -66,6 +66,8 @@ export function MfaCodeForm({ onVerified, submitLabel = "Confirm", focusOnMount 
 				</Button>
 				<Button
 					type="button"
+					variant="text"
+					intent="neutral"
 					onClick={() => {
 						setUseRecovery(!useRecovery);
 						setCode("");

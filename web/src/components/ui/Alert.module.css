@@ -37,6 +37,12 @@
 		color: color-mix(in oklab, var(--tone) 80%, var(--gw-ink));
 	}
 
+	/* Without a title the text is usually one line, shorter than an action beside it */
+	.alert:not(:has(.title)) > .icon {
+		align-self: center;
+		margin-top: 0;
+	}
+
 	.content {
 		flex: 1 1 10rem;
 		min-width: 0;

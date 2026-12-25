@@ -91,7 +91,7 @@ test.describe("app shell", () => {
 		authenticated = true;
 		await page.goto(new URL(page.url()).searchParams.get("return_to") ?? "/");
 		await expect(page).toHaveURL(/\/servers(\?|$)/);
-		await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+		await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 	});
 
 	test("a missing route chunk reloads once and then shows an error", async ({ page }) => {

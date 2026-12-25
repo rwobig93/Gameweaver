@@ -3,7 +3,7 @@
 		position: fixed;
 		inset: 0;
 		z-index: 1300;
-		background: rgb(0 0 0 / 0.6);
+		background: var(--gw-scrim);
 	}
 
 	.content {
@@ -25,8 +25,11 @@
 		left: 0;
 	}
 
+	/* A panel of settings rather than navigation, so it takes the page's surface colours */
 	.right {
 		right: 0;
+		color: var(--gw-text);
+		background: var(--gw-surface-canvas);
 	}
 
 	.header {
@@ -42,6 +45,14 @@
 		margin: 0;
 		font-size: 1.125rem;
 		font-weight: 500;
+	}
+
+	.right .header {
+		background: var(--gw-surface-1);
+	}
+
+	.header button {
+		color: inherit;
 	}
 
 	.body {

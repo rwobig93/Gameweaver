@@ -35,6 +35,15 @@
 		box-shadow: var(--gw-elevation-4);
 	}
 
+	/* Accent colours do not read on the bar, so its controls take the bar's own text colour */
+	.appBar button:not(.avatar) {
+		color: var(--gw-appbar-text);
+	}
+
+	.appBar :focus-visible {
+		outline-color: var(--gw-appbar-text);
+	}
+
 	.appName {
 		min-width: 0;
 		overflow: hidden;
@@ -42,6 +51,20 @@
 		font-weight: 500;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	/* The name makes way for the controls on phones; it stays readable to assistive technology */
+	@media (max-width: 479.98px) {
+		.appBar {
+			gap: var(--gw-space-1);
+		}
+
+		.appName {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			clip-path: inset(50%);
+		}
 	}
 
 	.spacer {
@@ -143,8 +166,25 @@
 		padding: var(--gw-space-4);
 	}
 
-	.crumbs {
-		margin-bottom: var(--gw-space-4);
+	.column {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: var(--gw-space-4);
+		width: 100%;
+		max-width: var(--gw-content-wide);
+		min-width: 0;
+		margin-inline: auto;
+	}
+
+	/* A trail outside a page header needs its own surface, or the page background runs through the text */
+	.crumbsStrip {
+		align-self: flex-start;
+		max-width: 100%;
+		padding: var(--gw-space-1) var(--gw-space-3);
+		background: var(--gw-surface-1);
+		border: 1px solid var(--gw-border);
+		border-radius: var(--gw-radius);
 	}
 
 	.crumbList {
@@ -188,7 +228,8 @@
 
 	@media (max-width: 767.98px) {
 		.content {
-			padding-bottom: calc(56px + var(--gw-space-4));
+			padding: var(--gw-space-3);
+			padding-bottom: calc(56px + var(--gw-space-3));
 		}
 
 		.bottomBar {
@@ -233,16 +274,12 @@
 		color: var(--gw-color-primary);
 	}
 
-	.page {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-4);
+	/* Error and not-found pages also render outside the shell, which then supplies no gutters */
+	.standalone {
 		padding: var(--gw-space-4);
 	}
 
-	.pageHeading {
-		margin: 0;
-		font-size: 1.5rem;
-		font-weight: 500;
+	.main .standalone {
+		padding: 0;
 	}
 }

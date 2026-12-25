@@ -1,7 +1,6 @@
 import { type ReactNode, useState } from "react";
-import { MdClose } from "react-icons/md";
 import { SafeRichText } from "@/components/safe";
-import { IconButton } from "@/components/ui";
+import { Alert } from "@/components/ui";
 import classes from "./Banner.module.css";
 import type { BannerLevel } from "./bannerValue";
 
@@ -44,20 +43,23 @@ export function Banner({ label, level, markdown, children, dismissKey }: BannerP
 		return null;
 	}
 	return (
-		<section className={classes.banner} data-level={level} aria-label={label}>
-			<div className={classes.body}>{markdown !== undefined ? <SafeRichText source={markdown} profile="banner" /> : children}</div>
-			{canDismiss ? (
-				<IconButton
-					label={`Dismiss ${label.toLowerCase()}`}
-					intent="secondary"
-					onClick={() => {
-						remember(dismissKey, version);
-						setHidden(true);
-					}}
-				>
-					<MdClose />
-				</IconButton>
-			) : null}
+		<section aria-label={label}>
+			<Alert
+				tone={level}
+				role="note"
+				className={classes.banner}
+				{...(canDismiss
+					? {
+							dismissLabel: `Dismiss ${label.toLowerCase()}`,
+							onDismiss: () => {
+								remember(dismissKey, version);
+								setHidden(true);
+							},
+						}
+					: {})}
+			>
+				{markdown !== undefined ? <SafeRichText source={markdown} profile="banner" /> : children}
+			</Alert>
 		</section>
 	);
 }

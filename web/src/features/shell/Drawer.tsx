@@ -33,7 +33,7 @@ export function Drawer({ open, onOpenChange, side, title, children }: DrawerProp
 					<header className={classes.header}>
 						<RadixDialog.Title className={classes.title}>{title}</RadixDialog.Title>
 						<RadixDialog.Close asChild>
-							<IconButton label={`Close ${title.toLowerCase()}`} intent="secondary">
+							<IconButton label={`Close ${title.toLowerCase()}`} intent="neutral">
 								<MdClose />
 							</IconButton>
 						</RadixDialog.Close>

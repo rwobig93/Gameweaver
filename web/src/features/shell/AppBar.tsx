@@ -26,7 +26,6 @@ export function AppBar({ session, overlayNav }: AppBarProps) {
 		<header className={classes.appBar}>
 			<IconButton
 				label={overlayNav ? "Open navigation" : expanded ? "Collapse navigation" : "Expand navigation"}
-				intent="secondary"
 				aria-expanded={overlayNav ? mobileOpen : expanded}
 				onClick={() => (overlayNav ? setMobileOpen(true) : toggleExpanded())}
 			>
@@ -38,7 +37,7 @@ export function AppBar({ session, overlayNav }: AppBarProps) {
 			{session.permissions.admin || session.permissions.verbs.includes("jobs.manage") ? <JobToasts /> : null}
 			<NotificationBell userId={session.user.id} />
 			<BalanceBadge />
-			<IconButton label="Refresh" intent="secondary" onClick={() => void router.invalidate()}>
+			<IconButton label="Refresh" onClick={() => void router.invalidate()}>
 				<MdRefresh />
 			</IconButton>
 			<button type="button" className={classes.avatar} onClick={() => setSettingsOpen(true)}>

@@ -13,6 +13,8 @@
 	}
 
 	.segment {
+		/* Rows fill evenly when the options wrap */
+		flex: 1 1 auto;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;

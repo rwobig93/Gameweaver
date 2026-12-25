@@ -1,7 +1,8 @@
 import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { BUILD_ID } from "@/app/buildId";
-import { ErrorState, Spinner } from "@/components/ui";
+import { PageLayout } from "@/components/layout";
+import { Alert, ErrorState, Spinner } from "@/components/ui";
 import { ChunkReloadGuard } from "./chunkReload";
 import classes from "./Shell.module.css";
 
@@ -20,10 +21,11 @@ export function RouteErrorBoundary({ error, reset }: ErrorComponentProps) {
 
 	if (reloading) {
 		return (
-			<div className={classes.page} role="status">
-				<Spinner />
-				<p>Updating to the latest version</p>
-			</div>
+			<PageLayout width="form" className={classes.standalone}>
+				<Alert role="status">
+					<Spinner /> Updating to the latest version
+				</Alert>
+			</PageLayout>
 		);
 	}
 
@@ -31,7 +33,7 @@ export function RouteErrorBoundary({ error, reset }: ErrorComponentProps) {
 		? "A part of the app could not be loaded. Reload the page to try again."
 		: (error instanceof Error && error.message) || "Something went wrong";
 	return (
-		<div className={classes.page}>
+		<PageLayout width="form" className={classes.standalone}>
 			<ErrorState
 				message={message}
 				onRetry={() => {
@@ -39,6 +41,6 @@ export function RouteErrorBoundary({ error, reset }: ErrorComponentProps) {
 					void router.invalidate();
 				}}
 			/>
-		</div>
+		</PageLayout>
 	);
 }

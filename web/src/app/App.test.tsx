@@ -38,11 +38,11 @@ describe("app shell routing", () => {
 		expect(router.state.location.search).toEqual({ return_to: "/servers/new?step=2" });
 	});
 
-	it("renders the shell with breadcrumbs and a gated navigation for a signed-in user", async () => {
+	it("renders the shell without a one-item breadcrumb and with a gated navigation for a signed-in user", async () => {
 		respondWith(200, fakeSession());
 		renderAt("/");
 		expect(await screen.findByRole("heading", { name: "Dashboard", level: 1 })).toBeInTheDocument();
-		expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Dashboard");
+		expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "Admin" })).not.toBeInTheDocument();
 		await waitFor(() => expect(document.title).toBe("Dashboard - Gameweaver"));

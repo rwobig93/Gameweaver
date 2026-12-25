@@ -1,12 +1,11 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Button } from "@/components/ui";
+import { Alert, Button } from "@/components/ui";
 import { formatTime } from "@/lib/format/dateTime";
 import type { ConnectionState } from "@/lib/ws/manager";
 import { wsManager } from "@/lib/ws/manager";
 import { useConnectionState } from "@/lib/ws/useConnectionState";
 import { MFA_CHALLENGE_PATH } from "./authPaths";
-import classes from "./ConnectionBanner.module.css";
 import { cleanReturnTo } from "./returnTo";
 
 /** Reconnect attempts after which the server counts as unreachable rather than briefly away. */
@@ -26,7 +25,7 @@ function Countdown({ at }: { at: number }) {
 	return <span aria-hidden="true"> in {Math.max(0, Math.ceil((at - now) / 1000))} s</span>;
 }
 
-/** Non-blocking top banner for the realtime connection; hidden while live and while the first connection is being made. */
+/** Non-blocking notice for the realtime connection; hidden while live and while the first connection is being made. */
 export function ConnectionBanner() {
 	const state = useConnectionState();
 	const router = useRouter();
@@ -38,41 +37,42 @@ export function ConnectionBanner() {
 		const needsMfa = state.reason === "mfa_outstanding";
 		const returnTo = cleanReturnTo(router.state.location.href);
 		return (
-			<div className={`${classes.banner} ${classes.refused}`} role="status">
-				<span>{needsMfa ? "A second factor is required before live updates resume." : "Your session ended, so live updates stopped."}</span>
-				<Button
-					intent="primary"
-					onClick={() => {
-						if (needsMfa) {
-							router.history.push(`${MFA_CHALLENGE_PATH}?return_to=${encodeURIComponent(returnTo)}`);
-						} else {
-							void router.navigate({ to: "/login", search: { return_to: returnTo } });
-						}
-					}}
-				>
-					Sign in again
-				</Button>
-			</div>
+			<Alert
+				tone="error"
+				role="status"
+				action={
+					<Button
+						onClick={() => {
+							if (needsMfa) {
+								router.history.push(`${MFA_CHALLENGE_PATH}?return_to=${encodeURIComponent(returnTo)}`);
+							} else {
+								void router.navigate({ to: "/login", search: { return_to: returnTo } });
+							}
+						}}
+					>
+						Sign in again
+					</Button>
+				}
+			>
+				{needsMfa ? "A second factor is required before live updates resume." : "Your session ended, so live updates stopped."}
+			</Alert>
 		);
 	}
 
+	const retry = <Button onClick={() => wsManager.retryNow()}>Retry now</Button>;
 	if (state.kind === "offline") {
 		return (
-			<div className={classes.banner} role="status">
-				<span>{state.reason === "hidden" ? "Live updates are paused." : `You are offline.${lastSeen(state)}`}</span>
-				<Button onClick={() => wsManager.retryNow()}>Retry now</Button>
-			</div>
+			<Alert tone="warning" action={retry}>
+				{state.reason === "hidden" ? "Live updates are paused." : `You are offline.${lastSeen(state)}`}
+			</Alert>
 		);
 	}
 
 	const unreachable = state.attempt >= UNREACHABLE_AFTER_ATTEMPTS;
 	return (
-		<div className={classes.banner} role="status">
-			<span>
-				{unreachable ? `Server unreachable.${lastSeen(state)}` : "Connection lost."} Reconnecting
-				<Countdown key={state.nextAt} at={state.nextAt} />.
-			</span>
-			<Button onClick={() => wsManager.retryNow()}>Retry now</Button>
-		</div>
+		<Alert tone="warning" action={retry}>
+			{unreachable ? `Server unreachable.${lastSeen(state)}` : "Connection lost."} Reconnecting
+			<Countdown key={state.nextAt} at={state.nextAt} />.
+		</Alert>
 	);
 }

@@ -25,17 +25,19 @@ export function AppShell({ session }: { session: Session }) {
 
 	return (
 		<div className={classes.shell}>
-			<ConnectionBanner />
 			<AppBar session={session} overlayNav={narrow} />
 			<div className={classes.body}>
 				<NavDrawer items={items} overlay={narrow} />
 				<div className={classes.content}>
-					<TopBanners session={session} />
-					<Breadcrumbs />
-					<Main>
-						<Outlet />
-					</Main>
-					<BottomBanner session={session} />
+					<div className={classes.column}>
+						<ConnectionBanner />
+						<TopBanners session={session} />
+						<Breadcrumbs />
+						<Main>
+							<Outlet />
+						</Main>
+						<BottomBanner session={session} />
+					</div>
 				</div>
 			</div>
 			{narrow ? <BottomBar items={items} /> : null}

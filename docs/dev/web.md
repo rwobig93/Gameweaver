@@ -97,7 +97,7 @@ Bright is a real light theme (white surface, `#f4f5f7` background). The original
 
 | Token | Original or default | Bright |
 | --- | --- | --- |
-| primary | `#1E88E5` (3.5:1) | `#1565ae` (app bar `#1a75c5`) |
+| primary | `#1E88E5` (3.5:1) | `#1565ae` (also the app bar) |
 | secondary | `#ff4081` | `#c22f61` |
 | tertiary | `#1ec8a5` | `#137f68` |
 | info | `#3299ff` | `#1d66b0` |
@@ -149,6 +149,8 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 ### Page layout
 
 - Order inside the content column: banners, `PageHeader` (with breadcrumbs when there are two or more), `SectionNav`, filters, content
+- The shell owns the gutters (16px, 12px below 768px), the column capped at `--gw-content-wide`, the banners and the 16px between them and the page. `PageLayout` owns the page's own width and the 24px between its blocks. Pages add no outer padding, margin or `max-width`
+- `useBreadcrumbs()` from `features/shell` returns the trail for `PageHeader breadcrumbs` (nothing for fewer than two crumbs); the shell shows the trail itself on pages that do not call it
 - Only the canvas shows the dot background. Every block of text, form, table, list and empty state sits on an opaque surface: `Section` when it has a title, `Card` when it has none
 - Page titles are left aligned with the actions at the end; section titles are centred in their header. Labels are in sentence case
 - One `filled` button per page for the primary action; `intent="neutral"` for everyday actions, `error` only for destructive ones
@@ -232,7 +234,7 @@ TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside 
 - States: `connecting`, `live`, `reconnecting {attempt, nextAt}`, `refused {reason}` (close 4401 or 4403; no automatic retry), `offline {reason}` (browser offline, or paused after 5 minutes hidden). Each carries `lastSeenAt`.
 - Backoff is full jitter: a random delay up to `min(30 s, 1 s * 2^(attempt-1))`; the attempt counter resets on open. Ping every 20 s. `retryNow()` skips the wait.
 - Resume: the manager keeps `lastSeq` and `epoch` per topic and resubscribes with `since_seq` and `epoch`. Events at or below `lastSeq` are dropped. `resync_required` sets the position, invalidates the mapped queries and calls `onResync`. A topic the server denies is not resubscribed.
-- `ConnectionBanner` (top of the shell, `role="status"`) is hidden while live. It shows a countdown with "Retry now", "Server unreachable" with the last update time after 3 failed attempts, "Sign in again" when refused, and the offline state. The countdown is `aria-hidden` so the region is not re-announced every second.
+- `ConnectionBanner` (top of the content column, `role="status"`) is hidden while live. It shows a countdown with "Retry now", "Server unreachable" with the last update time after 3 failed attempts, "Sign in again" when refused, and the offline state. The countdown is `aria-hidden` so the region is not re-announced every second.
 
 ### Dates, density and uploads
 

@@ -62,7 +62,7 @@ test.describe("provider sign-in", () => {
 		await expect(page).toHaveURL(/\/login\?return_to=/);
 		await page.getByRole("link", { name: "Sign in with Corp SSO" }).click();
 		await expect(page).toHaveURL(/\/servers\?tab=files(&|$)/);
-		await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+		await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 	});
 
 	test("a forged return path on the landing page goes to the dashboard", async ({ page }) => {
@@ -128,7 +128,7 @@ test.describe("second factor", () => {
 		await page.getByLabel("Authenticator code").fill("123456");
 		await page.getByRole("button", { name: "Verify" }).click();
 		await expect(page).toHaveURL(/\/servers(\?|$)/);
-		await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+		await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 	});
 
 	test("a role that requires MFA reaches the dashboard only after a confirmed code", async ({ page }) => {

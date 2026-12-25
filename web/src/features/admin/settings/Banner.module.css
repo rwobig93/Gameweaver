@@ -1,31 +1,10 @@
 @layer components {
-	.banner {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: var(--gw-space-3);
-		padding: var(--gw-space-2) var(--gw-space-4);
-		color: var(--gw-text);
-		background: var(--gw-surface);
-		border-bottom: 2px solid var(--gw-color-info);
+	/* Centred against the dismiss button, which is taller than a line of text */
+	.banner > svg {
+		align-self: center;
 	}
 
-	.banner[data-level="warning"] {
-		border-bottom-color: var(--gw-color-warning);
-	}
-
-	.banner[data-level="error"] {
-		border-bottom-color: var(--gw-color-error);
-	}
-
-	.body {
-		flex: 1;
-		min-width: 0;
-		text-align: center;
-		overflow-wrap: anywhere;
-	}
-
-	.body p {
+	.banner p {
 		margin: 0;
 	}
 }

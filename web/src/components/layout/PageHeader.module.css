@@ -65,4 +65,29 @@
 	.description > :global(*) {
 		margin: 0;
 	}
+
+	/* Title, description, then actions; the row dissolves so the actions can move */
+	@media (max-width: 767.98px) {
+		.header > * {
+			order: 2;
+		}
+
+		.header > .breadcrumbs,
+		.header > .description {
+			order: 0;
+		}
+
+		.row {
+			display: contents;
+		}
+
+		.heading {
+			flex: none;
+		}
+
+		.actions {
+			order: 1;
+			justify-content: flex-start;
+		}
+	}
 }

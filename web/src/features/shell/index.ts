@@ -1,6 +1,7 @@
 export { ApiBindings } from "./ApiBindings";
 export { AppShell } from "./AppShell";
 export { MFA_CHALLENGE_PATH, MFA_ENROLL_PATH } from "./authPaths";
+export { useBreadcrumbs } from "./Breadcrumbs";
 export { ConnectionBanner } from "./ConnectionBanner";
 export { ChunkReloadGuard } from "./chunkReload";
 export { Main } from "./Main";

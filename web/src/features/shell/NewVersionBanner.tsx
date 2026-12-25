@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Button } from "@/components/ui";
+import { Alert, Button } from "@/components/ui";
 import { buildWatcher } from "@/lib/api/client";
 import classes from "./NewVersionBanner.module.css";
 
@@ -10,11 +10,8 @@ export function NewVersionBanner() {
 		return null;
 	}
 	return (
-		<div className={classes.banner} role="status">
-			<span>A new version is available - reload</span>
-			<Button intent="info" onClick={() => window.location.reload()}>
-				Reload
-			</Button>
+		<div className={classes.frame}>
+			<Alert action={<Button onClick={() => window.location.reload()}>Reload</Button>}>A new version is available - reload</Alert>
 		</div>
 	);
 }
