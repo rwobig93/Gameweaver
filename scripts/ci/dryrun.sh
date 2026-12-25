@@ -17,7 +17,7 @@
 #            SKIP line per check); exits 1 on any FAIL
 #
 # verify checks:
-#   - SHA256SUMS, manifest.json and woven-bundle.json verify with the test key and not with the
+#   - SHA256SUMS, manifest.json, manifest-github.json and woven-bundle.json verify with the test key and not with the
 #     release key; no key file is part of the release
 #   - every server tarball, zip, deb, rpm and both image platforms carry the signed
 #     woven-bundle.json byte for byte (NSIS setups cannot be opened here)
@@ -120,10 +120,6 @@ skip() {
 have() { command -v "$1" >/dev/null 2>&1; }
 
 key_id() { sed -n '1s/^untrusted comment: minisign2 public key \([0-9A-F]\{16\}\)$/\1/p' "$1"; }
-# The value of a stamped install.sh line: NAME='value' # stamp:<marker>
-stamp_sh() { sed -n "s/^[A-Z0-9_]*='\\([^']*\\)' # stamp:$2\$/\\1/p" "$1"; }
-# The value of a stamped install.ps1 line: ... = "value" # stamp:<marker>
-stamp_ps1() { tr -d '\r' <"$1" | sed -n "s/^.* = \"\\([^\"]*\\)\" # stamp:$2\$/\\1/p"; }
 
 same_bytes() { # description file-a file-b
     cmp -s "$2" "$3" || die "$1"
@@ -174,7 +170,7 @@ rpm_member() { # rpm path-below-root
 #region verify checks
 check_signatures() {
     local name release_key="$GW_ROOT/keys/release-signing.pub"
-    for name in woven-bundle.json SHA256SUMS manifest.json; do
+    for name in woven-bundle.json SHA256SUMS manifest.json manifest-github.json; do
         minisign -V -q -m "$RELEASE_DIR/$name" -x "$RELEASE_DIR/$name.minisig2" -p "$TEST_KEY_DIR/test.pub" ||
             die "$name.minisig2 does not verify with the dry-run test key"
         if minisign -V -q -m "$RELEASE_DIR/$name" -x "$RELEASE_DIR/$name.minisig2" -p "$release_key" 2>/dev/null; then

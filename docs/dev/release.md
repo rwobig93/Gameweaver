@@ -103,8 +103,8 @@ The web bundle is built once (`web:build`, `scripts/ci/build-web.sh`) and passed
 2. `package:woven-bundle` (`scripts/ci/make-woven-bundle.sh`) copies them into `woven-bundle/` with the stamped `install.sh` (from the x86_64 Woven tarball) and `install.ps1` (from the x64 Woven zip), the four checkers as `gameweaver-verify-<version>-<target>[.exe]`, and writes `woven-bundle.json`. It fails when an artifact is missing, when the other-arch archives carry a different install script, or when a stamped checker hash differs from the bundled checker or the copy next to the script. The log prints every file, the manifest SHA-256 and the bundle size
 3. `release:sign-woven-bundle` signs `woven-bundle.json` and verifies it against `keys/release-signing.pub`
 4. Wave 2, the server packages, each with the bundle and its signature: server tarballs, debs, rpms, zips, setups and the image
-5. `release:assemble` (`scripts/ci/collect-release.sh`, `make-manifest.sh`, `checksums.sh`) gathers `dist/release/`, checks that every tarball and zip carries the bundled `install.sh`/`install.ps1`, checker and `woven-bundle.json` byte for byte, writes `manifest.json` (its Woven entries must equal the bundle's) and `SHA256SUMS`, and prints every file size
-6. `release:sign` signs `SHA256SUMS` and `manifest.json`; the log shows the SHA-256, size and version of what was signed and the `SHA256SUMS` content
+5. `release:assemble` (`scripts/ci/collect-release.sh`, `make-manifest.sh`, `checksums.sh`) gathers `dist/release/`, checks that every tarball and zip carries the bundled `install.sh`/`install.ps1`, checker and `woven-bundle.json` byte for byte and that binaries and scripts carry the right [addresses](#two-manifests-and-the-addresses-they-use), writes `manifest.json` and `manifest-github.json` (their Woven entries must equal the bundle's) and `SHA256SUMS`, and prints every file size
+6. `release:sign` signs `SHA256SUMS` and both manifests; the log shows the SHA-256, size and version of what was signed and the `SHA256SUMS` content
 
 ### Third-party licences
 
@@ -131,14 +131,38 @@ The Woven bundle ships the Woven packages, which carry the file themselves.
 | `gameweaver-<server\|woven>-<v>-<arch>-setup.exe` | NSIS setups (X.Y.Z releases and develop snapshots only) |
 | `gameweaver-verify-<v>-<target>[.exe]` | the four checkers the install scripts are stamped with |
 | `woven-bundle.json`, `.minisig2` | the bundle manifest the server packages carry |
-| `manifest.json`, `.minisig2` | the update manifest (scope `release`, generic registry URLs) |
+| `manifest.json`, `.minisig2` | the update manifest (scope `release`) with generic registry URLs |
+| `manifest-github.json`, `.minisig2` | the same manifest with GitHub URLs; not in `0.1.0` and develop snapshots |
 | `sbom-rust-<crate>.cdx.json`, `sbom-web.cdx.json` | CycloneDX 1.6 SBOMs |
 | `RPM-GPG-KEY-gameweaver` | the rpm signing public key (`keys/rpm-signing.asc`) |
 | `image-digest.txt` | `<image>@sha256:<index digest>` of the server image |
 | `<artifact>-metadata.json` | runner provenance statements (SLSA, `RUNNER_GENERATE_ARTIFACTS_METADATA`) |
 | `SHA256SUMS`, `SHA256SUMS.minisig2` | hashes of every file above and their signature |
 
-`min_version_allowed` of both manifests comes from `release/min-version` (a version floor, never above the release; a develop snapshot uses its own version). `released_at` is the commit time, so a rerun writes the same bytes. Record the bundle size and every server package size here after the first release
+File names of a release use `A-Z a-z 0-9 . _ -` only and do not end in a period: GitHub renames other assets, and the signed hashes and URLs would then name a missing file. `release:assemble` and the publishing scripts refuse such a name (`check_release_names`); a snapshot may also use `+`
+
+`min_version_allowed` of every manifest comes from `release/min-version` (a version floor, never above the release; a develop snapshot uses its own version). `released_at` is the commit time, so a rerun writes the same bytes. Record the bundle size and every server package size here after the first release
+
+### Two manifests and the addresses they use
+
+Every release is published on GitLab and on GitHub with the same files, so each place holds both manifests. `make-manifest.sh` writes them from the same entries: only the start of the artifact URLs and `notes_url` differ
+
+| File | Artifact URLs | `notes_url` | Read by |
+| --- | --- | --- | --- |
+| `manifest.json` | `<registry>/gameweaver/<version>/<file>` | GitLab release page | `0.1.0` installs, and servers whose `updates.manifest_url` is set to GitLab |
+| `manifest-github.json` | `https://github.com/<repository>/releases/download/v<version>/<file>` | GitHub release page | every later release by default |
+
+`<repository>` is `GW_GITHUB_REPOSITORY` (`release.yml`). What each pipeline builds with:
+
+| | `main` | Release dry run | Develop snapshot |
+| --- | --- | --- | --- |
+| Update check baked into `gw-server` (`GW_UPDATE_MANIFEST_URL`) | `https://github.com/<repository>/releases/latest/download/manifest-github.json` | `<registry>/gameweaver-dryrun-latest/stable/manifest.json` | none |
+| Address stamped into `install.sh` and `install.ps1` | `https://github.com/<repository>/releases/download` (`GW_DOWNLOAD_BASE`) | `<registry>` | `<registry>` |
+| `manifest-github.json` | yes | yes, signed with the test key and uploaded to `gameweaver-dryrun` only | no |
+
+- The install scripts know both layouts: a base that ends in `/releases/download` gives `<base>/v<version>/<file>`, any other `<base>/<package>/<version>/<file>`. `GW_DOWNLOAD_BASE` is set in the `main` rule of `.package-rules` (`package.yml`) and of `.windows-release-rules` (`windows.yml`), and the packaging scripts ignore it for any package but `gameweaver`. Do not use `GW_REGISTRY_BASE` for this: it would also move the URLs of `manifest.json`
+- `release:assemble` fails when a `gw-server` or an install script carries another address than the table says
+- `check_release_dir` (`scripts/lib/publish.sh`) fails before anything is published when a manifest is missing, is for another version, has a URL outside its own address, lists a file with a hash or size that `SHA256SUMS` and the directory do not have, or is not signed, and when the two manifests disagree on anything but their addresses
 
 ### Verify a release
 
@@ -186,8 +210,9 @@ A server rolls back by starting the previous version on a database restored from
 
 - The first release that can update itself must already contain the database restore code (`updates::db_restore`, run by `updates::self_update::prepare_boot` before migrations). Never ship self-update before restore
 - Every release must read the update records of newer releases (`gw-update` `records.rs`: `update-request.json`, the helper's published status, `health.json`, `restore.json`). Add fields only with `#[serde(default)]`, never rename or remove one, and bump `RECORD_SCHEMA` only together with a reader for the old schema
-- The update check URL is compiled in from `GW_UPDATE_MANIFEST_URL` at build time (the `gameweaver-latest` generic package, version `stable`, of the release project). A build without it checks only after an admin sets `updates.manifest_url`
-- Every release manifest lists the `update-helper-deb` and `update-helper-rpm` artifacts next to the server packages, and each release directory keeps `SHA256SUMS` and `SHA256SUMS.minisig2`: the server stages the installed release's package from there so the helper can roll back a package install
+- The update check URL is compiled in from `GW_UPDATE_MANIFEST_URL` at build time ([addresses](#two-manifests-and-the-addresses-they-use)). It is only the default of `updates.manifest_url`: an update changes the default, never a value an admin has set. A build without it checks only after an admin sets one
+- `0.1.0` has the `gameweaver-latest` address compiled in and finds the previous package only behind registry URLs. Keep the pointer published, and keep registry URLs in `manifest.json`, for as long as such an install may exist
+- Every release manifest lists the `update-helper-deb` and `update-helper-rpm` artifacts next to the server packages, and each release keeps its packages, `SHA256SUMS` and `SHA256SUMS.minisig2` next to each other: the server stages the installed release's package from there so the helper can roll back a package install. On GitHub they must be assets of the same `v<version>` release, so never remove assets from an older release
 
 ## Release keys
 
@@ -245,7 +270,7 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 
 `release:publish` (`.gitlab/ci/release.yml`, stage `publish`, `main` pushes only) publishes a release once every packaging and signing job, the audits, the container scan and every lint, test and security job of the pipeline passed: it needs all of them (the lint, test and security jobs through the shared `.publish-gate` list, which `dryrun:publish` uses too), runs on `$PIPELINE_IMAGE_DIGEST` with `resource_group: release` and `interruptible: false`, and holds no signing variable. Every call uses the job token (`CI_JOB_TOKEN`), which acts as the user who merged to `main`. On a `main` push without `VERSION` it succeeds without doing anything. Job layout: [ci.md](ci.md#publishing)
 
-1. `scripts/ci/upload-generic.sh release dist/release CHANGELOG.md` checks the release directory (`SHA256SUMS` lists and matches every file, `manifest.json` is for this version and every URL is under the package it goes to, and `SHA256SUMS.minisig2` and `manifest.json.minisig2` verify with `keys/release-signing.pub`), then uploads every file to the generic package `gameweaver/<version>`
+1. `scripts/ci/upload-generic.sh release dist/release CHANGELOG.md` checks the release directory (`SHA256SUMS` lists and matches every file, [both manifests](#two-manifests-and-the-addresses-they-use) are for this version, use their own addresses and agree, and the signatures of all three verify with `keys/release-signing.pub`), then uploads every file to the generic package `gameweaver/<version>`
 2. `scripts/ci/create-tag.sh` creates the annotated tag `v<version>` on the pipeline commit and pushes it over https as `gitlab-ci-token`; the token comes from a one-shot git credential helper that reads the variable, so it is never in a URL, an argument or the log
 3. `scripts/ci/create-release.sh dist/release CHANGELOG.md` creates the GitLab release with `RELEASE_NOTES.md`, a "Downloads" section and one asset link per file
 4. `scripts/ci/upload-generic.sh latest dist/release` moves the latest pointer to the new `manifest.json` and its signature
@@ -259,7 +284,7 @@ Every curl call uses `--fail-with-body`, passes the token header from a private 
 | Path | Content |
 | --- | --- |
 | `<registry>/gameweaver/<version>/<file>` | every release file (the table in [Release files](#release-files)) and `CHANGELOG.md`; immutable |
-| `<registry>/gameweaver-latest/stable/manifest.json`, `.minisig2` | the newest release's update manifest and signature; the default update check URL |
+| `<registry>/gameweaver-latest/stable/manifest.json`, `.minisig2` | the newest release's `manifest.json` and signature, which `0.1.0` installs check; `manifest-github.json` is not here |
 | `<registry>/gameweaver-dev/0.0.0-dev.<commit>/<file>` | develop snapshots, deleted after 7 days |
 | `<registry>/gameweaver-dryrun/<version>/<file>`, `gameweaver-dryrun-latest/stable/` | release dry run uploads, deleted after 7 days |
 
@@ -273,7 +298,7 @@ The release is named `Gameweaver <version>`. Its description is `RELEASE_NOTES.m
 | --- | --- | --- |
 | `Linux:` | tarballs, `.deb`, `.rpm` | package |
 | `Windows:` | zips, setup programs | package |
-| `Checksums and signatures:` | `SHA256SUMS`, `manifest.json`, `woven-bundle.json`, their `.minisig2`, `RPM-GPG-KEY-gameweaver`, the four checkers | other |
+| `Checksums and signatures:` | `SHA256SUMS`, `manifest.json`, `manifest-github.json`, `woven-bundle.json`, their `.minisig2`, `RPM-GPG-KEY-gameweaver`, the four checkers | other |
 | `SBOM:`, `Provenance:`, `Changelog:` | `*.cdx.json`, `*-metadata.json`, `CHANGELOG.md` | other |
 | `Docker image:` | `image-digest.txt`, and a link named after `<image>:<version>` to the project's container registry | image |
 
@@ -281,11 +306,13 @@ Links with plain file names also get a direct asset path, so `<project>/-/releas
 
 ### Latest pointer
 
-Release builds bake the pointer URL in as the default `updates.manifest_url`: `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is passed as `GW_UPDATE_MANIFEST_URL` to `build:linux-release` and to `build:windows` on `main`, and `release:assemble` fails when it is not the pointer the publish job writes or when any release `gw-server` does not contain it (`check_baked_manifest_url` in `scripts/lib/publish.sh`). Develop builds have no default URL
+Release builds bake in the default of `updates.manifest_url`: `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is passed as `GW_UPDATE_MANIFEST_URL` to `build:linux-release` and to `build:windows` on `main`. `release:assemble` fails when it is not the [address of the pipeline](#two-manifests-and-the-addresses-they-use) or when any release `gw-server` does not contain it (`check_baked_manifest_url` in `scripts/lib/publish.sh`). Develop builds have no default URL
+
+On GitHub, `releases/latest` is the pointer: it skips drafts and pre-releases. On GitLab it is the package `gameweaver-latest`, which `0.1.0` installs check:
 
 - The pointer only moves forward: a retried pipeline of an older release leaves a newer pointer alone, and pre-releases never move it
 - Any job token in the project can overwrite the pointer (accepted risk, see [ci.md](ci.md#accepted-residual-risks)); clients still verify the manifest signature and refuse versions below the highest they have seen
-- The two files are uploaded one after the other, so for a few seconds a client can fetch a new manifest with the old signature; it reports a failed check and the next check succeeds
+- The two files are uploaded one after the other, so for a few seconds a client can fetch a new manifest with the old signature. The server then fetches both once more; `0.1.0` reports a failed check instead, and its next check succeeds
 
 ### GitLab settings
 
@@ -313,7 +340,7 @@ When a later job of the pipeline must change a release file, publish a new versi
 
 ### Dry run
 
-Every publishing script prints its requests instead of sending them with `--dry-run` or `GW_DRY_RUN=1`, and needs no token then: `[dry-run] PUT <url> (file, size, sha256)`, the JSON body of every POST and PUT, and the `git tag` and `git push` it would run. `GW_REGISTRY_PACKAGE=gameweaver-dryrun` diverts real uploads to `gameweaver-dryrun` and the pointer to `gameweaver-dryrun-latest`; `release:assemble` must then run with the same value so the manifest URLs match, and `GW_RELEASE_MANIFEST_URL` must name the dry-run pointer. `GW_RELEASE_PUBKEY` selects the key the signatures must verify with (a dry-run test key)
+Every publishing script prints its requests instead of sending them with `--dry-run` or `GW_DRY_RUN=1`, and needs no token then: `[dry-run] PUT <url> (file, size, sha256)`, the JSON body of every POST and PUT, and the `git tag` and `git push` it would run. `GW_REGISTRY_PACKAGE=gameweaver-dryrun` diverts real uploads to `gameweaver-dryrun` and the pointer to `gameweaver-dryrun-latest`; `release:assemble` must then run with the same value so the URLs of `manifest.json` match, and `GW_RELEASE_MANIFEST_URL` must name the dry-run pointer. `GW_RELEASE_PUBKEY` selects the key the signatures must verify with (a dry-run test key)
 
 ### Test locally
 
@@ -344,10 +371,10 @@ Only this button works: the dry-run rules match `$CI_PIPELINE_SOURCE == "web"` o
 | Job | Difference from `main` |
 | --- | --- |
 | `release:prepare` | Runs on `develop`; fails unless it wrote a `VERSION` of the form `X.Y.Z` |
-| `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan` | The same jobs, with the rules and variables of the `main` path: release binaries (only the real keys embedded), rpms unsigned (the rpm key is never used), every manifest URL, install script stamp and upload under `gameweaver-dryrun`, the update URL baked into the binaries is `gameweaver-dryrun-latest` |
+| `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan` | The same jobs, with the rules and variables of the `main` path: release binaries (only the real keys embedded), rpms unsigned (the rpm key is never used), every URL of `manifest.json`, install script stamp and upload under `gameweaver-dryrun`, the update URL baked into the binaries is `gameweaver-dryrun-latest`. `manifest-github.json` has the GitHub URLs the release would get; nothing in the dry run reads them |
 | `package:docker` | Pushes only `:dryrun` (`docker-build.sh` with `GW_REGISTRY_PACKAGE=gameweaver-dryrun`), never `:X.Y.Z`, `:latest-vX` or `:develop`; the registry cleanup policy removes it after a day |
 | `dryrun:sign-woven-bundle` | Signing point 1 after `package:woven-bundle` and before every server package: creates a throwaway unencrypted test key and signs `woven-bundle.json` with it |
-| `dryrun:sign` | Signing point 2: `SHA256SUMS` and `manifest.json` with the same test key |
+| `dryrun:sign` | Signing point 2: `SHA256SUMS`, `manifest.json` and `manifest-github.json` with the same test key |
 | `dryrun:publish` | Deletes the previous dry-run upload, uploads `dist/release` and `CHANGELOG.md` to `gameweaver-dryrun/<version>` and the manifest to `gameweaver-dryrun-latest/stable` (real requests), and runs `create-tag.sh` and `create-release.sh` with `--dry-run` (print only). The output is `dryrun-publish.log` |
 | `dryrun:verify` | Reads the results back (below) and writes `dryrun-report.txt` |
 
@@ -369,7 +396,7 @@ Each check is one `PASS`, `FAIL` or `SKIP` line of the job log and `dryrun-repor
 
 | Check | Detail |
 | --- | --- |
-| Signatures | `woven-bundle.json`, `SHA256SUMS` and `manifest.json` verify with the test key and fail against `keys/release-signing.pub`; no key file is in `dist/release` |
+| Signatures | `woven-bundle.json`, `SHA256SUMS`, `manifest.json` and `manifest-github.json` verify with the test key and fail against `keys/release-signing.pub`; no key file is in `dist/release` |
 | Bundle copies | every server tarball, zip, deb and both image platforms carry the signed `woven-bundle.json` and its signature byte for byte (`SKIP` for the rpms when the pipeline image has neither `rpm2cpio` nor `bsdtar`; NSIS setups cannot be opened in the job) |
 | Checkers, all four targets | the stamp in `install.sh` and `install.ps1` of every Woven and server tarball and zip, the bundled checker, the copy next to the script and the file uploaded to `gameweaver-dryrun/<version>` are the same bytes; the scripts are stamped for `gameweaver-dryrun`; the x86_64 checker prints `current 072DE7A6B20128EC` and the next key ID (the other three cannot run in the job) |
 | Order | through the jobs API: the bundle job started after every Woven packaging job finished, `dryrun:sign-woven-bundle` after the bundle, every server packaging job (Linux, Windows zip, NSIS, Docker) after the bundle signature, `release:assemble` after them and `dryrun:sign` last. `SKIP` when the job token cannot read the pipeline jobs: compare job times on the pipeline page |

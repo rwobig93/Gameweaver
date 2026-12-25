@@ -166,6 +166,8 @@ maintenance:windows-sweep:
         GW_BUILD_PROFILE: dist
         # Default update check URL of release builds (release.yml)
         GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
+        # Stamped into install.ps1; install.sh gets the same value in package.yml.
+        GW_DOWNLOAD_BASE: https://github.com/${GW_GITHUB_REPOSITORY}/releases/download
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
       variables:
         PACKAGE_NAME: gameweaver-dev

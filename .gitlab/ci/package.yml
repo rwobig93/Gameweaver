@@ -15,9 +15,10 @@
 #     - package:server-linux, release:rpm-server (main), package:server-windows-zip,
 #       package:nsis-server, package:docker
 #   - release:sbom (+ release:sbom-validate), independent of the waves
-#   - release:assemble: dist/release/ with every file, manifest.json and SHA256SUMS
-#   - release:sign (main), dev:sign (develop with DEV_SIGNING=1): SHA256SUMS.minisig2 and
-#     manifest.json.minisig2
+#   - release:assemble: dist/release/ with every file, manifest.json, manifest-github.json (not on
+#     develop) and SHA256SUMS
+#   - release:sign (main), dev:sign (develop with DEV_SIGNING=1): the .minisig2 of SHA256SUMS and
+#     of each manifest
 #
 # Only release:sign-woven-bundle, release:sign, release:rpm-woven and release:rpm-server declare
 # environment production, the scope of the protected signing variables; they run automatically on
@@ -42,6 +43,8 @@ variables:
       variables:
         GW_LINUX_FORMATS: tarball,deb
         REQUIRE_SIGNED_BUNDLE: "1"
+        # Stamped into install.sh; install.ps1 gets the same value in windows.yml.
+        GW_DOWNLOAD_BASE: https://github.com/${GW_GITHUB_REPOSITORY}/releases/download
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
       variables:
         GW_LINUX_FORMATS: tarball,deb,rpm
@@ -507,8 +510,8 @@ release:sbom-validate:
 
 #region assemble
 # dist/release/: every package of both waves, the bundle manifest and its signature, the
-# checkers, the SBOMs, the rpm key, the image digest and the provenance metadata, then
-# manifest.json and SHA256SUMS over all of it.
+# checkers, the SBOMs, the rpm key, the image digest and the provenance metadata, then the update
+# manifests and SHA256SUMS over all of it.
 release:assemble:
   extends: [.package-linux]
   needs:
@@ -587,7 +590,7 @@ release:assemble:
 #endregion
 
 #region sign
-# Signs SHA256SUMS and manifest.json with the release key; needs only the assembled release.
+# Signs SHA256SUMS and both update manifests with the release key; needs only the assembled release.
 release:sign:
   extends: [.linux]
   stage: package
@@ -607,14 +610,16 @@ release:sign:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
   script:
     - if [ ! -f VERSION ]; then echo "[skip] main pipeline without a VERSION file - nothing to sign"; exit 0; fi
-    - bash scripts/ci/sign.sh dist/release/SHA256SUMS dist/release/manifest.json
+    - bash scripts/ci/sign.sh dist/release/SHA256SUMS dist/release/manifest.json dist/release/manifest-github.json
   artifacts:
     name: release-signatures
     expire_in: 1 month
     paths:
       - dist/release/SHA256SUMS.minisig2
       - dist/release/manifest.json.minisig2
+      - dist/release/manifest-github.json.minisig2
 
+# A snapshot has no manifest-github.json.
 dev:sign:
   extends: [.linux]
   stage: package

@@ -12,9 +12,9 @@
 #            after the release exists. Releases only
 #   --dry-run  print every request instead of sending it (same as GW_DRY_RUN=1)
 #
-# Before a release upload: SHA256SUMS must list and match every file, manifest.json must be for
-# this version with every URL under the package it is uploaded to, and a release (not a snapshot)
-# must carry SHA256SUMS.minisig2 and manifest.json.minisig2 that verify against GW_RELEASE_PUBKEY.
+# Before a release upload check_release_dir (scripts/lib/publish.sh) must pass: SHA256SUMS lists and
+# matches every file, the manifests are for this version, point at its files and agree, and a
+# release (not a snapshot) carries signatures of all three that verify against GW_RELEASE_PUBKEY.
 #
 # Idempotent: release files are immutable. A file already in the package with the same SHA-256 is
 # skipped; one with a different SHA-256 fails the job. The pointer is replaced only by the same or
@@ -28,6 +28,7 @@
 #   CI_API_V4_URL, CI_PROJECT_ID, CI_JOB_TOKEN, GW_API_URL, GW_DRY_RUN   see scripts/lib/gitlab.sh
 #   GW_REGISTRY_PACKAGE               gameweaver-dryrun diverts every upload, including the
 #                                     pointer (gameweaver-dryrun-latest), for the release dry run
+#   GW_GITHUB_REPOSITORY              <owner>/<name> the URLs of manifest-github.json must use
 #   GW_REGISTRY_BASE                  registry base the manifest URLs must use (default from CI)
 #   GW_RELEASE_PUBKEY                 key the release signatures must verify with; default
 #                                     keys/release-signing.pub (a dry run passes its test key)
@@ -116,6 +117,7 @@ upload_release() { # dir extra...
         [[ -f "$file" ]] || die "missing extra file $file"
         name="${file##*/}"
         [[ "$name" =~ $GW_RELEASE_FILE_PATTERN && ! -e "$dir/$name" ]] || die "extra file $name is invalid or clashes with a release file"
+        check_release_names "$version" "$name"
     done
     log_info "uploading $version to the generic package $package"
     load_package_files "$package" "$version"

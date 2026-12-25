@@ -159,7 +159,9 @@ flowchart TB
     subgraph CI[CI and release]
         Build[Build and package jobs] --> Sign[Signing jobs, environment production]
         Sign --> Registry[Release registry]
+        Mirror[Mirror job, environment github]
     end
+    GitHub[GitHub: mirror, releases]
     Browser -->|IP rules, session or token, CSRF, route policy| Server
     Server --> DB
     Woven <-->|mutual TLS 1.3, internal CA pinned at enrollment| Server
@@ -170,14 +172,17 @@ flowchart TB
     Woven -->|HMAC proof, confined reads| Shim
     Shim --> Game
     Registry -->|signed manifest, signed packages| Server
+    Mirror -->|main, develop, v* tags| GitHub
+    GitHub -->|signed manifest, signed packages| Server
 ```
 
 - Browser to server: IP allow and deny rules before anything else, then sessions, CSRF protection and authorisation on every resource. The client address comes only from the socket peer or, for a peer in `http.trusted_proxies`, from its forwarding header ([request path](#request-path-of-the-browser-listener)).
 - Server to Woven: mutual TLS 1.3 with certificates from the server's internal CA, which Woven pins at enrollment. A rogue Woven or a rogue server is refused, a revoked host is closed, and every inbound frame is attributed to the host of the certificate, never to an id in the payload ([security.md](security.md#woven-listener)).
-- Server and Woven to the update source: updates are signed and verified before install, by the component and again by the privileged update helper, whose trust state is authoritative ([security.md](security.md#update-signing)).
+- Server and Woven to the update source: release builds check GitHub, `0.1.0` and servers set to it check the GitLab registry. Neither host is trusted: updates are signed and verified before install, by the component and again by the privileged update helper, whose trust state is authoritative ([security.md](security.md#update-signing)).
 - Server and Woven to the update helper: the component can only start its own helper (polkit rule or service DACL) and pass nothing but files in its spool. The helper reads the spool without following links or writing there, re-verifies the signed manifest and artifact with its embedded keys and its own trust state, and selects the artifact by its root-owned `install-kind` file and compiled target ([ADR 0004](adr/0004-privileged-update-helper.md)).
 - Woven to game processes: game servers, their mods and the shim are untrusted code. They run as `gameweaver-game`, and Woven reads game-writable files only through confined, link-refusing reads ([ADR 0002](adr/0002-game-process-isolation.md)).
-- CI to release artifacts: release signing and build integrity. Only four `main`-only jobs in environment `production` can read the minisign and rpm signing keys (`scripts/ci/check-environment-scope.sh`); the Woven bundle is signed before the server packages that carry it are built, and `SHA256SUMS` and `manifest.json` after every package exists ([release.md](release.md#packaging-signing-and-sbom)). A release dry run (a web pipeline on `develop`) signs with a throwaway key made in the job, holds no production-scoped variable and writes only to the `gameweaver-dryrun` packages ([release.md](release.md#release-dry-run)).
+- CI to release artifacts: release signing and build integrity. Only four `main`-only jobs in environment `production` can read the minisign and rpm signing keys (`scripts/ci/check-environment-scope.sh`); the Woven bundle is signed before the server packages that carry it are built, and `SHA256SUMS` and both update manifests after every package exists ([release.md](release.md#packaging-signing-and-sbom)). A release dry run (a web pipeline on `develop`) signs with a throwaway key made in the job, holds no production-scoped variable and writes only to the `gameweaver-dryrun` packages ([release.md](release.md#release-dry-run)).
+- CI to GitHub: GitLab is the source and GitHub holds a copy. Only jobs of environment `github` on protected branches get `WT_GITHUB_MIRROR_TOKEN`, which reaches every repository of its account; `scripts/lib/github.sh` confines it to this one, and no build reads anything from the mirror ([ci.md](ci.md#github-mirror)). Whoever controls the GitHub repository can withhold a release but not forge one, because the signing keys never leave the signing jobs.
 - Third-party downloads (SteamCMD, game files, vendor URLs, version-check hosts): fetched through the SSRF-guarded client or an allowlist and verified by hash before use.
 - Server to notification destinations: webhook and Discord URLs are chosen by Admins with `settings.manage`, sealed at rest, vetted against the outbound policy when saved and on every request (https only unless the host is on `net.allowed_private_hosts`, private and reserved addresses refused, no redirects followed, replies read up to 16 KiB and discarded). Account owners of a server or host may add personal channels under the same checks; they receive only events about entities their owner owns. Webhook bodies are signed with HMAC-SHA-256 under a per-channel secret ([realtime.md](realtime.md#notification-channels)).
 
@@ -190,13 +195,13 @@ flowchart LR
     Build --> W1[Wave 1: Woven packages]
     W1 --> Bundle[woven-bundle.json] --> SignB[release:sign-woven-bundle]
     SignB --> W2[Wave 2: server packages carry the signed bundle]
-    W2 --> Asm[release:assemble: manifest.json, SHA256SUMS]
+    W2 --> Asm[release:assemble: both update manifests, SHA256SUMS]
     Asm --> Sign[release:sign]
     Sign --> Pub[release:publish: registry, tag, release page, latest pointer]
     Pub -.-> Clients[Server, Woven, install scripts verify with the embedded keys]
 ```
 
-The signing key is the only secret in the path. It reaches two `main`-only jobs through environment `production`, the rpm key two more, and the dry run and develop pipelines use throwaway keys the release binaries do not trust. Clients never trust the registry or the runner: they trust the two public keys embedded at build time, so a replaced file fails verification. Job order: [ci.md](ci.md#packaging-and-signing); files and verification: [release.md](release.md#packaging-signing-and-sbom); key custody and compromise: [release-keys.md](release-keys.md).
+The signing key is the only secret that decides what clients install. It reaches two `main`-only jobs through environment `production`, the rpm key two more, and the dry run and develop pipelines use throwaway keys the release binaries do not trust. Clients never trust the registry or the runner: they trust the two public keys embedded at build time, so a replaced file fails verification. Job order: [ci.md](ci.md#packaging-and-signing); files and verification: [release.md](release.md#packaging-signing-and-sbom); key custody and compromise: [release-keys.md](release-keys.md).
 
 ## Server module map
 
@@ -257,15 +262,15 @@ The `updates` module checks for releases, drives the server's own update and rol
 
 Update check flow (job `updates.check`, every 12 h, and `POST /api/v1/updates/check`):
 
-1. With `updates.check_enabled` off nothing is fetched. Otherwise the SSRF-guarded client GETs `updates.manifest_url` and `<url>.minisig2` (no telemetry, no install id). The default URL is set at build time (`GW_UPDATE_MANIFEST_URL`); a build without it checks only once an admin sets the URL
-2. `gw_update::verify` checks the signature with the embedded keys, the schema, the `release` scope and the version policy against the trust state in the helper's published status. A manifest that is not newer is shown as the latest release; one that fails verification offers nothing and alerts holders of `system.update` in-app (once a day per error)
+1. With `updates.check_enabled` off nothing is fetched. Otherwise the SSRF-guarded client GETs `updates.manifest_url` and `<url>.minisig2` (no telemetry, no install id). The default URL is set at build time (`GW_UPDATE_MANIFEST_URL`, `manifest-github.json` of the newest GitHub release in release builds) and a value an admin sets always wins; a build without it checks only once an admin sets the URL. GitHub answers with redirects: at most three are followed and each target is checked again
+2. When the signature does not match the manifest, both are fetched once more, because a release can be published between the two requests. `gw_update::verify` checks the signature with the embedded keys, the schema, the `release` scope and the version policy against the trust state in the helper's published status. A manifest that is not newer is shown as the latest release; one that fails verification offers nothing and alerts holders of `system.update` in-app (once a day per error)
 3. The verified bytes go to `update-check.json` in the data dir, so Apply re-verifies exactly what the admin saw
 4. A new version dispatches `update_available` once per version to enabled accounts holding a global `system.update`, through the notification `Dispatcher` (preferences apply). With `updates.auto_install` on, the job starts an apply, which never sends the no-database-rollback acknowledgement and skips versions that failed before
 
 Self-update flow (`POST /api/v1/updates/apply`, step-up `updates`):
 
 1. Pre-check, before anything is downloaded, stopped or snapshotted: install kind from the root- or Administrators-owned `install-kind` file (Docker and unmanaged installs get 409 `docker_install` or `self_update_unavailable` with instructions), the cached manifest re-verified, failed versions (409 `version_previously_failed` unless `confirm_failed_version`), PostgreSQL client tools of the server's major version from `updates.pg_bin_dir` or root-owned `PATH` entries and the role's privileges (409 `pg_tools_missing` or `pg_restore_not_permitted` unless `ack_no_db_rollback`), and free disk space
-2. Download into the helper spool (`/var/lib/gameweaver/updates` on Linux, `%ProgramData%\Gameweaver\Server\updates` on Windows): manifest, signature, the server artifact, the `gameweaver-update-helper` package for deb and rpm, and for deb, rpm and NSIS the installed release's package with its signed `SHA256SUMS` as `previous-*` (best effort; without it the helper uses its cached copy, which `install.sh` and `gw-update-helper seed-package` fill at install time and every confirmed update refreshes, or refuses before stopping anything)
+2. Download into the helper spool (`/var/lib/gameweaver/updates` on Linux, `%ProgramData%\Gameweaver\Server\updates` on Windows): manifest, signature, the server artifact, the `gameweaver-update-helper` package for deb and rpm, and for deb, rpm and NSIS the installed release's package with its signed `SHA256SUMS` as `previous-*`, from the host of the new package: the directory `<version>/` or `v<version>/` in its URL is replaced by the installed version (best effort; without it the helper uses its cached copy, which `install.sh` and `gw-update-helper seed-package` fill at install time and every confirmed update refreshes, or refuses before stopping anything)
 3. Maintenance mode: mutating `/api/` requests get 503 `maintenance` (sign-out excepted), the job scheduler pauses and the Woven ingest closes
 4. Snapshot: SQLite `VACUUM INTO`, PostgreSQL `pg_dump --format=custom --schema=<schema>`, with the newest audit time as the high-water mark; older snapshots are pruned to `updates.keep_snapshots` after a confirmed update
 5. `update-request.json` (with `health_timeout_secs` from `updates.health_timeout_secs`) and the helper start (`systemctl start --no-block gameweaver-update@server.service` or `StartService GameweaverUpdateServer`). From here the server polls the published status

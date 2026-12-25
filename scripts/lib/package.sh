@@ -36,6 +36,10 @@ is_plain_release() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 # NSIS setups exist for X.Y.Z releases and develop snapshots only (package-nsis.sh).
 builds_nsis() { is_plain_release "$1" || is_dev_snapshot "$1"; }
 
+# True for a version that has manifest-github.json next to manifest.json. Snapshots are never on
+# GitHub, and 0.1.0 was published before the file existed; its files are immutable.
+has_github_manifest() { ! is_dev_snapshot "$1" && [[ "$1" != 0.1.0 ]]; }
+
 # True on a main pipeline without a release VERSION: release:prepare found nothing to release, so
 # the packaging, assembly and signing jobs succeed without producing anything.
 no_release_on_main() {
@@ -67,6 +71,35 @@ registry_base() {
     [[ -z "$base" || "$base" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+-]+)*/?$ ]] ||
         die "GW_REGISTRY_BASE must be an https URL with a lower-case host and no credentials, query or fragment"
     printf '%s' "${base%/}"
+}
+
+# The releases page of the public repository on GitHub (GW_GITHUB_REPOSITORY, <owner>/<name>).
+# The files of a release are under <page>/download/v<version>/, those of the newest one that is
+# neither a draft nor a pre-release also under <page>/latest/download/.
+github_releases_url() {
+    local repository="${GW_GITHUB_REPOSITORY:-}"
+    [[ "$repository" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] ||
+        die "GW_GITHUB_REPOSITORY must be <owner>/<name>"
+    printf 'https://github.com/%s/releases' "$repository"
+}
+
+# What every artifact URL of a release manifest starts with: the generic registry in manifest.json,
+# GitHub in manifest-github.json.
+manifest_url_prefix() { # manifest-name version
+    local base package
+    case "$1" in
+        manifest.json)
+            base="$(registry_base)" || exit 1
+            [[ -n "$base" ]] || die "no registry base: set GW_REGISTRY_BASE or run in CI (CI_API_V4_URL, CI_PROJECT_ID)"
+            package="$(registry_package "$2")" || exit 1
+            printf '%s/%s/%s/' "$base" "$package" "$2"
+            ;;
+        manifest-github.json)
+            base="$(github_releases_url)" || exit 1
+            printf '%s/download/v%s/' "$base" "$2"
+            ;;
+        *) die "unknown release manifest $1" ;;
+    esac
 }
 
 # The generated THIRD_PARTY_LICENSES.md every package carries (scripts/ci/licenses.sh, the
@@ -138,7 +171,7 @@ release_timestamp() {
     date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ
 }
 
-# Release notes page of a release; empty for snapshots or without CI_PROJECT_URL.
+# GitLab release notes page of a release; empty for snapshots or without CI_PROJECT_URL.
 notes_url_for() {
     local version="$1" project="${CI_PROJECT_URL:-}"
     if is_dev_snapshot "$version" || [[ -z "$project" ]]; then
@@ -192,6 +225,34 @@ manifest_entries() {
 manifest_field() { # file name
     sed -n "s/^  \"$2\": \"\\([^\"]*\\)\",\$/\\1/p" "$1" | head -n 1
 }
+
+# A manifest without the parts that depend on where its files are: the given start of every artifact
+# URL and notes_url.
+manifest_without_addresses() { # file url-prefix
+    awk -v prefix="\"url\": \"$2" '
+        /^  "notes_url": / { next }
+        { at = index($0, prefix) }
+        at { $0 = substr($0, 1, at - 1) "\"url\": \"" substr($0, at + length(prefix)) }
+        { print }' "$1"
+}
+
+# Fails unless manifest.json and manifest-github.json describe the same release: the same version,
+# floor, date, artifacts, file names, hashes and sizes, at their two addresses.
+check_manifests_agree() { # dir version
+    local gitlab github difference
+    gitlab="$(manifest_url_prefix manifest.json "$2")" || exit 1
+    github="$(manifest_url_prefix manifest-github.json "$2")" || exit 1
+    difference="$(diff <(manifest_without_addresses "$1/manifest.json" "$gitlab") \
+        <(manifest_without_addresses "$1/manifest-github.json" "$github"))" || {
+        printf '%s\n' "$difference" >&2
+        die "manifest.json (left) and manifest-github.json (right) disagree"
+    }
+}
+
+# The value stamped into an install.sh line: NAME='value' # stamp:<marker>
+stamp_sh() { sed -n "s/^[A-Z0-9_]*='\\([^']*\\)' # stamp:$2\$/\\1/p" "$1"; }
+# The value stamped into an install.ps1 line: ... = "value" # stamp:<marker>
+stamp_ps1() { tr -d '\r' <"$1" | sed -n "s/^.* = \"\\([^\"]*\\)\" # stamp:$2\$/\\1/p"; }
 
 # The bundle and release file names of each artifact kind (package-tarball.sh, package-nfpm.sh,
 # package-zip.ps1, package-nsis.sh and the checker copies).

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Writes <dir>/SHA256SUMS over every release file in <dir>: tarballs, deb, rpm, zips, NSIS setup
-# executables, the four gameweaver-verify checkers, the SBOMs, manifest.json, woven-bundle.json
-# and its .minisig2, the rpm signing public key and the runner provenance metadata.
+# executables, the four gameweaver-verify checkers, the SBOMs, manifest.json, manifest-github.json,
+# woven-bundle.json and its .minisig2, the rpm signing public key and the runner provenance metadata.
 #
 # Usage: scripts/ci/checksums.sh <dir>
 #
 # Every regular file directly in <dir> is listed, sorted by name, in `sha256sum` text format
 # ("<hash>  <name>"), so `sha256sum --check SHA256SUMS` works in the release directory. Left out:
-# SHA256SUMS itself and the signatures made after it (SHA256SUMS.minisig2, manifest.json.minisig2).
+# SHA256SUMS itself and the signatures made after it (SHA256SUMS.minisig2, manifest.json.minisig2,
+# manifest-github.json.minisig2).
 # Subdirectories and links fail the run: the release directory is flat.
 #
 # Output: <dir>/SHA256SUMS; the log prints its content and SHA-256.
@@ -22,7 +23,7 @@ names=()
 while IFS= read -r entry; do
     name="${entry#./}"
     case "$name" in
-        SHA256SUMS | SHA256SUMS.minisig2 | manifest.json.minisig2) continue ;;
+        SHA256SUMS | SHA256SUMS.minisig2 | manifest.json.minisig2 | manifest-github.json.minisig2) continue ;;
     esac
     [[ -f "$name" && ! -L "$name" ]] || die "$1/$name is not a regular file; the release directory must be flat"
     [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || die "unexpected file name in the release: $name"

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Shared helpers for the publishing scripts (upload-generic.sh, create-tag.sh, create-release.sh,
-# cleanup-snapshots.sh) and the release assembly check of the baked update manifest URL. Source
-# this file after common.sh; do not execute it.
+# cleanup-snapshots.sh) and the release assembly checks of the addresses the binaries and install
+# scripts carry. Source this file after common.sh; do not execute it.
 #
 # Generic registry layout (<base> = $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic):
 #   <base>/gameweaver/<version>/<file>          every file of a release, immutable
 #   <base>/gameweaver-latest/stable/<file>      manifest.json and manifest.json.minisig2 of the
-#                                               newest release, replaced by each release; the
-#                                               default update check URL of release builds
+#                                               newest release, replaced by each release. 0.1.0
+#                                               installs check this address and can use no other,
+#                                               so it stays and its manifest keeps registry URLs
 #   <base>/gameweaver-dev/<snapshot>/<file>     develop snapshots 0.0.0-dev.<commit>, deleted after
 #                                               7 days by cleanup-snapshots.sh
 #   <base>/gameweaver-dryrun[-latest]/...       the same for the release dry run
@@ -25,6 +26,9 @@ source "$GW_ROOT/scripts/lib/gitlab.sh"
 readonly GW_LATEST_VERSION="stable"
 # Release files: flat names, also valid generic package file names.
 readonly GW_RELEASE_FILE_PATTERN='^[A-Za-z0-9][A-Za-z0-9._+-]*$'
+# The part of them that GitHub keeps. It renames an asset with another character or a trailing
+# period, and SHA256SUMS, the manifest and the install scripts would then name a missing file.
+readonly GW_GITHUB_FILE_PATTERN='^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9_-])?$'
 
 # The pointer package of a release package; snapshots have none.
 latest_package() { # registry package
@@ -35,13 +39,20 @@ latest_package() { # registry package
     esac
 }
 
-# The URL release builds bake in as the default update check (GW_UPDATE_MANIFEST_URL).
-latest_manifest_url() { # version
+# The URL release builds bake in as the default update check (GW_UPDATE_MANIFEST_URL): the newest
+# release on GitHub, or the pointer package of the release dry run, which is never on GitHub.
+default_manifest_url() { # version
     local base package
+    package="$(registry_package "$1")" || exit 1
+    if [[ "$package" == gameweaver ]]; then
+        base="$(github_releases_url)" || exit 1
+        printf '%s/latest/download/manifest-github.json' "$base"
+        return 0
+    fi
     base="$(registry_base)" || exit 1
     [[ -n "$base" ]] || die "no registry base: set GW_REGISTRY_BASE or run in CI (CI_API_V4_URL, CI_PROJECT_ID)"
-    package="$(registry_package "$1")" || exit 1
-    printf '%s/%s/%s/manifest.json' "$base" "$(latest_package "$package")" "$GW_LATEST_VERSION"
+    package="$(latest_package "$package")" || exit 1
+    printf '%s/%s/%s/manifest.json' "$base" "$package" "$GW_LATEST_VERSION"
 }
 
 # The generic package upload URL of a file, from the API base of gitlab_init.
@@ -60,43 +71,85 @@ release_files() { # dir
     done < <(find "$1" -mindepth 1 -maxdepth 1 | LC_ALL=C sort)
 }
 
+# Fails when a file name of a release (one per line) is not one GitHub keeps; a snapshot is never
+# there and may use every name release_files accepts.
+check_release_names() { # version names
+    local name
+    if is_dev_snapshot "$1"; then return 0; fi
+    while IFS= read -r name; do
+        [[ "$name" =~ $GW_GITHUB_FILE_PATTERN ]] || die "GitHub would rename the release file $name"
+    done <<<"$2"
+}
+
 # Checks a release directory before anything is published:
+#   - every file name is one GitHub keeps
 #   - SHA256SUMS lists every file except itself and the signatures made after it, and matches
-#   - manifest.json is for <version> and every artifact URL is under <base>/<package>/<version>/
-#   - with <signed> 1: SHA256SUMS.minisig2 and manifest.json.minisig2 exist and verify with
-#     minisign against GW_RELEASE_PUBKEY (default keys/release-signing.pub)
+#   - manifest.json, and manifest-github.json for versions that have it (has_github_manifest), are
+#     for <version>, every artifact URL is under the address of that manifest and names a file
+#     SHA256SUMS lists with the same hash, and the two agree
+#   - with <signed> 1: SHA256SUMS and every manifest have a .minisig2 that verifies with minisign
+#     against GW_RELEASE_PUBKEY (default keys/release-signing.pub)
 check_release_dir() { # dir version signed
-    local dir="$1" version="$2" signed="$3" name prefix url listed names
+    local dir="$1" version="$2" signed="$3" name listed names manifests=(manifest.json)
     [[ -d "$dir" ]] || die "no release directory $dir"
-    [[ -f "$dir/SHA256SUMS" && -f "$dir/manifest.json" ]] || die "$dir lacks SHA256SUMS or manifest.json"
+    if has_github_manifest "$version"; then
+        manifests+=(manifest-github.json)
+    elif [[ -e "$dir/manifest-github.json" || -e "$dir/manifest-github.json.minisig2" ]]; then
+        die "$dir holds a manifest-github.json, which $version does not have"
+    fi
+    for name in SHA256SUMS "${manifests[@]}"; do
+        [[ -f "$dir/$name" ]] || die "$dir lacks $name"
+    done
     listed="$(sed -n 's/^[0-9a-f]\{64\}  \(.*\)$/\1/p' "$dir/SHA256SUMS")"
     names="$(release_files "$dir")" || exit 1
+    check_release_names "$version" "$names"
     while IFS= read -r name; do
-        case "$name" in SHA256SUMS | SHA256SUMS.minisig2 | manifest.json.minisig2) continue ;; esac
+        case "$name" in SHA256SUMS | SHA256SUMS.minisig2 | manifest.json.minisig2 | manifest-github.json.minisig2) continue ;; esac
         grep -qxF -- "$name" <<<"$listed" || die "$name is not listed in SHA256SUMS"
     done <<<"$names"
     (cd "$dir" && sha256sum -c SHA256SUMS >/dev/null 2>&1) || die "a file in $dir does not match SHA256SUMS"
 
-    [[ "$(manifest_field "$dir/manifest.json" version)" == "$version" ]] ||
-        die "manifest.json is for version $(manifest_field "$dir/manifest.json" version), not $version"
-    prefix="$(registry_base)/$(registry_package "$version")/$version/"
-    [[ "$prefix" == https://* ]] || die "no registry base for the manifest check"
-    while read -r _ url _ _; do
-        [[ "$url" == "$prefix"* ]] || die "manifest.json points at $url, outside $prefix"
-    done < <(manifest_entries "$dir/manifest.json")
+    for name in "${manifests[@]}"; do check_manifest_addresses "$dir" "$name" "$version"; done
+    if [[ "${#manifests[@]}" == 2 ]]; then check_manifests_agree "$dir" "$version"; fi
+    for name in "${manifests[@]}"; do check_manifest_files "$dir" "$name" "$version"; done
 
     if [[ "$signed" == 1 ]]; then
         local key="${GW_RELEASE_PUBKEY:-$GW_ROOT/keys/release-signing.pub}" file
         require_cmd minisign
         [[ -f "$key" ]] || die "no public key $key"
-        for file in SHA256SUMS manifest.json; do
+        for file in SHA256SUMS "${manifests[@]}"; do
             [[ -f "$dir/$file.minisig2" ]] || die "$dir/$file is not signed"
             minisign -V -q -m "$dir/$file" -x "$dir/$file.minisig2" -p "$key" >/dev/null ||
                 die "$dir/$file.minisig2 does not verify with $key"
         done
-        log_ok "SHA256SUMS and manifest.json signatures verify with ${key##*/}"
+        log_ok "the signatures of SHA256SUMS and ${manifests[*]} verify with ${key##*/}"
     fi
-    log_ok "$dir: $(wc -l <<<"$names" | tr -d ' ') files match SHA256SUMS; manifest.json is for $version under $prefix"
+    log_ok "$dir: $(wc -l <<<"$names" | tr -d ' ') files match SHA256SUMS; ${manifests[*]} for $version"
+}
+
+# A manifest is for the version, and every artifact URL is under its address.
+check_manifest_addresses() { # dir name version
+    local found prefix url entries
+    found="$(manifest_field "$1/$2" version)"
+    [[ "$found" == "$3" ]] || die "$2 is for version $found, not $3"
+    prefix="$(manifest_url_prefix "$2" "$3")" || exit 1
+    entries="$(manifest_entries "$1/$2")"
+    [[ -n "$entries" ]] || die "$2 lists no artifact"
+    while read -r _ url _ _; do
+        [[ "$url" == "$prefix"* ]] || die "$2 points at $url, outside $prefix"
+    done <<<"$entries"
+    log_info "$2: artifacts under $prefix"
+}
+
+# Every artifact of a manifest is a file SHA256SUMS lists, with the same hash and size.
+check_manifest_files() { # dir name version
+    local prefix url sha size file
+    prefix="$(manifest_url_prefix "$2" "$3")" || exit 1
+    while read -r _ url sha size; do
+        file="${url#"$prefix"}"
+        grep -qxF -- "$sha  $file" "$1/SHA256SUMS" || die "$2 lists $file with a SHA-256 that is not in SHA256SUMS"
+        [[ "$(size_of "$1/$file")" == "$size" ]] || die "$2 lists $file with $size bytes, not its size"
+    done < <(manifest_entries "$1/$2")
 }
 
 # The description of a release: the notes file, then a "Downloads" section that says the server
@@ -107,7 +160,10 @@ check_release_dir() { # dir version signed
 # links or mentions in the notes rewrites them in the notes file it passes.
 # shellcheck disable=SC2016 # the backticks are Markdown code spans
 write_release_description() { # notes out version image
-    local notes="$1" out="$2" version="$3" image="$4" moving=""
+    local notes="$1" out="$2" version="$3" image="$4" moving="" update_manifests='manifest `manifest.json`'
+    if has_github_manifest "$version"; then
+        update_manifests='manifests `manifest.json` (files on GitLab) and `manifest-github.json` (files on GitHub)'
+    fi
     # docker-build.sh moves latest-v<major> for X.Y.Z releases only
     if is_plain_release "$version"; then moving=", also tagged \`latest-v${version%%.*}\`"; fi
     {
@@ -116,7 +172,7 @@ write_release_description() { # notes out version image
         printf 'Every server package (tarball, .deb, .rpm, zip, setup program and the server image) includes the Woven bundle of the same version, %s, so the server can install and update Woven on your hosts.\n\n' "$version"
         printf -- '- Linux: server, Woven and update helper tarballs, .deb and .rpm packages for x86_64 (tested) and aarch64\n'
         printf -- '- Windows: server and Woven zips and setup programs for x64 (tested) and arm64\n'
-        printf -- '- Checksums and signatures: `SHA256SUMS` with its signature `SHA256SUMS.minisig2`, the update manifest `manifest.json`, the Woven bundle manifest `woven-bundle.json` with their signatures, and the rpm signing key `RPM-GPG-KEY-gameweaver`\n'
+        printf -- '- Checksums and signatures: `SHA256SUMS` with its signature `SHA256SUMS.minisig2`, the update %s, the Woven bundle manifest `woven-bundle.json` with their signatures, and the rpm signing key `RPM-GPG-KEY-gameweaver`\n' "$update_manifests"
         printf -- '- `gameweaver-verify-%s-<target>`: the signature checker the install scripts use. Run `gameweaver-verify-%s-<target> verify SHA256SUMS SHA256SUMS.minisig2`, then `sha256sum --check --ignore-missing SHA256SUMS`. minisign 2.0 or newer is an optional independent check with `release-signing.pub` from the repository: `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -p release-signing.pub`\n' "$version" "$version"
         printf -- '- SBOMs: CycloneDX files for every shipped crate and the web app\n'
         if [[ -n "$image" ]]; then
@@ -134,8 +190,8 @@ release_link() { # file
             printf 'other Checksums and signatures: %s (signature checker the install scripts use)' "$file" ;;
         gameweaver-*-setup.exe | gameweaver-*.zip) printf 'package Windows: %s' "$file" ;;
         gameweaver-*.tar.gz | gameweaver-*.deb | gameweaver-*.rpm) printf 'package Linux: %s' "$file" ;;
-        SHA256SUMS | SHA256SUMS.minisig2 | manifest.json | manifest.json.minisig2 | woven-bundle.json | \
-            woven-bundle.json.minisig2 | RPM-GPG-KEY-gameweaver)
+        SHA256SUMS | SHA256SUMS.minisig2 | manifest.json | manifest.json.minisig2 | manifest-github.json | \
+            manifest-github.json.minisig2 | woven-bundle.json | woven-bundle.json.minisig2 | RPM-GPG-KEY-gameweaver)
             printf 'other Checksums and signatures: %s' "$file" ;;
         *.cdx.json) printf 'other SBOM: %s' "$file" ;;
         *-metadata.json) printf 'other Provenance: %s' "$file" ;;
@@ -145,20 +201,21 @@ release_link() { # file
     esac
 }
 
-# Release builds embed the latest pointer URL as the default update check (GW_UPDATE_MANIFEST_URL,
-# set from GW_RELEASE_MANIFEST_URL by the release build jobs). Fails unless GW_RELEASE_MANIFEST_URL
-# equals the pointer the publish job writes and every gw-server of the release carries it.
-# Develop snapshots are built without it and skipped.
+# Release builds embed the default update check URL (GW_UPDATE_MANIFEST_URL, set from
+# GW_RELEASE_MANIFEST_URL by the release build jobs). Fails unless GW_RELEASE_MANIFEST_URL is the
+# address of default_manifest_url and every gw-server of the release carries it. Develop snapshots
+# are built without it and skipped.
 check_baked_manifest_url() { # dist version
-    local dist="$1" version="$2" want target file
+    local dist="$1" version="$2" want expected target file
     if is_dev_snapshot "$version"; then
         log_skip "develop snapshot: no update manifest URL is baked in"
         return 0
     fi
     want="${GW_RELEASE_MANIFEST_URL:-}"
     [[ -n "$want" ]] || die "GW_RELEASE_MANIFEST_URL is not set; release builds must bake in the update manifest URL"
-    [[ "$want" == "$(latest_manifest_url "$version")" ]] ||
-        die "GW_RELEASE_MANIFEST_URL ($want) is not the pointer the publish job writes ($(latest_manifest_url "$version"))"
+    expected="$(default_manifest_url "$version")" || exit 1
+    [[ "$want" == "$expected" ]] ||
+        die "GW_RELEASE_MANIFEST_URL ($want) is not the update check address of $(registry_package "$version") ($expected)"
     for target in "${GW_LINUX_TARGETS[@]}" "${GW_WINDOWS_TARGETS[@]}"; do
         file="$dist/$target/gw-server"
         [[ "$target" == *-windows-* ]] && file="$file.exe"
@@ -166,4 +223,26 @@ check_baked_manifest_url() { # dist version
         grep -qF -- "$want" "$file" || die "$file was built without GW_UPDATE_MANIFEST_URL=$want"
     done
     log_ok "every gw-server checks $want by default"
+}
+
+# install.sh and install.ps1 download from the address they are stamped with: GitHub for a release
+# (GW_DOWNLOAD_BASE of the packaging jobs), the generic registry for snapshots and the dry run.
+# Fails when either script of <dir> carries another one.
+check_stamped_registry() { # dir version
+    local package expected stamped name
+    package="$(registry_package "$2")" || exit 1
+    if [[ "$package" == gameweaver ]]; then
+        expected="$(github_releases_url)/download" || exit 1
+    else
+        expected="$(registry_base)" || exit 1
+    fi
+    for name in install.sh install.ps1; do
+        if [[ "$name" == *.ps1 ]]; then
+            stamped="$(stamp_ps1 "$1/$name" registry)"
+        else
+            stamped="$(stamp_sh "$1/$name" registry)"
+        fi
+        [[ -n "$stamped" && "$stamped" == "$expected" ]] || die "$name downloads from '$stamped', not from $expected"
+    done
+    log_ok "install.sh and install.ps1 download from $expected"
 }

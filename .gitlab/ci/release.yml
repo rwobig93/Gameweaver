@@ -32,11 +32,13 @@
 variables:
   # The public mirror on GitHub, <owner>/<name> (scripts/lib/github.sh).
   GW_GITHUB_REPOSITORY: rwobig93/Gameweaver
-  # The default update check URL of release builds: the manifest in the latest pointer package.
+  # The default update check URL of release builds: the manifest of the newest release on GitHub.
   # build:linux-release and build:windows on main pass it as GW_UPDATE_MANIFEST_URL, and
   # release:assemble fails when a release gw-server does not carry it (scripts/lib/publish.sh).
-  GW_RELEASE_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-latest/stable/manifest.json
-  # The same pointer in the throwaway package of the dry run; its builds and publishing use it instead.
+  # Installs of 0.1.0 check the gameweaver-latest pointer package on GitLab, which stays published.
+  GW_RELEASE_MANIFEST_URL: https://github.com/${GW_GITHUB_REPOSITORY}/releases/latest/download/manifest-github.json
+  # The pointer in the throwaway package of the dry run, which is never on GitHub; its builds and
+  # publishing use it instead.
   GW_DRYRUN_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-dryrun-latest/stable/manifest.json
 
 #region prepare
@@ -278,7 +280,7 @@ release:test-publish:
   stage: test
   image: $PIPELINE_IMAGE_DIGEST
   needs: []
-  timeout: 5m
+  timeout: 10m
   variables:
     PREFLIGHT_TOOLS: "node git curl minisign"
   rules:
@@ -334,7 +336,7 @@ dryrun:sign-woven-bundle:
       - woven-bundle/woven-bundle.json.minisig2
       - dryrun-signing/
 
-# Signing point 2: SHA256SUMS and manifest.json with the same test key.
+# Signing point 2: SHA256SUMS and both update manifests with the same test key.
 dryrun:sign:
   extends: [.dryrun]
   stage: package
@@ -351,13 +353,14 @@ dryrun:sign:
     GW_REGISTRY_PACKAGE: gameweaver-dryrun
   script:
     - bash scripts/ci/dryrun.sh guard
-    - bash scripts/ci/sign.sh --test-key dryrun-signing dist/release/SHA256SUMS dist/release/manifest.json
+    - bash scripts/ci/sign.sh --test-key dryrun-signing dist/release/SHA256SUMS dist/release/manifest.json dist/release/manifest-github.json
   artifacts:
     name: dryrun-release-signatures
     expire_in: 1 day
     paths:
       - dist/release/SHA256SUMS.minisig2
       - dist/release/manifest.json.minisig2
+      - dist/release/manifest-github.json.minisig2
       - dryrun-signing/test.pub
 
 # Real uploads to gameweaver-dryrun and the dry-run pointer; tag and release in print-only mode.

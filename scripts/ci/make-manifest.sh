@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# Writes the release update manifest <dir>/manifest.json (update manifest schema 1, scope
-# "release"): one "<component>-<kind>-<target>" entry per server, Woven and update-helper package
-# with its generic registry URL, SHA-256 and size. The manifest is an ordinary release artifact;
-# release:sign signs it and it never expires.
+# Writes the release update manifests (update manifest schema 1, scope "release"): one
+# "<component>-<kind>-<target>" entry per server, Woven and update-helper package with its URL,
+# SHA-256 and size. They are ordinary release artifacts; release:sign signs them and they never
+# expire.
+#   <dir>/manifest.json         files in the generic registry; installs of 0.1.0 can use no other
+#   <dir>/manifest-github.json  the same release on GitHub, the default of release builds; not
+#                               written for develop snapshots, which are never on GitHub
+# Only the start of the artifact URLs and notes_url differ between them (check_manifests_agree).
 #
 # Usage: scripts/ci/make-manifest.sh <dir>
 #   <dir>  the release directory from collect-release.sh (packages and woven-bundle.json)
 #
 # URLs: <registry base>/<package>/<version>/<file>, the generic registry layout of the publish job
 # (base from GW_REGISTRY_BASE or CI_API_V4_URL and CI_PROJECT_ID; package from
-# GW_REGISTRY_PACKAGE, else gameweaver or gameweaver-dev for snapshots).
+# GW_REGISTRY_PACKAGE, else gameweaver or gameweaver-dev for snapshots), and
+# https://github.com/<GW_GITHUB_REPOSITORY>/releases/download/v<version>/<file>.
 # min_version_allowed comes from release/min-version (a develop snapshot uses its own version);
-# released_at is the commit time; notes_url is the GitLab release page of a release.
+# released_at is the commit time; notes_url is the release page on the same host.
 # Every Woven and update-helper entry must carry the same file, SHA-256 and size as in
 # woven-bundle.json, so hosts get the same bytes from the server bundle and from the release.
 #
-# Output: <dir>/manifest.json; the log prints the version and the manifest SHA-256.
+# Output: the manifests; the log prints the version and the SHA-256 of each.
 # Exit: 0 written, or skipped on a main pipeline without VERSION; 1 a missing file, no registry
-#   base or a difference from the bundle manifest.
+#   base, no GitHub repository or a difference from the bundle manifest.
 # shellcheck source=../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 # shellcheck source=../lib/package.sh
@@ -29,12 +34,8 @@ main() {
     cd "$GW_ROOT" || exit 1
     if no_release_on_main; then return 0; fi
 
-    local version base package prefix
+    local version
     version="$(package_version)"
-    base="$(registry_base)"
-    [[ -n "$base" ]] || die "no registry base: set GW_REGISTRY_BASE or run in CI (CI_API_V4_URL, CI_PROJECT_ID)"
-    package="$(registry_package "$version")"
-    prefix="$base/$package/$version"
     [[ -f "$dir/woven-bundle.json" ]] || die "$dir has no woven-bundle.json"
     [[ "$(manifest_field "$dir/woven-bundle.json" version)" == "$version" ]] ||
         die "woven-bundle.json is for version $(manifest_field "$dir/woven-bundle.json" version), not $version"
@@ -47,7 +48,7 @@ main() {
         [[ -f "$dir/$file" ]] || die "missing release file $file"
         sha="$(sha256_of "$dir/$file")"
         size="$(size_of "$dir/$file")"
-        printf '%s %s %s %s\n' "$component-$kind-$target" "$prefix/$file" "$sha" "$size" >>"$WORK/entries"
+        printf '%s %s %s %s\n' "$component-$kind-$target" "$file" "$sha" "$size" >>"$WORK/entries"
         if [[ "$component" != server ]]; then
             printf '%s %s %s %s\n' "$component-$kind-$target" "$file" "$sha" "$size" >>"$WORK/woven"
         fi
@@ -62,12 +63,25 @@ main() {
         die "the Woven entries differ from woven-bundle.json (left: bundle, right: release files)"
     fi
 
-    local min notes
-    min="$(min_version_for "$version")" || exit 1
+    local notes
+    MIN="$(min_version_for "$version")" || exit 1
+    log_info "release version $version, registry package $(registry_package "$version")"
     notes="$(notes_url_for "$version")" || exit 1
-    write_manifest "$dir/manifest.json" release "$version" "$min" "$notes" "$WORK/entries"
-    log_info "release version $version, registry package $package"
-    log_ok "manifest.json ($(wc -l <"$WORK/entries" | tr -d ' ') artifacts) sha256 $(sha256_of "$dir/manifest.json")"
+    write_release_manifest "$dir" manifest.json "$version" "$notes"
+    if has_github_manifest "$version"; then
+        notes="$(github_releases_url)" || exit 1
+        write_release_manifest "$dir" manifest-github.json "$version" "$notes/tag/v$version"
+        check_manifests_agree "$dir" "$version"
+    fi
+}
+
+# Writes one manifest from $WORK/entries ("key file sha256 size" lines) and $MIN.
+write_release_manifest() { # dir name version notes_url
+    local prefix
+    prefix="$(manifest_url_prefix "$2" "$3")" || exit 1
+    awk -v prefix="$prefix" '{ print $1, prefix $2, $3, $4 }' "$WORK/entries" >"$WORK/entries.urls"
+    write_manifest "$1/$2" release "$3" "$MIN" "$4" "$WORK/entries.urls"
+    log_ok "$2 ($(wc -l <"$WORK/entries" | tr -d ' ') artifacts under $prefix) sha256 $(sha256_of "$1/$2")"
 }
 
 main "$@"

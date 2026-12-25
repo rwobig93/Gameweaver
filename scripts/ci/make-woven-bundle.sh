@@ -127,10 +127,6 @@ add_install_ps1() { # packages
     add_file install-ps1 "$WORK/install.ps1" install.ps1
 }
 
-# Prints the value of a stamped install.sh line: NAME='value' # stamp:<marker>
-stamp_sh() { sed -n "s/^[A-Z0-9_]*='\\([^']*\\)' # stamp:$2\$/\\1/p" "$1"; }
-# Prints the value of a stamped install.ps1 line: ... = "value" # stamp:<marker>
-stamp_ps1() { tr -d '\r' <"$1" | sed -n "s/^.* = \"\\([^\"]*\\)\" # stamp:$2\$/\\1/p"; }
 
 # Every stamped checker hash and size equals the bundled checker and the copy next to the script
 # in each Woven archive of that target.

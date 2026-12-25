@@ -450,8 +450,8 @@ Defined in `.gitlab/ci/package.yml`, stage `package`, `develop` and `main` pushe
 | `package:nsis-server` | `develop`, `main` | bundle, signatures (optional), Windows builds | `package-nsis.sh server` |
 | `package:docker` | `develop`, `main` | bundle, signatures (optional), Linux builds | `docker-build.sh` against the dind service |
 | `release:sbom`, `release:sbom-validate` | `develop`, `main` | x86_64 Linux build | feature assertion, SBOMs, schema check |
-| `release:assemble` | `develop`, `main` | every job above | `dist/release/` with `manifest.json` and `SHA256SUMS` (1 month) |
-| `release:sign` | `main`, `production` | the assembly only | `sign.sh` on `SHA256SUMS` and `manifest.json` |
+| `release:assemble` | `develop`, `main` | every job above | `dist/release/` with `manifest.json`, `manifest-github.json` (not on `develop`) and `SHA256SUMS` (1 month) |
+| `release:sign` | `main`, `production` | the assembly only | `sign.sh` on `SHA256SUMS`, `manifest.json` and `manifest-github.json` |
 | `dev:sign` | `develop` with `DEV_SIGNING=1` | the assembly | the same with a throwaway key |
 
 - Wave 2 jobs also list `dryrun:sign-woven-bundle` as an optional need for the release dry run; an optional need of a job that is not in the pipeline is ignored (checked with the lint API dry run on `develop` and `main`). On `main` the server jobs set `REQUIRE_SIGNED_BUNDLE=1`
@@ -566,7 +566,7 @@ Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE
 | `release:test-publish` | MR, `main` and `develop` pushes (stage `test`) | none | `scripts/ci/tests/publish-release.sh` against a stub GitLab and `scripts/ci/tests/github.sh` against a stub GitHub |
 
 - `needs` ignores stage order, so a job that is not listed does not hold publishing back. `.publish-gate` (hidden job in `release.yml`) lists every lint, test and security job that runs in both a `main` push and the release dry run (`lint:*`, `test:*`, `security:gate`, `container:config-scan`, `release:test-*`); `release:publish` and `dryrun:publish` both take it with `!reference`, so a failing test or SAST finding blocks publishing. A need on a job the pipeline does not contain fails pipeline creation, so a new lint, test or security job with `.mr-and-protected` rules must be added to the list, and merge-request-only or develop-only jobs must not be
-- `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is the latest pointer manifest URL; `build:linux-release` and the `main` rule of `build:windows` pass it as `GW_UPDATE_MANIFEST_URL`, and `release:assemble` checks every release `gw-server` carries it
+- `GW_RELEASE_MANIFEST_URL` (global variable in `release.yml`) is the `manifest-github.json` of the newest release on GitHub; `build:linux-release` and the `main` rule of `build:windows` pass it as `GW_UPDATE_MANIFEST_URL`, and `release:assemble` checks every release `gw-server` carries it. `GW_DOWNLOAD_BASE`, in the `main` rules of `.package-rules` and `.windows-release-rules`, stamps the install scripts with the GitHub address ([release.md](release.md#two-manifests-and-the-addresses-they-use))
 - `release:cleanup` runs in every scheduled pipeline, so the schedule owner needs the Maintainer role to delete packages
 - The tag push does not start a pipeline: GitLab starts none for job token pushes, and `workflow:rules` has no tag rule
 

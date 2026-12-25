@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the publishing scripts (upload-generic.sh, create-tag.sh, create-release.sh,
-# cleanup-snapshots.sh) and the baked update URL check against the in-memory GitLab stub
-# (stub-gitlab.mjs) and a local bare git repository. No network, nothing outside a temporary
+# cleanup-snapshots.sh), make-manifest.sh and the checks of the addresses in binaries and install
+# scripts against the in-memory GitLab stub (stub-gitlab.mjs) and a local bare git repository. No network, nothing outside a temporary
 # directory is written.
 #
 # Usage: scripts/ci/tests/publish-release.sh
@@ -11,8 +11,9 @@
 # release files; a tag on another commit; the pointer never moving back and keeping one copy per
 # file; a registry that refuses duplicates (with and without the delete role); a dry run that
 # sends nothing; a main pipeline without VERSION; a develop snapshot; refused release directories
-# (bad checksum, foreign URL, unsigned); the cleanup of snapshots and pointer copies; the baked
-# update manifest URL check.
+# (bad checksum, a wrong address in either manifest, manifests that disagree, unsigned files, a name
+# GitHub changes); the two manifests make-manifest.sh writes; the cleanup of snapshots and pointer
+# copies; the baked update URL and the stamped download address, for a release and a dry run.
 # Exit: 0 every case passed; 1 a case failed.
 # shellcheck source=../../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -93,6 +94,8 @@ export GW_API_URL="$STUB/api/v4"
 export CI_PROJECT_ID=7
 export GW_REGISTRY_BASE="https://gitlab.example.test/api/v4/projects/7/packages/generic"
 export CI_PROJECT_URL="https://gitlab.example.test/group/gameweaver"
+export GW_GITHUB_REPOSITORY="Example/Gameweaver"
+readonly GITHUB_RELEASES="https://github.com/Example/Gameweaver/releases"
 export SOURCE_DATE_EPOCH=1700000000
 export GW_RELEASE_NOTES="$T/notes.md"
 unset CI_COMMIT_BRANCH GW_REGISTRY_PACKAGE GW_DRY_RUN VERSION
@@ -104,10 +107,25 @@ mkdir -p "$T/key"
 bash "$CI_DIR/sign.sh" --test-key "$T/key" "$T/other.txt" >/dev/null
 export GW_RELEASE_PUBKEY="$T/key/test.pub"
 
+# Runs functions of scripts/lib/publish.sh in a shell of their own.
+lib() { # script argument...
+    bash -c 'source "$GW_ROOT/scripts/lib/common.sh" && source "$GW_ROOT/scripts/lib/publish.sh" && eval "$1"' _ "$1" "${@:2}"
+}
+
+# seal <dir> [sign 0|1]: SHA256SUMS and the signatures over what the directory holds now.
+seal() {
+    local dir="$1" files=("$1/SHA256SUMS" "$1/manifest.json")
+    rm -f "$dir"/SHA256SUMS* "$dir"/manifest*.minisig2
+    bash "$CI_DIR/checksums.sh" "$dir" >/dev/null
+    if [[ "${2:-1}" == 0 ]]; then return 0; fi
+    if [[ -f "$dir/manifest-github.json" ]]; then files+=("$dir/manifest-github.json"); fi
+    bash "$CI_DIR/sign.sh" --test-key "$T/key" "${files[@]}" >/dev/null
+}
+
 # make_release <dir> <version> [package] [salt] [sign 0|1]: a small release directory as
-# release:assemble and release:sign leave it.
+# release:assemble and release:sign leave it. 0.1.0 and snapshots have no manifest-github.json.
 make_release() {
-    local dir="$1" version="$2" package="${3:-gameweaver}" salt="${4:-a}" sign="${5:-1}" f
+    local dir="$1" version="$2" package="${3:-gameweaver}" salt="${4:-a}" sign="${5:-1}" f prefix name
     rm -rf "$dir"
     mkdir -p "$dir"
     printf 'server %s %s\n' "$version" "$salt" >"$dir/gameweaver-server-$version-x86_64-unknown-linux-musl.tar.gz"
@@ -121,18 +139,27 @@ make_release() {
     printf 'registry.example.test/group/gameweaver/server@sha256:%064d\n' 1 >"$dir/image-digest.txt"
     : >"$T/entries"
     for f in "$dir"/gameweaver-server-*.tar.gz "$dir"/gameweaver-woven-*.deb; do
-        printf '%s %s/%s/%s/%s %s %s\n' "$(basename "$f" | tr 'A-Z_' 'a-z-' | cut -c1-40)" "$GW_REGISTRY_BASE" "$package" \
-            "$version" "$(basename "$f")" "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c <"$f" | tr -d ' ')" >>"$T/entries"
+        printf '%s %s %s %s\n' "$(basename "$f" | tr 'A-Z_' 'a-z-' | cut -c1-40)" "$(basename "$f")" \
+            "$(sha256sum "$f" | cut -d' ' -f1)" "$(wc -c <"$f" | tr -d ' ')" >>"$T/entries"
     done
-    (
-        # shellcheck source=../../lib/package.sh
-        source "$GW_ROOT/scripts/lib/package.sh"
-        write_manifest "$dir/manifest.json" release "$version" "$version" "" "$T/entries"
-    )
-    bash "$CI_DIR/checksums.sh" "$dir" >/dev/null
-    if [[ "$sign" == 1 ]]; then
-        bash "$CI_DIR/sign.sh" --test-key "$T/key" "$dir/SHA256SUMS" "$dir/manifest.json" >/dev/null
-    fi
+    for name in manifest.json manifest-github.json; do
+        prefix="$GW_REGISTRY_BASE/$package/$version/"
+        if [[ "$name" == manifest-github.json ]]; then
+            case "$version" in 0.1.0 | *-dev.*) continue ;; esac
+            prefix="$GITHUB_RELEASES/download/v$version/"
+        fi
+        awk -v prefix="$prefix" '{ print $1, prefix $2, $3, $4 }' "$T/entries" >"$T/entries.urls"
+        # shellcheck disable=SC2016 # expanded by the inner shell
+        lib 'write_manifest "$2" release "$3" "$3" "" "$4"' "$dir/$name" "$version" "$T/entries.urls"
+    done
+    seal "$dir" "$sign"
+}
+
+# Rewrites a file in place with a sed expression.
+change() { # file expression
+    sed "$2" "$1" >"$T/changed"
+    cmp -s "$1" "$T/changed" && die "the test changed nothing in $1: $2"
+    cp "$T/changed" "$1"
 }
 
 # A repository with one commit, pushed to a bare remote.
@@ -216,10 +243,19 @@ export GW_VERSION=0.2.0
 CI_COMMIT_SHA="$(git -C "$T/repo" rev-parse HEAD)"
 make_release "$T/r2" 0.2.0
 check "a full publish of 0.2.0 succeeds" quiet publish "$T/r2"
-check "the pointer moved to 0.2.0 and kept one copy of each file" \
-    test "$(stub_state 's.packages.find(p => p.name === "gameweaver-latest").files.length')" = 2
+check "both manifests and their signatures are in gameweaver/0.2.0" \
+    test "$(stub_state 's.packages.find(p => p.name === "gameweaver" && p.version === "0.2.0").files.map(f => f.file_name).filter(n => n.startsWith("manifest")).sort().join(",")')" = \
+    "manifest-github.json,manifest-github.json.minisig2,manifest.json,manifest.json.minisig2"
+check "the release links both manifests as checksums and signatures" \
+    test "$(stub_state 's.releases.find(r => r.tag_name === "v0.2.0").links.filter(l => /^Checksums and signatures: manifest(-github)?\.json(\.minisig2)?$/.test(l.name)).length')" = 4
+manifest_notes() { stub_state 's.releases.map(r => r.tag_name + " " + r.description.includes("manifest-github.json")).sort().join(",")'; }
+check "the description names the GitHub manifest from 0.2.0 on" test "$(manifest_notes)" = "v0.1.0 false,v0.2.0 true"
+check "the pointer moved to 0.2.0 and holds one copy of the GitLab manifest and its signature" \
+    test "$(stub_state 's.packages.find(p => p.name === "gameweaver-latest").files.map(f => f.file_name).sort().join(",")')" = "manifest.json,manifest.json.minisig2"
 curl -sS --fail --header "JOB-TOKEN: $STUB_TOKEN" -o "$T/pointer.json" "$STUB/api/v4/projects/7/packages/generic/gameweaver-latest/stable/manifest.json"
 check "the pointer manifest resolves to 0.2.0" grep -q '"version": "0.2.0"' "$T/pointer.json"
+check "the pointer manifest has GitLab addresses only" \
+    test "$(grep -c "\"url\": \"$GW_REGISTRY_BASE/gameweaver/0.2.0/" "$T/pointer.json") $(grep -c github.com "$T/pointer.json")" = "2 0"
 check "a retried 0.1.0 publish does not move the pointer back" \
     succeeds_with "not moved back" env GW_VERSION=0.1.0 bash "$CI_DIR/upload-generic.sh" latest "$T/r1"
 
@@ -273,7 +309,7 @@ check "a file that does not match SHA256SUMS is refused" \
     fails_with "does not match SHA256SUMS" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
 make_release "$T/bad" 0.5.0 gameweaver-dev
 check "a manifest pointing at another package is refused" \
-    fails_with "outside" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
+    fails_with "manifest.json points at .* outside" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
 make_release "$T/bad" 0.5.0 gameweaver a 0
 check "an unsigned release is refused" \
     fails_with "is not signed" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
@@ -281,11 +317,126 @@ make_release "$T/bad" 0.5.0
 cp "$T/other.txt" "$T/bad/extra.txt"
 check "a file missing from SHA256SUMS is refused" \
     fails_with "not listed in SHA256SUMS" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
+
+# The cases below change a copy of one release. Only the signature cases sign it: the other checks
+# come first, so an unsigned copy that is refused for another reason proves them.
+make_release "$T/good" 0.5.0
+bad_copy() {
+    rm -rf "$T/bad"
+    cp -R "$T/good" "$T/bad"
+}
+refused_for() { # pattern description
+    check "$2" fails_with "$1" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
+}
+check "the release they start from is accepted" quiet bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/good"
+bad_copy
+rm "$T/bad/manifest-github.json.minisig2"
+refused_for "manifest-github.json is not signed" "a release with an unsigned GitHub manifest is refused"
+cp "$T/bad/manifest.json.minisig2" "$T/bad/manifest-github.json.minisig2"
+refused_for "manifest-github.json.minisig2 does not verify" "the signature of the other manifest is refused"
+
+bad_copy
+rm "$T/bad/manifest-github.json"
+seal "$T/bad" 0
+refused_for "lacks manifest-github.json" "a release without the GitHub manifest is refused"
+bad_copy
+change "$T/bad/manifest-github.json" 's|/v0\.5\.0/|/v0.4.0/|'
+seal "$T/bad" 0
+refused_for "manifest-github.json points at .* outside" "GitHub addresses of another release are refused"
+bad_copy
+cp "$T/bad/manifest.json" "$T/bad/manifest-github.json"
+seal "$T/bad" 0
+refused_for "manifest-github.json points at .* outside" "GitLab addresses in the GitHub manifest are refused"
+bad_copy
+cp "$T/bad/manifest-github.json" "$T/bad/manifest.json"
+seal "$T/bad" 0
+refused_for "manifest.json points at .* outside" "GitHub addresses in the GitLab manifest are refused"
+
+zero="$(printf '%064d' 0)"
+bad_copy
+change "$T/bad/manifest-github.json" "s/\"sha256\": \"[0-9a-f]*\"/\"sha256\": \"$zero\"/"
+seal "$T/bad" 0
+refused_for "disagree" "manifests that differ in a hash are refused"
+bad_copy
+change "$T/bad/manifest.json" 's/"size": [0-9]*/"size": 7/'
+seal "$T/bad" 0
+refused_for "disagree" "manifests that differ in a size are refused"
+bad_copy
+change "$T/bad/manifest-github.json" 's/"min_version_allowed": "0.5.0"/"min_version_allowed": "0.4.0"/'
+seal "$T/bad" 0
+refused_for "disagree" "manifests that differ in the version floor are refused"
+bad_copy
+change "$T/bad/manifest-github.json" 's/"version": "0.5.0"/"version": "0.4.0"/'
+seal "$T/bad" 0
+refused_for "manifest-github.json is for version 0.4.0" "a GitHub manifest of another version is refused"
+bad_copy
+for name in manifest.json manifest-github.json; do
+    change "$T/bad/$name" "s/\"sha256\": \"[0-9a-f]*\"/\"sha256\": \"$zero\"/"
+done
+seal "$T/bad" 0
+refused_for "not in SHA256SUMS" "manifests that agree on a hash no file has are refused"
+
+for name in "a+b.txt" "ends-with-a-period."; do
+    bad_copy
+    cp "$T/other.txt" "$T/bad/$name"
+    seal "$T/bad" 0
+    refused_for "GitHub would rename" "the release file name '$name' is refused"
+done
+cp "$T/other.txt" "$T/extra+file.txt"
+check "an extra file GitHub would rename is refused" \
+    fails_with "GitHub would rename" bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/good" "$T/extra+file.txt"
+make_release "$T/bad" 0.1.0 gameweaver a 0
+cp "$T/good/manifest-github.json" "$T/bad/"
+check "0.1.0 with a GitHub manifest is refused" \
+    fails_with "0.1.0 does not have" env GW_VERSION=0.1.0 bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
+#endregion
+
+#region make-manifest
+# packages <dir> <version>: a stand-in for every package of a version and the matching bundle
+# manifest, as collect-release.sh leaves them.
+packages() {
+    rm -rf "$1"
+    mkdir -p "$1"
+    # shellcheck disable=SC2016 # expanded by the inner shell
+    lib 'cd "$2"
+        while read -r component kind target; do
+            file="$(artifact_file "$component" "$kind" "$target" "$3")"
+            printf "%s\n" "$file" >"$file"
+            [[ "$component" == server ]] || printf "%s %s %s %s\n" "$component-$kind-$target" "$file" "$(sha256_of "$file")" "$(size_of "$file")" >>"$4"
+        done < <(server_artifact_keys "$3"; woven_artifact_keys "$3")
+        write_manifest woven-bundle.json woven-bundle "$3" "$3" "" "$4"' "$1" "$2" "$(mktemp "$T/bundle.XXXXXX")"
+}
+urls() { sed -n 's/^.*"url": "\([^"]*\)".*$/\1/p' "$1"; }
+export GW_VERSION=0.6.0
+packages "$T/made" 0.6.0
+check "make-manifest.sh writes the manifests of a release" quiet bash "$CI_DIR/make-manifest.sh" "$T/made"
+check "every URL of manifest.json is in the registry package" \
+    test "$(urls "$T/made/manifest.json" | grep -c "^$GW_REGISTRY_BASE/gameweaver/0.6.0/gameweaver-")" = "$(urls "$T/made/manifest.json" | wc -l)"
+check "every URL of manifest-github.json is an asset of the GitHub release" \
+    test "$(urls "$T/made/manifest-github.json" | grep -c "^$GITHUB_RELEASES/download/v0.6.0/gameweaver-")" = "$(urls "$T/made/manifest.json" | wc -l)"
+check "the notes of manifest.json are on GitLab" \
+    grep -qxF "  \"notes_url\": \"$CI_PROJECT_URL/-/releases/v0.6.0\"," "$T/made/manifest.json"
+check "the notes of manifest-github.json are on GitHub" \
+    grep -qxF "  \"notes_url\": \"$GITHUB_RELEASES/tag/v0.6.0\"," "$T/made/manifest-github.json"
+seal "$T/made"
+check "the made release passes the checks before publishing" quiet bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/made"
+check "without a GitHub repository no release manifest is made" \
+    fails_with "GW_GITHUB_REPOSITORY must be" env -u GW_GITHUB_REPOSITORY bash "$CI_DIR/make-manifest.sh" "$T/made"
+packages "$T/made" 0.6.0
+check "a dry run keeps manifest.json on the dry-run package" \
+    succeeds_with "artifacts under $GW_REGISTRY_BASE/gameweaver-dryrun/0.6.0/" env GW_REGISTRY_PACKAGE=gameweaver-dryrun \
+    bash "$CI_DIR/make-manifest.sh" "$T/made"
+export GW_VERSION=0.0.0-dev+abcdef123456
+packages "$T/made" 0.0.0-dev.abcdef123456
+check "a develop snapshot gets a manifest" quiet env -u GW_GITHUB_REPOSITORY bash "$CI_DIR/make-manifest.sh" "$T/made"
+check "it has no GitHub manifest and no GitHub address" \
+    test "$(find "$T/made" -name 'manifest*' | wc -l) $(grep -c github.com "$T/made/manifest.json")" = "1 0"
 #endregion
 
 #region snapshot and cleanup
-export GW_VERSION=0.0.0-dev+abcdef123456
 make_release "$T/dev" 0.0.0-dev.abcdef123456 gameweaver-dev a 0
+cp "$T/other.txt" "$T/dev/a+b.txt"
+seal "$T/dev" 0
 check "an unsigned develop snapshot uploads to gameweaver-dev" \
     quiet bash "$CI_DIR/upload-generic.sh" release "$T/dev"
 check "the snapshot is in gameweaver-dev/0.0.0-dev.abcdef123456" \
@@ -335,24 +486,57 @@ check "only the dry-run versions are gone" \
 #endregion
 
 #region baked update URL
-url="$GW_REGISTRY_BASE/gameweaver-latest/stable/manifest.json"
-for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
-    bin="$T/dist/$target/gw-server"
-    [[ "$target" == *-windows-* ]] && bin="$bin.exe"
-    mkdir -p "$(dirname "$bin")"
-    { head -c 4096 /dev/urandom; printf '%s' "$url"; head -c 4096 /dev/urandom; } >"$bin"
-done
-baked() { # GW_RELEASE_MANIFEST_URL
-    # shellcheck disable=SC2016 # expanded by the inner shell
-    env GW_RELEASE_MANIFEST_URL="$1" GW_VERSION=0.1.0 bash -c \
-        'source "$1/scripts/lib/common.sh" && source "$1/scripts/lib/publish.sh" && check_baked_manifest_url "$2" 0.1.0' \
-        _ "$GW_ROOT" "$T/dist"
+url="$GITHUB_RELEASES/latest/download/manifest-github.json"
+pointer="$GW_REGISTRY_BASE/gameweaver-latest/stable/manifest.json"
+dryrun_url="$GW_REGISTRY_BASE/gameweaver-dryrun-latest/stable/manifest.json"
+bake() { # url target...
+    local target bin
+    for target in "${@:2}"; do
+        bin="$T/dist/$target/gw-server"
+        [[ "$target" == *-windows-* ]] && bin="$bin.exe"
+        mkdir -p "$(dirname "$bin")"
+        { head -c 4096 /dev/urandom; printf '%s' "$1"; head -c 4096 /dev/urandom; } >"$bin"
+    done
 }
-check "release binaries with the pointer URL pass" succeeds_with "checks $url by default" baked "$url"
-check "a wrong GW_RELEASE_MANIFEST_URL fails" fails_with "is not the pointer" baked "$GW_REGISTRY_BASE/other/stable/manifest.json"
-check "a missing GW_RELEASE_MANIFEST_URL fails" fails_with "is not set" baked ""
-printf 'no url\n' >"$T/dist/aarch64-pc-windows-msvc/gw-server.exe"
-check "a binary built without the URL fails" fails_with "built without GW_UPDATE_MANIFEST_URL" baked "$url"
+targets=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-msvc aarch64-pc-windows-msvc)
+baked() { # package GW_RELEASE_MANIFEST_URL
+    # shellcheck disable=SC2016 # expanded by the inner shell
+    GW_REGISTRY_PACKAGE="$1" GW_RELEASE_MANIFEST_URL="$2" lib 'check_baked_manifest_url "$2" 0.7.0' "$T/dist"
+}
+bake "$url" "${targets[@]}"
+check "release binaries with the GitHub URL pass" succeeds_with "checks $url by default" baked "" "$url"
+check "a release that would check the GitLab pointer fails" fails_with "is not the update check address" baked "" "$pointer"
+check "a missing GW_RELEASE_MANIFEST_URL fails" fails_with "is not set" baked "" ""
+check "a dry run that would check GitHub fails" fails_with "is not the update check address" baked gameweaver-dryrun "$url"
+bake "$pointer" aarch64-pc-windows-msvc
+check "a release binary with another address fails" \
+    fails_with "aarch64-pc-windows-msvc/gw-server.exe was built without GW_UPDATE_MANIFEST_URL=$url" baked "" "$url"
+bake "$dryrun_url" "${targets[@]}"
+check "dry-run binaries with the dry-run pointer pass" succeeds_with "checks $dryrun_url by default" baked gameweaver-dryrun "$dryrun_url"
+#endregion
+
+#region stamped download address
+mkdir -p "$T/scripts"
+stamp() { # install.sh-address install.ps1-address
+    printf "GW_STAMP_REGISTRY='%s' # stamp:registry\n" "$1" >"$T/scripts/install.sh"
+    # shellcheck disable=SC2016 # PowerShell
+    printf '\tstatic [string] $Registry = "%s" # stamp:registry\r\n' "$2" >"$T/scripts/install.ps1"
+}
+stamped() { # package version
+    # shellcheck disable=SC2016 # expanded by the inner shell
+    GW_REGISTRY_PACKAGE="$1" lib 'check_stamped_registry "$2" "$3"' "$T/scripts" "$2"
+}
+stamp "$GITHUB_RELEASES/download" "$GITHUB_RELEASES/download"
+check "release scripts that download from GitHub pass" succeeds_with "download from $GITHUB_RELEASES/download" stamped "" 0.7.0
+check "dry-run scripts that download from GitHub fail" fails_with "install.sh downloads from" stamped gameweaver-dryrun 0.7.0
+check "snapshot scripts that download from GitHub fail" fails_with "install.sh downloads from" stamped "" 0.0.0-dev.abcdef123456
+stamp "$GITHUB_RELEASES/download" "$GW_REGISTRY_BASE"
+check "a release whose install.ps1 downloads from GitLab fails" fails_with "install.ps1 downloads from" stamped "" 0.7.0
+stamp "$GW_REGISTRY_BASE" "$GW_REGISTRY_BASE"
+check "a release whose install.sh downloads from GitLab fails" fails_with "install.sh downloads from" stamped "" 0.7.0
+check "dry-run scripts that download from the registry pass" succeeds_with "download from $GW_REGISTRY_BASE" stamped gameweaver-dryrun 0.7.0
+check "the markers are those of the real scripts" \
+    test "$(grep -c "^GW_STAMP_REGISTRY='.*' # stamp:registry$" "$GW_ROOT/packaging/linux/install.sh") $(tr -d '\r' <"$GW_ROOT/packaging/windows/install.ps1" | grep -c ' = ".*" # stamp:registry$')" = "1 1"
 #endregion
 
 if [[ "$FAILURES" -gt 0 ]]; then

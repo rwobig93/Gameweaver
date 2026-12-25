@@ -23,8 +23,12 @@
 #   - install.sh in every Woven and server tarball, and install.ps1 in every Woven and server zip,
 #     is byte-identical to the bundled copy, and the gw-verify next to it equals the bundled
 #     checker of that target
-#   - on a release, every gw-server in dist/<target>/ carries GW_RELEASE_MANIFEST_URL, the latest
-#     pointer the publish job writes, as its default update check (check_baked_manifest_url)
+#   - on a release, every gw-server in dist/<target>/ carries GW_RELEASE_MANIFEST_URL, the newest
+#     manifest on GitHub (the dry-run pointer in a dry run), as its default update check
+#     (check_baked_manifest_url)
+#   - both install scripts are stamped with the download address of the package
+#     (check_stamped_registry)
+#   - every file name of a release is one GitHub keeps (check_release_names)
 #   - every server tarball and zip carries the same woven-bundle.json (and .minisig2) as the
 #     bundle. The deb, rpm and NSIS packages and the image copy the same bundle directory
 #     (package-nfpm.sh, package-nsis.sh, docker-build.sh); the image tools cannot open them here
@@ -65,11 +69,12 @@ main() {
     BUNDLE="$bundle"
     [[ -f "$BUNDLE/woven-bundle.json" ]] || die "$BUNDLE has no woven-bundle.json"
     [[ -f "$BUNDLE/install.sh" && -f "$BUNDLE/install.ps1" ]] || die "$BUNDLE lacks the install scripts"
+    check_stamped_registry "$BUNDLE" "$VERSION_PKG"
     [[ ! -e "$out" ]] || die "$out already exists"
     mkdir -p "$out"
     OUT="$out"
 
-    local component kind target file
+    local component kind target file names
     while read -r component kind target; do
         file="$(artifact_file "$component" "$kind" "$target" "$VERSION_PKG")"
         [[ -f "$packages/$file" ]] || die "missing release package $file"
@@ -117,6 +122,8 @@ main() {
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
     check_archives
+    names="$(release_files "$OUT")" || exit 1
+    check_release_names "$VERSION_PKG" "$names"
     report_sizes
     log_ok "release $VERSION_PKG collected in $OUT ($(find "$OUT" -type f | wc -l | tr -d ' ') files)"
 }

@@ -223,6 +223,11 @@ async fn start_allow_deny_and_hide() {
 
 `scripts/ci/test-install-scripts.sh` tests `install.sh`, `uninstall.sh` and `package-tarball.sh` without root, systemd or a network (installs go under a prefix, the registry download is stubbed and server mode runs against a local `openssl s_server`). Run it on Ubuntu 24.04 (dash, mawk) as shown in [linux-packaging.md](linux-packaging.md#tests). The pipeline runs it as `test:install-scripts` in a pinned Ubuntu 24.04 container with openssl and curl installed and `GW_REQUIRE_TLS_CASES=1` (a missing tool fails the job instead of skipping the CA pinning cases). `scripts/ci/test-nfpm-packages.sh` runs as a chain of plain-container jobs: `test:nfpm-keys` (Fedora, throwaway rpm keys), `test:nfpm-build` (pipeline image, nfpm), `test:nfpm-deb` (Ubuntu) and `test:nfpm-rpm` (Fedora); the packages travel as 1 hour artifacts. `scripts/ci/tests/check-environment-scope.sh` (job `test:ci-script-fixtures`) breaks one rule of the production environment guard per case and expects the guard to refuse it. Real installs, updates and rollbacks are owner checks because they need root and systemd.
 
+`scripts/ci/tests/publish-release.sh` and `scripts/ci/tests/github.sh` (job `release:test-publish`) test the release scripts without a network beyond 127.0.0.1 and with throwaway keys and tokens:
+
+- `publish-release.sh` publishes small releases to an in-memory GitLab (`stub-gitlab.mjs`) and a local bare repository. It also changes one thing per case in a complete release, such as an address, a hash, the version floor or a signature, and expects the checks to refuse it
+- `github.sh` mirrors to an in-memory GitHub (`stub-github.mjs`), which serves git over HTTP from local bare repositories. It covers refused pushes, hostile git settings in the checkout, and that the token is in no output or argument
+
 `scripts/ci/tests/package-nsis.sh` tests `package-nsis.sh` and the `makensis` minimum of `linux-preflight.sh` (input checks, fake `makensis` 3.10, and real builds of the four setups from stand-in binaries when `makensis` 3.11 or newer is on `PATH`); `package:nsis-woven` runs it first. Details: [windows-packaging.md](windows-packaging.md#nsis-installers). Installing, upgrading and uninstalling on Windows are manual checks.
 
 ## Web tests
