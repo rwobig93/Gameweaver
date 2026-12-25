@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Badge, type BadgeTone, ErrorState, Skeleton } from "@/components/ui";
-import classes from "@/features/admin/Admin.module.css";
+import { Section } from "@/components/layout";
+import { Alert, Badge, type BadgeTone, ErrorState, Skeleton, Text } from "@/components/ui";
 import { formatBytes } from "@/features/metrics/format";
 import { api, unwrap } from "@/lib/api/client";
 import { describeError } from "@/lib/api/describeError";
 import type { components } from "@/lib/api/gen/schema";
 import { queryKeys } from "@/lib/api/keys";
+import { formatDateTime } from "@/lib/format/dateTime";
 
 export type WovenBundle = components["schemas"]["WovenBundleView"];
 
@@ -33,43 +34,43 @@ export function WovenBundleStatus() {
 	}
 	const bundle = query.data;
 	return (
-		<section className={classes.section} aria-label="Woven for hosts">
-			<div className={classes.row}>
-				<strong>Woven for hosts</strong>
-				<Badge tone={STATUS_TONE[bundle.status] ?? "neutral"}>bundle {bundle.status}</Badge>
-			</div>
+		<Section title="Woven for hosts" actions={<Badge tone={STATUS_TONE[bundle.status] ?? "neutral"}>bundle {bundle.status}</Badge>}>
 			{bundle.fallback_hosts > 0 ? (
-				<p className={classes.warning} role="status">
+				<Alert tone="warning">
 					Release fallback in use for {bundle.fallback_hosts} {bundle.fallback_hosts === 1 ? "host" : "hosts"}:{" "}
 					{bundle.fallback_reason ?? "the bundle cannot be used"}
-				</p>
+				</Alert>
 			) : null}
-			<p>
+			<Text>
 				Hosts update to{" "}
 				{bundle.source === "release" ? (
 					<strong>the latest Woven release from the update manifest</strong>
 				) : (
 					<strong>the Woven bundled with this server ({bundle.expected_version})</strong>
 				)}
-				. Change it with <code>updates.woven_source</code> in{" "}
+				. Change the Woven source (<code>updates.woven_source</code>) in{" "}
 				<Link to="/admin/settings" hash="settings-updates">
 					settings
 				</Link>
 				.
-			</p>
-			<p className={classes.hint}>
+			</Text>
+			<Text tone="muted" size="sm">
 				Release fallback (<code>updates.woven_release_fallback</code>) is {bundle.release_fallback ? "on" : "off"}.{" "}
 				{bundle.source === "release"
 					? "It has no effect while hosts follow the latest release."
 					: "When on, hosts the bundle cannot serve are offered the latest release, which can be newer than this server."}
-			</p>
-			{bundle.reason ? <p className={bundle.status === "invalid" ? classes.alert : classes.warning}>{bundle.reason}</p> : null}
+			</Text>
+			{bundle.reason ? (
+				<Alert tone={bundle.status === "invalid" ? "error" : "warning"} role="note">
+					{bundle.reason}
+				</Alert>
+			) : null}
 			{bundle.warnings.map((warning) => (
-				<p key={warning} className={classes.warning}>
+				<Alert key={warning} tone="warning" role="note">
 					{warning}
-				</p>
+				</Alert>
 			))}
-			<p className={classes.hint}>
+			<Text tone="muted" size="sm">
 				{bundle.location?.path ? (
 					<>
 						Location: <code>{bundle.location.path}</code> (
@@ -78,22 +79,25 @@ export function WovenBundleStatus() {
 				) : (
 					"This install has no bundle location."
 				)}
-				{bundle.verified_at ? ` - verified ${new Date(bundle.verified_at).toLocaleString()}` : null}
-			</p>
+				{bundle.verified_at ? ` - verified ${formatDateTime(bundle.verified_at)}` : null}
+			</Text>
 			{bundle.artifacts.length > 0 ? (
 				<details>
 					<summary>
 						{bundle.artifacts.length} files in Woven {bundle.version}
 					</summary>
-					<ul className={classes.stack}>
+					<ul>
 						{bundle.artifacts.map((artifact) => (
 							<li key={artifact.key}>
-								<code>{artifact.key}</code> <span className={classes.muted}>{formatBytes(artifact.size)}</span>
+								<code>{artifact.key}</code>{" "}
+								<Text as="span" tone="muted">
+									{formatBytes(artifact.size)}
+								</Text>
 							</li>
 						))}
 					</ul>
 				</details>
 			) : null}
-		</section>
+		</Section>
 	);
 }

@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Badge, Button, ErrorState, Skeleton } from "@/components/ui";
+import { type KeyValueItem, KeyValueList } from "@/components/data";
+import { Section } from "@/components/layout";
+import { Alert, Badge, Button, Checkbox, CodeBlock, ErrorState, Skeleton, Text } from "@/components/ui";
 import { ActionError } from "@/features/admin/ActionError";
 import classes from "@/features/admin/Admin.module.css";
+import { AdminPage } from "@/features/admin/AdminPage";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime, formatTime } from "@/lib/format/dateTime";
@@ -46,37 +49,39 @@ export function UpdatesPage({ children }: { children?: ReactNode }) {
 		onSuccess: (status) => queryClient.setQueryData(queryKeys.updates.status(), status),
 	});
 
-	if (query.isPending) {
-		return <Skeleton shape="block" />;
-	}
-	if (query.isError) {
-		if (lastOpen) {
-			return (
-				<div className={classes.page}>
-					<h1>Updates</h1>
-					<p role="status">The server is restarting to apply the update. This page reconnects by itself.</p>
-				</div>
-			);
-		}
-		const error = describeError(query.error);
-		return <ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />;
+	if (query.isPending || query.isError) {
+		const error = query.isError ? describeError(query.error) : null;
+		return (
+			<AdminPage title="Updates" width="form">
+				{error === null ? (
+					<Skeleton shape="block" />
+				) : lastOpen ? (
+					<Alert>The server is restarting to apply the update. This page reconnects by itself.</Alert>
+				) : (
+					<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
+				)}
+			</AdminPage>
+		);
 	}
 	const status = query.data;
 	return (
-		<div className={classes.page}>
-			<h1>Updates</h1>
+		<AdminPage title="Updates" width="form">
 			{status.maintenance ? (
-				<p className={classes.warning} role="status">
-					Maintenance mode: {status.maintenance_reason ?? "an update is in progress"}. Changes are refused until it ends.
-				</p>
+				<Alert tone="warning">Maintenance mode: {status.maintenance_reason ?? "an update is in progress"}. Changes are refused until it ends.</Alert>
 			) : null}
-			<section className={classes.section} aria-label="This server">
-				<div className={classes.row}>
-					<strong>Gameweaver {status.current_version}</strong>
-					<Badge tone="neutral">{status.install_kind}</Badge>
-				</div>
-				{status.self_update.available ? null : <p className={classes.hint}>{status.self_update.message}</p>}
-			</section>
+			<Section title="This server">
+				<KeyValueList
+					items={[
+						{ label: "Version", value: `Gameweaver ${status.current_version}` },
+						{ label: "Installed as", value: <Badge tone="neutral">{status.install_kind}</Badge> },
+					]}
+				/>
+				{status.self_update.available ? null : (
+					<Text tone="muted" size="sm">
+						{status.self_update.message}
+					</Text>
+				)}
+			</Section>
 			<CheckSection status={status} pending={check.isPending} onCheck={() => check.mutate()} error={check.error} />
 			{status.attempt && !status.attempt.terminal ? (
 				<Progress attempt={status.attempt} />
@@ -89,25 +94,19 @@ export function UpdatesPage({ children }: { children?: ReactNode }) {
 				<RestoreNoticeSection key={notice.id} notice={notice} onDismissed={() => void refresh()} />
 			))}
 			{children}
-		</div>
+		</AdminPage>
 	);
 }
 
 function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatus; pending: boolean; onCheck: () => void; error: unknown }) {
 	const { check } = status;
-	return (
-		<section className={classes.section} aria-label="Update check">
-			<div className={classes.row}>
-				<strong>Update check</strong>
-				<Button variant="outlined" pending={pending} disabled={!check.enabled || status.maintenance} onClick={onCheck}>
-					Check now
-				</Button>
-			</div>
-			<ActionError error={error} />
-			{check.enabled ? null : <p className={classes.hint}>The update check is off (updates.check_enabled); nothing is fetched.</p>}
-			{check.latest ? (
-				<p>
-					Latest release: <strong>{check.latest.version}</strong>
+	const facts: KeyValueItem[] = [];
+	if (check.latest) {
+		facts.push({
+			label: "Latest release",
+			value: (
+				<>
+					<strong>{check.latest.version}</strong>
 					{check.latest.notes_url ? (
 						<>
 							{" - "}
@@ -116,14 +115,51 @@ function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatu
 							</a>
 						</>
 					) : null}
-					{check.update_available ? null : <span className={classes.muted}> (this server is up to date)</span>}
-				</p>
+					{check.update_available ? null : (
+						<Text as="span" tone="muted">
+							{" "}
+							(this server is up to date)
+						</Text>
+					)}
+				</>
+			),
+		});
+	}
+	if (check.checked_at) {
+		facts.push({ label: "Checked", value: formatDateTime(check.checked_at) });
+	}
+	return (
+		<Section
+			title="Update check"
+			footer={
+				<Button intent="neutral" pending={pending} disabled={!check.enabled || status.maintenance} onClick={onCheck}>
+					Check now
+				</Button>
+			}
+		>
+			<ActionError error={error} />
+			{check.enabled ? null : (
+				<Alert role="note">
+					The update check is off (<code>updates.check_enabled</code>); nothing is fetched.
+				</Alert>
+			)}
+			{facts.length > 0 ? <KeyValueList items={facts} /> : null}
+			{check.result === "refused" ? (
+				<Alert tone="error" role="note">
+					The release manifest failed verification and was ignored: {check.error}
+				</Alert>
 			) : null}
-			{check.result === "refused" ? <p className={classes.alert}>The release manifest failed verification and was ignored: {check.error}</p> : null}
-			{check.result === "failed" ? <p className={classes.warning}>The last check could not reach the release server: {check.error}</p> : null}
-			{check.result === "not_configured" ? <p className={classes.hint}>No release manifest URL is set (updates.manifest_url).</p> : null}
-			{check.checked_at ? <p className={classes.hint}>Checked {formatDateTime(check.checked_at)}</p> : null}
-		</section>
+			{check.result === "failed" ? (
+				<Alert tone="warning" role="note">
+					The last check could not reach the release server: {check.error}
+				</Alert>
+			) : null}
+			{check.result === "not_configured" ? (
+				<Alert role="note">
+					No release manifest URL is set (<code>updates.manifest_url</code>).
+				</Alert>
+			) : null}
+		</Section>
 	);
 }
 
@@ -141,43 +177,41 @@ function ApplySection({ status, onStarted }: { status: UpdateStatus; onStarted: 
 	const { precheck } = status;
 	const blocked = (precheck.ack_required && !ack) || (status.check.previously_failed && !confirmFailed);
 	return (
-		<section className={classes.section} aria-label="Apply update">
-			<strong>Update to {latest.version}</strong>
-			<p className={classes.hint}>
+		<Section
+			title={`Update to ${latest.version}`}
+			tone="primary"
+			footer={
+				<Button variant="filled" pending={apply.isPending} disabled={blocked} onClick={() => apply.mutate(latest.version)}>
+					Apply {latest.version}
+				</Button>
+			}
+		>
+			<Text tone="muted" size="sm">
 				The server downloads and verifies the release, enters maintenance mode,{" "}
 				{precheck.ack_required ? "skips the database snapshot" : "takes a database snapshot"} and hands over to the update helper, which installs it and
 				rolls back by itself if the new version does not report healthy.
-			</p>
+			</Text>
 			{precheck.problem ? (
-				<div>
-					<p className={classes.warning}>
+				<>
+					<Alert tone="warning" role="note">
 						{precheck.problem.tool}: {precheck.problem.reason}
 						{precheck.problem.required_major ? ` (needs version ${precheck.problem.required_major}` : ""}
 						{precheck.problem.found_major ? `, found ${precheck.problem.found_major})` : precheck.problem.required_major ? ")" : ""}. A rollback
 						could not restore the database.
-					</p>
-					<label>
-						<input type="checkbox" checked={ack} onChange={(event) => setAck(event.target.checked)} /> I understand a rollback will not restore the
-						database
-					</label>
-				</div>
+					</Alert>
+					<Checkbox label="I understand a rollback will not restore the database" checked={ack} onCheckedChange={setAck} />
+				</>
 			) : null}
 			{status.check.previously_failed ? (
-				<div>
-					<p className={classes.warning}>{latest.version} failed on this server before and was rolled back.</p>
-					<label>
-						<input type="checkbox" checked={confirmFailed} onChange={(event) => setConfirmFailed(event.target.checked)} /> Try {latest.version}{" "}
-						again
-					</label>
-				</div>
+				<>
+					<Alert tone="warning" role="note">
+						{latest.version} failed on this server before and was rolled back.
+					</Alert>
+					<Checkbox label={`Try ${latest.version} again`} checked={confirmFailed} onCheckedChange={setConfirmFailed} />
+				</>
 			) : null}
 			<ActionError error={apply.error} />
-			<div className={classes.actions}>
-				<Button variant="filled" pending={apply.isPending} disabled={blocked} onClick={() => apply.mutate(latest.version)}>
-					Apply {latest.version}
-				</Button>
-			</div>
-		</section>
+		</Section>
 	);
 }
 
@@ -188,8 +222,8 @@ function Progress({ attempt }: { attempt: AttemptView }) {
 	const steps = phaseSteps(attempt.action, attempt.phase, restoresDatabase);
 	const verb = attempt.action === "rollback" ? "Rollback" : "Update";
 	return (
-		<section className={classes.section} aria-label={`${verb} progress`}>
-			<div className={classes.row}>
+		<Section title={`${verb} progress`}>
+			<div className={classes.between}>
 				<strong>
 					{verb} from {attempt.from} to {attempt.to}
 				</strong>
@@ -199,7 +233,7 @@ function Progress({ attempt }: { attempt: AttemptView }) {
 					<Badge tone="info">{attempt.phase}</Badge>
 				)}
 			</div>
-			<ol className={classes.stack} aria-label="Steps">
+			<ol className={classes.list} aria-label="Steps">
 				{steps.map((step) => (
 					<li key={step.key} aria-current={step.state === "current" ? "step" : undefined}>
 						<Badge tone={step.state === "done" ? "success" : step.state === "failed" ? "error" : step.state === "current" ? "info" : "neutral"}>
@@ -209,19 +243,25 @@ function Progress({ attempt }: { attempt: AttemptView }) {
 					</li>
 				))}
 			</ol>
-			{attempt.terminal ? <p role="status">{outcomeText(attempt.outcome ?? null, attempt.to, attempt.from)}</p> : null}
-			{attempt.reason ? <p className={classes.hint}>Reason: {attempt.reason}</p> : null}
+			{attempt.terminal ? (
+				<Alert tone={attempt.outcome === "succeeded" ? "success" : "warning"}>{outcomeText(attempt.outcome ?? null, attempt.to, attempt.from)}</Alert>
+			) : null}
+			{attempt.reason ? (
+				<Text tone="muted" size="sm">
+					Reason: {attempt.reason}
+				</Text>
+			) : null}
 			{attempt.ack_no_db_rollback ? (
-				<p className={classes.hint}>
+				<Text tone="muted" size="sm">
 					{attempt.ack_no_db_rollback.by} acknowledged that the database is not restored ({formatDateTime(attempt.ack_no_db_rollback.at)})
-				</p>
+				</Text>
 			) : null}
 			{attempt.log.length > 0 ? (
-				<pre className={classes.mono} role="log" aria-label="Update log">
-					{attempt.log.map((line) => `${formatTime(line.at)}  ${line.message}`).join("\n")}
-				</pre>
+				<div className={classes.log} role="log" aria-label="Update log">
+					<CodeBlock code={attempt.log.map((line) => `${formatTime(line.at)}  ${line.message}`).join("\n")} label="update log" />
+				</div>
 			) : null}
-		</section>
+		</Section>
 	);
 }
 
@@ -229,53 +269,58 @@ function RollbackSection({ rollback, disabled, onStarted }: { rollback: Rollback
 	const [ack, setAck] = useState(false);
 	const run = useMutation({ mutationFn: () => updatesApi.rollback(ack), onSuccess: onStarted });
 	if (rollback.mode === "none") {
-		return rollback.reason && rollback.to_version ? <p className={classes.hint}>{rollback.reason}</p> : null;
+		return rollback.reason && rollback.to_version ? <Alert role="note">{rollback.reason}</Alert> : null;
 	}
 	const binaryOnly = rollback.mode === "binary_only";
 	return (
-		<section className={classes.section} aria-label="Rollback">
+		<Section
+			title="Rollback"
+			tone="error"
+			footer={
+				<Button intent="error" pending={run.isPending} disabled={disabled || (binaryOnly && !ack)} onClick={() => run.mutate()}>
+					Roll back
+				</Button>
+			}
+		>
 			<strong>Roll back to {rollback.to_version}</strong>
 			{binaryOnly ? (
 				<>
-					<p className={classes.warning}>{rollback.reason}</p>
-					<label>
-						<input type="checkbox" checked={ack} onChange={(event) => setAck(event.target.checked)} /> I understand the database is not restored
-					</label>
+					<Alert tone="warning" role="note">
+						{rollback.reason}
+					</Alert>
+					<Checkbox label="I understand the database is not restored" checked={ack} onCheckedChange={setAck} />
 				</>
 			) : (
-				<p className={classes.hint}>
+				<Text tone="muted" size="sm">
 					Puts {rollback.to_version} back and restores the database snapshot taken before the update. Changes made since then are undone, except the
 					audit log; everyone is signed out.
 					{rollback.db_window_ends_at ? ` Offered until ${formatDateTime(rollback.db_window_ends_at)}.` : ""}
-				</p>
+				</Text>
 			)}
 			<ActionError error={run.error} />
-			<div className={classes.actions}>
-				<Button variant="outlined" intent="error" pending={run.isPending} disabled={disabled || (binaryOnly && !ack)} onClick={() => run.mutate()}>
-					Roll back
-				</Button>
-			</div>
-		</section>
+		</Section>
 	);
 }
 
 function RestoreNoticeSection({ notice, onDismissed }: { notice: RestoreNotice; onDismissed: () => void }) {
 	const dismiss = useMutation({ mutationFn: () => updatesApi.dismissRestore(notice.id), onSuccess: onDismissed });
 	return (
-		<section className={classes.section} aria-label="Database restored">
-			<div className={classes.row}>
-				<strong>Database restored {formatDateTime(notice.restored_at)}</strong>
-				<Button variant="outlined" pending={dismiss.isPending} onClick={() => dismiss.mutate()}>
+		<Section
+			title="Database restored"
+			footer={
+				<Button intent="neutral" pending={dismiss.isPending} onClick={() => dismiss.mutate()}>
 					Dismiss
 				</Button>
-			</div>
-			<p className={classes.hint}>
+			}
+		>
+			<strong>Database restored {formatDateTime(notice.restored_at)}</strong>
+			<Text tone="muted" size="sm">
 				{notice.carried_over} audit entries were kept, {notice.sessions_revoked} sessions were signed out and {notice.tokens_revoked} API tokens were
 				revoked again.
-			</p>
+			</Text>
 			{notice.undone.length > 0 ? (
 				<>
-					<p>These account and permission changes were undone; make them again if they are still wanted:</p>
+					<Text>These account and permission changes were undone; make them again if they are still wanted:</Text>
 					<ul aria-label="Undone changes">
 						{notice.undone.map((change) => (
 							<li key={`${change.at}-${change.action}-${change.target_id ?? ""}`}>
@@ -286,6 +331,6 @@ function RestoreNoticeSection({ notice, onDismissed }: { notice: RestoreNotice; 
 				</>
 			) : null}
 			<ActionError error={dismiss.error} />
-		</section>
+		</Section>
 	);
 }

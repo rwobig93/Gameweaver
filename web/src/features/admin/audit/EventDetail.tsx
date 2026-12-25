@@ -1,6 +1,7 @@
-import { Badge, Dialog } from "@/components/ui";
+import { KeyValueList, SimpleTable } from "@/components/data";
+import { Stack } from "@/components/layout";
+import { Badge, Dialog, Text } from "@/components/ui";
 import { formatDateTime } from "@/lib/format/dateTime";
-import classes from "../Admin.module.css";
 import type { AuditEvent } from "./api";
 
 interface Change {
@@ -46,49 +47,53 @@ export function EventDetail({ event, onClose }: { event: AuditEvent | null; onCl
 			description={event?.summary || undefined}
 		>
 			{event ? (
-				<div className={classes.stack}>
-					<dl aria-label="Event details">
-						<dt>When</dt>
-						<dd>{formatDateTime(event.at)}</dd>
-						<dt>Actor</dt>
-						<dd>
-							{event.actor_display} <span className={classes.muted}>({event.actor_type})</span>
-						</dd>
-						<dt>Target</dt>
-						<dd>{event.target_type ? `${event.target_type} ${event.target_id ?? ""}` : "-"}</dd>
-						<dt>Outcome</dt>
-						<dd>
-							<Badge tone={outcomeTone(event.outcome)}>{event.outcome}</Badge>
-						</dd>
-						<dt>Address</dt>
-						<dd>{event.ip ?? "-"}</dd>
-						<dt>Request id</dt>
-						<dd className={classes.mono}>{event.request_id ?? "-"}</dd>
-					</dl>
+				<Stack>
+					<KeyValueList
+						label="Event details"
+						items={[
+							{ label: "When", value: formatDateTime(event.at) },
+							{
+								label: "Actor",
+								value: (
+									<>
+										{event.actor_display}{" "}
+										<Text as="span" tone="muted">
+											({event.actor_type})
+										</Text>
+									</>
+								),
+							},
+							{ label: "Target", value: event.target_type ? `${event.target_type} ${event.target_id ?? ""}` : "-" },
+							{ label: "Outcome", value: <Badge tone={outcomeTone(event.outcome)}>{event.outcome}</Badge> },
+							{ label: "Address", value: event.ip ?? "-" },
+							{
+								label: "Request id",
+								value: (
+									<Text as="span" mono>
+										{event.request_id ?? "-"}
+									</Text>
+								),
+							},
+						]}
+					/>
 					{changes.length > 0 ? (
-						<table className={classes.diff}>
-							<caption>Changes</caption>
-							<thead>
-								<tr>
-									<th scope="col">Field</th>
-									<th scope="col">Before</th>
-									<th scope="col">After</th>
-								</tr>
-							</thead>
-							<tbody>
-								{changes.map((change) => (
-									<tr key={change.field}>
-										<th scope="row">{change.field}</th>
-										<td>{show(change.before)}</td>
-										<td>{show(change.after)}</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
+						<SimpleTable
+							caption="Changes"
+							showCaption
+							columns={[
+								{ id: "field", header: "Field", primary: true, cell: (change) => change.field },
+								{ id: "before", header: "Before", cell: (change) => show(change.before) },
+								{ id: "after", header: "After", cell: (change) => show(change.after) },
+							]}
+							rows={changes}
+							rowKey={(change) => change.field}
+						/>
 					) : (
-						<p className={classes.hint}>No field changes were recorded.</p>
+						<Text tone="muted" size="sm">
+							No field changes were recorded.
+						</Text>
 					)}
-				</div>
+				</Stack>
 			) : null}
 		</Dialog>
 	);

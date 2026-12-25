@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { type DataColumn, DataTable } from "@/components/data";
-import { Badge, EmptyState, ErrorState, Select, Skeleton } from "@/components/ui";
+import { type DataColumn, DataTable, KeyValueList } from "@/components/data";
+import { Section, Stack } from "@/components/layout";
+import { Alert, Badge, EmptyState, ErrorState, Select, Skeleton, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import classes from "../Admin.module.css";
+import { AdminPage } from "../AdminPage";
 import { AddRuleDialog } from "./AddRuleDialog";
 import { type IpRuleView, ipRulesApi } from "./api";
 import { RemoveRuleButton } from "./RemoveRuleButton";
@@ -59,66 +61,77 @@ export function IpRulesPage() {
 	const query = useQuery({ queryKey: queryKeys.admin.ipRules(), queryFn: () => ipRulesApi.list(), retry: false, staleTime: 0 });
 	const refresh = () => void queryClient.invalidateQueries({ queryKey: queryKeys.admin.ipRules() });
 
-	if (query.isPending) {
-		return <Skeleton shape="block" />;
-	}
-	if (query.isError) {
-		const error = describeError(query.error);
-		return <ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />;
+	if (query.isPending || query.isError) {
+		const error = query.isError ? describeError(query.error) : null;
+		return (
+			<AdminPage title="IP rules">
+				{error ? (
+					<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
+				) : (
+					<Skeleton shape="block" />
+				)}
+			</AdminPage>
+		);
 	}
 	const listing = query.data;
 	const blocks = activeAutoBlocks(listing.rules);
 
 	return (
-		<div className={classes.page}>
-			<h1>IP rules</h1>
-			<section className={classes.section} aria-label="Your address">
-				<p>
-					Your address: <code>{listing.your_ip}</code> {listing.your_ip_local ? <Badge tone="info">Local, never blocked</Badge> : null}{" "}
-					{listing.allowlist_mode ? <Badge tone="warning">Allowlist mode</Badge> : null}
-				</p>
+		<AdminPage title="IP rules" actions={<AddRuleDialog listing={listing} onSaved={refresh} />}>
+			<Section title="Your address">
+				<KeyValueList
+					items={[
+						{
+							label: "Address",
+							value: (
+								<>
+									<code>{listing.your_ip}</code> {listing.your_ip_local ? <Badge tone="info">Local, never blocked</Badge> : null}{" "}
+									{listing.allowlist_mode ? <Badge tone="warning">Allowlist mode</Badge> : null}
+								</>
+							),
+						},
+					]}
+				/>
 				{listing.enabled ? null : (
-					<p role="alert" className={classes.alert}>
+					<Alert tone="error">
 						IP rules are turned off by <code>security.ip_rules.enabled</code>; no rule applies.
-					</p>
+					</Alert>
 				)}
 				{listing.local_bypassed_last_hour > 0 && listing.rules.length > 0 ? (
-					<p role="alert" className={classes.alert}>
+					<Alert tone="error">
 						{listing.local_bypassed_last_hour} {listing.local_bypassed_last_hour === 1 ? "request" : "requests"} from this host bypassed the rules
 						in the last hour. If a reverse proxy runs on this host, it must send <code>X-Forwarded-For</code> and be listed in{" "}
 						<code>http.trusted_proxies</code>; otherwise every visitor looks local and no rule applies to them.
-					</p>
+					</Alert>
 				) : null}
-				<p className={classes.hint}>
+				<Text tone="muted" size="sm">
 					Deny rules always win. Once any allow rule exists, only addresses with an allow rule get in. Clients on the server host itself are never
 					blocked. Behind a reverse proxy, list the proxy in <code>http.trusted_proxies</code> so the real client address is used.
-				</p>
-			</section>
+				</Text>
+			</Section>
 
-			<section className={classes.section} aria-label="Rules">
-				<div className={classes.row}>
-					<h2>Rules</h2>
-					<AddRuleDialog listing={listing} onSaved={refresh} />
-				</div>
-				<div className={classes.actions}>
-					<Select
-						label="Filter by action"
-						options={ACTION_FILTERS}
-						value={filters.action}
-						onValueChange={(value) => setFilters({ ...filters, action: value as ActionFilter })}
-					/>
-					<Select
-						label="Filter by source"
-						options={SOURCE_FILTERS}
-						value={filters.source}
-						onValueChange={(value) => setFilters({ ...filters, source: value as SourceFilter })}
-					/>
-					<Select
-						label="Filter by status"
-						options={STATUS_FILTERS}
-						value={filters.status}
-						onValueChange={(value) => setFilters({ ...filters, status: value as StatusFilter })}
-					/>
+			<Section title="Rules" flush>
+				<div className={classes.block}>
+					<Stack direction="row" gap="sm">
+						<Select
+							label="Filter by action"
+							options={ACTION_FILTERS}
+							value={filters.action}
+							onValueChange={(value) => setFilters({ ...filters, action: value as ActionFilter })}
+						/>
+						<Select
+							label="Filter by source"
+							options={SOURCE_FILTERS}
+							value={filters.source}
+							onValueChange={(value) => setFilters({ ...filters, source: value as SourceFilter })}
+						/>
+						<Select
+							label="Filter by status"
+							options={STATUS_FILTERS}
+							value={filters.status}
+							onValueChange={(value) => setFilters({ ...filters, status: value as StatusFilter })}
+						/>
+					</Stack>
 				</div>
 				<DataTable
 					label="IP rules"
@@ -128,32 +141,34 @@ export function IpRulesPage() {
 					fetching={query.isFetching}
 					filtered={isFiltered(filters)}
 					onClearFilters={() => setFilters(NO_FILTERS)}
-					empty={<EmptyState title="No IP rules" description="Every address can reach Gameweaver." />}
+					empty={<EmptyState level={3} title="No IP rules" description="Every address can reach Gameweaver." />}
 					viewKey={JSON.stringify(filters)}
 				/>
-			</section>
+			</Section>
 
-			<section className={classes.section} aria-label="Automatic blocks">
-				<h2>Automatic blocks</h2>
-				<p className={classes.hint}>
-					Addresses with too many failed sign-ins or registrations are blocked for a while; the <code>security.autoblock</code> settings set how many
-					and for how long.
-				</p>
-				{blocks.length === 0 ? (
-					<p className={classes.hint}>No address is blocked right now.</p>
-				) : (
-					<ul className={classes.stack} aria-label="Blocked addresses">
+			<Section title="Automatic blocks" flush>
+				<div className={classes.block}>
+					<Text tone="muted" size="sm">
+						Addresses with too many failed sign-ins or registrations are blocked for a while; the <code>security.autoblock</code> settings set how
+						many and for how long.
+					</Text>
+					{blocks.length === 0 ? <Text>No address is blocked right now.</Text> : null}
+				</div>
+				{blocks.length === 0 ? null : (
+					<ul className={classes.list} aria-label="Blocked addresses">
 						{blocks.map((rule) => (
-							<li key={rule.id} className={classes.row}>
-								<span>
-									<code>{rule.cidr}</code> blocked until {expiryText(rule)}
-								</span>
-								<RemoveRuleButton rule={rule} onRemoved={refresh} />
+							<li key={rule.id} className={`${classes.block} ${classes.stretch}`}>
+								<div className={classes.between}>
+									<span>
+										<code>{rule.cidr}</code> blocked until {expiryText(rule)}
+									</span>
+									<RemoveRuleButton rule={rule} onRemoved={refresh} />
+								</div>
 							</li>
 						))}
 					</ul>
 				)}
-			</section>
-		</div>
+			</Section>
+		</AdminPage>
 	);
 }

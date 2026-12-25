@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Button, Dialog, Select, TextField } from "@/components/ui";
+import { Alert, Button, Dialog, Select, TextField } from "@/components/ui";
 import { ActionError } from "../ActionError";
 import classes from "../Admin.module.css";
 import { type IpRuleAction, type IpRuleListing, ipRulesApi, isLockout, type NewIpRule } from "./api";
@@ -63,7 +63,7 @@ export function AddRuleDialog({ listing, onSaved }: AddRuleDialogProps) {
 			title="Add IP rule"
 			description="An IPv4 or IPv6 address, or a CIDR range such as 192.0.2.0/24."
 		>
-			<form onSubmit={submit} className={classes.stack}>
+			<form onSubmit={submit} className={classes.form}>
 				<TextField
 					label="Address or range"
 					value={cidr}
@@ -76,6 +76,7 @@ export function AddRuleDialog({ listing, onSaved }: AddRuleDialogProps) {
 				/>
 				<Select
 					label="Action"
+					showLabel
 					options={ACTION_OPTIONS}
 					value={action}
 					onValueChange={(value) => {
@@ -84,14 +85,20 @@ export function AddRuleDialog({ listing, onSaved }: AddRuleDialogProps) {
 					}}
 				/>
 				<TextField label="Reason" value={reason} maxLength={256} onChange={(event) => setReason(event.target.value)} />
-				<Select label="Expires" options={EXPIRY_OPTIONS.map(({ value, label }) => ({ value, label }))} value={expiry} onValueChange={setExpiry} />
+				<Select
+					label="Expires"
+					showLabel
+					options={EXPIRY_OPTIONS.map(({ value, label }) => ({ value, label }))}
+					value={expiry}
+					onValueChange={setExpiry}
+				/>
 				{startsAllowlist ? (
-					<p className={classes.hint}>
+					<Alert tone="warning" role="note">
 						This turns on allowlist mode: only addresses with an allow rule can reach Gameweaver. Your address is {listing.your_ip}.
-					</p>
+					</Alert>
 				) : null}
 				{lockout ? <LockoutWarning message={lockout.message} /> : <ActionError error={save.error} />}
-				<div className={classes.actions}>
+				<div className={classes.between}>
 					{lockout ? (
 						<Button type="button" intent="error" variant="filled" pending={save.isPending} onClick={() => save.mutate(rule(true))}>
 							Add anyway and lose access

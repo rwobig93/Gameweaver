@@ -1,11 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, EmptyState, ErrorState, Skeleton, Switch } from "@/components/ui";
+import { type SimpleColumn, SimpleTable } from "@/components/data";
+import { Stack } from "@/components/layout";
+import { Badge, Button, EmptyState, ErrorState, Skeleton, Switch, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { ActionError } from "../ActionError";
 import classes from "../Admin.module.css";
-import { jobsApi } from "./api";
+import { AdminPage } from "../AdminPage";
+import { jobName } from "../labels";
+import { type JobView, jobsApi } from "./api";
 import { durationOf, outcomeTone } from "./format";
 import { ScheduleDialog } from "./ScheduleDialog";
 
@@ -29,68 +33,103 @@ export function JobsPage() {
 		onSettled: refresh,
 	});
 
-	if (query.isPending) {
-		return <Skeleton shape="block" />;
-	}
-	if (query.isError) {
-		const error = describeError(query.error);
-		return <ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />;
-	}
+	const columns: SimpleColumn<JobView>[] = [
+		{
+			id: "job",
+			header: "Job",
+			primary: true,
+			cell: (job) => (
+				<>
+					{jobName(job.name)}
+					<Text as="span" tone="muted" size="sm" className={classes.key}>
+						{job.name}
+					</Text>
+					<Text as="div" tone="muted" size="sm" className={classes.detail}>
+						{job.description}
+					</Text>
+				</>
+			),
+		},
+		{
+			id: "schedule",
+			header: "Schedule",
+			cell: (job) => (
+				<>
+					<code>{job.schedule}</code> {job.overridden ? <Badge tone="info">Overridden</Badge> : null}
+				</>
+			),
+		},
+		{ id: "next", header: "Next run", cell: (job) => (job.enabled && job.next_run ? formatDateTime(job.next_run) : "Not scheduled") },
+		{
+			id: "last",
+			header: "Last run",
+			cell: (job) =>
+				job.last_run ? (
+					<>
+						<Badge tone={outcomeTone(job.last_run.outcome)}>{job.last_run.outcome}</Badge> {formatDateTime(job.last_run.started_at)} (
+						{durationOf(job.last_run)})
+						{job.last_run.message ? (
+							<Text as="div" tone="muted" size="sm">
+								{job.last_run.message}
+							</Text>
+						) : null}
+					</>
+				) : (
+					"Never"
+				),
+		},
+		{
+			id: "enabled",
+			header: "Enabled",
+			cell: (job) => (
+				<span className={classes.switchOnly}>
+					<Switch
+						label={`${jobName(job.name)} enabled`}
+						checked={job.enabled}
+						onCheckedChange={(enabled) => toggle.mutate({ name: job.name, enabled })}
+					/>
+				</span>
+			),
+		},
+		{
+			id: "actions",
+			header: "Actions",
+			hideHeader: true,
+			align: "end",
+			cell: (job) => (
+				<Stack direction="row" gap="sm" className={classes.nowrap}>
+					<Button
+						intent="neutral"
+						aria-label={`${job.running ? "Running" : "Run now"} for ${jobName(job.name)}`}
+						disabled={job.running}
+						pending={run.isPending && run.variables === job.name}
+						onClick={() => run.mutate(job.name)}
+					>
+						{job.running ? "Running" : "Run now"}
+					</Button>
+					<ScheduleDialog job={job} onSaved={() => void refresh()} />
+				</Stack>
+			),
+		},
+	];
+
+	const error = query.isError ? describeError(query.error) : null;
 	return (
-		<div className={classes.page}>
-			<h1>Jobs</h1>
+		<AdminPage title="Jobs">
 			<ActionError error={run.error ?? toggle.error} />
-			{query.data.length === 0 ? (
-				<EmptyState title="No jobs" description="No background jobs are registered." />
+			{query.isPending ? (
+				<Skeleton shape="block" />
+			) : error ? (
+				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
 			) : (
-				<ul className={classes.stack} aria-label="Jobs">
-					{query.data.map((job) => (
-						<li key={job.name} className={classes.section} aria-label={job.name}>
-							<div className={classes.row}>
-								<strong>{job.name}</strong>
-								<span className={classes.actions}>
-									<Button
-										variant="filled"
-										aria-label={`${job.running ? "Running" : "Run now"} for ${job.name}`}
-										disabled={job.running}
-										pending={run.isPending && run.variables === job.name}
-										onClick={() => run.mutate(job.name)}
-									>
-										{job.running ? "Running" : "Run now"}
-									</Button>
-									<ScheduleDialog job={job} onSaved={() => void refresh()} />
-								</span>
-							</div>
-							<p className={classes.hint}>{job.description}</p>
-							<Switch
-								label={`${job.name} enabled`}
-								checked={job.enabled}
-								onCheckedChange={(enabled) => toggle.mutate({ name: job.name, enabled })}
-							/>
-							<dl>
-								<dt>Schedule</dt>
-								<dd>
-									<code>{job.schedule}</code> {job.overridden ? <Badge tone="info">Overridden</Badge> : null}
-								</dd>
-								<dt>Next run</dt>
-								<dd>{job.enabled && job.next_run ? formatDateTime(job.next_run) : "Not scheduled"}</dd>
-								<dt>Last run</dt>
-								<dd>
-									{job.last_run ? (
-										<>
-											<Badge tone={outcomeTone(job.last_run.outcome)}>{job.last_run.outcome}</Badge>{" "}
-											{formatDateTime(job.last_run.started_at)} ({durationOf(job.last_run)})
-											{job.last_run.message ? <span className={classes.muted}> - {job.last_run.message}</span> : null}
-										</>
-									) : (
-										"Never"
-									)}
-								</dd>
-							</dl>
-						</li>
-					))}
-				</ul>
+				<SimpleTable
+					caption="Jobs"
+					columns={columns}
+					rows={query.data ?? []}
+					rowKey={(job) => job.name}
+					empty={<EmptyState title="No jobs" description="No background jobs are registered." />}
+				/>
 			)}
-		</div>
+		</AdminPage>
 	);
 }

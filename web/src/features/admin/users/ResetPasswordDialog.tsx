@@ -1,9 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, CopyButton, Dialog, useToast } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, CodeBlock, Dialog, Text, useToast } from "@/components/ui";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { ActionError } from "../ActionError";
-import classes from "../Admin.module.css";
 import { type ResetLink, type UserSummary, usersApi } from "./api";
 
 export interface ResetPasswordDialogProps {
@@ -42,41 +42,40 @@ export function ResetPasswordDialog({ user, smtpRequired }: ResetPasswordDialogP
 		<Dialog
 			open={open}
 			onOpenChange={close}
-			trigger={<Button>Reset password</Button>}
+			trigger={<Button intent="neutral">Reset password</Button>}
 			title={`Reset the password of ${user.display_name}`}
 			description="Showing a link signs the account out everywhere at once. An emailed link signs it out when it is used."
 		>
 			{link ? (
-				<div className={classes.stack}>
-					<p className={classes.warning}>This link is shown once. Anyone who has it can set the password, so hand it over privately.</p>
-					<p className={classes.mono} data-testid="reset-link">
-						{link.url ?? link.token}
-					</p>
-					<div className={classes.actions}>
-						<CopyButton text={link.url ?? link.token} label="Copy link" />
+				<Stack>
+					<Alert tone="warning" role="note">
+						This link is shown once. Anyone who has it can set the password, so hand it over privately.
+					</Alert>
+					<div data-testid="reset-link">
+						<CodeBlock code={link.url ?? link.token} label="link" />
 					</div>
-					<p className={classes.hint}>
+					<Text tone="muted" size="sm">
 						{link.url ? "" : "The server has no public URL, so this is the token; the person enters it on the reset page. "}
 						Expires {formatDateTime(link.expires_at)}.
-					</p>
-				</div>
+					</Text>
+				</Stack>
 			) : (
-				<div className={classes.stack}>
-					<div className={classes.actions}>
+				<Stack>
+					<Stack direction="row" gap="sm">
 						<Button variant="filled" disabled={!canEmail} pending={email.isPending} onClick={() => email.mutate()}>
 							Email a reset link
 						</Button>
-						<Button pending={show.isPending} onClick={() => show.mutate()}>
+						<Button intent="neutral" pending={show.isPending} onClick={() => show.mutate()}>
 							Show a link once
 						</Button>
-					</div>
+					</Stack>
 					{canEmail ? null : (
-						<p className={classes.hint}>
+						<Text tone="muted" size="sm">
 							Emailing needs verified email on the server and a confirmed address on the account. Show the link instead.
-						</p>
+						</Text>
 					)}
 					<ActionError error={show.error ?? email.error} />
-				</div>
+				</Stack>
 			)}
 		</Dialog>
 	);

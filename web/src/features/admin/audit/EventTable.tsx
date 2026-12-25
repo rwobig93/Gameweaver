@@ -15,7 +15,7 @@ export function eventColumns(onOpen: (event: AuditEvent) => void): DataColumn<Au
 			id: "open",
 			header: "Details",
 			cell: (event) => (
-				<Button intent="secondary" aria-label={`Open details of ${event.action} at ${event.at}`} onClick={() => onOpen(event)}>
+				<Button intent="neutral" aria-label={`Open details of ${event.action} at ${event.at}`} onClick={() => onOpen(event)}>
 					Open
 				</Button>
 			),

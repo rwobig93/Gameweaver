@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { MdCheckCircle, MdError, MdSkipNext } from "react-icons/md";
-import { Button, ErrorState, Field, PasswordField, Select, type SelectOption, Skeleton, Switch, TextField } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, ErrorState, FormRow, PasswordField, Select, type SelectOption, Skeleton, Switch, Text, TextArea, TextField } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { queryClient } from "@/lib/api/queryClient";
@@ -136,7 +137,7 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 				onChange={(event) => edit({ host: event.target.value })}
 				{...field("host")}
 			/>
-			<div className={classes.row}>
+			<FormRow>
 				<TextField
 					label="Port"
 					name="smtp-port"
@@ -148,12 +149,13 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 				/>
 				<Select
 					label="Encryption"
+					showLabel
 					options={TLS_OPTIONS}
 					value={values.tls_mode}
 					onValueChange={(mode) => edit({ tls_mode: mode as TlsMode })}
 					disabled={locked.has("tls_mode")}
 				/>
-			</div>
+			</FormRow>
 			<TextField
 				label="Username"
 				name="smtp-username"
@@ -177,7 +179,7 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 				}}
 				{...field("password")}
 			/>
-			<div className={classes.row}>
+			<FormRow>
 				<TextField
 					label="From address"
 					name="smtp-from-address"
@@ -196,24 +198,17 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 					onChange={(event) => edit({ from_name: event.target.value })}
 					{...field("from_name")}
 				/>
-			</div>
-			<Field
+			</FormRow>
+			<TextArea
 				label="Relay CA certificate (optional)"
 				hint="For a relay with a private or self-signed certificate. Paste the CA certificate in PEM form; a private key is refused."
-			>
-				{(control) => (
-					<textarea
-						{...control}
-						className={classes.pem}
-						rows={4}
-						spellCheck={false}
-						autoComplete="off"
-						value={values.ca_certificate}
-						disabled={locked.has("ca_certificate")}
-						onChange={(event) => edit({ ca_certificate: event.target.value })}
-					/>
-				)}
-			</Field>
+				mono
+				spellCheck={false}
+				autoComplete="off"
+				value={values.ca_certificate}
+				disabled={locked.has("ca_certificate")}
+				onChange={(event) => edit({ ca_certificate: event.target.value })}
+			/>
 			<div className={classes.trust}>
 				<Switch
 					label="Trust all certificates (no verification)"
@@ -221,60 +216,50 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange }: SmtpFields
 					disabled={locked.has("trust_all_certificates")}
 					onCheckedChange={(checked) => edit({ trust_all_certificates: checked })}
 				/>
-				<p className={classes.warning}>
+				<Alert tone="warning" role="note">
 					Trusting all certificates means the relay's certificate and name are not checked. The connection is encrypted, but anyone on the path can
 					pretend to be the relay. Prefer pasting its CA certificate above.
-				</p>
+				</Alert>
 			</div>
 
-			<div className={classes.actions}>
+			<Stack direction="row" gap="sm">
 				<Button variant="filled" pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
 					Save
 				</Button>
-				<Button pending={validate.isPending} disabled={values.host.trim() === ""} onClick={() => validate.mutate()}>
+				<Button intent="neutral" pending={validate.isPending} disabled={values.host.trim() === ""} onClick={() => validate.mutate()}>
 					Validate
 				</Button>
-			</div>
-			{save.isError ? (
-				<p role="alert" className={classes.alert}>
-					{errorText(save.error)}
-				</p>
-			) : null}
+			</Stack>
+			{save.isError ? <Alert tone="error">{errorText(save.error)}</Alert> : null}
 			{save.isSuccess && !dirty ? (
-				<p role="status" className={classes.success}>
+				<Text role="status" tone="success">
 					Saved.
-				</p>
+				</Text>
 			) : null}
-			{validate.isError ? (
-				<p role="alert" className={classes.alert}>
-					{errorText(validate.error)}
-				</p>
-			) : null}
+			{validate.isError ? <Alert tone="error">{errorText(validate.error)}</Alert> : null}
 			{check ? <StageList result={check} /> : null}
 
-			<TextField
-				label="Send test email to"
-				name="smtp-test-recipient"
-				type="email"
-				autoComplete="email"
-				value={recipient}
-				onChange={(event) => setRecipient(event.target.value)}
-			/>
-			<div className={classes.actions}>
-				<Button
-					variant="filled"
-					pending={sendTest.isPending}
-					disabled={recipient.trim() === "" || values.host.trim() === "" || values.from_address.trim() === ""}
-					onClick={() => sendTest.mutate()}
-				>
-					Send test email
-				</Button>
-			</div>
-			{sendTest.isError ? (
-				<p role="alert" className={classes.alert}>
-					{errorText(sendTest.error)}
-				</p>
-			) : null}
+			<FormRow
+				actions={
+					<Button
+						pending={sendTest.isPending}
+						disabled={recipient.trim() === "" || values.host.trim() === "" || values.from_address.trim() === ""}
+						onClick={() => sendTest.mutate()}
+					>
+						Send test email
+					</Button>
+				}
+			>
+				<TextField
+					label="Send test email to"
+					name="smtp-test-recipient"
+					type="email"
+					autoComplete="email"
+					value={recipient}
+					onChange={(event) => setRecipient(event.target.value)}
+				/>
+			</FormRow>
+			{sendTest.isError ? <Alert tone="error">{errorText(sendTest.error)}</Alert> : null}
 			{sent ? <SendResult result={sent} /> : null}
 		</div>
 	);
@@ -295,7 +280,9 @@ function StageList({ result }: { result: ValidateResponse }) {
 				))}
 			</ol>
 			{result.certificate_verification_off ? (
-				<p className={classes.warning}>These values trust all certificates, so the relay was not verified.</p>
+				<Alert tone="warning" role="note">
+					These values trust all certificates, so the relay was not verified.
+				</Alert>
 			) : null}
 		</div>
 	);
@@ -310,12 +297,10 @@ function StageIcon({ outcome }: { outcome: ValidateResponse["stages"][number]["o
 
 function SendResult({ result }: { result: TestResponse }) {
 	return result.ok ? (
-		<p role="status" className={classes.success}>
+		<Alert tone="success">
 			The test email was accepted by the server{result.server_response ? ` (${result.server_response})` : ""}. Check the inbox to be sure it arrived.
-		</p>
+		</Alert>
 	) : (
-		<p role="alert" className={classes.alert}>
-			The test email was not sent: {result.message}
-		</p>
+		<Alert tone="error">The test email was not sent: {result.message}</Alert>
 	);
 }

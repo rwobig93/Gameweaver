@@ -1,8 +1,8 @@
 import { SafeRichText } from "@/components/safe";
-import { Field, Select, Switch } from "@/components/ui";
+import { Alert, Select, Switch, Text, TextArea } from "@/components/ui";
+import classes from "../Admin.module.css";
 import type { SettingEntry } from "./api";
 import { type BannerLevel, type BannerValue, LEVELS, MAX_MARKDOWN_BYTES, readBanner } from "./bannerValue";
-import classes from "./Settings.module.css";
 
 export interface BannerEditorProps {
 	entry: SettingEntry;
@@ -26,38 +26,47 @@ export function BannerEditor({ entry, title, draft, error, onChange }: BannerEdi
 	const set = (patch: Partial<BannerValue>): void => onChange(entry.key, { ...banner, ...patch });
 
 	return (
-		<fieldset className={classes.banner} disabled={disabled}>
-			<legend>{title}</legend>
-			<Switch label={`Show the ${title.toLowerCase()}`} checked={banner.enabled} disabled={disabled} onCheckedChange={(enabled) => set({ enabled })} />
+		<fieldset className={`${classes.block} ${classes.stretch}`} disabled={disabled}>
+			<legend className="gw-sr-only">{title}</legend>
+			<div className={classes.between}>
+				<Switch
+					label={`Show the ${title.toLowerCase()}`}
+					checked={banner.enabled}
+					disabled={disabled}
+					onCheckedChange={(enabled) => set({ enabled })}
+				/>
+				<Text as="span" tone="muted" size="sm" mono>
+					{entry.key}
+				</Text>
+			</div>
 			<Select
 				label={`${title} level`}
+				showLabel
 				options={LEVEL_OPTIONS}
 				value={banner.level}
 				disabled={disabled}
 				onValueChange={(level) => set({ level: level as BannerLevel })}
 			/>
-			<Field
+			<TextArea
 				label={`${title} text`}
 				hint={`Markdown with links, bold, italic and code. ${bytes} of ${MAX_MARKDOWN_BYTES} bytes. ${entry.read_only_reason ?? ""}`}
 				error={error}
-			>
-				{(control) => (
-					<textarea
-						{...control}
-						className={classes.textarea}
-						rows={3}
-						spellCheck
-						value={banner.markdown}
-						disabled={disabled}
-						onChange={(event) => set({ markdown: event.target.value })}
-					/>
-				)}
-			</Field>
+				mono
+				rows={3}
+				spellCheck
+				value={banner.markdown}
+				disabled={disabled}
+				onChange={(event) => set({ markdown: event.target.value })}
+			/>
 			{banner.markdown.trim() !== "" ? (
-				<div className={classes.preview} data-level={banner.level}>
-					<span className={classes.hint}>Preview</span>
-					<SafeRichText source={banner.markdown} profile="banner" />
-				</div>
+				<>
+					<Text tone="muted" size="sm">
+						Preview
+					</Text>
+					<Alert tone={banner.level} role="note">
+						<SafeRichText source={banner.markdown} profile="banner" />
+					</Alert>
+				</>
 			) : null}
 		</fieldset>
 	);

@@ -30,11 +30,11 @@ export function ServiceAccountDialog() {
 		<Dialog
 			open={open}
 			onOpenChange={setOpen}
-			trigger={<Button>New service account</Button>}
+			trigger={<Button intent="neutral">New service account</Button>}
 			title="New service account"
 			description="A service account signs in with API tokens only. Give it a role afterwards, then issue a token."
 		>
-			<form onSubmit={submit} className={classes.stack}>
+			<form onSubmit={submit} className={classes.form}>
 				<TextField
 					label="Username"
 					required
@@ -45,7 +45,7 @@ export function ServiceAccountDialog() {
 				/>
 				<TextField label="Display name" autoComplete="off" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
 				<ActionError error={create.error} />
-				<div className={classes.actions}>
+				<div className={classes.between}>
 					<Button type="submit" variant="filled" pending={create.isPending} disabled={username.trim() === ""}>
 						Create
 					</Button>

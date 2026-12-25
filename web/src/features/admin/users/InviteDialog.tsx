@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Button, Dialog, TextField, useToast } from "@/components/ui";
+import { Button, CheckboxGroup, Dialog, TextField, useToast } from "@/components/ui";
 import { queryKeys } from "@/lib/api/keys";
 import { ActionError } from "../ActionError";
 import classes from "../Admin.module.css";
@@ -36,20 +35,14 @@ export function InviteDialog({ smtpRequired, actorIsAdmin }: InviteDialogProps) 
 		event.preventDefault();
 		invite.mutate();
 	};
-	const toggle = (id: string, on: boolean): void => setRoles((current) => (on ? [...current, id] : current.filter((entry) => entry !== id)));
 
 	return (
 		<>
 			<Button variant="filled" disabled={smtpRequired} onClick={() => setOpen(true)}>
 				Invite user
 			</Button>
-			{smtpRequired ? (
-				<span className={classes.hint}>
-					Invitations need verified email. <Link to="/admin/email">Set up email</Link>
-				</span>
-			) : null}
 			<Dialog open={open} onOpenChange={setOpen} title="Invite a user" description="They receive a link to choose a username and password.">
-				<form onSubmit={submit} className={classes.stack}>
+				<form onSubmit={submit} className={classes.form}>
 					<TextField
 						label="Email address"
 						type="email"
@@ -58,19 +51,16 @@ export function InviteDialog({ smtpRequired, actorIsAdmin }: InviteDialogProps) 
 						value={email}
 						onChange={(event) => setEmail(event.target.value)}
 					/>
-					<fieldset className={classes.checks}>
-						<legend>Roles</legend>
-						{(available.data ?? [])
+					<CheckboxGroup
+						label="Roles"
+						value={roles}
+						onChange={setRoles}
+						options={(available.data ?? [])
 							.filter((role) => actorIsAdmin || role.id !== ADMIN_ROLE_ID)
-							.map((role) => (
-								<label key={role.id} className={classes.check}>
-									<input type="checkbox" checked={roles.includes(role.id)} onChange={(event) => toggle(role.id, event.target.checked)} />
-									<span>{role.name}</span>
-								</label>
-							))}
-					</fieldset>
+							.map((role) => ({ value: role.id, label: role.name }))}
+					/>
 					<ActionError error={invite.error} />
-					<div className={classes.actions}>
+					<div className={classes.between}>
 						<Button type="submit" variant="filled" pending={invite.isPending} disabled={email.trim() === ""}>
 							Send invitation
 						</Button>

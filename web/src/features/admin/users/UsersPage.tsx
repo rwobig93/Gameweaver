@@ -1,10 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
-import { EmptyState } from "@/components/ui";
+import { Alert, Button, EmptyState } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
-import classes from "../Admin.module.css";
+import { AdminPage } from "../AdminPage";
 import { usersApi } from "./api";
 import { userColumns } from "./columns";
 import { InvitationsPanel } from "./InvitationsPanel";
@@ -66,14 +67,27 @@ export function UsersPage({ smtpRequired, actorIsAdmin }: UsersPageProps) {
 	const error = query.isError ? describeError(query.error) : null;
 
 	return (
-		<div className={classes.page}>
-			<div className={classes.row}>
-				<h1>Users</h1>
-				<div className={classes.actions}>
-					<InviteDialog smtpRequired={smtpRequired} actorIsAdmin={actorIsAdmin} />
+		<AdminPage
+			title="Users"
+			actions={
+				<>
 					<ServiceAccountDialog />
-				</div>
-			</div>
+					<InviteDialog smtpRequired={smtpRequired} actorIsAdmin={actorIsAdmin} />
+				</>
+			}
+		>
+			{smtpRequired ? (
+				<Alert
+					role="note"
+					action={
+						<Button asChild intent="neutral">
+							<Link to="/admin/email">Set up email</Link>
+						</Button>
+					}
+				>
+					Invitations need verified email.
+				</Alert>
+			) : null}
 			<ListToolbar
 				searchLabel="Search users"
 				text={controls.text}
@@ -99,6 +113,6 @@ export function UsersPage({ smtpRequired, actorIsAdmin }: UsersPageProps) {
 			/>
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
 			<InvitationsPanel />
-		</div>
+		</AdminPage>
 	);
 }

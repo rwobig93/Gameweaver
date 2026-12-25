@@ -1,6 +1,7 @@
-import { Button, Field, PasswordField, Select, Switch, TextField } from "@/components/ui";
+import { Alert, Button, PasswordField, Select, Switch, Text, TextArea, TextField } from "@/components/ui";
+import classes from "../Admin.module.css";
+import { settingName } from "../labels";
 import { kindOf, type SettingEntry } from "./api";
-import classes from "./Settings.module.css";
 
 export interface SettingFieldProps {
 	entry: SettingEntry;
@@ -11,7 +12,7 @@ export interface SettingFieldProps {
 }
 
 function describe(entry: SettingEntry): string {
-	const notes = [entry.description];
+	const notes = [/[.!?]$/.test(entry.description) ? entry.description : `${entry.description}.`];
 	if (entry.restart_required) {
 		notes.push("Applies after the server restarts.");
 	}
@@ -38,8 +39,14 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 	const edited = draft !== undefined;
 	const value = edited ? draft : entry.value;
 	const disabled = entry.read_only;
-	const label = entry.key;
-	const hint = describe(entry);
+	const label = settingName(entry.key);
+	const hinted = (text: string) => (
+		<>
+			{text}
+			<span className={classes.key}>{entry.key}</span>
+		</>
+	);
+	const hint = hinted(describe(entry));
 	const common = { label, hint, error, disabled, name: entry.key };
 	const canReset = !disabled && entry.source === "stored" && draft !== null;
 
@@ -47,29 +54,26 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 		switch (kind.type) {
 			case "bool":
 				return (
-					<div className={classes.switchRow}>
+					<>
 						<Switch label={label} checked={value === true} disabled={disabled} onCheckedChange={(checked) => onChange(entry.key, checked)} />
-						<p className={classes.hint}>{hint}</p>
-						{error ? (
-							<p role="alert" className={classes.fieldError}>
-								{error}
-							</p>
-						) : null}
-					</div>
+						<Text tone="muted" size="sm">
+							{hint}
+						</Text>
+						{error ? <Alert tone="error">{error}</Alert> : null}
+					</>
 				);
 			case "enum":
 				return (
-					<Field label={label} hint={hint} error={error}>
-						{() => (
-							<Select
-								label={label}
-								options={kind.values.map((option) => ({ value: option, label: option }))}
-								value={typeof value === "string" ? value : ""}
-								disabled={disabled}
-								onValueChange={(next) => onChange(entry.key, next)}
-							/>
-						)}
-					</Field>
+					<Select
+						label={label}
+						showLabel
+						hint={hint}
+						error={error}
+						options={kind.values.map((option) => ({ value: option, label: option }))}
+						value={typeof value === "string" ? value : ""}
+						disabled={disabled}
+						onValueChange={(next) => onChange(entry.key, next)}
+					/>
 				);
 			case "int":
 			case "duration": {
@@ -92,20 +96,17 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 			}
 			case "list":
 				return (
-					<Field label={label} hint={`${hint} One entry per line.`} error={error}>
-						{(controlProps) => (
-							<textarea
-								{...controlProps}
-								className={classes.textarea}
-								rows={4}
-								spellCheck={false}
-								autoComplete="off"
-								disabled={disabled}
-								value={edited ? listText(draft) : listText(entry.value)}
-								onChange={(event) => onChange(entry.key, parseList(event.target.value))}
-							/>
-						)}
-					</Field>
+					<TextArea
+						label={label}
+						hint={hinted(`${describe(entry)} One entry per line.`)}
+						error={error}
+						mono
+						spellCheck={false}
+						autoComplete="off"
+						disabled={disabled}
+						value={edited ? listText(draft) : listText(entry.value)}
+						onChange={(event) => onChange(entry.key, parseList(event.target.value))}
+					/>
 				);
 			case "string":
 				if (entry.sensitive) {
@@ -113,7 +114,7 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 						<PasswordField
 							{...common}
 							autoComplete="new-password"
-							hint={`${hint} ${entry.value ? "A value is saved; leave empty to keep it." : "No value is saved."}`}
+							hint={hinted(`${describe(entry)} ${entry.value ? "A value is saved; leave empty to keep it." : "No value is saved."}`)}
 							value={typeof draft === "string" ? draft : ""}
 							onValueChange={(next) => onChange(entry.key, next === "" ? undefined : next)}
 						/>
@@ -144,14 +145,20 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 	})();
 
 	return (
-		<div className={classes.setting}>
+		<div className={`${classes.block} ${kind.type === "bool" ? "" : classes.stretch}`}>
 			{control}
 			{canReset ? (
-				<Button className={classes.reset} onClick={() => onChange(entry.key, null)} aria-label={`Restore the default of ${entry.key}`}>
-					Restore default
-				</Button>
+				<div>
+					<Button intent="neutral" variant="text" onClick={() => onChange(entry.key, null)} aria-label={`Restore the default of ${label}`}>
+						Restore default
+					</Button>
+				</div>
 			) : null}
-			{draft === null ? <p className={classes.hint}>The default will be restored when you save.</p> : null}
+			{draft === null ? (
+				<Text tone="muted" size="sm">
+					The default will be restored when you save.
+				</Text>
+			) : null}
 		</div>
 	);
 }

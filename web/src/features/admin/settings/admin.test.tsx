@@ -124,7 +124,7 @@ describe("SettingsForm", () => {
 
 	it("disables an environment-forced setting and explains why", async () => {
 		await renderWithApp(<SettingsForm />);
-		const field = await screen.findByLabelText("jobs.forced");
+		const field = await screen.findByLabelText("Forced");
 		expect(field).toBeDisabled();
 		expect(screen.getByText(/set by the environment variable GW_SETTING__JOBS__FORCED/)).toBeInTheDocument();
 	});
@@ -132,7 +132,7 @@ describe("SettingsForm", () => {
 	it("saves only the changed regular settings", async () => {
 		const save = vi.spyOn(adminSettingsApi, "save").mockResolvedValue();
 		await renderWithApp(<SettingsForm />);
-		const field = await screen.findByLabelText("files.max_upload_bytes");
+		const field = await screen.findByLabelText("Max upload bytes");
 		await userEvent.clear(field);
 		await userEvent.type(field, "42");
 		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -142,7 +142,7 @@ describe("SettingsForm", () => {
 	it("asks for confirmation with the lockout warning before enabling SSO-only", async () => {
 		const save = vi.spyOn(adminSettingsApi, "save").mockResolvedValue();
 		await renderWithApp(<SettingsForm />);
-		await userEvent.click(await screen.findByRole("switch", { name: "auth.sso_only" }));
+		await userEvent.click(await screen.findByRole("switch", { name: "SSO only" }));
 		await userEvent.click(screen.getByRole("button", { name: "Apply danger zone changes" }));
 		const dialog = await screen.findByRole("alertdialog");
 		expect(dialog).toHaveTextContent("/login?local=1");
@@ -160,7 +160,7 @@ describe("SettingsForm", () => {
 			}),
 		);
 		await renderWithApp(<SettingsForm />);
-		const field = await screen.findByLabelText("files.max_upload_bytes");
+		const field = await screen.findByLabelText("Max upload bytes");
 		await userEvent.clear(field);
 		await userEvent.type(field, "500");
 		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));

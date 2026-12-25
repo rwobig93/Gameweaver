@@ -12,6 +12,8 @@ export function statusOf(user: Pick<UserSummary, "disabled" | "pending">): "disa
 	return user.pending ? "pending" : "active";
 }
 
+export const STATUS_LABEL = { active: "Active", disabled: "Disabled", pending: "Pending" } as const;
+
 /** Columns of the accounts table; `roleNames` maps role ids to names. */
 export function userColumns(roleNames: ReadonlyMap<string, string>): DataColumn<UserSummary>[] {
 	return [
@@ -22,7 +24,8 @@ export function userColumns(roleNames: ReadonlyMap<string, string>): DataColumn<
 			primary: true,
 			cell: (user) => (
 				<Link to="/admin/users/$userId" params={{ userId: user.id }}>
-					{user.display_name} <span className={classes.muted}>({user.username})</span>
+					{user.display_name}
+					<span className={classes.key}>{user.username}</span>
 				</Link>
 			),
 		},
@@ -52,9 +55,7 @@ export function userColumns(roleNames: ReadonlyMap<string, string>): DataColumn<
 				const status = statusOf(user);
 				return (
 					<>
-						<Badge tone={status === "active" ? "success" : "warning"}>
-							{status === "active" ? "Active" : status === "disabled" ? "Disabled" : "Pending"}
-						</Badge>{" "}
+						<Badge tone={status === "active" ? "success" : "warning"}>{STATUS_LABEL[status]}</Badge>{" "}
 						{user.mfa_enabled ? <Badge tone="info">MFA</Badge> : null}
 					</>
 				);

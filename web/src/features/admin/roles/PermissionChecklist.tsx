@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ErrorState, Skeleton } from "@/components/ui";
+import { CheckboxGroup, ErrorState, Skeleton } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import classes from "../Admin.module.css";
@@ -26,28 +26,25 @@ export function PermissionChecklist({ label, selected, onChange, editableVerbs, 
 		const error = describeError(catalog.error);
 		return <ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void catalog.refetch()} />;
 	}
-	const toggle = (verb: string, on: boolean): void => onChange(on ? [...selected, verb] : selected.filter((entry) => entry !== verb));
 
 	return (
-		<fieldset className={classes.stack}>
-			<legend className="gw-sr-only">{label}</legend>
+		<CheckboxGroup label={label} hideLabel>
 			{groupVerbs(catalog.data.verbs).map((group) => (
-				<fieldset key={group.name} className={classes.checks}>
-					<legend>{group.name}</legend>
-					{group.verbs.map((entry) => (
-						<label key={entry.verb} className={classes.check}>
-							<input
-								type="checkbox"
-								checked={selected.includes(entry.verb)}
-								disabled={readOnly || (editableVerbs !== undefined && !editableVerbs.includes(entry.verb))}
-								onChange={(event) => toggle(entry.verb, event.target.checked)}
-							/>
-							<code>{entry.verb}</code>
-							<span className={classes.hint}>{entry.description}</span>
-						</label>
-					))}
-				</fieldset>
+				<CheckboxGroup
+					key={group.name}
+					className={classes.permissionGroup}
+					label={group.name}
+					columns
+					value={selected}
+					onChange={onChange}
+					options={group.verbs.map((entry) => ({
+						value: entry.verb,
+						label: entry.description,
+						hint: <span className={classes.key}>{entry.verb}</span>,
+						disabled: readOnly || (editableVerbs !== undefined && !editableVerbs.includes(entry.verb)),
+					}))}
+				/>
 			))}
-		</fieldset>
+		</CheckboxGroup>
 	);
 }

@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { useRouteContext } from "@tanstack/react-router";
+import { SectionNav } from "@/components/layout";
 import type { Session } from "@/features/shell/session";
 import classes from "./Admin.module.css";
 import { mayUse } from "./guard";
@@ -30,19 +31,12 @@ export function visibleSections(permissions: Session["permissions"]): AdminSecti
 	return ADMIN_SECTIONS.filter((section) => mayUse(permissions, section.verb));
 }
 
-/** Links between the admin pages the signed-in account may open. */
-export function AdminNav({ permissions }: { permissions: Session["permissions"] }) {
-	return (
-		<nav aria-label="Admin sections" className={classes.nav}>
-			<ul className={classes.navList}>
-				{visibleSections(permissions).map((section) => (
-					<li key={section.to}>
-						<Link to={section.to} className={classes.navLink} activeProps={{ "aria-current": "page" }}>
-							{section.label}
-						</Link>
-					</li>
-				))}
-			</ul>
-		</nav>
-	);
+/** Links between the admin pages the signed-in account may open; nothing outside a signed-in route. */
+export function AdminNav() {
+	const { session } = useRouteContext({ strict: false }) as { session?: Session };
+	return session ? (
+		<div className={classes.nav}>
+			<SectionNav label="Admin sections" items={visibleSections(session.permissions)} />
+		</div>
+	) : null;
 }

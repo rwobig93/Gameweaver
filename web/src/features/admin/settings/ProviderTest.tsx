@@ -44,7 +44,7 @@ export function ProviderTest({ provider, onVerified }: { provider: ProviderView;
 
 	return (
 		<span>
-			<Button onClick={start} pending={waiting} disabled={!provider.enabled}>
+			<Button intent="neutral" onClick={start} pending={waiting} disabled={!provider.enabled}>
 				Test login
 			</Button>
 			{outcome === "verified" ? (

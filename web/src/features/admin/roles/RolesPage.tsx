@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
+import { type SimpleColumn, SimpleTable } from "@/components/data";
 import { Badge, Button, Dialog, EmptyState, ErrorState, Skeleton, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { ActionError } from "../ActionError";
 import classes from "../Admin.module.css";
-import { rolesApi } from "./api";
+import { AdminPage } from "../AdminPage";
+import { type RoleView, rolesApi } from "./api";
 
 function NewRoleDialog() {
 	const queryClient = useQueryClient();
@@ -34,10 +36,10 @@ function NewRoleDialog() {
 			title="New role"
 			description="Choose its permissions on the next page."
 		>
-			<form onSubmit={submit} className={classes.stack}>
+			<form onSubmit={submit} className={classes.form}>
 				<TextField label="Role name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
 				<ActionError error={create.error} />
-				<div className={classes.actions}>
+				<div className={classes.between}>
 					<Button type="submit" variant="filled" pending={create.isPending} disabled={name.trim() === ""}>
 						Create
 					</Button>
@@ -51,36 +53,49 @@ function NewRoleDialog() {
 export function RolesPage({ canManage }: { canManage: boolean }) {
 	const query = useQuery({ queryKey: queryKeys.admin.roles(), queryFn: () => rolesApi.list(), retry: false });
 	return (
-		<div className={classes.page}>
-			<div className={classes.row}>
-				<h1>Roles</h1>
-				{canManage ? <NewRoleDialog /> : null}
-			</div>
-			{query.isPending ? <Skeleton shape="block" /> : null}
-			{query.isError ? (
+		<AdminPage title="Roles" actions={canManage ? <NewRoleDialog /> : null}>
+			{query.isPending ? (
+				<Skeleton shape="block" />
+			) : query.isError ? (
 				<ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} />
-			) : query.data && query.data.length === 0 ? (
-				<EmptyState title="No roles" description="Create a role to group permissions." />
 			) : (
-				<ul className={classes.stack} aria-label="Roles">
-					{(query.data ?? []).map((role) => (
-						<li key={role.id} className={classes.section}>
-							<div className={classes.row}>
-								<Link to="/admin/roles/$roleId" params={{ roleId: role.id }}>
-									{role.name}
-								</Link>
-								<span>
-									{role.builtin ? <Badge tone="neutral">Built-in</Badge> : <Badge tone="primary">Custom</Badge>}{" "}
-									{role.require_mfa ? <Badge tone="info">MFA required</Badge> : null}
-								</span>
-							</div>
-							<p className={classes.hint}>
-								{role.description || "No description"} - {role.admin ? "every permission" : `${role.verbs.length} permissions`}
-							</p>
-						</li>
-					))}
-				</ul>
+				<SimpleTable
+					caption="Roles"
+					columns={COLUMNS}
+					rows={query.data}
+					rowKey={(role) => role.id}
+					empty={<EmptyState title="No roles" description="Create a role to group permissions." />}
+				/>
 			)}
-		</div>
+		</AdminPage>
 	);
 }
+
+const COLUMNS: SimpleColumn<RoleView>[] = [
+	{
+		id: "name",
+		header: "Role",
+		primary: true,
+		cell: (role) => (
+			<Link to="/admin/roles/$roleId" params={{ roleId: role.id }}>
+				{role.name}
+			</Link>
+		),
+	},
+	{ id: "description", header: "Description", cell: (role) => role.description || "No description" },
+	{
+		id: "permissions",
+		header: "Permissions",
+		cell: (role) => (role.admin ? "Every permission" : role.verbs.length),
+	},
+	{
+		id: "type",
+		header: "Type",
+		cell: (role) => (
+			<>
+				{role.builtin ? <Badge tone="neutral">Built-in</Badge> : <Badge tone="primary">Custom</Badge>}{" "}
+				{role.require_mfa ? <Badge tone="info">MFA required</Badge> : null}
+			</>
+		),
+	},
+];

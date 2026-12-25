@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Badge, type BadgeTone, Button, ErrorState, Skeleton, useToast } from "@/components/ui";
-import classes from "@/features/admin/Admin.module.css";
+import { SimpleTable } from "@/components/data";
+import { Section } from "@/components/layout";
+import { Alert, Badge, type BadgeTone, Button, ErrorState, Skeleton, Text, useToast } from "@/components/ui";
 import { describeReason } from "@/features/hosts/wovenUpdate";
 import { api, unwrap } from "@/lib/api/client";
 import { describeError } from "@/lib/api/describeError";
 import type { components } from "@/lib/api/gen/schema";
+import { formatDateTime } from "@/lib/format/dateTime";
 
 export type WovenAutoRollout = components["schemas"]["WovenAutoRolloutView"];
 
@@ -67,83 +69,98 @@ export function WovenAutoRolloutStatus() {
 	const eligible = view.preview.filter((host) => host.eligible);
 	const skipped = view.preview.filter((host) => !host.eligible);
 	return (
-		<section className={classes.section} aria-label="Automatic Woven updates">
-			<div className={classes.row}>
-				<strong>Automatic Woven updates</strong>
-				<Badge tone={view.enabled ? "success" : "neutral"}>{view.enabled ? "on" : "off"}</Badge>
-				{rollout ? (
+		<Section
+			title="Automatic Woven updates"
+			actions={<Badge tone={view.enabled ? "success" : "neutral"}>{view.enabled ? "on" : "off"}</Badge>}
+			footer={
+				open ? (
+					<>
+						<Button intent="error" pending={act.isPending} onClick={() => act.mutate("cancel")}>
+							Cancel rollout
+						</Button>
+						{rollout.state === "paused" ? (
+							<Button variant="filled" pending={act.isPending} onClick={() => act.mutate("resume")}>
+								Resume rollout
+							</Button>
+						) : null}
+					</>
+				) : null
+			}
+		>
+			{rollout ? (
+				<div>
 					<Badge tone={STATE_TONE[rollout.state] ?? "neutral"}>
 						Woven {rollout.version} rollout {rollout.state}
 					</Badge>
-				) : null}
-			</div>
-			<p>
-				With <code>updates.woven_auto_update</code> on in{" "}
+				</div>
+			) : null}
+			<Text>
+				With automatic Woven updates (<code>updates.woven_auto_update</code>) on in{" "}
 				<Link to="/admin/settings" hash="settings-updates">
 					settings
 				</Link>
 				, a confirmed server update is followed by Woven {view.version} on hosts: {view.settle_delay_secs / 60} minutes after the server started on it,
 				one canary host, then up to {view.batch_size} hosts at a time. A failure pauses the rollout.
-			</p>
-			{view.source === "release" ? <p className={classes.warning}>Hosts follow the latest release, so automatic updates have no effect.</p> : null}
-			{rollout?.pause_reason ? <p className={rollout.state === "paused" ? classes.alert : classes.hint}>{rollout.pause_reason}</p> : null}
-			{rollout?.state === "waiting" ? <p className={classes.hint}>Waiting until {new Date(rollout.settle_until).toLocaleString()}.</p> : null}
-			{open ? (
-				<div className={classes.actions}>
-					{rollout.state === "paused" ? (
-						<Button variant="filled" pending={act.isPending} onClick={() => act.mutate("resume")}>
-							Resume rollout
-						</Button>
-					) : null}
-					<Button intent="error" pending={act.isPending} onClick={() => act.mutate("cancel")}>
-						Cancel rollout
-					</Button>
-				</div>
+			</Text>
+			{view.source === "release" ? (
+				<Alert tone="warning" role="note">
+					Hosts follow the latest release, so automatic updates have no effect.
+				</Alert>
+			) : null}
+			{rollout?.pause_reason ? (
+				<Alert tone={rollout.state === "paused" ? "error" : "info"} role="note">
+					{rollout.pause_reason}
+				</Alert>
+			) : null}
+			{rollout?.state === "waiting" ? (
+				<Text tone="muted" size="sm">
+					Waiting until {formatDateTime(rollout.settle_until)}.
+				</Text>
 			) : null}
 			{rollout && rollout.hosts.length > 0 ? (
-				<table className={classes.diff}>
-					<thead>
-						<tr>
-							<th scope="col">Host</th>
-							<th scope="col">State</th>
-							<th scope="col">Batch</th>
-							<th scope="col">Detail</th>
-						</tr>
-					</thead>
-					<tbody>
-						{rollout.hosts.map((host) => (
-							<tr key={host.host_id}>
-								<td>{host.name || host.host_id}</td>
-								<td>
-									<Badge tone={STATE_TONE[host.state] ?? "neutral"}>{host.state}</Badge>
-								</td>
-								<td>{host.batch ?? "-"}</td>
-								<td>{host.reason ? describeReason(host.reason) : host.attempts > 1 ? `attempt ${host.attempts}` : ""}</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
+				<SimpleTable
+					caption="Rollout hosts"
+					columns={[
+						{ id: "host", header: "Host", primary: true, cell: (host) => host.name || host.host_id },
+						{ id: "state", header: "State", cell: (host) => <Badge tone={STATE_TONE[host.state] ?? "neutral"}>{host.state}</Badge> },
+						{ id: "batch", header: "Batch", cell: (host) => host.batch ?? "-" },
+						{
+							id: "detail",
+							header: "Detail",
+							cell: (host) => (host.reason ? describeReason(host.reason) : host.attempts > 1 ? `attempt ${host.attempts}` : ""),
+						},
+					]}
+					rows={rollout.hosts}
+					rowKey={(host) => host.host_id}
+				/>
 			) : null}
 			{!open ? (
 				<details>
 					<summary>
 						A rollout of Woven {view.version} would update {eligible.length} {eligible.length === 1 ? "host" : "hosts"}
 					</summary>
-					<ul className={classes.stack}>
+					<ul>
 						{eligible.map((host) => (
 							<li key={host.host_id}>
 								{host.name}
-								{host.online ? null : <span className={classes.muted}> (when it connects)</span>}
+								{host.online ? null : (
+									<Text as="span" tone="muted">
+										{" "}
+										(when it connects)
+									</Text>
+								)}
 							</li>
 						))}
 						{skipped.map((host) => (
-							<li key={host.host_id} className={classes.muted}>
-								{host.name}: skipped, {describeReason(host.reason)}
+							<li key={host.host_id}>
+								<Text as="span" tone="muted">
+									{host.name}: skipped, {describeReason(host.reason)}
+								</Text>
 							</li>
 						))}
 					</ul>
 				</details>
 			) : null}
-		</section>
+		</Section>
 	);
 }
