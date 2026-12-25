@@ -42,6 +42,8 @@ pub struct JobDeps {
     pub servers: Option<Arc<crate::servers::ServerService>>,
     /// The self-update service, when the server runs it; the update check does nothing without it.
     pub updates: Option<Arc<crate::updates::UpdateService>>,
+    /// The game image store, when the server runs it; the image refresh does nothing without it.
+    pub images: Option<Arc<crate::catalogue::images::GameImages>>,
 }
 
 impl JobDeps {
@@ -60,7 +62,18 @@ impl JobDeps {
             events: None,
             servers: None,
             updates: None,
+            images: None,
         })
+    }
+
+    /// The same dependencies with the game image store attached.
+    #[must_use]
+    pub fn with_images(
+        mut self,
+        images: Option<Arc<crate::catalogue::images::GameImages>>,
+    ) -> Self {
+        self.images = images;
+        self
     }
 
     /// The same dependencies with the game server service attached.
@@ -167,6 +180,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(crate::servers::schedules::ScheduleDispatch::new(deps));
     registry.add(crate::updates::check::UpdateCheckJob::new(deps));
     registry.add(crate::woven::auto_rollout::AutoRolloutJob::new(deps));
+    registry.add(crate::catalogue::images::job::RefreshGameImages::new(deps));
 }
 
 /// The registry of the server's jobs.

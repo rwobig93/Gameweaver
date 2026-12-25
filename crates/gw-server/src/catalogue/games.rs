@@ -9,6 +9,9 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use gw_db::DbError;
 
+use super::{DEFAULT_IMAGE_HOSTS, IMAGE_HOSTS_SETTING};
+use crate::settings::Settings;
+
 /// Longest game name, in characters.
 pub const MAX_NAME: usize = 128;
 /// Longest slug, in characters.
@@ -166,6 +169,28 @@ impl ImagePolicy {
         Self { hosts }
     }
 
+    /// The policy of `ui.allowed_image_hosts`, or its default without settings.
+    pub fn from_settings(settings: Option<&Settings>) -> Self {
+        settings
+            .and_then(|s| s.get::<Vec<String>>(IMAGE_HOSTS_SETTING).ok())
+            .map_or_else(Self::steam, Self::new)
+    }
+
+    /// A policy allowing Steam's image hosts only.
+    pub fn steam() -> Self {
+        Self::new(
+            DEFAULT_IMAGE_HOSTS
+                .iter()
+                .map(|h| (*h).to_owned())
+                .collect(),
+        )
+    }
+
+    /// Whether `url` is an `https` URL without credentials or port on an allowed host.
+    pub fn allows(&self, url: &str) -> bool {
+        https_host(url).is_ok_and(|host| self.hosts.contains(&host))
+    }
+
     /// An image URL: empty (none) or an `https` URL on an allowed host.
     pub fn image(&self, what: &str, raw: &str) -> Result<String, String> {
         let url = raw.trim();
@@ -181,6 +206,17 @@ impl ImagePolicy {
             ))
         }
     }
+}
+
+/// Whether `url` is one of Steam's own images of an app in `app_ids`: the default the server
+/// fetches by itself, not somebody's choice.
+pub fn is_steam_default(url: &str, app_ids: &[Option<i64>]) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    ImagePolicy::steam().allows(url.trim())
+        && app_ids
+            .iter()
+            .flatten()
+            .any(|id| path.contains(&format!("/apps/{id}/")))
 }
 
 /// A store page URL: empty (none) or an `https` URL. It is a link, not loaded by the page.
@@ -259,6 +295,23 @@ mod tests {
             "javascript:alert(1)",
         ] {
             assert!(policy().image("cover", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn steam_defaults_are_told_from_chosen_links() {
+        let own = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/10/a.jpg?t=1";
+        assert!(is_steam_default(own, &[None, Some(10)]));
+        assert!(!is_steam_default(own, &[Some(1), None]));
+        assert!(!is_steam_default(own, &[]));
+        for chosen in [
+            "",
+            "https://img.example.com/steam/apps/10/a.jpg",
+            "https://shared.akamai.steamstatic.com/steam/apps/100/a.jpg",
+            "https://shared.akamai.steamstatic.com/a.jpg?x=/apps/10/",
+            "https://x@shared.akamai.steamstatic.com/steam/apps/10/a.jpg",
+        ] {
+            assert!(!is_steam_default(chosen, &[Some(10)]), "{chosen}");
         }
     }
 

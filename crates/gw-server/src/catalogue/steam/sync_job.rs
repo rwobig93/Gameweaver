@@ -24,8 +24,8 @@ use super::failures::{FailureLog, FailureReason};
 use super::matcher::{Matcher, Pairing, Rejection};
 use super::settings::{FilterMode, SteamFilters};
 use crate::auth::{now, timestamp};
-use crate::catalogue::IMAGE_HOSTS_SETTING;
-use crate::catalogue::games::{ImagePolicy, MAX_NAME, MAX_SLUG, Slug, list_json};
+use crate::catalogue::games::{MAX_NAME, MAX_SLUG, Slug, list_json};
+use crate::catalogue::images::GameImages;
 use crate::catalogue::source::GameSource;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
@@ -375,7 +375,6 @@ impl SteamCatalogue {
             }
             pairs = out.kept;
         }
-        let policy = self.image_policy();
         let mut seen = BTreeSet::new();
         for pair in pairs {
             if imported.contains(&pair.server.app_id) {
@@ -389,7 +388,7 @@ impl SteamCatalogue {
             {
                 continue;
             }
-            match self.import(&repo, &policy, &pair).await {
+            match self.import(&repo, &pair).await {
                 Ok(()) => {
                     report.imported += 1;
                     for id in [pair.game.app_id, pair.server.app_id] {
@@ -441,27 +440,8 @@ impl SteamCatalogue {
         Ok(rows)
     }
 
-    fn image_policy(&self) -> ImagePolicy {
-        let hosts = self
-            .settings
-            .as_ref()
-            .and_then(|s| s.get::<Vec<String>>(IMAGE_HOSTS_SETTING).ok())
-            .unwrap_or_else(|| {
-                crate::catalogue::DEFAULT_IMAGE_HOSTS
-                    .iter()
-                    .map(|h| (*h).to_owned())
-                    .collect()
-            });
-        ImagePolicy::new(hosts)
-    }
-
     /// Add the game of `pair`; a slug clash is resolved with the Steam app id.
-    async fn import(
-        &self,
-        repo: &SqlGameRepo,
-        policy: &ImagePolicy,
-        pair: &Pairing,
-    ) -> Result<(), DbError> {
+    async fn import(&self, repo: &SqlGameRepo, pair: &Pairing) -> Result<(), DbError> {
         let at = timestamp(now());
         let details = pair.details.clone().unwrap_or_default();
         let info = pair.info.clone().unwrap_or_default();
@@ -492,12 +472,9 @@ impl SteamCatalogue {
             latest_version: String::new(),
             latest_version_checked_at: None,
             default_profile_id: None,
-            cover_image_url: policy
-                .image("cover", &details.capsule_image)
-                .unwrap_or_default(),
-            header_image_url: policy
-                .image("header", &details.header_image)
-                .unwrap_or_default(),
+            // Links are for an admin's own images; the Steam ones are the default.
+            cover_image_url: String::new(),
+            header_image_url: String::new(),
             store_url: format!("https://store.steampowered.com/app/{}", pair.game.app_id),
             created_at: at.clone(),
             updated_at: at.clone(),
@@ -558,6 +535,7 @@ pub struct SteamSync {
     db: gw_db::Db,
     settings: Option<Arc<crate::settings::Settings>>,
     events: Arc<crate::events::EventBus>,
+    images: Option<Arc<GameImages>>,
     schedule: Schedule,
 }
 
@@ -568,6 +546,7 @@ impl SteamSync {
             db: deps.db.clone(),
             settings: deps.settings.clone(),
             events: deps.events.clone().unwrap_or_default(),
+            images: deps.images.clone(),
             schedule: deps.daily.clone(),
         }
     }
@@ -602,7 +581,12 @@ impl Job for SteamSync {
                 return Ok(JobReport::new("steam.sync_enabled is off"));
             }
             match catalogue.sync(&ctx.cancel).await {
-                Ok(report) => Ok(JobReport::new(report.to_string())),
+                Ok(report) => {
+                    if let Some(images) = self.images.as_ref().filter(|_| report.imported > 0) {
+                        images.request_run();
+                    }
+                    Ok(JobReport::new(report.to_string()))
+                }
                 Err(SyncError::AlreadyRunning) => Ok(JobReport::new("a sync is running already")),
                 Err(SyncError::Failed(error)) => Err(error),
             }

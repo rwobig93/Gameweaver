@@ -16,6 +16,7 @@ pub mod enroll_token_downloads;
 pub mod enroll_tokens;
 pub mod favorites;
 pub mod game_files;
+pub mod game_images;
 pub mod game_servers;
 pub mod games;
 pub mod grants;

@@ -12,12 +12,16 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use gw_common::net::{Lookup, LookupFuture, NetClientBuilder, SharedAllowlist};
 use gw_db::Db;
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_server::app::{AppState, build_router};
 use gw_server::audit::{AuditEvent, AuditSink};
 use gw_server::auth::{OpaqueToken, now, timestamp};
+use gw_server::catalogue::images::GameImages;
+use gw_server::catalogue::images::fetch::ImageFetcher;
+use gw_server::catalogue::steam::client::{SteamClient, SteamEndpoints};
 use gw_server::config::ServerConfig;
 use secrecy::SecretString;
 use serde_json::Value;
@@ -48,6 +52,27 @@ pub fn password() -> String {
     OpaqueToken::generate().unwrap().to_hex().to_string()
 }
 
+/// A name service without answers, so nothing a test forgot to stub leaves the machine.
+#[derive(Debug, Clone, Copy)]
+pub struct NoNames;
+
+impl Lookup for NoNames {
+    fn lookup(&self, _host: &str) -> LookupFuture {
+        Box::pin(async { Err(std::io::Error::other("tests have no network")) })
+    }
+}
+
+/// Game images below `dir` that cannot reach any host.
+pub fn offline_images(dir: &std::path::Path) -> GameImages {
+    let lookup: Arc<dyn Lookup> = Arc::new(NoNames);
+    let net = NetClientBuilder::new(SharedAllowlist::default())
+        .lookup(Arc::clone(&lookup))
+        .build()
+        .unwrap();
+    let steam = SteamClient::with_net(net, SteamEndpoints::default());
+    GameImages::new(dir).with_network(ImageFetcher::for_tests(&lookup, None), Arc::new(steam))
+}
+
 /// Config with cheap hashing for tests and the data directory in `dir`.
 pub fn test_config(dir: &std::path::Path) -> ServerConfig {
     let mut config = ServerConfig::default();
@@ -75,9 +100,10 @@ impl TestApp {
         let mut config = test_config(dir.path());
         adjust(&mut config);
         let audit = Arc::new(RecordingSink::default());
-        let state = AppState::new(config)
+        let mut state = AppState::new(config)
             .with_db(db.clone())
             .with_audit(audit.clone());
+        state.game_images = Arc::new(offline_images(dir.path()));
         Self {
             state,
             db,

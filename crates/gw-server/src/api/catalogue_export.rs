@@ -214,6 +214,7 @@ async fn import(
                 .ip(ip.addr)
                 .summary(format!("imported a catalogue bundle: {}", report.summary())),
         );
+        state.game_images.request_run();
     }
     Ok(Json(report))
 }

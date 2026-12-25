@@ -160,5 +160,5 @@ async fn add(
             .ip(ip.addr)
             .summary(format!("added the built-in game {}", row.name)),
     );
-    Ok((StatusCode::CREATED, Json(row.into())))
+    Ok((StatusCode::CREATED, Json(GameView::new(row, &[]))))
 }

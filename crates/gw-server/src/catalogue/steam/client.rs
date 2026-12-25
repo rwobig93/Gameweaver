@@ -1,10 +1,11 @@
-//! The Steam HTTP client: the app list, store details and the build id of an app.
+//! The Steam HTTP client: the app list, store details, store images and the build id of an app.
 //!
 //! Every request goes through the SSRF-guarded [`NetClient`] with a body cap, a 20 second
 //! timeout and a shared pacer of two requests per second. An HTTP 429 pauses the client in
 //! steps of 60 seconds up to 300 seconds and retries a few times. Responses are parsed into
 //! small typed structures; text from Steam is cleaned and clipped before it is used.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use gw_common::net::{
@@ -12,7 +13,7 @@ use gw_common::net::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -43,6 +44,11 @@ const MAX_LIST_ENTRIES: usize = 16;
 const MAX_LIST_ENTRY: usize = 100;
 const MAX_URL: usize = 512;
 const MAX_BUILD_ID: usize = 20;
+/// Most apps [`SteamClient::store_images`] asks for in one request.
+pub const IMAGE_BATCH: usize = 50;
+/// Where the store image paths of an app live.
+const STORE_ITEM_ASSETS: &str = "https://shared.akamai.steamstatic.com/store_item_assets/";
+const FILENAME_TOKEN: &str = "${FILENAME}";
 
 /// Failure of a Steam request.
 #[derive(Debug, thiserror::Error)]
@@ -111,10 +117,6 @@ pub struct StoreDetails {
     pub name: String,
     /// Short description as plain text.
     pub description: String,
-    /// Header image URL; empty when absent or not `https`.
-    pub header_image: String,
-    /// Capsule (cover) image URL; empty when absent or not `https`.
-    pub capsule_image: String,
     /// Developers.
     pub developers: Vec<String>,
     /// Publishers.
@@ -125,6 +127,17 @@ pub struct StoreDetails {
     pub windows: bool,
     /// The game has a Linux build.
     pub linux: bool,
+}
+
+/// Addresses of the images the store shows for an app.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StoreImages {
+    /// Tall library capsule (2:3).
+    pub capsule: Option<String>,
+    /// Store header (460:215).
+    pub header: Option<String>,
+    /// Wide library hero (about 3:1).
+    pub hero: Option<String>,
 }
 
 /// What the app info mirror says about an app.
@@ -169,16 +182,6 @@ pub fn clean_text(raw: &str, max: usize, multiline: bool) -> String {
         .filter(|c| !c.is_control() || (multiline && matches!(c, '\n' | '\t')))
         .collect();
     kept.trim().chars().take(max).collect()
-}
-
-fn https_url(raw: &str) -> String {
-    let url = raw.trim();
-    let plain = url.starts_with("https://")
-        && url.len() <= MAX_URL
-        && !url
-            .bytes()
-            .any(|b| b <= b' ' || b >= 0x7f || matches!(b, b'\\' | b'"' | b'<' | b'>' | b'`'));
-    if plain { url.to_owned() } else { String::new() }
 }
 
 /// Paces requests: at most one per interval, across every caller of the client.
@@ -405,6 +408,33 @@ impl SteamClient {
         parse_store_details(&body, app_id)
     }
 
+    /// The store images of `app_ids`, at most [`IMAGE_BATCH`] of them. Apps the store does not
+    /// know, such as dedicated servers, are missing from the answer.
+    pub async fn store_images(
+        &self,
+        app_ids: &[i64],
+    ) -> Result<HashMap<i64, StoreImages>, SteamError> {
+        let ids: Vec<Value> = app_ids
+            .iter()
+            .take(IMAGE_BATCH)
+            .map(|id| json!({ "appid": id }))
+            .collect();
+        let input = json!({
+            "ids": ids,
+            "context": { "language": "english", "country_code": "US" },
+            "data_request": { "include_assets": true },
+        });
+        let mut url = Url::parse(&format!(
+            "{}/IStoreBrowseService/GetItems/v1/",
+            self.endpoints.app_list
+        ))
+        .map_err(|_| SteamError::Unexpected("invalid store items endpoint".to_owned()))?;
+        url.query_pairs_mut()
+            .append_pair("input_json", &input.to_string());
+        let body = self.fetch(url.as_str(), INFO_CAP).await?;
+        parse_store_images(&body, app_ids)
+    }
+
     /// What the app info mirror says about `app_id`; `None` when it has nothing on the app.
     pub async fn app_info(&self, app_id: i64) -> Result<Option<AppInfo>, SteamError> {
         let url = format!("{}/v1/info/{app_id}", self.endpoints.app_info);
@@ -431,10 +461,6 @@ struct RawStoreData {
     steam_appid: i64,
     #[serde(default)]
     short_description: String,
-    #[serde(default)]
-    header_image: String,
-    #[serde(default)]
-    capsule_image: String,
     #[serde(default)]
     developers: Vec<String>,
     #[serde(default)]
@@ -470,7 +496,7 @@ fn clean_list<I: IntoIterator<Item = String>>(items: I) -> Vec<String> {
 
 fn parse_store_details(body: &[u8], app_id: i64) -> Result<StoreLookup, SteamError> {
     let unexpected = |what: &str| SteamError::Unexpected(format!("store details: {what}"));
-    let mut entries: std::collections::HashMap<String, RawStoreEntry> =
+    let mut entries: HashMap<String, RawStoreEntry> =
         serde_json::from_slice(body).map_err(|e| unexpected(&e.to_string()))?;
     let Some(entry) = entries.remove(&app_id.to_string()) else {
         return Err(unexpected("the answer does not hold the requested app"));
@@ -488,14 +514,85 @@ fn parse_store_details(body: &[u8], app_id: i64) -> Result<StoreLookup, SteamErr
         kind: clean_text(&data.kind, 32, false).to_lowercase(),
         name: clean_text(&data.name, MAX_APP_NAME, false),
         description: clean_text(&data.short_description, MAX_DESCRIPTION, true),
-        header_image: https_url(&data.header_image),
-        capsule_image: https_url(&data.capsule_image),
         developers: clean_list(data.developers),
         publishers: clean_list(data.publishers),
         genres: clean_list(data.genres.into_iter().map(|g| g.description)),
         windows: data.platforms.windows,
         linux: data.platforms.linux,
     })))
+}
+
+#[derive(Deserialize)]
+struct RawItems {
+    response: RawItemList,
+}
+
+#[derive(Deserialize)]
+struct RawItemList {
+    #[serde(default)]
+    store_items: Vec<RawItem>,
+}
+
+#[derive(Deserialize)]
+struct RawItem {
+    #[serde(default)]
+    id: i64,
+    #[serde(default)]
+    success: i64,
+    #[serde(default)]
+    assets: Option<RawAssets>,
+}
+
+#[derive(Deserialize)]
+struct RawAssets {
+    #[serde(default)]
+    asset_url_format: String,
+    library_capsule: Option<String>,
+    header: Option<String>,
+    library_hero: Option<String>,
+}
+
+impl RawAssets {
+    /// The address of `file`, which may carry a folder. Both parts come from Steam's answer, so
+    /// only plain paths below the app's own folder are accepted.
+    fn address(&self, app_id: i64, file: Option<&String>) -> Option<String> {
+        let file = file?;
+        let (before, after) = self.asset_url_format.split_once(FILENAME_TOKEN)?;
+        let plain = |text: &str, extra: &[u8]| {
+            text.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+        };
+        let path = format!("{before}{file}");
+        let confined = path.starts_with(&format!("steam/apps/{app_id}/"))
+            && plain(&path, b"/._-")
+            && path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+        let query = after.is_empty() || (after.starts_with('?') && plain(&after[1..], b"=&._-"));
+        let url = format!("{STORE_ITEM_ASSETS}{path}{after}");
+        (confined && query && url.len() <= MAX_URL).then_some(url)
+    }
+}
+
+fn parse_store_images(
+    body: &[u8],
+    app_ids: &[i64],
+) -> Result<HashMap<i64, StoreImages>, SteamError> {
+    let raw: RawItems = serde_json::from_slice(body)
+        .map_err(|e| SteamError::Unexpected(format!("store items: {e}")))?;
+    Ok(raw
+        .response
+        .store_items
+        .into_iter()
+        .filter(|item| item.success == 1 && app_ids.contains(&item.id))
+        .filter_map(|item| {
+            let assets = item.assets?;
+            let images = StoreImages {
+                capsule: assets.address(item.id, assets.library_capsule.as_ref()),
+                header: assets.address(item.id, assets.header.as_ref()),
+                hero: assets.address(item.id, assets.library_hero.as_ref()),
+            };
+            Some((item.id, images))
+        })
+        .collect())
 }
 
 fn parse_app_info(body: &[u8], app_id: i64) -> Result<Option<AppInfo>, SteamError> {
@@ -551,7 +648,6 @@ mod tests {
     fn store_details_are_validated_and_cleaned() {
         let body = br#"{"10":{"success":true,"data":{"type":"Game","name":"A\u0007 Game",
             "steam_appid":10,"short_description":"Line\nTwo <b>x</b>",
-            "header_image":"https://cdn.example.com/h.jpg","capsule_image":"http://x/c.jpg",
             "developers":["Dev"," "],"publishers":[],"genres":[{"description":"RPG"}],
             "platforms":{"windows":true,"mac":false,"linux":false}}}}"#;
         let Ok(StoreLookup::Found(found)) = parse_store_details(body, 10) else {
@@ -560,8 +656,6 @@ mod tests {
         assert_eq!(found.kind, "game");
         assert_eq!(found.name, "A Game");
         assert_eq!(found.description, "Line\nTwo <b>x</b>");
-        assert_eq!(found.header_image, "https://cdn.example.com/h.jpg");
-        assert_eq!(found.capsule_image, "");
         assert_eq!(found.developers, ["Dev"]);
         assert_eq!(found.genres, ["RPG"]);
         assert!(found.windows && !found.linux);
@@ -574,6 +668,81 @@ mod tests {
             Some(StoreLookup::Missing)
         );
         assert!(parse_store_details(b"[1]", 10).is_err());
+    }
+
+    #[test]
+    fn store_images_accept_plain_and_hashed_names() {
+        let body = json!({ "response": { "store_items": [
+            { "id": 10, "success": 1, "assets": {
+                "asset_url_format": "steam/apps/10/${FILENAME}?t=17",
+                "library_capsule": "0ab1/library_600x900.jpg",
+                "header": "header.jpg" } },
+            { "id": 11, "success": 15, "appid": 0 },
+            { "id": 12, "success": 1 },
+            { "id": 99, "success": 1, "assets": {
+                "asset_url_format": "steam/apps/99/${FILENAME}", "header": "header.jpg" } },
+        ] } })
+        .to_string();
+        let found = parse_store_images(body.as_bytes(), &[10, 11, 12]).unwrap();
+        assert_eq!(
+            found.len(),
+            1,
+            "unknown, artless and unasked apps are left out"
+        );
+        let base = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/10";
+        assert_eq!(
+            found[&10],
+            StoreImages {
+                capsule: Some(format!("{base}/0ab1/library_600x900.jpg?t=17")),
+                header: Some(format!("{base}/header.jpg?t=17")),
+                hero: None,
+            }
+        );
+        assert!(parse_store_images(b"{}", &[10]).is_err());
+        assert!(
+            parse_store_images(br#"{"response":{}}"#, &[10])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn store_image_names_cannot_leave_the_apps_folder() {
+        let address = |format: &str, file: &str| {
+            let raw = RawAssets {
+                asset_url_format: format.to_owned(),
+                library_capsule: None,
+                header: Some(file.to_owned()),
+                library_hero: None,
+            };
+            raw.address(10, raw.header.as_ref())
+        };
+        let good = "steam/apps/10/${FILENAME}?t=1";
+        assert!(address(good, "a/b.jpg").is_some());
+        for file in [
+            "../11/header.jpg",
+            "a/../../b.jpg",
+            "/etc/passwd",
+            "a//b.jpg",
+            "a%2e%2e/b.jpg",
+            "a.jpg#x",
+            "a.jpg?x",
+            "a\\b.jpg",
+            "a b.jpg",
+            "",
+        ] {
+            assert_eq!(address(good, file), None, "{file}");
+        }
+        for format in [
+            "steam/apps/11/${FILENAME}",
+            "//evil.example.test/${FILENAME}",
+            "@evil.example.test/steam/apps/10/${FILENAME}",
+            "steam/apps/10/fixed.jpg",
+            "steam/apps/10/${FILENAME}/../../x",
+            "steam/apps/10/${FILENAME}?t=1#x",
+        ] {
+            assert_eq!(address(format, "a.jpg"), None, "{format}");
+        }
     }
 
     #[test]

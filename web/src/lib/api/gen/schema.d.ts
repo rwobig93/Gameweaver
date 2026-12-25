@@ -1023,6 +1023,27 @@ export interface paths {
 		patch: operations["game_files_patch"];
 		trace?: never;
 	};
+	"/api/v1/games/{id}/images/{kind}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The cover or header image of a game as a JPEG. An address with the current `v` may be kept
+		 *     for a year; any other is checked again with its `ETag`. 404 for a game without an image,
+		 *     which is when the UI shows its placeholder.
+		 */
+		get: operations["games_image"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/games/{id}/version-check": {
 		parameters: {
 			query?: never;
@@ -4808,6 +4829,15 @@ export interface components {
 			 */
 			schema_version: number;
 		};
+		/**
+		 * @description The image shown for a game. When the game has a link of its own and `source` is not
+		 *     `custom`, the server has no copy of the image behind that link.
+		 */
+		GameImageView: {
+			source: components["schemas"]["ImageSource"] | null;
+			/** @description Address of the image on this server; null when the game has none. */
+			url: string | null;
+		};
 		/** @description The identity of a game inside a profile document. */
 		GameRef: {
 			/** @description Name shown in the UI; informational. */
@@ -4829,7 +4859,9 @@ export interface components {
 		};
 		/** @description A game. */
 		GameView: {
-			/** @description Cover image URL; empty when none. */
+			/** @description The tall image to show: the admin's, else the one from Steam. */
+			cover_image: components["schemas"]["GameImageView"];
+			/** @description Cover image link an admin set; empty when none. */
 			cover_image_url: string;
 			/** @description Creation time. */
 			created_at: string;
@@ -4841,7 +4873,9 @@ export interface components {
 			developers: string[];
 			/** @description Genres. */
 			genres: string[];
-			/** @description Header image URL; empty when none. */
+			/** @description The wide image to show: the admin's, else the one from Steam. */
+			header_image: components["schemas"]["GameImageView"];
+			/** @description Header image link an admin set; empty when none. */
 			header_image_url: string;
 			/** @description Game id. */
 			id: string;
@@ -5108,6 +5142,23 @@ export interface components {
 			provider_name: string;
 			/** @description The provider can confirm the account again (`POST .../reauth`). */
 			reauth_supported: boolean;
+		};
+		/**
+		 * @description Where the image shown for a game comes from.
+		 * @enum {string}
+		 */
+		ImageSource: "custom" | "steam";
+		/** @description A link that was saved although its image could not be stored. */
+		ImageWarning: {
+			/**
+			 * @description `refused`, `unreachable`, `http_status`, `too_large`, `not_an_image`,
+			 *     `too_many_pixels`, `store_full` or `storage_failed`.
+			 */
+			code: string;
+			/** @description `cover` or `header`. */
+			kind: string;
+			/** @description The reason in words. */
+			message: string;
 		};
 		/** @description One game the import accepted. */
 		ImportEntry: {
@@ -5545,7 +5596,9 @@ export interface components {
 		ListPage_GameView: {
 			/** @description The items of this page. */
 			items: {
-				/** @description Cover image URL; empty when none. */
+				/** @description The tall image to show: the admin's, else the one from Steam. */
+				cover_image: components["schemas"]["GameImageView"];
+				/** @description Cover image link an admin set; empty when none. */
 				cover_image_url: string;
 				/** @description Creation time. */
 				created_at: string;
@@ -5557,7 +5610,9 @@ export interface components {
 				developers: string[];
 				/** @description Genres. */
 				genres: string[];
-				/** @description Header image URL; empty when none. */
+				/** @description The wide image to show: the admin's, else the one from Steam. */
+				header_image: components["schemas"]["GameImageView"];
+				/** @description Header image link an admin set; empty when none. */
 				header_image_url: string;
 				/** @description Game id. */
 				id: string;
@@ -7243,6 +7298,14 @@ export interface components {
 		SaveBody: {
 			/** @description The whole file, at most 5 MiB as UTF-8. */
 			content: string;
+		};
+		/** @description A game after it was added or changed. */
+		SavedGame: components["schemas"]["GameView"] & {
+			/**
+			 * @description Image links that were saved without a copy of their image; the server tries again later
+			 *     and shows the default until then.
+			 */
+			image_warnings: components["schemas"]["ImageWarning"][];
 		};
 		/** @description A queued scan. */
 		ScanQueued: {
@@ -10748,7 +10811,7 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content: {
-					"application/json": components["schemas"]["GameView"];
+					"application/json": components["schemas"]["SavedGame"];
 				};
 			};
 			/** @description The request is malformed or fails validation (`validation`) */
@@ -10956,7 +11019,7 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content: {
-					"application/json": components["schemas"]["GameView"];
+					"application/json": components["schemas"]["SavedGame"];
 				};
 			};
 			/** @description The request is malformed or fails validation (`validation`) */
@@ -11730,6 +11793,68 @@ export interface operations {
 				content: {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_image: {
+		parameters: {
+			query?: {
+				/** @description The version from the game's image address, so a new image replaces cached copies. */
+				v?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description `cover` or `header` */
+				kind: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The image */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"image/jpeg": number[];
+				};
+			};
+			/** @description Unchanged */
+			304: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description Authentication is required (`unauthorized`) */
 			401: {

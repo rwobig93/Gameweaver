@@ -18,6 +18,7 @@ mod email_outbox_repo;
 mod email_tokens_repo;
 mod enroll_token_downloads_repo;
 mod game_files_repo;
+mod game_images_repo;
 mod game_servers_repo;
 mod games_repo;
 mod grants_repo;

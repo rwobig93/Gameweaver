@@ -20,6 +20,9 @@ pub const EXCLUDED_PATTERNS_SETTING: &str = "steam.excluded_name_patterns";
 /// Setting holding the [`FilterMode`].
 pub const FILTER_MODE_SETTING: &str = "steam.filter_mode";
 
+/// Setting that lets the server fetch the default game images from Steam.
+pub const IMAGES_ENABLED_SETTING: &str = "steam.images_enabled";
+
 /// How hard the sync checks a server app before it counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterMode {
@@ -106,6 +109,14 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
             },
             json!(FilterMode::Strict.as_str()),
             "strict: a server app must be a Steam tool app; lenient: a matching name is enough",
+        )
+        .admin_only(),
+    );
+    registry.add(
+        SettingDef::boolean(
+            IMAGES_ENABLED_SETTING,
+            true,
+            "Fetch the default images of games with a Steam app id from Steam and keep a copy on this server; off keeps the copies already stored",
         )
         .admin_only(),
     );

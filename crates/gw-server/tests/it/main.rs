@@ -45,6 +45,7 @@ mod discovery_api;
 mod docs_sync;
 mod email_smtp;
 mod game_files_api;
+mod game_images;
 mod games_api;
 mod host_allotment;
 mod hosts;

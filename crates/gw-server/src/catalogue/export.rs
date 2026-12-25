@@ -23,11 +23,11 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::games::{
-    ImagePolicy, Slug, clean_description, clean_name, list_from_json, list_json, store_url,
+    ImagePolicy, Slug, clean_description, clean_name, is_steam_default, list_from_json, list_json,
+    store_url,
 };
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
 use super::source::GameSource;
-use super::{DEFAULT_IMAGE_HOSTS, IMAGE_HOSTS_SETTING};
 use crate::auth::{now, timestamp};
 use crate::error::ApiError;
 use crate::settings::{SettingDef, Settings, SettingsRegistry};
@@ -546,20 +546,12 @@ impl Importer {
 
     /// An importer with the image hosts and size limit from the settings.
     pub fn from_settings(db: Db, settings: Option<&Settings>, allow_extra_args: bool) -> Self {
-        let hosts = settings
-            .and_then(|s| s.get::<Vec<String>>(IMAGE_HOSTS_SETTING).ok())
-            .unwrap_or_else(|| {
-                DEFAULT_IMAGE_HOSTS
-                    .iter()
-                    .map(|h| (*h).to_owned())
-                    .collect()
-            });
         let limit = settings
             .and_then(|s| s.get::<i64>(MAX_FILE_BYTES_SETTING).ok())
             .unwrap_or(DEFAULT_MAX_FILE_BYTES);
         Self::new(
             db,
-            ImagePolicy::new(hosts),
+            ImagePolicy::from_settings(settings),
             ProfileRules::with_limit(limit),
             allow_extra_args,
         )
@@ -688,14 +680,16 @@ impl Importer {
         let name = note(clean_name(&game.name));
         let slug = note(Slug::check(&game.slug));
         let description = note(clean_description(&game.metadata.description));
-        let cover = note(
-            self.images
-                .image("cover_image_url", &game.metadata.cover_image_url),
-        );
-        let header = note(
-            self.images
-                .image("header_image_url", &game.metadata.header_image_url),
-        );
+        // The Steam images are the default anyway; only links somebody chose are taken.
+        let link = |what: &str, url: &str| {
+            if is_steam_default(url, &[game.steam_app_id, game.steam_server_app_id]) {
+                Ok(String::new())
+            } else {
+                self.images.image(what, url)
+            }
+        };
+        let cover = note(link("cover_image_url", &game.metadata.cover_image_url));
+        let header = note(link("header_image_url", &game.metadata.header_image_url));
         let store = note(store_url(&game.metadata.store_url));
         let developers = note(list_json("developers", &game.metadata.developers));
         let publishers = note(list_json("publishers", &game.metadata.publishers));
@@ -822,8 +816,17 @@ impl Importer {
                     "supports_linux",
                     row.supports_linux != game.metadata.supports_linux,
                 );
-                set("cover_image_url", row.cover_image_url != cover);
-                set("header_image_url", row.header_image_url != header);
+                let ids = [row.steam_app_id, row.steam_server_app_id];
+                for (field, current, new) in [
+                    ("cover_image_url", &mut row.cover_image_url, cover),
+                    ("header_image_url", &mut row.header_image_url, header),
+                ] {
+                    // A link set here wins, and an import without one clears nothing.
+                    if current.is_empty() && !new.is_empty() && !is_steam_default(&new, &ids) {
+                        set(field, true);
+                        *current = new;
+                    }
+                }
                 set("store_url", row.store_url != store);
                 set("developers", row.developers != developers);
                 set("publishers", row.publishers != publishers);
@@ -834,8 +837,6 @@ impl Importer {
                 row.steam_server_app_id = game.steam_server_app_id.or(row.steam_server_app_id);
                 row.supports_windows = game.metadata.supports_windows;
                 row.supports_linux = game.metadata.supports_linux;
-                row.cover_image_url = cover;
-                row.header_image_url = header;
                 row.store_url = store;
                 row.developers = developers;
                 row.publishers = publishers;

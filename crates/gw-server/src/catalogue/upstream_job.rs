@@ -26,6 +26,7 @@ use serde_json::json;
 use super::export::{
     DEFAULT_MAX_IMPORT_BYTES, ImportReport, Importer, MAX_IMPORT_SETTING, RawBundle,
 };
+use super::images::GameImages;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::AuthState;
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
@@ -366,6 +367,7 @@ pub struct UpstreamImport {
     db: Db,
     auth: Arc<AuthState>,
     schedule: Schedule,
+    images: Option<Arc<GameImages>>,
 }
 
 impl UpstreamImport {
@@ -380,6 +382,7 @@ impl UpstreamImport {
             db: deps.db.clone(),
             auth: Arc::clone(&deps.auth),
             schedule: deps.daily.clone(),
+            images: deps.images.clone(),
         }
     }
 
@@ -433,6 +436,9 @@ impl Job for UpstreamImport {
                                 report.summary()
                             )),
                         );
+                        if let Some(images) = &self.images {
+                            images.request_run();
+                        }
                     }
                     Ok(JobReport::new(format!(
                         "{REPORT_PREFIX}{}",

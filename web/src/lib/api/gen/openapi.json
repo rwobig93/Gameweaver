@@ -2966,7 +2966,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/GameView"
+									"$ref": "#/components/schemas/SavedGame"
 								}
 							}
 						}
@@ -3237,7 +3237,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/GameView"
+									"$ref": "#/components/schemas/SavedGame"
 								}
 							}
 						}
@@ -4299,6 +4299,100 @@
 								}
 							}
 						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/images/{kind}": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The cover or header image of a game as a JPEG. An address with the current `v` may be kept\nfor a year; any other is checked again with its `ETag`. 404 for a game without an image,\nwhich is when the UI shows its placeholder.",
+				"operationId": "games_image",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "kind",
+						"in": "path",
+						"description": "`cover` or `header`",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "v",
+						"in": "query",
+						"description": "The version from the game's image address, so a new image replaces cached copies.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The image",
+						"content": {
+							"image/jpeg": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"type": "integer",
+										"format": "int32",
+										"minimum": 0
+									}
+								}
+							}
+						}
+					},
+					"304": {
+						"description": "Unchanged"
 					},
 					"401": {
 						"description": "Authentication is required (`unauthorized`)",
@@ -20264,6 +20358,28 @@
 					}
 				}
 			},
+			"GameImageView": {
+				"type": "object",
+				"description": "The image shown for a game. When the game has a link of its own and `source` is not\n`custom`, the server has no copy of the image behind that link.",
+				"required": ["url", "source"],
+				"properties": {
+					"source": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/ImageSource",
+								"description": "`custom` for the image behind an admin's link, `steam` for the default from Steam; null\nwhen the game has none."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "Address of the image on this server; null when the game has none."
+					}
+				}
+			},
 			"GameRef": {
 				"type": "object",
 				"description": "The identity of a game inside a profile document.",
@@ -20312,6 +20428,8 @@
 					"default_profile_id",
 					"cover_image_url",
 					"header_image_url",
+					"cover_image",
+					"header_image",
 					"store_url",
 					"developers",
 					"publishers",
@@ -20320,9 +20438,13 @@
 					"updated_at"
 				],
 				"properties": {
+					"cover_image": {
+						"$ref": "#/components/schemas/GameImageView",
+						"description": "The tall image to show: the admin's, else the one from Steam."
+					},
 					"cover_image_url": {
 						"type": "string",
-						"description": "Cover image URL; empty when none."
+						"description": "Cover image link an admin set; empty when none."
 					},
 					"created_at": {
 						"type": "string",
@@ -20350,9 +20472,13 @@
 						},
 						"description": "Genres."
 					},
+					"header_image": {
+						"$ref": "#/components/schemas/GameImageView",
+						"description": "The wide image to show: the admin's, else the one from Steam."
+					},
 					"header_image_url": {
 						"type": "string",
-						"description": "Header image URL; empty when none."
+						"description": "Header image link an admin set; empty when none."
 					},
 					"id": {
 						"type": "string",
@@ -20862,6 +20988,30 @@
 					"reauth_supported": {
 						"type": "boolean",
 						"description": "The provider can confirm the account again (`POST .../reauth`)."
+					}
+				}
+			},
+			"ImageSource": {
+				"type": "string",
+				"description": "Where the image shown for a game comes from.",
+				"enum": ["custom", "steam"]
+			},
+			"ImageWarning": {
+				"type": "object",
+				"description": "A link that was saved although its image could not be stored.",
+				"required": ["kind", "code", "message"],
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "`refused`, `unreachable`, `http_status`, `too_large`, `not_an_image`,\n`too_many_pixels`, `store_full` or `storage_failed`."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`cover` or `header`."
+					},
+					"message": {
+						"type": "string",
+						"description": "The reason in words."
 					}
 				}
 			},
@@ -21743,6 +21893,8 @@
 								"default_profile_id",
 								"cover_image_url",
 								"header_image_url",
+								"cover_image",
+								"header_image",
 								"store_url",
 								"developers",
 								"publishers",
@@ -21751,9 +21903,13 @@
 								"updated_at"
 							],
 							"properties": {
+								"cover_image": {
+									"$ref": "#/components/schemas/GameImageView",
+									"description": "The tall image to show: the admin's, else the one from Steam."
+								},
 								"cover_image_url": {
 									"type": "string",
-									"description": "Cover image URL; empty when none."
+									"description": "Cover image link an admin set; empty when none."
 								},
 								"created_at": {
 									"type": "string",
@@ -21781,9 +21937,13 @@
 									},
 									"description": "Genres."
 								},
+								"header_image": {
+									"$ref": "#/components/schemas/GameImageView",
+									"description": "The wide image to show: the admin's, else the one from Steam."
+								},
 								"header_image_url": {
 									"type": "string",
-									"description": "Header image URL; empty when none."
+									"description": "Header image link an admin set; empty when none."
 								},
 								"id": {
 									"type": "string",
@@ -25055,6 +25215,28 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"SavedGame": {
+				"allOf": [
+					{
+						"$ref": "#/components/schemas/GameView",
+						"description": "The game."
+					},
+					{
+						"type": "object",
+						"required": ["image_warnings"],
+						"properties": {
+							"image_warnings": {
+								"type": "array",
+								"items": {
+									"$ref": "#/components/schemas/ImageWarning"
+								},
+								"description": "Image links that were saved without a copy of their image; the server tries again later\nand shows the default until then."
+							}
+						}
+					}
+				],
+				"description": "A game after it was added or changed."
 			},
 			"ScanQueued": {
 				"type": "object",

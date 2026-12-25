@@ -200,6 +200,8 @@ async fn run(
             return Err(fatal("cannot start the job scheduler", &e));
         }
     };
+    // An upgrade or a restored backup leaves games without images.
+    state.game_images.request_run();
     if let Some(updates) = &state.updates {
         updates
             .maintenance()

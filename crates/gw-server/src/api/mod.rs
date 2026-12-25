@@ -18,6 +18,7 @@ pub mod dashboard;
 pub mod discovery;
 pub mod files;
 pub mod game_files;
+pub mod game_images;
 pub mod games;
 pub mod grants;
 pub mod health;
@@ -84,6 +85,7 @@ pub fn router() -> Routes {
         .merge(watches::routes())
         .merge(jobs_activity::routes())
         .merge(games::routes())
+        .merge(game_images::routes())
         .merge(game_files::routes())
         .merge(discovery::routes())
         .merge(profiles::routes())

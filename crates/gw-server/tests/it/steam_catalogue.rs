@@ -297,7 +297,14 @@ async fn the_sync_imports_games_with_a_server_and_excludes_non_games() {
         assert_eq!(valheim.steam_server_app_id, Some(896_661));
         assert_eq!(valheim.latest_version, "111");
         assert!(valheim.supports_windows && valheim.supports_linux);
-        assert_eq!(valheim.header_image_url, IMAGE);
+        // The links belong to admins; the Steam images are the default without one.
+        assert_eq!(
+            (
+                valheim.cover_image_url.as_str(),
+                valheim.header_image_url.as_str()
+            ),
+            ("", "")
+        );
         assert_eq!(valheim.description, "A <b>fine</b> game");
         assert_eq!(valheim.genres, r#"["Survival"]"#);
         // Games without a dedicated server, the DLC, soundtrack and demo never become games.

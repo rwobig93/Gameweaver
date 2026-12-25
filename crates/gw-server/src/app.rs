@@ -92,6 +92,8 @@ pub struct AppState {
     /// Server self-update and maintenance mode; attached at startup, absent in router-only
     /// tests and on installs without it.
     pub updates: Option<Arc<crate::updates::UpdateService>>,
+    /// The server's own copies of game images.
+    pub game_images: Arc<crate::catalogue::images::GameImages>,
 }
 
 impl AppState {
@@ -100,6 +102,7 @@ impl AppState {
         let client_ip = ClientIpResolver::new(config.http.trusted_proxies.clone());
         let spa = SpaAssets::new(config.http.web_dir.as_deref());
         let auth = AuthState::new(&config);
+        let game_images = crate::catalogue::images::GameImages::new(&config.paths.data_dir);
         Self {
             auth: Arc::new(auth),
             config: Arc::new(config),
@@ -120,6 +123,7 @@ impl AppState {
             servers: None,
             ip_filter: Arc::default(),
             updates: None,
+            game_images: Arc::new(game_images),
         }
     }
 
@@ -397,7 +401,6 @@ pub fn build_router(state: AppState) -> Router {
         http,
         spa::build_id_header(&state.spa),
         Arc::clone(&state.client_ip),
-        state.settings.clone(),
     ));
     let (router, table) = api::router().into_parts();
     routes::guarded(router, state.clone(), table)

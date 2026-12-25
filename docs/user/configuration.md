@@ -91,7 +91,7 @@ The config file holds what the server needs before it can start: addresses, the 
 | `catalogue.upstream_url` | empty | Base URL (https) of an upstream catalogue imported once a day; only an Admin can change it; see [sharing catalogues](games.md#follow-an-upstream-catalogue) |
 | `catalogue.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
 | `catalogue.max_import_bytes` | `16777216` | Largest catalogue import bundle in bytes after decompression, 1 KiB to 256 MiB |
-| `ui.allowed_image_hosts` | the Steam CDN hosts | Hosts game images may be loaded from (`https` only, up to 32 entries); the content security policy follows it; see [images](games.md#images) |
+| `ui.allowed_image_hosts` | the Steam CDN hosts | Hosts the server may fetch the game images from that admins link to (`https` only, up to 32 entries); browsers load the server's own copy; see [images](games.md#images) |
 | `currency.enabled` | `false` | Charge a cost per game when a server is created on a host the creator does not own; see [currency](currency.md) |
 | `currency.name` | `Server Tokens` | What the currency is called, up to 32 characters |
 | `currency.starting_balance` | `3` | What a new account starts with, 0 to 1,000,000 |
@@ -102,6 +102,7 @@ The config file holds what the server needs before it can start: addresses, the 
 | `steam.sync_enabled` | `false` | Sync games with a dedicated server from Steam once a day; only an Admin can change it; see [Steam sync](games.md#steam-sync) |
 | `steam.web_api_key` | empty | Optional Steam Web API key, stored encrypted; only an Admin can change it; see [Web API key](games.md#web-api-key) |
 | `steam.filter_mode` | `strict` | `strict` or `lenient`; only an Admin can change it |
+| `steam.images_enabled` | `true` | Fetch the default images of games with a Steam app id from Steam and keep a copy on this server; off keeps the copies already stored; only an Admin can change it; see [images](games.md#images) |
 | `steam.server_name_patterns`, `steam.excluded_name_patterns` | built-in lists | Phrases that mark a Steam app as a dedicated server and words that exclude beta, demo and tool builds; only an Admin can change them |
 | `profiles.max_file_bytes` | `10485760` | Largest profile document and raw config file, 1 KiB to 1 GiB; only an Admin can change it |
 | `profiles.auto_cleanup` | `true` | Delete shared profiles that allow it once unused for 30 days; see [profiles](profiles.md#automatic-cleanup) |
@@ -123,6 +124,8 @@ The config file holds what the server needs before it can start: addresses, the 
 | `updates.woven_auto_update` | `false` | After a confirmed server update, push the Woven version bundled with this server to hosts in staged batches (a canary, then 5 at a time, after 30 minutes); only with source `server`; needs `system.update`; see [automatic Woven updates](updates.md#automatic-woven-updates) |
 
 <!-- /sync:settings -->
+
+In a release, `updates.manifest_url` points at `https://github.com/rwobig93/Gameweaver/releases/latest/download/manifest-github.json`, and GitLab is asked when GitHub gives no usable answer. An address you set is the only one asked. See [where updates come from](updates.md#where-updates-come-from).
 
 Some settings need more than `settings.manage`. Every `updates.*` setting also needs the `system.update` permission. The list marks settings you cannot change as read-only. Values of secret settings, such as a mail password, are stored encrypted, shown as `********` and left out of the [audit log](audit.md). Changing an `auth.*`, `net.*` or `smtp.*` setting also sends every Admin a notification.
 

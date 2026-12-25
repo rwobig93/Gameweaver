@@ -30,7 +30,7 @@ croner.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
-gw-common = { workspace = true, features = ["net"] }
+gw-common = { workspace = true, features = ["fs", "net"] }
 gw-db.workspace = true
 gw-gamedef.workspace = true
 gw-protocol = { workspace = true, features = ["openapi"] }

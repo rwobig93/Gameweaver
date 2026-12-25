@@ -235,6 +235,7 @@ async fn import(
         .import(doc, &caller, params.dry_run)
         .await?;
     if report.wrote() {
+        state.game_images.request_run();
         if report.shared_profile.is_some() {
             state.rbac.cache.invalidate(&Invalidation::All);
         }

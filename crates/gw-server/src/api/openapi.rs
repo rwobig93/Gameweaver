@@ -51,6 +51,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::hosts::Doc::openapi());
     doc.merge(super::jobs_activity::Doc::openapi());
     doc.merge(super::games::Doc::openapi());
+    doc.merge(super::game_images::Doc::openapi());
     doc.merge(super::discovery::Doc::openapi());
     doc.merge(super::game_files::Doc::openapi());
     doc.merge(super::profiles::Doc::openapi());

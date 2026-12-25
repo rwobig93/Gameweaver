@@ -76,7 +76,10 @@ async fn a_manual_game_is_created_without_steam_ids() {
         assert_eq!(game["genres"], json!(["Sandbox"]));
         let path = format!("{GAMES}/{}", game["id"].as_str().unwrap());
         let (status, again) = send(&world, Who::Admin, Method::GET, &path, None).await;
-        assert_eq!((status, again), (StatusCode::OK, game));
+        let mut created = game;
+        // Only an answer to a change says what happened to its image links.
+        created.as_object_mut().unwrap().remove("image_warnings");
+        assert_eq!((status, again), (StatusCode::OK, created));
     })
     .await;
 }
@@ -427,7 +430,7 @@ async fn game_routes_allow_deny_and_hide() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_csp_follows_the_allowed_image_hosts_without_a_restart() {
+async fn the_csp_never_lists_the_allowed_image_hosts() {
     use axum::body::Body;
     use axum::http::{Request, header};
     use std::collections::BTreeMap;
@@ -435,7 +438,6 @@ async fn the_csp_follows_the_allowed_image_hosts_without_a_restart() {
 
     with_each_backend(|db, _| async move {
         let (world, settings) = rig(db).await;
-        // One router for the whole test: its header layer must notice the setting change.
         let router = world.app.router();
         let policy = |router: axum::Router| async move {
             let request = Request::builder()
@@ -450,11 +452,8 @@ async fn the_csp_follows_the_allowed_image_hosts_without_a_restart() {
             csp.to_str().unwrap().to_owned()
         };
         let before = policy(router.clone()).await;
-        assert!(
-            before.contains(" https://shared.fastly.steamstatic.com"),
-            "{before}"
-        );
-        assert!(!before.contains("img.example.com"), "{before}");
+        assert!(before.contains("img-src 'self' data:;"), "{before}");
+        assert!(!before.contains("https://"), "{before}");
 
         let change = BTreeMap::from([(
             "ui.allowed_image_hosts".to_owned(),
@@ -462,12 +461,7 @@ async fn the_csp_follows_the_allowed_image_hosts_without_a_restart() {
         )]);
         let prepared = settings.prepare(&change).map_err(|_| ()).unwrap();
         settings.apply(prepared, None).await.unwrap();
-        let after = policy(router.clone()).await;
-        assert!(
-            after.contains("img-src 'self' data: https://img.example.com;"),
-            "{after}"
-        );
-        assert!(!after.contains("steamstatic"), "{after}");
+        assert_eq!(policy(router.clone()).await, before);
 
         // A hostile value is refused by the setting itself.
         let change = BTreeMap::from([(

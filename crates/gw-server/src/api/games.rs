@@ -2,27 +2,30 @@
 //!
 //! Reading needs `game.view`, changing needs `game.manage`; both are global verbs. A game is
 //! installed from Steam or from files the owner supplies (manual); only Steam games need Steam
-//! ids. Images are stored as URLs and must be `https` on a host of `ui.allowed_image_hosts`.
+//! ids. An image an admin sets is a link that must be `https` on a host of
+//! `ui.allowed_image_hosts`; the server fetches it once and serves its own copy.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use gw_db::DbError;
+use gw_db::repo::game_images::GameImageRow;
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 use super::auth::JsonBody;
+use super::game_images::{GameImageView, SavedGame, with_images};
 use super::list::{ListDoc, ListPage, ListQuery, ListSpec, SortDir};
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalogue::IMAGE_HOSTS_SETTING;
 use crate::catalogue::games::{
     GameUsages, ImagePolicy, Slug, clean_description, clean_name, list_from_json, list_json,
     store_url,
 };
+use crate::catalogue::images::ImageKind;
 use crate::catalogue::source::GameSource;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -89,10 +92,14 @@ pub struct GameView {
     /// Profile new servers start from.
     #[schema(required = true)]
     default_profile_id: Option<String>,
-    /// Cover image URL; empty when none.
+    /// Cover image link an admin set; empty when none.
     cover_image_url: String,
-    /// Header image URL; empty when none.
+    /// Header image link an admin set; empty when none.
     header_image_url: String,
+    /// The tall image to show: the admin's, else the one from Steam.
+    cover_image: GameImageView,
+    /// The wide image to show: the admin's, else the one from Steam.
+    header_image: GameImageView,
     /// Store page URL; empty when none.
     store_url: String,
     /// Developers.
@@ -107,9 +114,12 @@ pub struct GameView {
     updated_at: String,
 }
 
-impl From<GameRow> for GameView {
-    fn from(row: GameRow) -> Self {
+impl GameView {
+    /// The view of `row` with its images among the stored copies in `images`.
+    pub fn new(row: GameRow, images: &[GameImageRow]) -> Self {
         Self {
+            cover_image: GameImageView::new(&row, ImageKind::Cover, images),
+            header_image: GameImageView::new(&row, ImageKind::Header, images),
             source_kind: GameSource::parse(&row.source_kind).map_or("manual", GameSource::as_str),
             developers: list_from_json(&row.developers),
             publishers: list_from_json(&row.publishers),
@@ -143,14 +153,6 @@ fn steam_id(what: &str, value: Option<i64>) -> Result<Option<i64>, ApiError> {
         Some(id) if id < 1 => Err(invalid(format!("{what}: must be a positive number"))),
         other => Ok(other),
     }
-}
-
-fn image_policy(state: &AppState) -> Result<ImagePolicy, ApiError> {
-    let hosts = state
-        .settings()?
-        .get::<Vec<String>>(IMAGE_HOSTS_SETTING)
-        .map_err(ApiError::internal)?;
-    Ok(ImagePolicy::new(hosts))
 }
 
 async fn find(repo: &SqlGameRepo, id: &str) -> Result<GameRow, ApiError> {
@@ -233,14 +235,12 @@ async fn list(
         offset: params.offset(),
         limit: params.limit(),
     };
-    let (rows, total) = SqlGameRepo::new(state.db()?.clone())
+    let db = state.db()?;
+    let (rows, total) = SqlGameRepo::new(db.clone())
         .list(&query)
         .await
         .map_err(ApiError::internal)?;
-    Ok(Json(params.page_of(
-        rows.into_iter().map(GameView::from).collect(),
-        total,
-    )))
+    Ok(Json(params.page_of(with_images(db, rows).await?, total)))
 }
 
 /// One game.
@@ -262,8 +262,13 @@ async fn get_one(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<GameView>, ApiError> {
-    let repo = SqlGameRepo::new(state.db()?.clone());
-    Ok(Json(find(&repo, &id).await?.into()))
+    let db = state.db()?;
+    let row = find(&SqlGameRepo::new(db.clone()), &id).await?;
+    with_images(db, vec![row])
+        .await?
+        .pop()
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("no such game"))
 }
 
 /// A game to add.
@@ -322,7 +327,7 @@ struct CreateGame {
     security(("session_cookie" = [])),
     request_body = CreateGame,
     responses(
-        (status = 201, description = "The new game", body = GameView),
+        (status = 201, description = "The new game", body = SavedGame),
         BadRequest,
         Unauthorized,
         Forbidden,
@@ -334,7 +339,7 @@ async fn create(
     ip: ClientIp,
     Authorized(authz, _): Authorized<verb::GameManage>,
     JsonBody(body): JsonBody<CreateGame>,
-) -> Result<(StatusCode, Json<GameView>), ApiError> {
+) -> Result<(StatusCode, Json<SavedGame>), ApiError> {
     let source = GameSource::parse(&body.source_kind)
         .ok_or_else(|| invalid("source_kind: must be steam or manual".into()))?;
     let steam_server_app_id = steam_id("steam_server_app_id", body.steam_server_app_id)?;
@@ -349,7 +354,7 @@ async fn create(
         None => Slug::from_name(&name)
             .ok_or_else(|| invalid("slug: the name has no letters or digits".into()))?,
     };
-    let images = image_policy(&state)?;
+    let images = ImagePolicy::from_settings(Some(state.settings()?));
     let at = timestamp(now());
     let row = GameRow {
         id: gw_db::new_id(),
@@ -388,7 +393,11 @@ async fn create(
             .ip(ip.addr)
             .summary(format!("added {} ({})", row.name, row.source_kind)),
     );
-    Ok((StatusCode::CREATED, Json(row.into())))
+    if row.steam_app_id.or(row.steam_server_app_id).is_some() {
+        state.game_images.request_run();
+    }
+    let saved = SavedGame::adopt(&state, row, &ImageKind::ALL).await?;
+    Ok((StatusCode::CREATED, saved))
 }
 
 /// Fields to change; at least one. The source kind never changes.
@@ -464,7 +473,7 @@ impl PatchGame {
     params(("id" = String, Path, description = "Game id")),
     request_body = PatchGame,
     responses(
-        (status = 200, description = "The game after the change", body = GameView),
+        (status = 200, description = "The game after the change", body = SavedGame),
         BadRequest,
         Unauthorized,
         Forbidden,
@@ -478,14 +487,15 @@ async fn patch(
     Authorized(authz, _): Authorized<verb::GameManage>,
     Path(id): Path<String>,
     JsonBody(body): JsonBody<PatchGame>,
-) -> Result<Json<GameView>, ApiError> {
+) -> Result<Json<SavedGame>, ApiError> {
     let db = state.db()?.clone();
     let repo = SqlGameRepo::new(db.clone());
     let mut row = find(&repo, &id).await?;
     if body.is_empty() {
         return Err(invalid("send at least one field to change".into()));
     }
-    let images = image_policy(&state)?;
+    let images = ImagePolicy::from_settings(Some(state.settings()?));
+    let before = (row.steam_app_id, row.steam_server_app_id);
     if let Some(name) = &body.name {
         row.name = clean_name(name).map_err(invalid)?;
     }
@@ -525,6 +535,7 @@ async fn patch(
     if let Some(items) = &body.genres {
         row.genres = list_json("genres", items).map_err(invalid)?;
     }
+    let steam_ids_changed = (row.steam_app_id, row.steam_server_app_id) != before;
     row.updated_at = timestamp(now());
     let (write, update) = (repo.clone(), row.clone());
     db.tx(move |tx| Box::pin(async move { write.update_in(tx, &update).await }))
@@ -536,7 +547,18 @@ async fn patch(
             .ip(ip.addr)
             .summary(format!("changed {}", row.name)),
     );
-    Ok(Json(find(&repo, &id).await?.into()))
+    if steam_ids_changed {
+        state.game_images.request_run();
+    }
+    let links = [
+        (ImageKind::Cover, body.cover_image_url.is_some()),
+        (ImageKind::Header, body.header_image_url.is_some()),
+    ];
+    let sent: Vec<ImageKind> = links
+        .into_iter()
+        .filter_map(|(kind, sent)| sent.then_some(kind))
+        .collect();
+    SavedGame::adopt(&state, find(&repo, &id).await?, &sent).await
 }
 
 /// Remove a game. Refused with 409 while servers use it. Needs `game.manage`.

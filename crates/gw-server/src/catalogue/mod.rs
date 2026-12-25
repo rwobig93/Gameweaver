@@ -6,6 +6,7 @@ pub mod builtin;
 pub mod discovery;
 pub mod export;
 pub mod games;
+pub mod images;
 pub mod legacy_import;
 pub mod manual;
 pub mod portable;
@@ -18,7 +19,7 @@ use serde_json::json;
 
 use crate::settings::{SettingDef, SettingKind, SettingsRegistry};
 
-/// Setting holding the hosts catalogue images may be loaded from.
+/// Setting holding the hosts the images admins link to may be fetched from.
 pub const IMAGE_HOSTS_SETTING: &str = "ui.allowed_image_hosts";
 
 /// Steam CDN hosts, the default of [`IMAGE_HOSTS_SETTING`].
@@ -41,7 +42,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
             check: Some(games::check_image_host),
         },
         json!(DEFAULT_IMAGE_HOSTS),
-        "Hosts game images may be loaded from (https only); also allowed by the content security policy",
+        "Hosts the server may fetch the game images from that admins link to (https only); browsers load the server's own copy",
     ));
     manual::register_settings(registry);
     export::register_settings(registry);

@@ -3,18 +3,15 @@
 //! No CORS headers are emitted: the UI and API share one origin.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
-use crate::catalogue::games::check_image_host;
-use crate::catalogue::{DEFAULT_IMAGE_HOSTS, IMAGE_HOSTS_SETTING};
 use crate::client_ip::ClientIpResolver;
 use crate::config::HttpConfig;
-use crate::settings::Settings;
 
 const CSP_ENFORCED: HeaderName = header::CONTENT_SECURITY_POLICY;
 const CSP_REPORT_ONLY: HeaderName = header::CONTENT_SECURITY_POLICY_REPORT_ONLY;
@@ -26,29 +23,16 @@ const PERMISSIONS_POLICY: &str = "accelerometer=(), autoplay=(), camera=(), disp
     payment=(), publickey-credentials-get=(), usb=(), xr-spatial-tracking=()";
 
 /// Content-Security-Policy for the UI; `public_url` adds the matching WebSocket origin because
-/// not every browser lets `'self'` cover `ws:` and `wss:`, and every entry of `image_hosts`
-/// that is a plain lowercase host name becomes an `https://` image source.
-pub fn content_security_policy(
-    public_url: Option<&str>,
-    image_hosts: &[String],
-    https: bool,
-) -> String {
-    let mut img = String::from("'self' data:");
-    for host in image_hosts {
-        // The setting validator already enforces this; a stored value that slipped past it
-        // must still not inject policy syntax.
-        if check_image_host(host).is_ok() {
-            img.push_str(" https://");
-            img.push_str(host);
-        }
-    }
+/// not every browser lets `'self'` cover `ws:` and `wss:`. No other host is ever listed: images
+/// from elsewhere are fetched by the server, which serves its own copy.
+pub fn content_security_policy(public_url: Option<&str>, https: bool) -> String {
     let connect = match public_url.and_then(websocket_origin) {
         Some(origin) => format!("'self' {origin}"),
         None => "'self'".to_owned(),
     };
     let mut csp = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; \
-         style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src {img}; \
+         style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src 'self' data:; \
          font-src 'self'; manifest-src 'self'; connect-src {connect}; frame-ancestors 'none'; \
          base-uri 'none'; form-action 'self'; object-src 'none'"
     );
@@ -74,89 +58,38 @@ fn websocket_origin(public_url: &str) -> Option<String> {
     valid.then(|| format!("{ws}://{authority}"))
 }
 
-/// The policy values for one list of image hosts.
-#[derive(Debug)]
-struct CspValues {
-    hosts: Vec<String>,
-    http: HeaderValue,
-    https: HeaderValue,
-}
-
-impl CspValues {
-    fn new(public_url: Option<&str>, hosts: Vec<String>) -> Self {
-        let value = |https| {
-            HeaderValue::from_str(&content_security_policy(public_url, &hosts, https))
-                .unwrap_or_else(|_| {
-                    HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'")
-                })
-        };
-        Self {
-            http: value(false),
-            https: value(true),
-            hosts,
-        }
-    }
-}
-
 /// Precomputed header values and the rules for deciding whether a request arrived over HTTPS.
 #[derive(Debug)]
 pub struct SecurityHeaders {
     csp_name: HeaderName,
-    public_url: Option<String>,
-    settings: Option<Arc<Settings>>,
-    csp: RwLock<Arc<CspValues>>,
+    csp_http: HeaderValue,
+    csp_https: HeaderValue,
     build_id: HeaderValue,
     direct_tls: bool,
     resolver: Arc<ClientIpResolver>,
 }
 
 impl SecurityHeaders {
-    /// Build the header set for `http`, stamping responses with `build_id`. The image hosts
-    /// follow `ui.allowed_image_hosts` in `settings` and the defaults without settings.
-    pub fn new(
-        http: &HttpConfig,
-        build_id: HeaderValue,
-        resolver: Arc<ClientIpResolver>,
-        settings: Option<Arc<Settings>>,
-    ) -> Self {
-        let public_url = http.public_url.clone();
-        let hosts = Self::image_hosts(settings.as_deref());
+    /// Build the header set for `http`, stamping responses with `build_id`.
+    pub fn new(http: &HttpConfig, build_id: HeaderValue, resolver: Arc<ClientIpResolver>) -> Self {
+        let csp = |https| {
+            HeaderValue::from_str(&content_security_policy(http.public_url.as_deref(), https))
+                .unwrap_or_else(|_| {
+                    HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'")
+                })
+        };
         Self {
             csp_name: if http.csp_report_only {
                 CSP_REPORT_ONLY
             } else {
                 CSP_ENFORCED
             },
-            csp: RwLock::new(Arc::new(CspValues::new(public_url.as_deref(), hosts))),
-            public_url,
-            settings,
+            csp_http: csp(false),
+            csp_https: csp(true),
             build_id,
             direct_tls: http.tls.is_some(),
             resolver,
         }
-    }
-
-    fn image_hosts(settings: Option<&Settings>) -> Vec<String> {
-        settings
-            .and_then(|s| s.get::<Vec<String>>(IMAGE_HOSTS_SETTING).ok())
-            .unwrap_or_else(|| {
-                DEFAULT_IMAGE_HOSTS
-                    .iter()
-                    .map(|h| (*h).to_owned())
-                    .collect()
-            })
-    }
-
-    /// The policy for the current image hosts; rebuilt only when the setting changed.
-    fn current_csp(&self) -> Arc<CspValues> {
-        let hosts = Self::image_hosts(self.settings.as_deref());
-        let cached = Arc::clone(&self.csp.read().unwrap_or_else(PoisonError::into_inner));
-        if cached.hosts == hosts {
-            return cached;
-        }
-        let fresh = Arc::new(CspValues::new(self.public_url.as_deref(), hosts));
-        *self.csp.write().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&fresh);
-        fresh
     }
 
     /// HTTPS is direct TLS, or `X-Forwarded-Proto: https` from a trusted proxy.
@@ -171,8 +104,11 @@ impl SecurityHeaders {
     }
 
     fn apply(&self, headers: &mut HeaderMap, https: bool, api: bool) {
-        let values = self.current_csp();
-        let csp = if https { &values.https } else { &values.http };
+        let csp = if https {
+            &self.csp_https
+        } else {
+            &self.csp_http
+        };
         headers.insert(self.csp_name.clone(), csp.clone());
         headers.insert(BUILD_HEADER, self.build_id.clone());
         headers.insert(
@@ -196,7 +132,7 @@ impl SecurityHeaders {
             HeaderValue::from_static("same-origin"),
         );
         headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-        // A handler may allow the caller's own browser to keep a response (avatars); every other API
+        // A handler may allow the caller's own browser to keep a response (pictures); every other API
         // response is never stored.
         let keeps_private = headers
             .get(header::CACHE_CONTROL)
@@ -245,15 +181,15 @@ mod tests {
 
     #[test]
     fn csp_includes_websocket_origin() {
-        let csp = content_security_policy(Some("https://gw.example.com:8443/base"), &[], false);
+        let csp = content_security_policy(Some("https://gw.example.com:8443/base"), false);
         assert!(csp.contains("connect-src 'self' wss://gw.example.com:8443;"));
         assert!(!csp.contains("upgrade-insecure-requests"));
-        assert!(content_security_policy(None, &[], true).ends_with("upgrade-insecure-requests"));
+        assert!(content_security_policy(None, true).ends_with("upgrade-insecure-requests"));
     }
 
     #[test]
     fn csp_allows_inline_style_elements_but_not_attributes() {
-        let csp = content_security_policy(None, &[], false);
+        let csp = content_security_policy(None, false);
         assert!(csp.contains("style-src 'self';"));
         assert!(csp.contains("style-src-elem 'self' 'unsafe-inline';"));
         assert!(csp.contains("style-src-attr 'none';"));
@@ -262,54 +198,20 @@ mod tests {
 
     #[test]
     fn csp_ignores_hostile_public_url() {
-        let csp = content_security_policy(Some("https://a.com; script-src *"), &[], false);
+        let csp = content_security_policy(Some("https://a.com; script-src *"), false);
         assert!(csp.contains("connect-src 'self';"));
-        let csp = content_security_policy(Some("https://user@a.com"), &[], false);
+        let csp = content_security_policy(Some("https://user@a.com"), false);
         assert!(csp.contains("connect-src 'self';"));
     }
 
-    fn hosts(list: &[&str]) -> Vec<String> {
-        list.iter().map(|h| (*h).to_owned()).collect()
-    }
-
     #[test]
-    fn csp_lists_image_hosts() {
-        let csp =
-            content_security_policy(None, &hosts(&["cdn.example.com", "img.example.org"]), false);
-        assert!(
-            csp.contains("img-src 'self' data: https://cdn.example.com https://img.example.org;")
-        );
-        let csp = content_security_policy(None, &[], false);
-        assert!(csp.contains("img-src 'self' data:;"));
-    }
-
-    #[test]
-    fn csp_drops_image_hosts_that_could_inject_policy() {
-        let bad = hosts(&[
-            "a.com; script-src *",
-            "a.com b.com",
-            "*.example.com",
-            "'self'.example.com",
-            "ex\"ample.com",
-            "https://a.com",
-            "a.com:8080",
-            "A.COM",
-            "localhost",
-            "",
-        ]);
-        let clean = content_security_policy(None, &[], false);
-        assert_eq!(content_security_policy(None, &bad, false), clean);
-    }
-
-    #[test]
-    fn default_hosts_pass_the_csp_filter() {
-        let all: Vec<String> = DEFAULT_IMAGE_HOSTS
-            .iter()
-            .map(|h| (*h).to_owned())
-            .collect();
-        let csp = content_security_policy(None, &all, false);
-        for host in DEFAULT_IMAGE_HOSTS {
-            assert!(csp.contains(&format!(" https://{host}")), "{host}");
+    fn csp_allows_images_of_this_server_only() {
+        for csp in [
+            content_security_policy(None, false),
+            content_security_policy(Some("https://gw.example.com"), true),
+        ] {
+            assert!(csp.contains("img-src 'self' data:;"));
+            assert!(!csp.contains("steamstatic"));
         }
     }
 }

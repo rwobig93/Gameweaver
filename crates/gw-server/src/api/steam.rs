@@ -96,9 +96,15 @@ async fn start_sync(
         return Err(ApiError::Conflict("a Steam sync is running already".into()));
     }
     let cancel = state.shutdown.clone();
+    let images = std::sync::Arc::clone(&state.game_images);
     tokio::spawn(async move {
         match catalogue.sync(&cancel).await {
-            Ok(report) => tracing::info!(%report, "Steam sync finished"),
+            Ok(report) => {
+                tracing::info!(%report, "Steam sync finished");
+                if report.imported > 0 {
+                    images.request_run();
+                }
+            }
             Err(SyncError::AlreadyRunning) => {}
             Err(SyncError::Failed(error)) => tracing::warn!(%error, "Steam sync failed"),
         }

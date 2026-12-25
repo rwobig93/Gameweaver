@@ -5,10 +5,11 @@
 use std::io::Cursor;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat};
 use sha2::{Digest, Sha256};
 
 use crate::error::ApiError;
+use crate::media::{self, DecodeLimits};
 use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 
 /// Setting: largest upload accepted, in bytes.
@@ -17,9 +18,12 @@ pub const MAX_BYTES_SETTING: &str = "users.avatar_max_bytes";
 pub const DEFAULT_MAX_BYTES: i64 = 1024 * 1024;
 /// Stored width and height cap.
 pub const MAX_SIDE: u32 = 256;
-/// Decoded images wider or taller than this are refused before any pixel is allocated.
-const MAX_SOURCE_SIDE: u32 = 4096;
-const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
+/// Larger pictures are refused before any pixel is allocated.
+const LIMITS: DecodeLimits = DecodeLimits {
+    max_side: 4096,
+    max_pixels: 4096 * 4096,
+    max_alloc: 128 * 1024 * 1024,
+};
 /// Content type of every stored avatar.
 pub const CONTENT_TYPE: &str = "image/png";
 
@@ -53,36 +57,11 @@ pub struct Processed {
     pub etag: String,
 }
 
-/// The format of `bytes` by its magic number; SVG and everything else is `None`.
-pub fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(ImageFormat::Png)
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(ImageFormat::Jpeg)
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some(ImageFormat::WebP)
-    } else {
-        None
-    }
-}
-
 /// Validate and re-encode an upload. CPU bound: call from a blocking context.
 pub fn process(bytes: &[u8]) -> Result<Processed, ApiError> {
-    let unsupported =
-        || ApiError::Validation("the avatar must be a PNG, JPEG or WebP image".to_owned());
-    let format = sniff(bytes).ok_or_else(unsupported)?;
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SOURCE_SIDE);
-    limits.max_image_height = Some(MAX_SOURCE_SIDE);
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(|_| unsupported())?;
-    let orientation = decoder
-        .orientation()
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| unsupported())?;
-    picture.apply_orientation(orientation);
+    let mut picture = media::decode(bytes, &LIMITS).map_err(|_| {
+        ApiError::Validation("the avatar must be a PNG, JPEG or WebP image".to_owned())
+    })?;
     if picture.width() > MAX_SIDE || picture.height() > MAX_SIDE {
         picture = picture.resize(MAX_SIDE, MAX_SIDE, FilterType::Lanczos3);
     }
@@ -185,6 +164,6 @@ mod tests {
         let done = process(&bytes).unwrap();
         assert!(!done.bytes.windows(5).any(|w| w == b"GWEXIF"));
         assert!(!done.bytes.windows(4).any(|w| w == b"Exif"));
-        assert_eq!(sniff(&done.bytes), Some(ImageFormat::Png));
+        assert_eq!(media::sniff(&done.bytes), Some(ImageFormat::Png));
     }
 }

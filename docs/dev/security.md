@@ -334,7 +334,8 @@ Creating or removing a rule needs a fresh second factor in the `users_roles` ste
 
 - Every response carries `default-src 'none'` with `script-src 'self'` and `style-src 'self'`; the policy is built in `crates/gw-server/src/http/headers.rs`.
 - `style-src-elem 'self' 'unsafe-inline'` allows the inline `<style>` elements that Radix (react-remove-scroll-bar, Select viewport) and xterm.js inject; `style-src-attr 'none'` keeps inline `style` attributes blocked. Scripts never get `unsafe-inline`.
-- Injected `<style>` rules cannot load anything beyond the allowed image hosts because `img-src` is `'self' data:` plus the https hosts of `ui.allowed_image_hosts` (each re-checked against the host validator when the policy is built), `font-src` is `'self'`, `manifest-src 'self'` serves the web app manifest and everything else falls to `default-src 'none'`.
+- Injected `<style>` rules cannot load anything from another host because `img-src` is `'self' data:`, `font-src` is `'self'`, `manifest-src 'self'` serves the web app manifest and everything else falls to `default-src 'none'`.
+- No setting adds a host to the policy. Game images from Steam or an admin's link are fetched by the server, which serves its own copy ([game images](#game-images)).
 - `web/e2e/csp-smoke.spec.ts` fails on any violation from these components under the exact policy.
 
 ## API document
@@ -356,6 +357,19 @@ Creating or removing a rule needs a fresh second factor in the `users_roles` ste
 Every server-side fetch made for a user goes through `gw_common::net::NetClient`. URLs must be `https` (`http` only for allowlisted hosts) without userinfo, and may be limited to caller hosts. Addresses are filtered at connect time inside the `reqwest::dns::Resolve` resolver, which returns only vetted addresses, so DNS rebinding cannot swap in a second answer; IP-literal URLs skip DNS and get the same rules from the URL check. Loopback, RFC 1918, CGNAT, unique-local and site-local addresses are private and allowed only through `net.allowed_private_hosts`; unspecified, link-local (including cloud metadata), documentation, benchmark, multicast, reserved and non-global IPv6 ranges are always refused, and IPv4-mapped, IPv4-compatible, NAT64 and 6to4 addresses are judged by the embedded IPv4 address. Allowlist name entries cover resolution and allow `http`; address and CIDR entries cover IP-literal URLs only. Redirects follow at most 3 hops, each re-checked; identity-provider requests (discovery, key set, token, profile) follow none, so a 3xx can never make the server resend a client secret or code, and discovery endpoints go through the same URL check. `64:ff9b:1::/48` (local-use NAT64) is always refused. System proxy variables are ignored; with an explicit proxy the filter sees only the proxy address. Timeouts are 10 seconds, bodies are capped per request, and TLS is rustls with the `aws-lc-rs` provider and the platform verifier.
 
 Notification channels (`notifications/channels.rs`, `delivery.rs`, `webhook.rs`) use the same client: an Admin with `settings.manage` supplies the URL, so it is checked when saved (`check_destination`, plus the Discord host and path shape) and again by `NetClient` on every request, with no redirects (a 3xx is a failed delivery). The URL and the webhook signing secret are one sealed secret bound to the channel row; the API never returns them and the audit log records only that a field changed. Failure text on a channel is one of a fixed set of messages (blocked, timeout, connect, HTTP status) and never carries the URL, headers or reply body. A webhook is signed with HMAC-SHA-256 over `<timestamp>.<body>`; receivers should reject old timestamps. Email notifications go only to the address of the subscribed account once verified, and links use `http.public_url`, never the request host.
+
+### Game images
+
+`catalogue/images/` fetches the images of games: the defaults from Steam, and the links that holders of `game.manage` set.
+
+- Every hop must be `https` without credentials or a port on an allowed host: Steam's image hosts for the defaults, `ui.allowed_image_hosts` for links. The guarded client follows no redirects by itself; `fetch.rs` follows at most 3 and applies the same rule to each
+- `net.allowed_private_hosts` applies to links only; the requests for the defaults never reach a private address
+- File names in Steam's answer are checked to stay below the folder of that app before they become an address
+- A download is limited to 8 MiB, 8192 pixels per side and 16 megapixels. The format is decided by the content (PNG, JPEG or WebP), and the size is checked before any pixel is decoded (`media.rs`, shared with avatars)
+- Every picture is encoded again as a JPEG, so metadata and trailing data are gone. The original bytes are never stored or served
+- Files are named by the SHA-256 of their content below `game-images` in the data directory; a name from the database is checked to be a hash before it becomes a path
+- All copies together take at most 512 MiB
+- The route needs `game.view`, like the game itself, and answers with a fixed content type and `nosniff`
 
 ## Identity providers
 

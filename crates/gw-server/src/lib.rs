@@ -21,6 +21,7 @@ pub mod events;
 pub mod hosts;
 pub mod http;
 pub mod jobs;
+pub mod media;
 pub mod mods;
 pub mod notifications;
 pub mod rbac;

@@ -511,6 +511,11 @@ pub static EXPECTED: &[Row] = &[
     ),
     route(
         Method::GET,
+        "/api/v1/games/{id}/images/{kind}",
+        Need::Global(&["game.view"]),
+    ),
+    route(
+        Method::GET,
         "/api/v1/games/{id}/files",
         Need::Global(&["game.view"]),
     ),
