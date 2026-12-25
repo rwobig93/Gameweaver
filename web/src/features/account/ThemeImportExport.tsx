@@ -1,6 +1,7 @@
-import { type ChangeEvent, useId, useState } from "react";
-import { MdDownload, MdUpload } from "react-icons/md";
-import { Button } from "@/components/ui";
+import { type ChangeEvent, useState } from "react";
+import { MdDownload } from "react-icons/md";
+import { Section, Stack } from "@/components/layout";
+import { Alert, Button, FileInput, Text } from "@/components/ui";
 import { downloadJson } from "@/lib/download";
 import classes from "./Account.module.css";
 import { ThemePreview } from "./ThemePreview";
@@ -15,7 +16,6 @@ export interface ThemeImportExportProps {
 
 /** Download the open theme as a file, or load one from a file and look at it before using it. */
 export function ThemeImportExport({ current, onImport }: ThemeImportExportProps) {
-	const inputId = useId();
 	const [candidate, setCandidate] = useState<AccountTheme | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
@@ -40,34 +40,29 @@ export function ThemeImportExport({ current, onImport }: ThemeImportExportProps)
 	};
 
 	return (
-		<section className={classes.section} aria-label="Import and export">
-			<div className={classes.row}>
+		<Section title="Import and export" level={3}>
+			<div className={classes.fields}>
+				<FileInput label="Import a theme file" accept="application/json,.json" onChange={(event) => void pick(event)} />
+			</div>
+			<div>
 				<Button
+					intent="neutral"
 					startIcon={<MdDownload aria-hidden="true" />}
 					disabled={!current}
 					onClick={() => current && downloadJson(THEME_FILE_NAME, ThemeFile.export(current))}
 				>
 					Export theme
 				</Button>
-				<label htmlFor={inputId} className={classes.muted}>
-					<MdUpload aria-hidden="true" /> Import a theme file
-				</label>
-				<input id={inputId} type="file" accept="application/json,.json" onChange={(event) => void pick(event)} />
 			</div>
-			{error ? (
-				<p role="alert" className={classes.error}>
-					{error}
-				</p>
-			) : null}
+			{error ? <Alert tone="error">{error}</Alert> : null}
 			{candidate ? (
-				<div className={classes.stack}>
-					<p>
+				<Stack>
+					<Text>
 						Preview of <strong>{candidate.name}</strong>. Nothing changes until you use it and save.
-					</p>
+					</Text>
 					<ThemePreview theme={candidate} />
-					<div className={classes.row}>
+					<Stack direction="row" gap="sm">
 						<Button
-							variant="filled"
 							onClick={() => {
 								onImport(candidate);
 								setCandidate(null);
@@ -75,12 +70,12 @@ export function ThemeImportExport({ current, onImport }: ThemeImportExportProps)
 						>
 							Use in this slot
 						</Button>
-						<Button intent="secondary" onClick={() => setCandidate(null)}>
+						<Button intent="neutral" onClick={() => setCandidate(null)}>
 							Discard
 						</Button>
-					</div>
-				</div>
+					</Stack>
+				</Stack>
 			) : null}
-		</section>
+		</Section>
 	);
 }

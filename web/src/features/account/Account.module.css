@@ -1,66 +1,39 @@
 @layer components {
-	.stack {
+	/* Inputs stay a readable length inside a wide section */
+	.fields {
 		display: flex;
 		flex-direction: column;
 		gap: var(--gw-space-4);
-		min-width: 0;
-	}
-
-	.nav {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--gw-space-2);
-		margin-bottom: var(--gw-space-3);
-	}
-
-	.navLink {
-		padding: var(--gw-space-2) var(--gw-space-3);
-		color: inherit;
-		text-decoration: none;
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
-	}
-
-	.navLink[aria-current="page"] {
-		border-color: var(--gw-color-primary);
-	}
-
-	.section {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-3);
-		padding: var(--gw-space-3);
-	}
-
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--gw-space-2);
-		align-items: center;
-	}
-
-	.form {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-3);
 		max-width: 28rem;
 	}
 
-	.muted {
-		color: var(--gw-text-muted);
+	.items {
+		display: flex;
+		flex-direction: column;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
 
-	.table {
-		width: 100%;
-		border-collapse: collapse;
+	.entry {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-2) var(--gw-space-4);
+		overflow-wrap: anywhere;
 	}
 
-	.table th,
-	.table td {
-		padding: var(--gw-space-2);
-		text-align: start;
-		vertical-align: top;
-		border-bottom: 1px solid var(--gw-border);
+	.entry + .entry {
+		margin-block-start: var(--gw-space-3);
+		padding-block-start: var(--gw-space-3);
+		border-top: 1px solid var(--gw-border-subtle);
+	}
+
+	/* Keeps short values and buttons of a table on one line */
+	.nowrap {
+		white-space: nowrap;
+		overflow-wrap: normal;
 	}
 
 	.avatarImage {
@@ -77,89 +50,51 @@
 		border-radius: 50%;
 	}
 
-	.tokenValue {
-		padding: var(--gw-space-2);
-		word-break: break-all;
-		border: 1px dashed var(--gw-border);
-	}
-
-	.slots {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--gw-space-2);
-	}
-
 	.colors {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-		gap: var(--gw-space-3);
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+		gap: var(--gw-space-4);
+		align-items: start;
 	}
 
-	.colorField {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-1);
-	}
-
-	.colorInputs {
-		display: flex;
+	.color {
+		display: grid;
+		grid-template-columns: 3rem minmax(0, 1fr);
 		gap: var(--gw-space-2);
-		align-items: center;
+		align-items: start;
 	}
 
+	/* Lines the swatch up with the text input, below its label */
 	.picker {
-		width: 2.5rem;
-		height: 2.25rem;
-		padding: 0;
+		width: 100%;
+		height: 2.125rem;
+		margin-block-start: calc(var(--gw-text-sm) * 1.5 + var(--gw-space-1));
+		padding: 2px;
 		cursor: pointer;
-		background: none;
-		border: 1px solid var(--gw-border);
+		background: var(--gw-surface-sunken);
+		border: 1px solid var(--gw-border-control);
+		border-radius: var(--gw-radius);
 	}
 
-	.warning {
-		color: var(--gw-color-warning);
+	@media (pointer: coarse) {
+		.picker {
+			height: 2.75rem;
+		}
 	}
 
-	.error {
-		color: var(--gw-color-error);
-	}
-
+	/* The previewed theme paints its own page: these resolve against the colours set on this element */
 	.preview {
 		display: flex;
 		flex-direction: column;
 		gap: var(--gw-space-3);
-		padding: var(--gw-space-3);
+		padding: var(--gw-space-4);
+		color: var(--gw-text);
+		background: var(--gw-surface-canvas);
 		border: 1px solid var(--gw-border);
-	}
-
-	.alert {
-		padding: var(--gw-space-2) var(--gw-space-3);
-		border-inline-start: 4px solid currentcolor;
-	}
-
-	.alertSuccess {
-		color: var(--gw-color-success);
-	}
-
-	.alertInfo {
-		color: var(--gw-color-info);
-	}
-
-	.alertWarning {
-		color: var(--gw-color-warning);
-	}
-
-	.alertError {
-		color: var(--gw-color-error);
+		border-radius: var(--gw-radius-lg);
 	}
 
 	.statusCard {
-		border-inline-start: 4px solid var(--gw-color-success);
-	}
-
-	.previewActions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--gw-space-2);
+		border-inline-start: 3px solid var(--gw-color-success);
 	}
 }

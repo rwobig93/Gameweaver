@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Button, PasswordField } from "@/components/ui";
+import { Section } from "@/components/layout";
+import { Alert, Button, PasswordField } from "@/components/ui";
 import { PasswordStrengthField } from "@/features/auth/PasswordStrengthField";
 import { sessionClient } from "@/features/shell/session";
 import { describeError } from "@/lib/api/describeError";
@@ -27,21 +28,22 @@ export function PasswordForm() {
 	};
 
 	return (
-		<section className={classes.section} aria-label="Password">
-			<h2>Password</h2>
-			<form className={classes.form} onSubmit={submit}>
-				<PasswordField label="Current password" name="current-password" required value={current} onValueChange={setCurrent} />
-				<PasswordStrengthField label="New password" name="new-password" value={next} onValueChange={setNext} />
-				{change.isError ? (
-					<p role="alert" className={classes.error}>
-						{describeError(change.error).message}
-					</p>
-				) : null}
-				{change.isSuccess ? <p role="status">Password changed. Your other sessions were signed out.</p> : null}
-				<Button type="submit" variant="filled" pending={change.isPending} disabled={current === "" || next === ""}>
-					Change password
-				</Button>
-			</form>
-		</section>
+		<form onSubmit={submit}>
+			<Section
+				title="Password"
+				footer={
+					<Button type="submit" variant="filled" pending={change.isPending} disabled={current === "" || next === ""}>
+						Change password
+					</Button>
+				}
+			>
+				<div className={classes.fields}>
+					<PasswordField label="Current password" name="current-password" required value={current} onValueChange={setCurrent} />
+					<PasswordStrengthField label="New password" name="new-password" value={next} onValueChange={setNext} />
+				</div>
+				{change.isError ? <Alert tone="error">{describeError(change.error).message}</Alert> : null}
+				{change.isSuccess ? <Alert tone="success">Password changed. Your other sessions were signed out.</Alert> : null}
+			</Section>
+		</form>
 	);
 }

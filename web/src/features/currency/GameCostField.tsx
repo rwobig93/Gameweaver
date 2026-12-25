@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, TextField, useToast } from "@/components/ui";
+import { Button, FormRow, Text, TextField, useToast } from "@/components/ui";
 import { sessionClient } from "@/features/shell/session";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { currencyApi, MAX_COST } from "./api";
-import classes from "./Currency.module.css";
 import { useBalance } from "./useCurrency";
 
 export interface GameCostFieldProps {
@@ -54,14 +53,13 @@ export function GameCostField({ gameId }: GameCostFieldProps) {
 	const parsed = parseCost(text);
 	if (!canManage) {
 		return (
-			<p>
+			<Text>
 				Cost of one server: {cost.data.cost} {name}
-			</p>
+			</Text>
 		);
 	}
 	return (
 		<form
-			className={classes.costForm}
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (parsed !== null) {
@@ -69,16 +67,21 @@ export function GameCostField({ gameId }: GameCostFieldProps) {
 				}
 			}}
 		>
-			<TextField
-				label={`Cost of one server (${name})`}
-				inputMode="numeric"
-				value={text}
-				error={parsed === null ? `Enter a whole number from 0 to ${MAX_COST.toLocaleString("en-US")}` : undefined}
-				onChange={(event) => setDraft(event.target.value)}
-			/>
-			<Button type="submit" pending={save.isPending} disabled={parsed === null || parsed === cost.data.cost}>
-				Save cost
-			</Button>
+			<FormRow
+				actions={
+					<Button type="submit" pending={save.isPending} disabled={parsed === null || parsed === cost.data.cost}>
+						Save cost
+					</Button>
+				}
+			>
+				<TextField
+					label={`Cost of one server (${name})`}
+					inputMode="numeric"
+					value={text}
+					error={parsed === null ? `Enter a whole number from 0 to ${MAX_COST.toLocaleString("en-US")}` : undefined}
+					onChange={(event) => setDraft(event.target.value)}
+				/>
+			</FormRow>
 		</form>
 	);
 }

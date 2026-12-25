@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
-import { Button } from "@/components/ui";
+import { Button, Text } from "@/components/ui";
 import { MFA_ENROLL_PATH, MfaCodeForm, sessionClient } from "@/features/shell";
 import classes from "./AuthPage.module.css";
 
@@ -18,7 +18,7 @@ export function MfaChallenge({ returnTo }: MfaChallengeProps) {
 
 	return (
 		<>
-			<p className={classes.muted}>Enter the code from your authenticator app to finish signing in.</p>
+			<Text tone="muted">Enter the code from your authenticator app to finish signing in.</Text>
 			<MfaCodeForm
 				focusOnMount
 				submitLabel="Verify"
@@ -27,8 +27,8 @@ export function MfaChallenge({ returnTo }: MfaChallengeProps) {
 					router.history.replace(signedIn.mfa_enrollment_required ? `${MFA_ENROLL_PATH}?return_to=${encodeURIComponent(returnTo)}` : returnTo);
 				}}
 			/>
-			<div>
-				<Button intent="secondary" onClick={leave}>
+			<div className={classes.footer}>
+				<Button variant="text" intent="neutral" onClick={leave}>
 					Sign in as someone else
 				</Button>
 			</div>

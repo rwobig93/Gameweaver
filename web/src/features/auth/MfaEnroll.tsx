@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Button, CopyButton, ErrorState, PasswordField, Spinner, Switch, TextField } from "@/components/ui";
+import { Alert, Button, CopyButton, ErrorState, PasswordField, Spinner, Switch, Text, TextField } from "@/components/ui";
 import { MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
@@ -78,9 +78,9 @@ export function MfaEnroll({ returnTo }: MfaEnrollProps) {
 
 	if (status.isPending) {
 		return (
-			<p className={classes.muted} role="status">
+			<Text tone="muted" role="status">
 				<Spinner /> Loading
-			</p>
+			</Text>
 		);
 	}
 	if (status.isError) {
@@ -89,12 +89,12 @@ export function MfaEnroll({ returnTo }: MfaEnrollProps) {
 	if (status.data.enabled && !enrollment) {
 		return (
 			<>
-				<p className={classes.muted}>Two-factor authentication is already on for this account.</p>
-				<div>
-					<Button variant="filled" onClick={finish}>
-						Continue
-					</Button>
-				</div>
+				<Alert tone="success" role="note">
+					Two-factor authentication is already on for this account.
+				</Alert>
+				<Button variant="filled" onClick={finish}>
+					Continue
+				</Button>
 			</>
 		);
 	}
@@ -108,20 +108,14 @@ export function MfaEnroll({ returnTo }: MfaEnrollProps) {
 		};
 		return (
 			<form className={classes.form} onSubmit={submitCode} noValidate>
-				<p className={classes.muted}>
-					Scan the QR code with an authenticator app, or type the key in by hand. Then enter the six-digit code the app shows.
-				</p>
+				<Text tone="muted">Scan the QR code with an authenticator app, or type the key in by hand. Then enter the six-digit code the app shows.</Text>
 				<img className={enrollClasses.qr} src={qrImageSource(enrollment.qr_svg)} alt="QR code for your authenticator app" width={200} height={200} />
 				<div className={enrollClasses.key}>
 					<span className={enrollClasses.keyLabel}>Setup key</span>
 					<code>{groupKey(enrollment.secret)}</code>
 					<CopyButton text={enrollment.secret} label="Copy setup key" />
 				</div>
-				{confirm.isError ? (
-					<p role="alert" className={classes.alert}>
-						{accountErrorMessage(confirm.error)}
-					</p>
-				) : null}
+				{confirm.isError ? <Alert tone="error">{accountErrorMessage(confirm.error)}</Alert> : null}
 				<TextField
 					label="Code from the app"
 					name="one-time-code"
@@ -150,12 +144,8 @@ export function MfaEnroll({ returnTo }: MfaEnrollProps) {
 	return (
 		<>
 			<form className={classes.form} onSubmit={submitPassword} noValidate>
-				<p className={classes.muted}>Confirm your current password before you set up an authenticator app.</p>
-				{begin.isError && !needsReauth ? (
-					<p role="alert" className={classes.alert}>
-						{accountErrorMessage(begin.error)}
-					</p>
-				) : null}
+				<Text tone="muted">Confirm your current password before you set up an authenticator app.</Text>
+				{begin.isError && !needsReauth ? <Alert tone="error">{accountErrorMessage(begin.error)}</Alert> : null}
 				<PasswordField
 					label="Current password"
 					name="current-password"
@@ -171,8 +161,8 @@ export function MfaEnroll({ returnTo }: MfaEnrollProps) {
 			{needsReauth ? (
 				<ProviderReauth returnTo={returnTo} />
 			) : (
-				<div>
-					<Button intent="secondary" onClick={() => begin.mutate(null)} disabled={begin.isPending}>
+				<div className={classes.footer}>
+					<Button variant="text" intent="neutral" onClick={() => begin.mutate(null)} disabled={begin.isPending}>
 						My account has no password
 					</Button>
 				</div>
@@ -193,9 +183,9 @@ function RecoveryCodes({ codes, saved, onSavedChange, onContinue }: RecoveryCode
 	const text = `${codes.join("\n")}\n`;
 	return (
 		<>
-			<p className={classes.muted}>
+			<Alert tone="warning" role="note">
 				Two-factor authentication is on. Save these recovery codes now: each works once if you lose your authenticator, and they are not shown again.
-			</p>
+			</Alert>
 			<ul className={enrollClasses.codes} aria-label="Recovery codes">
 				{codes.map((value) => (
 					<li key={value}>
@@ -205,9 +195,11 @@ function RecoveryCodes({ codes, saved, onSavedChange, onContinue }: RecoveryCode
 			</ul>
 			<div className={enrollClasses.actions}>
 				<CopyButton text={text} label="Copy recovery codes" />
-				<a className={enrollClasses.download} href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={RECOVERY_FILE}>
-					Download recovery codes
-				</a>
+				<Button asChild intent="neutral">
+					<a href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download={RECOVERY_FILE}>
+						Download recovery codes
+					</a>
+				</Button>
 			</div>
 			<Switch label="I have saved these codes" checked={saved} onCheckedChange={onSavedChange} />
 			<Button variant="filled" disabled={!saved} onClick={onContinue}>
@@ -249,14 +241,10 @@ function ProviderReauth({ returnTo }: { returnTo: string }) {
 
 	return (
 		<div className={enrollClasses.reauth}>
-			<p role="alert" className={classes.alert}>
+			<Alert tone="warning" role="alert">
 				This account has no password. Confirm it is you first, then come back to this page within 5 minutes and continue.
-			</p>
-			{error ? (
-				<p role="alert" className={classes.alert}>
-					{error}
-				</p>
-			) : null}
+			</Alert>
+			{error ? <Alert tone="error">{error}</Alert> : null}
 			{identities.isPending ? <Spinner label="Loading linked providers" /> : null}
 			{supported.map((identity) => (
 				<Button key={identity.id} variant="filled" onClick={() => void confirmAt(identity.provider)}>

@@ -1,6 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Badge, Button, ConfirmDestructive, EmptyState, ErrorState, PasswordField, SectionHeader, Select, Skeleton, Switch, TextField } from "@/components/ui";
+import { CardGrid, EntityCard } from "@/components/data";
+import { Section } from "@/components/layout";
+import {
+	Alert,
+	Badge,
+	Button,
+	CheckboxGroup,
+	ConfirmDestructive,
+	EmptyState,
+	ErrorState,
+	PasswordField,
+	Select,
+	Skeleton,
+	Switch,
+	Text,
+	TextField,
+} from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { type Channel, type ChannelKind, type ChannelPatch, type ChannelTestResult, type NewChannel, notificationsApi } from "./api";
@@ -67,64 +83,64 @@ function ChannelForm({ events, ops, onDone }: { events: { id: string; label: str
 
 	return (
 		<form
-			className={classes.section}
 			aria-label="New channel"
 			onSubmit={(event) => {
 				event.preventDefault();
 				create.mutate();
 			}}
 		>
-			<Select label="Type" options={KINDS} value={kind} onValueChange={(value) => setKind(value as ChannelKind)} />
-			<TextField label="Name" name="channel-name" autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
-			<TextField
-				label={kind === "discord" ? "Discord webhook URL" : "URL"}
-				name="channel-url"
-				autoComplete="off"
-				hint={
-					kind === "discord"
-						? "In Discord: channel settings, Integrations, Webhooks, copy the webhook URL."
-						: "https only, unless the host is on the allowed private hosts setting."
+			<Section
+				title="New channel"
+				footer={
+					<>
+						<Button intent="neutral" onClick={onDone}>
+							Cancel
+						</Button>
+						<Button type="submit" variant="filled" disabled={!valid || create.isPending}>
+							Create channel
+						</Button>
+					</>
 				}
-				value={url}
-				onChange={(event) => setUrl(event.target.value)}
-			/>
-			{kind === "webhook" ? (
-				<PasswordField
-					label="Signing secret"
-					name="channel-secret"
-					allowGenerate
-					hint="At least 16 characters. Each request carries an HMAC-SHA-256 signature made with it."
-					value={secret}
-					onValueChange={setSecret}
+			>
+				<Select showLabel label="Type" options={KINDS} value={kind} onValueChange={(value) => setKind(value as ChannelKind)} />
+				<TextField label="Name" name="channel-name" autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
+				<TextField
+					label={kind === "discord" ? "Discord webhook URL" : "URL"}
+					name="channel-url"
+					autoComplete="off"
+					hint={
+						kind === "discord"
+							? "In Discord: channel settings, Integrations, Webhooks, copy the webhook URL."
+							: "https only, unless the host is on the allowed private hosts setting."
+					}
+					value={url}
+					onChange={(event) => setUrl(event.target.value)}
 				/>
-			) : null}
-			<fieldset className={classes.section}>
-				<legend>Events</legend>
-				<ul className={classes.events}>
-					{events.map((event) => (
-						<li key={event.id}>
-							<Switch
-								label={event.label}
-								checked={chosen.includes(event.id)}
-								onCheckedChange={(on) => setChosen(on ? [...chosen, event.id] : chosen.filter((id) => id !== event.id))}
-							/>
-						</li>
-					))}
-				</ul>
-			</fieldset>
-			{create.isError ? (
-				<p role="alert" className={classes.alert}>
-					{message(create.error, "Could not create the channel")}
-				</p>
-			) : null}
-			<div className={classes.actions}>
-				<Button type="submit" variant="filled" disabled={!valid || create.isPending}>
-					Create channel
-				</Button>
-				<Button intent="secondary" onClick={onDone}>
-					Cancel
-				</Button>
-			</div>
+				{kind === "webhook" ? (
+					<PasswordField
+						label="Signing secret"
+						name="channel-secret"
+						allowGenerate
+						hint="At least 16 characters. Each request carries an HMAC-SHA-256 signature made with it."
+						value={secret}
+						onValueChange={setSecret}
+					/>
+				) : null}
+				<CheckboxGroup label="Events">
+					<ul className={classes.events}>
+						{events.map((event) => (
+							<li key={event.id}>
+								<Switch
+									label={event.label}
+									checked={chosen.includes(event.id)}
+									onCheckedChange={(on) => setChosen(on ? [...chosen, event.id] : chosen.filter((id) => id !== event.id))}
+								/>
+							</li>
+						))}
+					</ul>
+				</CheckboxGroup>
+				{create.isError ? <Alert tone="error">{message(create.error, "Could not create the channel")}</Alert> : null}
+			</Section>
 		</form>
 	);
 }
@@ -148,55 +164,63 @@ function ChannelRow({ channel, labels, ops, scope }: { channel: Channel; labels:
 	const personalOfAnother = scope === "admin" && Boolean(channel.owner_id);
 
 	return (
-		<li className={classes.item}>
-			<div className={classes.head}>
-				<h2 className={classes.title}>{channel.name}</h2>
-				<Badge tone="neutral">{channel.kind}</Badge>
-				{personalOfAnother ? <Badge tone="neutral">Personal</Badge> : null}
-				{status.last_status === "ok" ? <Badge tone="success">Working</Badge> : null}
-				{status.last_status === "failed" ? <Badge tone="error">Failing</Badge> : null}
-				{channel.enabled ? null : <Badge tone="warning">Disabled</Badge>}
-			</div>
-			<p className={classes.muted}>
+		<EntityCard
+			title={channel.name}
+			status={
+				<span className={classes.badges}>
+					<Badge tone="neutral">{channel.kind}</Badge>
+					{personalOfAnother ? <Badge tone="neutral">Personal</Badge> : null}
+					{status.last_status === "ok" ? <Badge tone="success">Working</Badge> : null}
+					{status.last_status === "failed" ? <Badge tone="error">Failing</Badge> : null}
+					{channel.enabled ? null : <Badge tone="warning">Disabled</Badge>}
+				</span>
+			}
+			actions={
+				<>
+					<Switch label="Enabled" checked={channel.enabled} disabled={toggle.isPending} onCheckedChange={(on) => toggle.mutate(on)} />
+					<span className={classes.buttons}>
+						{personalOfAnother ? null : (
+							<Button intent="neutral" disabled={test.isPending} onClick={() => test.mutate()}>
+								Send test message
+							</Button>
+						)}
+						<ConfirmDestructive
+							targetName={channel.name}
+							verb="Delete"
+							consequences="Queued deliveries to this channel are dropped."
+							onConfirm={() => remove.mutateAsync()}
+							trigger={<Button intent="error">Delete</Button>}
+						/>
+					</span>
+				</>
+			}
+		>
+			<Text tone="muted" size="sm">
 				Sends to {channel.host}: {channel.events.map((id) => labels.get(id) ?? id).join(", ")}
-			</p>
-			<p className={classes.muted}>
+			</Text>
+			<Text tone="muted" size="sm">
 				{status.queued} queued, {status.failed} failed
 				{status.last_attempt_at ? `, last attempt ${formatWhen(status.last_attempt_at)}` : ", no attempt yet"}
-			</p>
-			{status.last_error ? <p className={classes.alert}>Last error: {status.last_error}</p> : null}
+			</Text>
+			{status.last_error ? (
+				<Text tone="error" size="sm">
+					Last error: {status.last_error}
+				</Text>
+			) : null}
 			{result ? (
-				<p role="status" className={classes.muted}>
+				<Text tone="muted" size="sm" role="status">
 					{result}
-				</p>
+				</Text>
 			) : null}
-			<div className={classes.actions}>
-				<Switch label="Enabled" checked={channel.enabled} disabled={toggle.isPending} onCheckedChange={(on) => toggle.mutate(on)} />
-				{personalOfAnother ? null : (
-					<Button variant="outlined" disabled={test.isPending} onClick={() => test.mutate()}>
-						Send test message
-					</Button>
-				)}
-				<ConfirmDestructive
-					targetName={channel.name}
-					verb="Delete"
-					consequences="Queued deliveries to this channel are dropped."
-					onConfirm={() => remove.mutateAsync()}
-					trigger={<Button intent="error">Delete</Button>}
-				/>
-			</div>
-			{remove.isError ? (
-				<p role="alert" className={classes.alert}>
-					{message(remove.error, "Could not delete the channel")}
-				</p>
-			) : null}
-		</li>
+			{remove.isError ? <Alert tone="error">{message(remove.error, "Could not delete the channel")}</Alert> : null}
+		</EntityCard>
 	);
 }
 
 /**
  * The webhook and Discord channels: add, enable, test and delete; the URL and secret are never shown again.
  * `admin` lists every channel; `own` lists the signed-in account's personal channels, which only receive events about its servers and hosts.
+ * It renders page blocks only; the route supplies the `PageLayout` and `PageHeader`.
  */
 export function ChannelsPage({ scope = "admin" }: { scope?: ChannelScope }) {
 	const [adding, setAdding] = useState(false);
@@ -215,32 +239,34 @@ export function ChannelsPage({ scope = "admin" }: { scope?: ChannelScope }) {
 	const choices = scope === "own" ? prefs.data.events.filter((event) => event.id !== "update_available") : prefs.data.events;
 
 	return (
-		<div className={classes.stack}>
-			<SectionHeader
-				title={scope === "own" ? "My notification channels" : "Notification channels"}
+		<>
+			{adding ? <ChannelForm events={choices} ops={ops} onDone={() => setAdding(false)} /> : null}
+			<Section
+				title="Channels"
 				actions={
-					<Button variant="filled" onClick={() => setAdding(true)}>
+					<Button variant={adding ? "outlined" : "filled"} onClick={() => setAdding(true)}>
 						Add channel
 					</Button>
 				}
-			/>
-			{adding ? <ChannelForm events={choices} ops={ops} onDone={() => setAdding(false)} /> : null}
-			{channels.data.length === 0 ? (
-				<EmptyState
-					title="No channels yet"
-					description={
-						scope === "own"
-							? "Add a webhook or a Discord channel to receive alerts about your own servers and hosts outside the web interface."
-							: "Add a webhook or a Discord channel to receive alerts outside the web interface."
-					}
-				/>
-			) : (
-				<ul className={classes.list} aria-label="Channels">
-					{channels.data.map((channel) => (
-						<ChannelRow key={channel.id} channel={channel} labels={labels} ops={ops} scope={scope} />
-					))}
-				</ul>
-			)}
-		</div>
+			>
+				{channels.data.length === 0 ? (
+					<EmptyState
+						level={3}
+						title="No channels yet"
+						description={
+							scope === "own"
+								? "Add a webhook or a Discord channel to receive alerts about your own servers and hosts outside the web interface."
+								: "Add a webhook or a Discord channel to receive alerts outside the web interface."
+						}
+					/>
+				) : (
+					<CardGrid size="list" aria-label="Channels">
+						{channels.data.map((channel) => (
+							<ChannelRow key={channel.id} channel={channel} labels={labels} ops={ops} scope={scope} />
+						))}
+					</CardGrid>
+				)}
+			</Section>
+		</>
 	);
 }

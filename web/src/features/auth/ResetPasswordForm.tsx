@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Button } from "@/components/ui";
+import { Alert, Button, Text } from "@/components/ui";
 import classes from "./AuthPage.module.css";
 import { accountErrorMessage, authApi } from "./api";
 import { PasswordStrengthField } from "./PasswordStrengthField";
@@ -20,10 +20,10 @@ export function ResetPasswordForm() {
 	if (reset.isSuccess) {
 		return (
 			<>
-				<p role="status">Your password was changed. Sign in with the new password.</p>
-				<p>
+				<Alert tone="success">Your password was changed. Sign in with the new password.</Alert>
+				<Button asChild variant="filled">
 					<Link to="/login">Go to sign in</Link>
-				</p>
+				</Button>
 			</>
 		);
 	}
@@ -31,12 +31,10 @@ export function ResetPasswordForm() {
 	if (token === null) {
 		return (
 			<>
-				<p role="alert" className={classes.alert}>
-					This link is incomplete. Open the link from the email again, or ask for a new one.
-				</p>
-				<p>
+				<Alert tone="error">This link is incomplete. Open the link from the email again, or ask for a new one.</Alert>
+				<Button asChild>
 					<Link to="/forgot-password">Request a new link</Link>
-				</p>
+				</Button>
 			</>
 		);
 	}
@@ -53,12 +51,10 @@ export function ResetPasswordForm() {
 		<form className={classes.form} onSubmit={submit} noValidate>
 			{reset.isError ? (
 				<>
-					<p role="alert" className={classes.alert}>
-						{accountErrorMessage(reset.error)}
-					</p>
-					<p className={classes.muted}>
+					<Alert tone="error">{accountErrorMessage(reset.error)}</Alert>
+					<Text tone="muted" size="sm">
 						A link works once and for a limited time. <Link to="/forgot-password">Request a new link</Link> if this one no longer works.
-					</p>
+					</Text>
 				</>
 			) : null}
 			<PasswordStrengthField label="New password" value={password} onValueChange={setPassword} />

@@ -1,8 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
-import { Spinner } from "@/components/ui";
-import classes from "./AuthPage.module.css";
+import { Alert, Button, Spinner, Text } from "@/components/ui";
 import { accountErrorMessage, authApi } from "./api";
 import { useFragmentToken } from "./useFragmentToken";
 
@@ -24,37 +23,36 @@ export function VerifyEmail() {
 	}, [token, mutate]);
 
 	if (token === null) {
-		return (
-			<p role="alert" className={classes.alert}>
-				This link is incomplete. Open the link from the email again.
-			</p>
-		);
-	}
-	if (verify.isSuccess) {
-		return (
-			<>
-				<p role="status">Your email address is confirmed.</p>
-				<p>
-					<Link to="/">Continue</Link>
-				</p>
-			</>
-		);
+		return <Alert tone="error">This link is incomplete. Open the link from the email again.</Alert>;
 	}
 	if (verify.isError) {
 		return (
 			<>
-				<p role="alert" className={classes.alert}>
-					{accountErrorMessage(verify.error)}
-				</p>
-				<p className={classes.muted}>
+				<Alert tone="error">{accountErrorMessage(verify.error)}</Alert>
+				<Text tone="muted" size="sm">
 					A confirmation link works once and for a limited time. Ask an administrator or request the email again if it no longer works.
-				</p>
+				</Text>
 			</>
 		);
 	}
+	// One status element from start to finish, so the outcome is announced
+	const done = verify.isSuccess;
 	return (
-		<p className={classes.muted} role="status">
-			<Spinner /> Confirming your email address
-		</p>
+		<>
+			<Alert tone={done ? "success" : "info"}>
+				{done ? (
+					"Your email address is confirmed."
+				) : (
+					<>
+						<Spinner /> Confirming your email address
+					</>
+				)}
+			</Alert>
+			{done ? (
+				<Button asChild variant="filled">
+					<Link to="/">Continue</Link>
+				</Button>
+			) : null}
+		</>
 	);
 }

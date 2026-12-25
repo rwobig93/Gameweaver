@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState, useSyncExternalStore } from "react";
-import { Button, Dialog, PasswordField, TextField } from "@/components/ui";
+import { Alert, Button, Dialog, PasswordField, TextField } from "@/components/ui";
 import { MfaCodeForm, reauthPrompt, type Session, sessionClient } from "@/features/shell";
 import { queryKeys } from "@/lib/api/keys";
 import classes from "./AuthPage.module.css";
@@ -73,11 +73,7 @@ function ReauthForm() {
 
 	return (
 		<form className={classes.form} onSubmit={submit} noValidate>
-			{error ? (
-				<p role="alert" className={classes.alert}>
-					{error}
-				</p>
-			) : null}
+			{error ? <Alert tone="error">{error}</Alert> : null}
 			<TextField
 				label="Username"
 				name="username"

@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Button, TextField } from "@/components/ui";
+import { Alert, Button, Text, TextField } from "@/components/ui";
 import classes from "./AuthPage.module.css";
 import { accountErrorMessage, authApi } from "./api";
 import { PasswordStrengthField } from "./PasswordStrengthField";
@@ -21,20 +21,16 @@ export function AcceptInvitationForm() {
 	if (accept.isSuccess) {
 		return (
 			<>
-				<p role="status">Your account is ready. Sign in with your new username and password.</p>
-				<p>
+				<Alert tone="success">Your account is ready. Sign in with your new username and password.</Alert>
+				<Button asChild variant="filled">
 					<Link to="/login">Go to sign in</Link>
-				</p>
+				</Button>
 			</>
 		);
 	}
 
 	if (token === null) {
-		return (
-			<p role="alert" className={classes.alert}>
-				This invitation link is incomplete. Open the link from the email again, or ask for a new invitation.
-			</p>
-		);
+		return <Alert tone="error">This invitation link is incomplete. Open the link from the email again, or ask for a new invitation.</Alert>;
 	}
 
 	const ready = username.trim() !== "" && passwordStrength(password).acceptable;
@@ -49,12 +45,10 @@ export function AcceptInvitationForm() {
 		<form className={classes.form} onSubmit={submit} noValidate>
 			{accept.isError ? (
 				<>
-					<p role="alert" className={classes.alert}>
-						{accountErrorMessage(accept.error)}
-					</p>
-					<p className={classes.muted}>
+					<Alert tone="error">{accountErrorMessage(accept.error)}</Alert>
+					<Text tone="muted" size="sm">
 						An invitation works once and for a limited time. Ask the person who invited you for a new one if it no longer works.
-					</p>
+					</Text>
 				</>
 			) : null}
 			<TextField

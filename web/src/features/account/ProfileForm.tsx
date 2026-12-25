@@ -1,7 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Badge, Button, TextField } from "@/components/ui";
+import { KeyValueList } from "@/components/data";
+import { Section } from "@/components/layout";
+import { Alert, Badge, Button, TextField } from "@/components/ui";
 import { type Session, sessionClient } from "@/features/shell/session";
 import { describeError } from "@/lib/api/describeError";
 import classes from "./Account.module.css";
@@ -34,43 +36,49 @@ export function ProfileForm({ user }: { user: Session["user"] }) {
 	};
 
 	return (
-		<div className={classes.stack}>
-			<section className={classes.section} aria-label="Account">
-				<h2>Account</h2>
-				<form className={classes.stack} onSubmit={submit} aria-label="Profile">
-					<TextField
-						label="Display name"
-						value={value}
-						maxLength={DISPLAY_NAME_MAX}
-						autoComplete="nickname"
-						error={problem ?? undefined}
-						hint="Shown to other people next to your servers and in sharing lists."
-						onChange={(event) => setDraft(event.target.value)}
-					/>
-					{save.isError ? (
-						<p role="alert" className={classes.error}>
-							{describeError(save.error).message}
-						</p>
-					) : null}
-					<div className={classes.row}>
-						<Button type="submit" variant="filled" disabled={!dirty || problem !== null} pending={save.isPending}>
-							Save
-						</Button>
-						<Button intent="secondary" disabled={draft === null} onClick={() => setDraft(null)}>
-							Discard changes
-						</Button>
+		<>
+			<form onSubmit={submit} aria-label="Profile">
+				<Section
+					title="Details"
+					footer={
+						<>
+							<Button intent="neutral" disabled={draft === null} onClick={() => setDraft(null)}>
+								Discard changes
+							</Button>
+							<Button type="submit" variant="filled" disabled={!dirty || problem !== null} pending={save.isPending}>
+								Save
+							</Button>
+						</>
+					}
+				>
+					<div className={classes.fields}>
+						<TextField
+							label="Display name"
+							value={value}
+							maxLength={DISPLAY_NAME_MAX}
+							autoComplete="nickname"
+							error={problem ?? undefined}
+							hint="Shown to other people next to your servers and in sharing lists."
+							onChange={(event) => setDraft(event.target.value)}
+						/>
 					</div>
-				</form>
-				<dl>
-					<dt>Username</dt>
-					<dd>{user.username}</dd>
-					<dt>Email</dt>
-					<dd>
-						{user.email ?? "None"} {user.email && !user.email_verified ? <Badge tone="warning">Not confirmed</Badge> : null}
-					</dd>
-				</dl>
-			</section>
+					{save.isError ? <Alert tone="error">{describeError(save.error).message}</Alert> : null}
+					<KeyValueList
+						items={[
+							{ label: "Username", value: user.username },
+							{
+								label: "Email",
+								value: (
+									<>
+										{user.email ?? "None"} {user.email && !user.email_verified ? <Badge tone="warning">Not confirmed</Badge> : null}
+									</>
+								),
+							},
+						]}
+					/>
+				</Section>
+			</form>
 			<AvatarUpload userId={user.id} name={current} />
-		</div>
+		</>
 	);
 }

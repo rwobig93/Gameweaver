@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Button, PasswordField, TextField } from "@/components/ui";
+import { Alert, Button, PasswordField, TextField } from "@/components/ui";
 import { MFA_CHALLENGE_PATH, MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import classes from "./AuthPage.module.css";
 import { authApi, loginErrorMessage } from "./api";
@@ -43,11 +43,7 @@ export function LoginForm({ returnTo, local }: LoginFormProps) {
 
 	return (
 		<form className={classes.form} onSubmit={submit} noValidate>
-			{login.isError ? (
-				<p role="alert" className={classes.alert}>
-					{loginErrorMessage(login.error)}
-				</p>
-			) : null}
+			{login.isError ? <Alert tone="error">{loginErrorMessage(login.error)}</Alert> : null}
 			<TextField
 				label="Username"
 				name="username"

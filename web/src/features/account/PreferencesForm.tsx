@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Button, ErrorState, Select, Skeleton, Switch } from "@/components/ui";
+import { Section } from "@/components/layout";
+import { Alert, Button, ErrorState, Select, Skeleton, Switch } from "@/components/ui";
 import { useUiStore } from "@/features/shell/uiStore";
 import { isMotionPreference, MOTION_PREFERENCES, THEMES, useTheme } from "@/features/theme";
 import { describeError } from "@/lib/api/describeError";
@@ -65,56 +66,62 @@ export function PreferencesForm() {
 	const edit = (change: Partial<Display>): void => setDraft({ ...display, ...change });
 
 	return (
-		<div className={classes.stack}>
+		<>
 			<UnsavedGuard dirty={dirty} />
-			<section className={classes.section} aria-label="Appearance">
-				<h2>Appearance</h2>
-				<Select
-					label="Theme"
-					value={themeId}
-					options={THEMES.map((theme) => ({ value: theme.id, label: theme.label }))}
-					onValueChange={(value) => setTheme(THEMES.find((theme) => theme.id === value)?.id ?? null)}
-				/>
-				<Switch label="Gamer Mode" checked={gamerMode} onCheckedChange={setGamerMode} />
-				<Select
-					label="Motion"
-					value={motion.preference}
-					options={MOTION_PREFERENCES.map((value) => ({ value, label: `Motion: ${MOTION_LABELS[value]}` }))}
-					onValueChange={(value) => isMotionPreference(value) && motion.setPreference(value)}
-				/>
-			</section>
-			<section className={classes.section} aria-label="Display">
-				<h2>Display</h2>
-				<Select
-					label="Density"
-					value={display.density}
-					options={[
-						{ value: "comfortable", label: "Density: Comfortable" },
-						{ value: "compact", label: "Density: Compact" },
-					]}
-					onValueChange={(value) => edit({ density: value })}
-				/>
-				<Select
-					label="Time zone"
-					value={display.timezone}
-					options={[{ value: BROWSER_ZONE, label: "Time zone: Browser default" }, ...zones.map((zone) => ({ value: zone, label: zone }))]}
-					onValueChange={(value) => edit({ timezone: value })}
-				/>
-				<Switch label="Navigation expanded" checked={display.drawerOpen} onCheckedChange={(checked) => edit({ drawerOpen: checked })} />
-				{save.isError ? (
-					<p role="alert" className={classes.error}>
-						{describeError(save.error).message}
-					</p>
-				) : null}
-				<div className={classes.row}>
-					<Button variant="filled" disabled={!dirty} pending={save.isPending} onClick={() => save.mutate(display)}>
-						Save
-					</Button>
-					<Button intent="secondary" disabled={!dirty} onClick={() => setDraft(null)}>
-						Discard changes
-					</Button>
+			<Section title="Appearance">
+				<div className={classes.fields}>
+					<Select
+						label="Theme"
+						showLabel
+						value={themeId}
+						options={THEMES.map((theme) => ({ value: theme.id, label: theme.label }))}
+						onValueChange={(value) => setTheme(THEMES.find((theme) => theme.id === value)?.id ?? null)}
+					/>
+					<Select
+						label="Motion"
+						showLabel
+						value={motion.preference}
+						options={MOTION_PREFERENCES.map((value) => ({ value, label: MOTION_LABELS[value] }))}
+						onValueChange={(value) => isMotionPreference(value) && motion.setPreference(value)}
+					/>
+					<Switch label="Gamer Mode" checked={gamerMode} onCheckedChange={setGamerMode} />
 				</div>
-			</section>
-		</div>
+			</Section>
+			<Section
+				title="Display"
+				footer={
+					<>
+						<Button intent="neutral" disabled={!dirty} onClick={() => setDraft(null)}>
+							Discard changes
+						</Button>
+						<Button variant="filled" disabled={!dirty} pending={save.isPending} onClick={() => save.mutate(display)}>
+							Save
+						</Button>
+					</>
+				}
+			>
+				<div className={classes.fields}>
+					<Select
+						label="Density"
+						showLabel
+						value={display.density}
+						options={[
+							{ value: "comfortable", label: "Comfortable" },
+							{ value: "compact", label: "Compact" },
+						]}
+						onValueChange={(value) => edit({ density: value })}
+					/>
+					<Select
+						label="Time zone"
+						showLabel
+						value={display.timezone}
+						options={[{ value: BROWSER_ZONE, label: "Browser default" }, ...zones.map((zone) => ({ value: zone, label: zone }))]}
+						onValueChange={(value) => edit({ timezone: value })}
+					/>
+					<Switch label="Navigation expanded" checked={display.drawerOpen} onCheckedChange={(checked) => edit({ drawerOpen: checked })} />
+				</div>
+				{save.isError ? <Alert tone="error">{describeError(save.error).message}</Alert> : null}
+			</Section>
+		</>
 	);
 }

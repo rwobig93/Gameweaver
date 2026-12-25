@@ -1,7 +1,8 @@
 @layer components {
 	.qr {
 		align-self: center;
-		background: #fff;
+		padding: var(--gw-space-2);
+		background: var(--gw-on-media);
 		border-radius: var(--gw-radius);
 	}
 
@@ -10,12 +11,16 @@
 		flex-wrap: wrap;
 		gap: var(--gw-space-2);
 		align-items: center;
-		word-break: break-all;
+		justify-content: center;
+		padding: var(--gw-space-2) var(--gw-space-3);
+		overflow-wrap: anywhere;
+		background: var(--gw-surface-code);
+		border-radius: var(--gw-radius);
 	}
 
 	.keyLabel {
 		color: var(--gw-text-muted);
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
 	}
 
 	.codes {
@@ -24,7 +29,10 @@
 		gap: var(--gw-space-2);
 		margin: 0;
 		padding: var(--gw-space-3);
+		font-family: var(--gw-font-mono);
+		text-align: center;
 		list-style: none;
+		background: var(--gw-surface-code);
 		border: 1px solid var(--gw-border);
 		border-radius: var(--gw-radius);
 	}
@@ -34,17 +42,6 @@
 		flex-wrap: wrap;
 		gap: var(--gw-space-2);
 		align-items: center;
-	}
-
-	.download {
-		display: inline-flex;
-		align-items: center;
-		min-height: 36px;
-		padding: 0 var(--gw-space-3);
-		color: var(--gw-text);
-		text-decoration: none;
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
 	}
 
 	.reauth {

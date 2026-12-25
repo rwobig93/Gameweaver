@@ -1,53 +1,15 @@
 @layer components {
-	.stack {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-4);
-		min-width: 0;
-		max-width: 56rem;
-	}
-
-	.toolbar {
+	.badges,
+	.buttons {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--gw-space-3);
 		align-items: center;
-	}
-
-	.list {
-		display: flex;
-		flex-direction: column;
 		gap: var(--gw-space-2);
-		padding: 0;
-		margin: 0;
-		list-style: none;
 	}
 
-	.item {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-2);
-		padding: var(--gw-space-3);
-		background: var(--gw-surface);
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
-	}
-
-	.unread {
-		border-left: 4px solid var(--gw-color-primary);
-	}
-
-	.head {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--gw-space-2);
-		align-items: center;
-	}
-
-	.title {
-		margin: 0;
-		font-size: 1rem;
-		font-weight: 500;
+	/* Keeps the switch at the start of the card and the buttons at its end */
+	.buttons {
+		margin-inline-start: auto;
 	}
 
 	.body {
@@ -56,17 +18,13 @@
 		white-space: pre-wrap;
 	}
 
-	.muted {
-		margin: 0;
-		color: var(--gw-text-muted);
-		font-size: 0.875rem;
-	}
-
-	.actions {
+	.events {
 		display: flex;
-		flex-wrap: wrap;
+		flex-direction: column;
 		gap: var(--gw-space-2);
-		align-items: center;
+		padding: 0;
+		margin: 0;
+		list-style: none;
 	}
 
 	.bell {
@@ -80,43 +38,19 @@
 		right: 0;
 		min-width: 1.125rem;
 		padding: 0 0.25rem;
-		font-size: 0.75rem;
+		font-size: var(--gw-text-xs);
 		line-height: 1.125rem;
-		color: var(--gw-on-primary, #fff);
+		color: var(--gw-on-media);
 		text-align: center;
 		pointer-events: none;
 		background: var(--gw-color-error);
-		border-radius: 999px;
+		border-radius: 1.125rem;
 	}
 
-	.section {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-3);
-		padding: var(--gw-space-3);
-		background: var(--gw-surface);
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
-	}
-
-	.events {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gw-space-2);
-		padding: 0;
-		margin: 0;
-		list-style: none;
-	}
-
-	.alert {
-		margin: 0;
-		color: var(--gw-color-error);
-		font-size: 0.875rem;
-	}
-
-	.warning {
-		margin: 0;
-		color: var(--gw-color-warning);
-		font-size: 0.875rem;
+	/* Black or white, whichever reads on the theme's error colour */
+	@supports (color: oklch(from red l c h)) {
+		.count {
+			color: oklch(from var(--gw-color-error) clamp(0, (0.62 - l) * 1000, 1) 0 0);
+		}
 	}
 }

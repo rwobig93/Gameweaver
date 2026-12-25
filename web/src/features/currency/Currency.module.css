@@ -1,40 +1,8 @@
-.badge {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--gw-space-1, 0.25rem);
-	text-decoration: none;
-}
-
-.tableWrap {
-	overflow-x: auto;
-}
-
-.table {
-	width: 100%;
-	border-collapse: collapse;
-}
-
-.table th,
-.table td {
-	padding: var(--gw-space-2, 0.5rem);
-	text-align: start;
-	border-bottom: 1px solid var(--gw-border, currentColor);
-}
-
-.amount {
-	font-variant-numeric: tabular-nums;
-	text-align: end;
-}
-
-.pager {
-	display: flex;
-	gap: var(--gw-space-2, 0.5rem);
-	align-items: center;
-	margin-block-start: var(--gw-space-3, 0.75rem);
-}
-
-.costForm {
-	display: flex;
-	gap: var(--gw-space-2, 0.5rem);
-	align-items: end;
+@layer components {
+	.badge {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--gw-space-1);
+		text-decoration: none;
+	}
 }

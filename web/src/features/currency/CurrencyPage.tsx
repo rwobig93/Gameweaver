@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, EmptyState, ErrorState, SectionHeader, Skeleton } from "@/components/ui";
+import { PageHeader, PageLayout, Section } from "@/components/layout";
+import { Button, EmptyState, ErrorState, Skeleton, Text } from "@/components/ui";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { currencyApi } from "./api";
-import classes from "./Currency.module.css";
 import { LedgerTable } from "./LedgerTable";
 
 const PAGE_SIZE = 25;
@@ -12,6 +13,7 @@ const PAGE_SIZE = 25;
 /** The caller's balance and ledger; says so when the currency is off. */
 export function CurrencyPage() {
 	const [offset, setOffset] = useState(0);
+	const breadcrumbs = useBreadcrumbs();
 	const statement = useQuery({
 		queryKey: queryKeys.currency.statement(PAGE_SIZE, offset),
 		queryFn: () => currencyApi.statement(PAGE_SIZE, offset),
@@ -37,29 +39,38 @@ export function CurrencyPage() {
 	}
 	const data = statement.data;
 	if (!data.enabled) {
-		return <EmptyState title="Currency is off" description="This server does not use a currency." />;
+		return (
+			<PageLayout width="form">
+				<PageHeader title="Currency" breadcrumbs={breadcrumbs} />
+				<EmptyState title="Currency is off" description="This server does not use a currency." />
+			</PageLayout>
+		);
 	}
 	const last = Math.min(offset + PAGE_SIZE, data.total);
 	return (
-		<section aria-label={data.name}>
-			<SectionHeader title={data.name} />
-			<p>
-				Balance: {data.balance} {data.name}
-			</p>
-			<LedgerTable entries={data.entries} name={data.name} />
-			{data.total > PAGE_SIZE ? (
-				<div className={classes.pager}>
-					<Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
-						Newer
-					</Button>
-					<span>
-						{data.total === 0 ? 0 : offset + 1} to {last} of {data.total}
-					</span>
-					<Button disabled={last >= data.total} onClick={() => setOffset(offset + PAGE_SIZE)}>
-						Older
-					</Button>
-				</div>
-			) : null}
-		</section>
+		<PageLayout width="form">
+			<PageHeader title={data.name} breadcrumbs={breadcrumbs} description={`Balance: ${data.balance} ${data.name}`} />
+			<Section
+				title="History"
+				flush
+				footer={
+					data.total > PAGE_SIZE ? (
+						<>
+							<Text as="span" tone="muted" size="sm">
+								{offset + 1} to {last} of {data.total}
+							</Text>
+							<Button intent="neutral" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+								Newer
+							</Button>
+							<Button intent="neutral" disabled={last >= data.total} onClick={() => setOffset(offset + PAGE_SIZE)}>
+								Older
+							</Button>
+						</>
+					) : undefined
+				}
+			>
+				<LedgerTable entries={data.entries} name={data.name} />
+			</Section>
+		</PageLayout>
 	);
 }

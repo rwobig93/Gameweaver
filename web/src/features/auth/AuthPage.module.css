@@ -11,7 +11,12 @@
 		flex-direction: column;
 		gap: var(--gw-space-4);
 		width: 100%;
-		max-width: 420px;
+		max-width: 26rem;
+		padding: var(--gw-space-6);
+	}
+
+	.card.wide {
+		max-width: 36rem;
 	}
 
 	.card > img {
@@ -19,9 +24,12 @@
 	}
 
 	.heading {
-		margin: 0;
-		font-size: 1.5rem;
+		margin: 0 0 var(--gw-space-2);
+		font-size: var(--gw-text-2xl);
 		font-weight: 500;
+		line-height: 1.25;
+		text-align: center;
+		overflow-wrap: anywhere;
 	}
 
 	.form {
@@ -30,33 +38,74 @@
 		gap: var(--gw-space-4);
 	}
 
-	.alert {
-		margin: 0;
-		padding: var(--gw-space-2) var(--gw-space-3);
-		color: var(--gw-color-error);
-		border: 1px solid var(--gw-color-error);
-		border-radius: var(--gw-radius);
+	.form > button[type="submit"] {
+		min-height: 40px;
 	}
 
-	.muted {
+	.footer,
+	.card > p {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: var(--gw-space-1);
 		margin: 0;
-		color: var(--gw-text-muted);
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
+		text-align: center;
+	}
+
+	/* The one action of a result screen matches the height of the form buttons */
+	.card > a,
+	.card > button {
+		min-height: 40px;
+	}
+
+	.providers {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	/* Separates the provider round trip from the password form below */
+	.providers:not(:last-child) {
+		padding-block-end: var(--gw-space-4);
+		border-bottom: 1px solid var(--gw-border-subtle);
+	}
+
+	.providers a {
+		width: 100%;
+		min-height: 40px;
+	}
+
+	.providerIcon {
+		display: inline-flex;
+		font-size: var(--gw-text-xl);
 	}
 
 	.steps {
-		display: flex;
+		display: grid;
+		grid-auto-columns: minmax(0, 1fr);
+		grid-auto-flow: column;
 		gap: var(--gw-space-2);
 		margin: 0;
 		padding: 0;
 		color: var(--gw-text-muted);
-		font-size: 0.875rem;
+		font-size: var(--gw-text-sm);
+		text-align: center;
 		list-style: none;
+	}
+
+	.steps li {
+		padding-block-start: var(--gw-space-2);
+		border-top: 3px solid var(--gw-border);
 	}
 
 	.steps [aria-current="step"] {
 		color: var(--gw-text);
 		font-weight: 500;
+		border-top-color: var(--gw-color-primary);
 	}
 
 	.strength {

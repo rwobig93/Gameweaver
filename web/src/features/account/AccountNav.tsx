@@ -1,6 +1,6 @@
-import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import classes from "./Account.module.css";
+import { PageHeader, PageLayout, SectionNav } from "@/components/layout";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 
 const LINKS = [
 	{ to: "/account", label: "Profile" },
@@ -13,17 +13,12 @@ const LINKS = [
 
 /** Heading and links between the account pages. */
 export function AccountPage({ title, children }: { title: string; children: ReactNode }) {
+	const breadcrumbs = useBreadcrumbs();
 	return (
-		<div className={classes.stack}>
-			<h1>{title}</h1>
-			<nav className={classes.nav} aria-label="Account">
-				{LINKS.map((link) => (
-					<Link key={link.to} to={link.to} className={classes.navLink} activeOptions={{ exact: true }}>
-						{link.label}
-					</Link>
-				))}
-			</nav>
+		<PageLayout width="form">
+			<PageHeader title={title} breadcrumbs={breadcrumbs} />
+			<SectionNav label="Account" items={LINKS} />
 			{children}
-		</div>
+		</PageLayout>
 	);
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ErrorState, Skeleton, Switch } from "@/components/ui";
+import { Section } from "@/components/layout";
+import { Alert, ErrorState, Skeleton, Switch, Text } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { notificationsApi } from "./api";
@@ -31,14 +32,18 @@ export function NotificationPreferences() {
 	const toggle = (id: string, on: boolean): void => save.mutate(on ? [...chosen, id] : chosen.filter((entry) => entry !== id));
 
 	return (
-		<section className={classes.section} aria-label="Notification preferences">
-			<p className={classes.muted}>Every event appears in the notification centre. Choose the ones you also want by email.</p>
+		<Section title="Email notifications">
+			<Text tone="muted">Every event appears in the notification centre. Choose the ones you also want by email.</Text>
 			{verified ? null : (
-				<p className={classes.warning}>
+				<Alert tone="warning" role="note">
 					Your email address is not verified, so no email is sent. Verify it on the <Link to="/account/security">security page</Link>.
-				</p>
+				</Alert>
 			)}
-			{ready ? null : <p className={classes.warning}>The server cannot send email yet. An admin has to set up and test the mail server first.</p>}
+			{ready ? null : (
+				<Alert tone="warning" role="note">
+					The server cannot send email yet. An admin has to set up and test the mail server first.
+				</Alert>
+			)}
 			<ul className={classes.events}>
 				{events.map((event) => (
 					<li key={event.id}>
@@ -51,11 +56,7 @@ export function NotificationPreferences() {
 					</li>
 				))}
 			</ul>
-			{save.isError ? (
-				<p role="alert" className={classes.alert}>
-					{save.error instanceof ApiError ? save.error.message : "Could not save the preferences"}
-				</p>
-			) : null}
-		</section>
+			{save.isError ? <Alert tone="error">{save.error instanceof ApiError ? save.error.message : "Could not save the preferences"}</Alert> : null}
+		</Section>
 	);
 }

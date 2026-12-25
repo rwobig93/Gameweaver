@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Button, TextField } from "@/components/ui";
+import { Stack } from "@/components/layout";
+import { Alert, Button, Text, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { MIN_LOOKUP_CHARS, type PersonMatch, peopleApi } from "./api";
@@ -33,12 +34,12 @@ export function UserPicker({ label, value, onChange, hint }: UserPickerProps) {
 
 	if (value) {
 		return (
-			<div className={classes.picked}>
+			<Stack direction="row">
 				<span>
 					{label}: <strong>{value.display_name}</strong>
 				</span>
 				<Button
-					intent="secondary"
+					intent="neutral"
 					onClick={() => {
 						onChange(null);
 						setText("");
@@ -46,11 +47,11 @@ export function UserPicker({ label, value, onChange, hint }: UserPickerProps) {
 				>
 					Change
 				</Button>
-			</div>
+			</Stack>
 		);
 	}
 	return (
-		<div className={classes.picker}>
+		<Stack gap="sm">
 			<TextField
 				label={label}
 				value={text}
@@ -59,15 +60,15 @@ export function UserPicker({ label, value, onChange, hint }: UserPickerProps) {
 				hint={hint ?? `Type at least ${MIN_LOOKUP_CHARS} letters of the person's name`}
 				onChange={(event) => setText(event.target.value)}
 			/>
-			{results.isError ? <p role="alert">{describeError(results.error).message}</p> : null}
+			{results.isError ? <Alert tone="error">{describeError(results.error).message}</Alert> : null}
 			{enabled && results.isSuccess && search === text.trim() ? (
 				results.data.length === 0 ? (
-					<p role="status">Nobody matches "{search}"</p>
+					<Text role="status">Nobody matches "{search}"</Text>
 				) : (
 					<ul className={classes.results} aria-label={`${label} results`}>
 						{results.data.map((person) => (
 							<li key={person.id}>
-								<Button intent="secondary" onClick={() => onChange(person)}>
+								<Button intent="neutral" onClick={() => onChange(person)}>
 									{person.display_name}
 								</Button>
 							</li>
@@ -75,6 +76,6 @@ export function UserPicker({ label, value, onChange, hint }: UserPickerProps) {
 					</ul>
 				)
 			) : null}
-		</div>
+		</Stack>
 	);
 }

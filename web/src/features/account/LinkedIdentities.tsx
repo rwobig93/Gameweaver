@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, ConfirmDestructive, ErrorState, Skeleton } from "@/components/ui";
+import { Section } from "@/components/layout";
+import { Alert, Button, ConfirmDestructive, ErrorState, Skeleton, Text } from "@/components/ui";
 import { authApi } from "@/features/auth/api";
 import { safeProviderUrl } from "@/features/auth/providerRedirect";
 import { describeError } from "@/lib/api/describeError";
@@ -40,42 +41,41 @@ export function LinkedIdentities() {
 	const failure = unlink.error ?? link.error;
 
 	return (
-		<section className={classes.section} aria-label="Linked identities">
-			<h2>Linked identities</h2>
-			{identities.data.length === 0 ? <p className={classes.muted}>No identity provider is linked.</p> : null}
-			<ul>
-				{identities.data.map((identity) => (
-					<li key={identity.id} className={classes.row}>
-						<span>
-							{identity.provider_name}
-							{identity.email_at_link ? ` (${identity.email_at_link})` : ""}
-						</span>
-						<ConfirmDestructive
-							trigger={<Button intent="error">Unlink</Button>}
-							targetName={identity.provider_name}
-							verb="Unlink"
-							consequences={`You can no longer sign in with ${identity.provider_name}. The last way to sign in cannot be removed.`}
-							onConfirm={async () => {
-								await unlink.mutateAsync(identity.id).catch(() => undefined);
-							}}
-						/>
-					</li>
-				))}
-			</ul>
-			{available.length > 0 ? (
-				<div className={classes.row}>
-					{available.map((provider) => (
-						<Button key={provider.slug} pending={link.isPending && link.variables === provider.slug} onClick={() => link.mutate(provider.slug)}>
-							Link {provider.display_name}
-						</Button>
+		<Section
+			title="Linked identities"
+			footer={
+				available.length > 0
+					? available.map((provider) => (
+							<Button key={provider.slug} pending={link.isPending && link.variables === provider.slug} onClick={() => link.mutate(provider.slug)}>
+								Link {provider.display_name}
+							</Button>
+						))
+					: undefined
+			}
+		>
+			{identities.data.length === 0 ? <Text tone="muted">No identity provider is linked.</Text> : null}
+			{identities.data.length > 0 ? (
+				<ul className={classes.items}>
+					{identities.data.map((identity) => (
+						<li key={identity.id} className={classes.entry}>
+							<span>
+								{identity.provider_name}
+								{identity.email_at_link ? ` (${identity.email_at_link})` : ""}
+							</span>
+							<ConfirmDestructive
+								trigger={<Button intent="error">Unlink</Button>}
+								targetName={identity.provider_name}
+								verb="Unlink"
+								consequences={`You can no longer sign in with ${identity.provider_name}. The last way to sign in cannot be removed.`}
+								onConfirm={async () => {
+									await unlink.mutateAsync(identity.id).catch(() => undefined);
+								}}
+							/>
+						</li>
 					))}
-				</div>
+				</ul>
 			) : null}
-			{failure ? (
-				<p role="alert" className={classes.error}>
-					{describeError(failure).message}
-				</p>
-			) : null}
-		</section>
+			{failure ? <Alert tone="error">{describeError(failure).message}</Alert> : null}
+		</Section>
 	);
 }

@@ -1,7 +1,7 @@
+import { SimpleTable } from "@/components/data";
 import { EmptyState } from "@/components/ui";
 import { formatDateTime } from "@/lib/format/dateTime";
 import type { LedgerEntry } from "./api";
-import classes from "./Currency.module.css";
 
 export const KIND_LABELS: Record<string, string> = {
 	grant: "Starting balance",
@@ -20,34 +20,18 @@ export interface LedgerTableProps {
 
 /** Ledger rows, newest first as the server sends them; a debit is negative. */
 export function LedgerTable({ entries, name }: LedgerTableProps) {
-	if (entries.length === 0) {
-		return <EmptyState title="No transactions yet" description={`Changes to your ${name} appear here.`} />;
-	}
 	return (
-		<div className={classes.tableWrap}>
-			<table className={classes.table}>
-				<caption className="gw-sr-only">{name} transactions</caption>
-				<thead>
-					<tr>
-						<th scope="col">When</th>
-						<th scope="col">What</th>
-						<th scope="col">Note</th>
-						<th scope="col" className={classes.amount}>
-							{name}
-						</th>
-					</tr>
-				</thead>
-				<tbody>
-					{entries.map((entry) => (
-						<tr key={entry.id}>
-							<td>{formatDateTime(entry.at)}</td>
-							<th scope="row">{KIND_LABELS[entry.kind] ?? entry.kind}</th>
-							<td>{entry.note}</td>
-							<td className={classes.amount}>{entry.amount > 0 ? `+${entry.amount}` : String(entry.amount)}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
+		<SimpleTable
+			caption={`${name} transactions`}
+			rows={entries}
+			rowKey={(entry) => entry.id}
+			empty={<EmptyState level={3} title="No transactions yet" description={`Changes to your ${name} appear here.`} />}
+			columns={[
+				{ id: "when", header: "When", cell: (entry) => formatDateTime(entry.at) },
+				{ id: "what", header: "What", primary: true, cell: (entry) => KIND_LABELS[entry.kind] ?? entry.kind },
+				{ id: "note", header: "Note", cell: (entry) => entry.note },
+				{ id: "amount", header: name, align: "end", cell: (entry) => (entry.amount > 0 ? `+${entry.amount}` : String(entry.amount)) },
+			]}
+		/>
 	);
 }

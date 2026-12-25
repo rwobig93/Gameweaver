@@ -1,4 +1,4 @@
-import { PasswordField, ProgressBar } from "@/components/ui";
+import { PasswordField, ProgressBar, Text } from "@/components/ui";
 import classes from "./AuthPage.module.css";
 import { passwordStrength } from "./passwordStrength";
 
@@ -16,9 +16,9 @@ export function PasswordStrengthField({ value, onValueChange, label = "Password"
 		<div className={classes.strength}>
 			<PasswordField label={label} name={name} allowGenerate required value={value} onValueChange={onValueChange} />
 			<ProgressBar label="Password strength" value={strength.percent} />
-			<p className={classes.muted} aria-live="polite">
+			<Text tone="muted" size="sm" aria-live="polite">
 				{strength.label}
-			</p>
+			</Text>
 		</div>
 	);
 }

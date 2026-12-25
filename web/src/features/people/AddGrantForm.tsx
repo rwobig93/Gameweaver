@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Select, TextField } from "@/components/ui";
+import { Button, FormRow, Select, TextField } from "@/components/ui";
 import { queryKeys } from "@/lib/api/keys";
 import type { PersonMatch } from "./api";
 import { grantsApi } from "./grantsApi";
-import classes from "./People.module.css";
 import { UserPicker } from "./UserPicker";
 
 /** Share levels, weakest first; the server checks that the sharer may confer the one chosen. */
@@ -30,7 +29,6 @@ export function AddGrantForm({ label, onAdd }: AddGrantFormProps) {
 
 	return (
 		<form
-			className={classes.grant}
 			aria-label={label}
 			onSubmit={(event) => {
 				event.preventDefault();
@@ -44,9 +42,16 @@ export function AddGrantForm({ label, onAdd }: AddGrantFormProps) {
 					.finally(() => setPending(false));
 			}}
 		>
-			<div className={classes.fields}>
+			<FormRow
+				actions={
+					<Button type="submit" pending={pending} disabled={principal === ""}>
+						Add grant
+					</Button>
+				}
+			>
 				<Select
 					label="Grant to"
+					showLabel
 					value={type}
 					options={[
 						{ value: "role", label: "A role" },
@@ -59,6 +64,7 @@ export function AddGrantForm({ label, onAdd }: AddGrantFormProps) {
 				) : roles.data ? (
 					<Select
 						label="Role"
+						showLabel
 						{...(role ? { value: role } : {})}
 						placeholder="Choose a role"
 						options={roles.data.map((item) => ({ value: item.id, label: item.name }))}
@@ -69,16 +75,12 @@ export function AddGrantForm({ label, onAdd }: AddGrantFormProps) {
 				)}
 				<Select
 					label="Level"
+					showLabel
 					value={level}
 					options={LEVELS.map((item) => ({ value: item, label: item }))}
 					onValueChange={(next) => setLevel(LEVELS.find((item) => item === next) ?? "view")}
 				/>
-			</div>
-			<div>
-				<Button type="submit" pending={pending} disabled={principal === ""}>
-					Add grant
-				</Button>
-			</div>
+			</FormRow>
 		</form>
 	);
 }

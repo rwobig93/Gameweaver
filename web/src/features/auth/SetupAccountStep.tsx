@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { Button, PasswordField, TextField } from "@/components/ui";
+import { Alert, Button, PasswordField, TextField } from "@/components/ui";
 import { sessionClient } from "@/features/shell";
 import classes from "./AuthPage.module.css";
 import { authApi, setupErrorMessage } from "./api";
@@ -35,11 +35,7 @@ export function SetupAccountStep({ onDone }: SetupStepProps) {
 
 	return (
 		<form className={classes.form} onSubmit={submit} noValidate>
-			{create.isError ? (
-				<p role="alert" className={classes.alert}>
-					{setupErrorMessage(create.error)}
-				</p>
-			) : null}
+			{create.isError ? <Alert tone="error">{setupErrorMessage(create.error)}</Alert> : null}
 			<PasswordField
 				label="Setup token"
 				name="setup-token"

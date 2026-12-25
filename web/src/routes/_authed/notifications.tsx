@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { PageHeader, PageLayout } from "@/components/layout";
 import { NotificationCenter } from "@/features/notifications";
+import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 
 export const Route = createFileRoute("/_authed/notifications")({
 	staticData: { crumb: "Notifications" },
@@ -7,10 +9,11 @@ export const Route = createFileRoute("/_authed/notifications")({
 });
 
 function NotificationsPage() {
+	const breadcrumbs = useBreadcrumbs();
 	return (
-		<>
-			<h1>Notifications</h1>
+		<PageLayout width="form">
+			<PageHeader title="Notifications" breadcrumbs={breadcrumbs} />
 			<NotificationCenter />
-		</>
+		</PageLayout>
 	);
 }

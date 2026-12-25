@@ -1,7 +1,8 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Badge, type BadgeTone, Button, EmptyState, ErrorState, Select, Skeleton, Switch } from "@/components/ui";
+import { CardGrid, EntityCard, ListToolbar } from "@/components/data";
+import { Alert, Badge, type BadgeTone, Button, EmptyState, ErrorState, Select, Skeleton, Switch, Text } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
@@ -26,27 +27,38 @@ export function formatWhen(value: string): string {
 function NotificationRow({ item, onRead }: { item: NotificationItem; onRead: (id: string) => void }) {
 	const unread = item.read_at === null || item.read_at === undefined;
 	return (
-		<li className={`${classes.item} ${unread ? classes.unread : ""}`}>
-			<div className={classes.head}>
-				<Badge tone={LEVEL_TONES[item.level]}>{item.level}</Badge>
-				<h2 className={classes.title}>{item.title}</h2>
-				{unread ? <Badge tone="primary">Unread</Badge> : null}
-			</div>
+		<EntityCard
+			level={2}
+			title={item.title}
+			selected={unread}
+			status={
+				<span className={classes.badges}>
+					<Badge tone={LEVEL_TONES[item.level]}>{item.level}</Badge>
+					{unread ? <Badge tone="primary">Unread</Badge> : null}
+				</span>
+			}
+			subtitle={formatWhen(item.created_at)}
+			actions={
+				item.link || unread ? (
+					<>
+						{item.link ? (
+							<Button asChild>
+								<Link to={item.link as "/"} onClick={() => unread && onRead(item.id)}>
+									Open
+								</Link>
+							</Button>
+						) : null}
+						{unread ? (
+							<Button intent="neutral" onClick={() => onRead(item.id)}>
+								Mark read
+							</Button>
+						) : null}
+					</>
+				) : undefined
+			}
+		>
 			{item.body ? <p className={classes.body}>{item.body}</p> : null}
-			<p className={classes.muted}>{formatWhen(item.created_at)}</p>
-			<div className={classes.actions}>
-				{item.link ? (
-					<Link to={item.link as "/"} onClick={() => unread && onRead(item.id)}>
-						Open
-					</Link>
-				) : null}
-				{unread ? (
-					<Button intent="secondary" onClick={() => onRead(item.id)}>
-						Mark read
-					</Button>
-				) : null}
-			</div>
-		</li>
+		</EntityCard>
 	);
 }
 
@@ -81,39 +93,43 @@ export function NotificationCenter() {
 	const items = query.data.pages.flatMap((page) => page.items).filter((item) => level === "all" || item.level === level);
 
 	return (
-		<div className={classes.stack}>
-			<div className={classes.toolbar}>
+		<>
+			<ListToolbar
+				activeChildren={(unreadOnly ? 1 : 0) + (level === "all" ? 0 : 1)}
+				end={
+					<>
+						<Text as="span" tone="muted" size="sm" aria-live="polite">
+							{unread === 0 ? "Nothing unread" : `${unread} unread`}
+						</Text>
+						<Button intent="neutral" disabled={unread === 0 || markAll.isPending} onClick={() => markAll.mutate()}>
+							Mark all read
+						</Button>
+					</>
+				}
+			>
 				<Switch label="Unread only" checked={unreadOnly} onCheckedChange={setUnreadOnly} />
 				<Select label="Level" options={LEVEL_FILTERS} value={level} onValueChange={setLevel} />
-				<Button variant="outlined" disabled={unread === 0 || markAll.isPending} onClick={() => markAll.mutate()}>
-					Mark all read
-				</Button>
-				<span className={classes.muted} aria-live="polite">
-					{unread === 0 ? "Nothing unread" : `${unread} unread`}
-				</span>
-			</div>
-			{markRead.isError || markAll.isError ? (
-				<p role="alert" className={classes.alert}>
-					Could not update the notifications
-				</p>
-			) : null}
+			</ListToolbar>
+			{markRead.isError || markAll.isError ? <Alert tone="error">Could not update the notifications</Alert> : null}
 			{items.length === 0 ? (
 				<EmptyState
 					title="No notifications"
 					description={unreadOnly ? "Everything has been read." : "Events such as failed backups and offline hosts show up here."}
 				/>
 			) : (
-				<ul className={classes.list} aria-label="Notifications">
+				<CardGrid size="list" aria-label="Notifications">
 					{items.map((item) => (
 						<NotificationRow key={item.id} item={item} onRead={(id) => markRead.mutate(id)} />
 					))}
-				</ul>
+				</CardGrid>
 			)}
 			{query.hasNextPage ? (
-				<Button variant="outlined" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-					Load older
-				</Button>
+				<div>
+					<Button intent="neutral" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+						Load older
+					</Button>
+				</div>
 			) : null}
-		</div>
+		</>
 	);
 }

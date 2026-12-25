@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, EmptyState, ErrorState, Skeleton, TextField, useToast } from "@/components/ui";
+import { Section, Stack } from "@/components/layout";
+import { Alert, Button, EmptyState, ErrorState, SegmentedControl, Skeleton, TextField, useToast } from "@/components/ui";
 import { type CustomColorMap, THEMES, useTheme } from "@/features/theme";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -68,71 +69,60 @@ export function ThemeEditor() {
 	};
 
 	return (
-		<div className={classes.stack}>
+		<>
 			<UnsavedGuard dirty={dirty} />
-			<section className={classes.section} aria-label="Active theme">
-				<h2>Active theme</h2>
-				<div className={classes.slots}>
-					{THEMES.map((theme) => (
-						<Button
-							key={theme.id}
-							intent="secondary"
-							variant={theme.id === themeId ? "filled" : "outlined"}
-							aria-pressed={theme.id === themeId}
-							onClick={() => setTheme(theme.id)}
-						>
-							{theme.id.startsWith("custom-") ? (slots[Number(theme.id.slice(-1)) - 1]?.name ?? theme.label) : theme.label}
-						</Button>
-					))}
+			<Section title="Active theme">
+				<div>
+					<SegmentedControl
+						label="Theme"
+						value={themeId}
+						options={THEMES.map((theme) => ({
+							value: theme.id,
+							label: theme.id.startsWith("custom-") ? (slots[Number(theme.id.slice(-1)) - 1]?.name ?? theme.label) : theme.label,
+						}))}
+						onChange={setTheme}
+					/>
 				</div>
-			</section>
+			</Section>
 
-			<section className={classes.section} aria-label="Custom themes">
-				<h2>Custom themes</h2>
-				<fieldset className={classes.slots}>
-					<legend className="gw-sr-only">Slot</legend>
-					{SLOT_IDS.map((id, index) => (
-						<Button
-							key={id}
-							intent="secondary"
-							variant={index === slot ? "filled" : "outlined"}
-							aria-pressed={index === slot}
-							onClick={() => setSlot(index)}
-						>
-							Slot {index + 1}
-							{slots[index] ? `: ${slots[index]?.name}` : ""}
+			<Section
+				title="Custom themes"
+				footer={
+					<>
+						<Button intent="neutral" disabled={!dirty} onClick={() => setDraft(null)}>
+							Discard changes
 						</Button>
-					))}
-				</fieldset>
+						<Button variant="filled" disabled={!dirty || !allValid} pending={save.isPending} onClick={() => save.mutate(slots)}>
+							Save themes
+						</Button>
+					</>
+				}
+			>
+				<div>
+					<SegmentedControl
+						label="Slot"
+						value={String(slot)}
+						options={SLOT_IDS.map((_, index) => ({
+							value: String(index),
+							label: `Slot ${index + 1}${slots[index] ? `: ${slots[index]?.name}` : ""}`,
+						}))}
+						onChange={(value) => setSlot(Number(value))}
+					/>
+				</div>
 				{current ? (
 					<SlotForm theme={current} onChange={change} onClear={() => change(null)} />
 				) : (
 					<EmptyState
+						level={3}
 						title="Empty slot"
 						description="Start from the default colours, or import a theme file below."
-						action={
-							<Button variant="filled" onClick={() => change(ThemeFile.blank(`Custom ${slot + 1}`))}>
-								Create theme
-							</Button>
-						}
+						action={<Button onClick={() => change(ThemeFile.blank(`Custom ${slot + 1}`))}>Create theme</Button>}
 					/>
 				)}
 				<ThemeImportExport current={current && ThemeFile.clean(current) ? current : null} onImport={(theme) => change(theme)} />
-				{save.isError ? (
-					<p role="alert" className={classes.error}>
-						{describeError(save.error).message}
-					</p>
-				) : null}
-				<div className={classes.row}>
-					<Button variant="filled" disabled={!dirty || !allValid} pending={save.isPending} onClick={() => save.mutate(slots)}>
-						Save themes
-					</Button>
-					<Button intent="secondary" disabled={!dirty} onClick={() => setDraft(null)}>
-						Discard changes
-					</Button>
-				</div>
-			</section>
-		</div>
+				{save.isError ? <Alert tone="error">{describeError(save.error).message}</Alert> : null}
+			</Section>
+		</>
 	);
 }
 
@@ -140,49 +130,50 @@ function SlotForm({ theme, onChange, onClear }: { theme: AccountTheme; onChange:
 	const valid = ThemeFile.clean(theme);
 	const warnings = valid ? Contrast.warnings(valid) : [];
 	return (
-		<div className={classes.stack}>
-			<TextField label="Name" value={theme.name} maxLength={40} onChange={(event) => onChange({ ...theme, name: event.target.value })} />
+		<Stack>
+			<div className={classes.fields}>
+				<TextField label="Name" value={theme.name} maxLength={40} onChange={(event) => onChange({ ...theme, name: event.target.value })} />
+			</div>
 			<div className={classes.colors}>
 				{COLOR_FIELDS.map(({ key, label }) => {
 					const value = theme[key];
 					const ok = ThemeFile.isHex(value);
 					return (
-						<div key={key} className={classes.colorField}>
-							<span>{label}</span>
-							<div className={classes.colorInputs}>
-								<input
-									type="color"
-									className={classes.picker}
-									aria-label={`${label} colour picker`}
-									value={ok ? value.toLowerCase() : "#000000"}
-									onChange={(event) => onChange({ ...theme, [key]: event.target.value })}
-								/>
-								<TextField
-									label={`${label} colour`}
-									value={value}
-									maxLength={7}
-									spellCheck={false}
-									error={ok ? undefined : "Use #RRGGBB"}
-									onChange={(event) => onChange({ ...theme, [key]: event.target.value })}
-								/>
-							</div>
+						<div key={key} className={classes.color}>
+							<input
+								type="color"
+								className={classes.picker}
+								aria-label={`${label} colour picker`}
+								value={ok ? value.toLowerCase() : "#000000"}
+								onChange={(event) => onChange({ ...theme, [key]: event.target.value })}
+							/>
+							<TextField
+								label={`${label} colour`}
+								value={value}
+								maxLength={7}
+								spellCheck={false}
+								error={ok ? undefined : "Use #RRGGBB"}
+								onChange={(event) => onChange({ ...theme, [key]: event.target.value })}
+							/>
 						</div>
 					);
 				})}
 			</div>
 			{warnings.length > 0 ? (
-				<ul className={classes.warning} aria-label="Contrast warnings">
-					{warnings.map((warning) => (
-						<li key={warning}>{warning}</li>
-					))}
-				</ul>
+				<Alert tone="warning" role="note">
+					<ul aria-label="Contrast warnings">
+						{warnings.map((warning) => (
+							<li key={warning}>{warning}</li>
+						))}
+					</ul>
+				</Alert>
 			) : null}
-			{valid ? <ThemePreview theme={valid} /> : <p className={classes.error}>Fix the highlighted colours to see the preview.</p>}
-			<div className={classes.row}>
+			{valid ? <ThemePreview theme={valid} /> : <Alert tone="error">Fix the highlighted colours to see the preview.</Alert>}
+			<div>
 				<Button intent="error" onClick={onClear}>
 					Clear slot
 				</Button>
 			</div>
-		</div>
+		</Stack>
 	);
 }

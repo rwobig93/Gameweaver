@@ -14,7 +14,7 @@ export const Route = createFileRoute("/setup")({
 function SetupPage() {
 	const router = useRouter();
 	return (
-		<AuthPage heading="Set up Gameweaver">
+		<AuthPage heading="Set up Gameweaver" width="wide">
 			<SetupSteps onFinished={() => router.history.push("/")} />
 		</AuthPage>
 	);

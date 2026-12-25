@@ -1,9 +1,8 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Button, Spinner } from "@/components/ui";
+import { Alert, Button, Spinner, Text } from "@/components/ui";
 import { MFA_CHALLENGE_PATH, MFA_ENROLL_PATH, sessionClient } from "@/features/shell";
 import { ApiError, ErrorCodes } from "@/lib/api/errors";
-import classes from "./AuthPage.module.css";
 import { ssoFailureMessage } from "./api";
 
 export interface SsoLandingProps {
@@ -61,9 +60,9 @@ export function SsoLanding({ result, reason, flow, returnTo }: SsoLandingProps) 
 
 	if (outcome.state === "working") {
 		return (
-			<p className={classes.muted} role="status">
+			<Text tone="muted" role="status">
 				<Spinner /> Finishing sign-in
-			</p>
+			</Text>
 		);
 	}
 
@@ -72,14 +71,10 @@ export function SsoLanding({ result, reason, flow, returnTo }: SsoLandingProps) 
 
 	return (
 		<>
-			<p role="alert" className={classes.alert}>
-				{outcome.message}
-			</p>
-			<div>
-				<Button variant="filled" onClick={() => router.history.push(retryTo)}>
-					Try again
-				</Button>
-			</div>
+			<Alert tone="error">{outcome.message}</Alert>
+			<Button variant="filled" onClick={() => router.history.push(retryTo)}>
+				Try again
+			</Button>
 		</>
 	);
 }

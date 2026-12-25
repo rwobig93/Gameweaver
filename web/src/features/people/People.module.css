@@ -1,16 +1,4 @@
 @layer components {
-	.picker {
-		display: grid;
-		gap: var(--gw-space-2);
-	}
-
-	.picked {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--gw-space-3);
-	}
-
 	.results {
 		display: flex;
 		flex-wrap: wrap;
@@ -18,17 +6,5 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
-	}
-
-	.grant {
-		display: grid;
-		gap: var(--gw-space-3);
-	}
-
-	.fields {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: end;
-		gap: var(--gw-space-3);
 	}
 }

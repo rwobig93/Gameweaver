@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { Button, TextField } from "@/components/ui";
+import { Alert, Button, Text, TextField } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import classes from "./AuthPage.module.css";
 import { accountErrorMessage, authApi } from "./api";
@@ -25,8 +25,8 @@ export function RegisterForm({ closed = false }: { closed?: boolean }) {
 	if (register.isSuccess) {
 		return (
 			<>
-				<p role="status">{REGISTER_CONFIRMATION}</p>
-				<p>
+				<Alert tone="success">{REGISTER_CONFIRMATION}</Alert>
+				<p className={classes.footer}>
 					<Link to="/login">Back to sign in</Link>
 				</p>
 			</>
@@ -36,10 +36,8 @@ export function RegisterForm({ closed = false }: { closed?: boolean }) {
 	if (closed || (register.error instanceof ApiError && register.error.status === 404)) {
 		return (
 			<>
-				<p role="alert" className={classes.alert}>
-					Registration is not open on this server.
-				</p>
-				<p>
+				<Alert tone="error">Registration is not open on this server.</Alert>
+				<p className={classes.footer}>
 					<Link to="/login">Back to sign in</Link>
 				</p>
 			</>
@@ -56,11 +54,7 @@ export function RegisterForm({ closed = false }: { closed?: boolean }) {
 
 	return (
 		<form className={classes.form} onSubmit={submit} noValidate>
-			{register.isError ? (
-				<p role="alert" className={classes.alert}>
-					{accountErrorMessage(register.error)}
-				</p>
-			) : null}
+			{register.isError ? <Alert tone="error">{accountErrorMessage(register.error)}</Alert> : null}
 			<TextField
 				label="Username"
 				name="username"
@@ -76,9 +70,9 @@ export function RegisterForm({ closed = false }: { closed?: boolean }) {
 			<Button type="submit" variant="filled" pending={register.isPending} disabled={!ready}>
 				Create account
 			</Button>
-			<p className={classes.muted}>
+			<Text tone="muted" size="sm" className={classes.footer}>
 				Already have an account? <Link to="/login">Sign in</Link>
-			</p>
+			</Text>
 		</form>
 	);
 }

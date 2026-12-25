@@ -1,9 +1,9 @@
 import type { ComponentType } from "react";
 import { MdVpnKey } from "react-icons/md";
 import { SiDiscord, SiGoogle, SiSpotify } from "react-icons/si";
-import { cx } from "@/components/ui/cx";
+import { Button } from "@/components/ui";
+import classes from "./AuthPage.module.css";
 import type { ProviderKind, PublicProvider } from "./api";
-import classes from "./ProviderButtons.module.css";
 
 const BRAND_ICONS: Record<ProviderKind, ComponentType> = {
 	google: SiGoogle,
@@ -29,18 +29,23 @@ export function ProviderButtons({ providers, returnTo }: ProviderButtonsProps) {
 		return null;
 	}
 	return (
-		<ul className={classes.list} aria-label="Sign in with a provider">
+		<ul className={classes.providers} aria-label="Sign in with a provider">
 			{providers.map((provider) => {
 				const Icon = BRAND_ICONS[provider.kind];
 				return (
 					<li key={provider.slug}>
 						{/* A full navigation on purpose: the server sets the binding cookie and redirects away */}
-						<a className={cx(classes.button, classes[provider.kind])} href={providerStartPath(provider.slug, returnTo)}>
-							<span className={classes.icon} aria-hidden="true">
-								<Icon />
-							</span>
-							Sign in with {provider.display_name}
-						</a>
+						<Button
+							asChild
+							intent="neutral"
+							startIcon={
+								<span className={classes.providerIcon} aria-hidden="true">
+									<Icon />
+								</span>
+							}
+						>
+							<a href={providerStartPath(provider.slug, returnTo)}>Sign in with {provider.display_name}</a>
+						</Button>
 					</li>
 				);
 			})}
