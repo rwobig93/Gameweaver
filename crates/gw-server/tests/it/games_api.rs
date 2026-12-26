@@ -42,7 +42,7 @@ async fn create(world: &World, body: Value) -> (StatusCode, Value) {
 }
 
 fn manual(name: &str) -> Value {
-    json!({ "name": name, "source_kind": "manual" })
+    json!({ "name": name, "source_kind": "manual", "supports_linux": true })
 }
 
 #[derive(Debug)]
@@ -89,21 +89,45 @@ async fn a_steam_game_needs_a_server_app_id() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
         let (status, _) =
-            create(&world, json!({ "name": "Valheim", "source_kind": "steam" })).await;
+            create(&world, json!({ "name": "Valheim", "source_kind": "steam", "supports_linux": true })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (status, _) = create(
             &world,
-            json!({ "name": "Valheim", "source_kind": "steam", "steam_server_app_id": 0 }),
+            json!({ "name": "Valheim", "source_kind": "steam", "supports_linux": true, "steam_server_app_id": 0 }),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (status, game) = create(
             &world,
-            json!({ "name": "Valheim", "source_kind": "steam", "steam_server_app_id": 896_660 }),
+            json!({ "name": "Valheim", "source_kind": "steam", "supports_linux": true, "steam_server_app_id": 896_660 }),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{game}");
         assert_eq!(game["steam_server_app_id"], 896_660);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_supports_at_least_one_system() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let none = json!({ "name": "Nowhere", "source_kind": "manual" });
+        let (status, body) = create(&world, none).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (_, game) = create(&world, manual("Linux Only")).await;
+        let path = format!("{GAMES}/{}", game["id"].as_str().unwrap());
+        for (body, expect) in [
+            (json!({ "supports_linux": false }), StatusCode::BAD_REQUEST),
+            (
+                json!({ "supports_linux": false, "supports_windows": true }),
+                StatusCode::OK,
+            ),
+        ] {
+            let (status, reply) =
+                send(&world, Who::Admin, Method::PATCH, &path, Some(body.clone())).await;
+            assert_eq!(status, expect, "{body}: {reply}");
+        }
     })
     .await;
 }
@@ -216,7 +240,7 @@ async fn images_must_be_https_on_an_allowed_host() {
         ] {
             let (status, body) = create(
                 &world,
-                json!({ "name": "Img", "source_kind": "manual", "header_image_url": url }),
+                json!({ "name": "Img", "source_kind": "manual", "supports_linux": true, "header_image_url": url }),
             )
             .await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
@@ -244,7 +268,7 @@ async fn slugs_are_unique_and_edits_validate() {
         assert_eq!(status, StatusCode::CONFLICT);
         let (status, second) = create(
             &world,
-            json!({ "name": "Same Name", "slug": "same-name-2", "source_kind": "manual" }),
+            json!({ "name": "Same Name", "slug": "same-name-2", "source_kind": "manual", "supports_linux": true }),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{second}");
@@ -264,7 +288,7 @@ async fn slugs_are_unique_and_edits_validate() {
                 send(&world, Who::Admin, Method::PATCH, &path, Some(body.clone())).await;
             assert_eq!(status, expect, "{body}: {reply}");
         }
-        let (status, _) = create(&world, json!({ "name": "X", "source_kind": "gog" })).await;
+        let (status, _) = create(&world, json!({ "name": "X", "source_kind": "gog", "supports_linux": true })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     })
     .await;
@@ -334,7 +358,7 @@ async fn versions_list_newest_first_with_one_current() {
 }
 
 fn new_manual(ctx: &Ctx) -> Value {
-    json!({ "name": format!("Route {}", ctx.unique), "source_kind": "manual" })
+    json!({ "name": format!("Route {}", ctx.unique), "source_kind": "manual", "supports_linux": true })
 }
 
 fn rename(ctx: &Ctx) -> Value {

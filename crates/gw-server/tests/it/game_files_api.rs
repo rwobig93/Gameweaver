@@ -65,7 +65,7 @@ async fn new_game(world: &World, name: &str) -> String {
         Who::Admin,
         Method::POST,
         GAMES,
-        Some(json!({ "name": name, "source_kind": "manual" })),
+        Some(json!({ "name": name, "source_kind": "manual", "supports_linux": true })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{game}");
@@ -316,7 +316,7 @@ async fn only_manual_games_have_files() {
             Who::Admin,
             Method::POST,
             GAMES,
-            Some(json!({ "name": "Steamy", "source_kind": "steam", "steam_server_app_id": 4020 })),
+            Some(json!({ "name": "Steamy", "source_kind": "steam", "supports_linux": true, "steam_server_app_id": 4020 })),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{game}");

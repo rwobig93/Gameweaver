@@ -27,6 +27,7 @@ use crate::catalogue::games::{
 };
 use crate::catalogue::images::{ImageKind, StoredImages};
 use crate::catalogue::source::GameSource;
+use crate::catalogue::systems::{Systems, system_in_use};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -80,9 +81,9 @@ pub struct GameView {
     /// Steam app id of the dedicated server; null for manual games.
     #[schema(required = true)]
     steam_server_app_id: Option<i64>,
-    /// A Windows build exists.
+    /// Servers can be created on Windows hosts.
     supports_windows: bool,
-    /// A Linux build exists.
+    /// Servers can be created on Linux hosts.
     supports_linux: bool,
     /// Newest known version; empty before the first check.
     latest_version: String,
@@ -167,6 +168,7 @@ fn write_error(error: DbError) -> ApiError {
     match error {
         DbError::Conflict => ApiError::Conflict("the slug is already in use".into()),
         DbError::NotFound => ApiError::not_found("no such game"),
+        DbError::SystemInUse(system) => system_in_use(system),
         other => ApiError::internal(other),
     }
 }
@@ -317,7 +319,8 @@ struct CreateGame {
     genres: Vec<String>,
 }
 
-/// Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`.
+/// Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`. At
+/// least one of `supports_windows` and `supports_linux` must be true.
 /// Needs `game.manage`.
 #[utoipa::path(
     post,
@@ -348,6 +351,11 @@ async fn create(
             "steam_server_app_id: required for a Steam game".into(),
         ));
     }
+    let systems = Systems {
+        windows: body.supports_windows,
+        linux: body.supports_linux,
+    };
+    systems.check().map_err(invalid)?;
     let name = clean_name(&body.name).map_err(invalid)?;
     let slug = match &body.slug {
         Some(slug) => Slug::check(slug).map_err(invalid)?,
@@ -464,6 +472,9 @@ impl PatchGame {
 }
 
 /// Change a game. Needs `game.manage`.
+///
+/// Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
+/// servers run.
 #[utoipa::path(
     patch,
     path = "/api/v1/games/{id}",
@@ -516,6 +527,9 @@ async fn patch(
     }
     if let Some(flag) = body.supports_linux {
         row.supports_linux = flag;
+    }
+    if body.supports_windows.is_some() || body.supports_linux.is_some() {
+        Systems::of(&row).check().map_err(invalid)?;
     }
     if let Some(url) = &body.cover_image_url {
         row.cover_image_url = images.image("cover_image_url", url).map_err(invalid)?;

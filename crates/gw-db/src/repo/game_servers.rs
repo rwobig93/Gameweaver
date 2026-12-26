@@ -159,6 +159,17 @@ impl GameServerSort {
     }
 }
 
+/// The systems a game supports and the one a host runs.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Placement {
+    /// The game has a Windows build.
+    pub supports_windows: bool,
+    /// The game has a Linux build.
+    pub supports_linux: bool,
+    /// Operating system family of the host; empty until it reported one.
+    pub os: String,
+}
+
 /// Which servers [`GameServerRepo::list`] returns and in what order.
 #[derive(Debug, Clone)]
 pub struct GameServerQuery {
@@ -205,6 +216,14 @@ pub trait GameServerRepo: Send + Sync {
         tx: &mut Tx,
         server: &GameServerRow,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// What decides whether a server of `game_id` fits on `host_id`. The game's systems cannot
+    /// change until `tx` ends. [`DbError::NotFound`] when either is unknown.
+    fn placement_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+        host_id: &str,
+    ) -> impl Future<Output = Result<Placement, DbError>> + Send;
     /// One server; [`DbError::NotFound`] when the id is unknown.
     fn get(&self, id: &str) -> impl Future<Output = Result<GameServerRow, DbError>> + Send;
     /// One server inside `tx`.
@@ -388,6 +407,10 @@ mod sql {
         " FROM game_servers WHERE delete_command_id IS NOT NULL ORDER BY id"
     );
     pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1";
+    pub const PLACEMENT_SQLITE: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
+        FROM games g JOIN hosts h ON h.id = $2 WHERE g.id = $1";
+    pub const PLACEMENT_PG: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
+        FROM games g JOIN hosts h ON h.id = $2 WHERE g.id = $1 FOR SHARE OF g";
     pub const GAMES: &str = "SELECT DISTINCT game_id FROM game_servers ORDER BY game_id";
     pub const PROFILES: &str = "SELECT override_profile_id FROM game_servers UNION \
         SELECT shared_profile_id FROM game_servers WHERE shared_profile_id IS NOT NULL";
@@ -532,6 +555,27 @@ impl GameServerRepo for SqlGameServerRepo {
                 .rows_affected()
         });
         Ok(())
+    }
+
+    async fn placement_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+        host_id: &str,
+    ) -> Result<Placement, DbError> {
+        macro_rules! run {
+            ($c:expr, $sql:expr) => {
+                sqlx::query_as($sql)
+                    .bind(game_id)
+                    .bind(host_id)
+                    .fetch_one($c)
+                    .await?
+            };
+        }
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c, sql::PLACEMENT_SQLITE),
+            TxConn::Postgres(c) => run!(c, sql::PLACEMENT_PG),
+        })
     }
 
     async fn get(&self, id: &str) -> Result<GameServerRow, DbError> {

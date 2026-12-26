@@ -73,6 +73,14 @@ impl Slug {
         (!out.is_empty()).then_some(out)
     }
 
+    /// `slug` with `-<number>` appended, shortened to fit.
+    pub fn numbered(slug: &str, number: i64) -> String {
+        let suffix = format!("-{number}");
+        let keep = MAX_SLUG.saturating_sub(suffix.len());
+        let stem: String = slug.chars().take(keep).collect();
+        format!("{}{suffix}", stem.trim_end_matches('-'))
+    }
+
     /// Check an explicit slug.
     pub fn check(slug: &str) -> Result<String, String> {
         let valid = !slug.is_empty()

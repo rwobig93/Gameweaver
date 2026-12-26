@@ -27,8 +27,8 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::export::{
-    BundleError, BundleGame, DEFAULT_MAX_IMPORT_BYTES, Exporter, ImportReport, Importer,
-    MAX_IMPORT_SETTING, RawBundle,
+    BundleError, BundleGame, DEFAULT_MAX_IMPORT_BYTES, Exporter, Found, GameKeys, ImportReport,
+    Importer, Index, MAX_IMPORT_SETTING, RawBundle,
 };
 use super::games::{ImagePolicy, list_from_json};
 use super::legacy_import::{LegacyConverter, is_legacy};
@@ -58,7 +58,7 @@ const PAGE: u64 = 500;
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GameRef {
-    /// The game's slug; the first match key.
+    /// The game's slug; matches a game whose dedicated server app is not known here.
     pub slug: String,
     /// Name shown in the UI; informational.
     #[serde(default)]
@@ -70,10 +70,20 @@ pub struct GameRef {
     #[serde(default)]
     #[schema(required = true)]
     pub steam_app_id: Option<i64>,
-    /// Steam app id of the dedicated server; the second match key.
+    /// Steam app id of the dedicated server; the first match key.
     #[serde(default)]
     #[schema(required = true)]
     pub steam_server_app_id: Option<i64>,
+}
+
+impl GameRef {
+    fn keys(&self) -> GameKeys<'_> {
+        GameKeys {
+            slug: &self.slug,
+            server_app_id: self.steam_server_app_id,
+            app_id: self.steam_app_id,
+        }
+    }
 }
 
 /// Kind and name of the exported profile.
@@ -380,20 +390,13 @@ impl Portable {
         }
     }
 
-    /// The game a document names: the same slug, else the same dedicated server app id.
-    async fn matching_game(
-        &self,
-        slug: &str,
-        server_app_id: Option<i64>,
-    ) -> Result<Option<GameRow>, ApiError> {
-        let rows = self.games().await?;
-        let by_slug = rows.iter().position(|g| g.slug == slug);
-        let by_server = || {
-            server_app_id.and_then(|id| rows.iter().position(|g| g.steam_server_app_id == Some(id)))
-        };
-        Ok(by_slug
-            .or_else(by_server)
-            .and_then(|at| rows.into_iter().nth(at)))
+    /// The game a document names; see [`Index::find`]. Several that fit are none.
+    async fn matching_game(&self, keys: GameKeys<'_>) -> Result<Option<GameRow>, ApiError> {
+        let index = Index::new(self.games().await?);
+        Ok(match index.find(keys) {
+            Found::One(at) => Some(index.take(at)),
+            Found::None | Found::Several => None,
+        })
     }
 
     /// A profile as a portable document.
@@ -583,10 +586,7 @@ impl Portable {
     /// The stored game with its default profile replaced by the document's definition, so the
     /// importer changes the profile and nothing else.
     async fn default_profile_bundle(&self, parts: ProfileDocument) -> Result<RawBundle, ApiError> {
-        let Some(game) = self
-            .matching_game(&parts.game.slug, parts.game.steam_server_app_id)
-            .await?
-        else {
+        let Some(game) = self.matching_game(parts.game.keys()).await? else {
             return Err(ApiError::not_found(
                 "no game matches the profile's slug or Steam server app id; import the game first",
             ));
@@ -610,10 +610,7 @@ impl Portable {
             ));
         }
         let name = clean_profile_name(&parts.profile.name)?;
-        let Some(game) = self
-            .matching_game(&parts.game.slug, parts.game.steam_server_app_id)
-            .await?
-        else {
+        let Some(game) = self.matching_game(parts.game.keys()).await? else {
             return Err(ApiError::not_found(
                 "no game matches the profile's slug or Steam server app id; import the game first",
             ));
@@ -700,7 +697,11 @@ impl Portable {
             return Ok(Vec::new());
         };
         let Some(existing) = self
-            .matching_game(&incoming.slug, incoming.steam_server_app_id)
+            .matching_game(GameKeys {
+                slug: &incoming.slug,
+                server_app_id: incoming.steam_server_app_id,
+                app_id: incoming.steam_app_id,
+            })
             .await?
         else {
             return Ok(Vec::new());

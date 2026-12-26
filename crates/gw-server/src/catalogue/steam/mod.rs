@@ -1,8 +1,8 @@
 //! Steam as a source of games: the catalogue sync and the build version check.
 //!
 //! [`SteamCatalogue`] holds what both jobs and the manual triggers need. The sync takes
-//! the list of dedicated servers compiled into this server ([`servers::ServerList`]), checks new
-//! entries in a pipeline of [`sync_job::SyncStage`]s and imports those that pass; the version check reads the
+//! the list of dedicated servers compiled into this server ([`servers::ServerList`]), looks new
+//! entries up in a pipeline of [`sync_job::SyncStage`]s and adds them; the version check reads the
 //! public build id of games that have servers. Everything goes through one shared, paced
 //! [`client::SteamClient`].
 
@@ -24,9 +24,10 @@ use crate::events::EventBus;
 use crate::settings::Settings;
 
 use client::{SteamClient, SteamError};
+use matcher::Matcher;
 use servers::ServerList;
+use settings::SYNC_ENABLED_SETTING;
 pub use settings::register_settings;
-use settings::{SYNC_ENABLED_SETTING, SteamFilters};
 use sync_job::SyncStage;
 
 static SHARED_CLIENT: OnceLock<Arc<SteamClient>> = OnceLock::new();
@@ -49,7 +50,7 @@ pub struct SteamCatalogue {
     pub(crate) events: Arc<EventBus>,
     pub(crate) client: Arc<SteamClient>,
     pub(crate) stages: Vec<Arc<dyn SyncStage>>,
-    pub(crate) filters: Option<SteamFilters>,
+    pub(crate) matcher: Option<Matcher>,
     pub(crate) servers: Option<ServerList>,
 }
 
@@ -73,7 +74,7 @@ impl SteamCatalogue {
             events,
             client,
             stages: sync_job::default_stages(),
-            filters: None,
+            matcher: None,
             servers: None,
         }
     }
@@ -104,10 +105,10 @@ impl SteamCatalogue {
             .unwrap_or(false)
     }
 
-    /// Use `filters` instead of the settings.
+    /// Use `matcher` instead of the configured patterns.
     #[must_use]
-    pub fn with_filters(mut self, filters: SteamFilters) -> Self {
-        self.filters = Some(filters);
+    pub fn with_matcher(mut self, matcher: Matcher) -> Self {
+        self.matcher = Some(matcher);
         self
     }
 
@@ -118,10 +119,10 @@ impl SteamCatalogue {
         self
     }
 
-    /// The filter settings.
-    pub(crate) fn filters(&self) -> SteamFilters {
-        self.filters
+    /// The patterns that leave entries out.
+    pub(crate) fn matcher(&self) -> Matcher {
+        self.matcher
             .clone()
-            .unwrap_or_else(|| SteamFilters::load(self.settings.as_ref()))
+            .unwrap_or_else(|| settings::load_matcher(self.settings.as_ref()))
     }
 }

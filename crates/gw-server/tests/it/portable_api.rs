@@ -542,7 +542,7 @@ async fn imports_accept_gzip_and_enforce_the_size_caps() {
         set(&settings, "catalogue.max_import_bytes", json!(1024)).await;
         let padded = bundle(&[json!({
             "slug": "padded", "name": "Padded", "source_kind": "manual",
-            "metadata": { "description": "a".repeat(3000) },
+            "metadata": { "description": "a".repeat(3000), "supports_linux": true },
         })])
         .to_string();
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
@@ -580,7 +580,7 @@ async fn the_import_route_takes_bodies_over_the_global_limit() {
         seed(&world).await;
         let padded = bundle(&[json!({
             "slug": "padded", "name": "Padded", "source_kind": "manual",
-            "metadata": { "description": "a".repeat(3 * 1024 * 1024) },
+            "metadata": { "description": "a".repeat(3 * 1024 * 1024), "supports_linux": true },
         })])
         .to_string();
         assert!(padded.len() > 3 * 1024 * 1024);

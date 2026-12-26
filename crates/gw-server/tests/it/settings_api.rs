@@ -426,7 +426,13 @@ async fn environment_variables_that_cannot_apply_stop_the_load() {
                 .expose_secret(),
             "from-the-environment"
         );
-        assert!(ok.def("steam.web_api_key").is_none());
+        for retired in [
+            "steam.web_api_key",
+            "steam.server_name_patterns",
+            "steam.filter_mode",
+        ] {
+            assert!(ok.def(retired).is_none(), "{retired}");
+        }
         let listing = serde_json::to_value(ok.views()).unwrap();
         assert!(!listing.to_string().contains("left-over"));
         let secret = listing

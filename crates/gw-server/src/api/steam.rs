@@ -182,7 +182,7 @@ impl ListSpec for FailureList {
     const SORT_FIELDS: &'static [&'static str] = &["app_id", "last_attempt_at", "failure_count"];
     const DEFAULT_SORT: &'static str = "last_attempt_at";
     const DEFAULT_DIR: SortDir = SortDir::Desc;
-    const FILTER_KEYS: &'static [&'static str] = &["reason", "excluded"];
+    const FILTER_KEYS: &'static [&'static str] = &["excluded"];
 }
 
 /// A Steam app the sync could not import.
@@ -192,7 +192,7 @@ pub struct FailureView {
     app_id: i64,
     /// Name Steam gave the app.
     name: String,
-    /// `not_game`, `no_server` or `error`.
+    /// Always `error`: the store could not be read.
     reason: String,
     /// Failed attempts so far.
     failure_count: i32,
@@ -221,8 +221,7 @@ impl From<SteamImportFailureRow> for FailureView {
 
 /// Steam apps the sync gave up on or is skipping.
 ///
-/// Filters: `filter[reason]` (`not_game`, `no_server` or `error`) and
-/// `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
+/// Filter: `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
 /// `app_id` or `failure_count`. Needs `game.manage`.
 #[utoipa::path(
     get,
@@ -244,15 +243,6 @@ async fn failures(
     query: ListQuery<FailureList>,
 ) -> Result<Json<ListPage<FailureView>>, ApiError> {
     let params = query.into_params();
-    let reason = match params.filters.get("reason") {
-        Some(v) if ["not_game", "no_server", "error"].contains(&v.as_str()) => Some(v.clone()),
-        Some(_) => {
-            return Err(ApiError::Validation(
-                "filter[reason]: unknown reason".into(),
-            ));
-        }
-        None => None,
-    };
     let excluded = match params.filters.get("excluded").map(String::as_str) {
         Some("true") => Some(true),
         Some("false") => Some(false),
@@ -264,7 +254,7 @@ async fn failures(
         None => None,
     };
     let query = FailureQuery {
-        reason,
+        reason: None,
         excluded,
         sort: match params.sort {
             "app_id" => FailureSort::AppId,

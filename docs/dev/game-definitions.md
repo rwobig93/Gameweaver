@@ -177,16 +177,19 @@ Manual end-to-end check (needs the required Java on the host): add the built-in,
 
 ## Steam sync
 
-`catalogue/steam/sync_job.rs` (job `steam.sync`) adds the games of a list that every release ships: `crates/gw-server/catalogue/steam/servers.json`, compiled in and checked by `catalogue/steam/servers.rs`. Steam has no public list of its apps, and the keyed one leaves out dedicated servers. Entries whose game or server is in the catalogue already are left alone. The others pass these steps, and each may turn an app down:
+`catalogue/steam/sync_job.rs` (job `steam.sync`) adds the entries of a list that every release ships: `crates/gw-server/catalogue/steam/servers.json`, compiled in and checked by `catalogue/steam/servers.rs`. Steam has no public list of its apps, and the keyed one leaves out dedicated servers.
 
-1. Name patterns (`matcher.rs`): the server's name must contain a phrase of `steam.server_name_patterns`; a word of `steam.excluded_name_patterns` that only one of the two names has leaves the entry out
-2. Server info: platforms and public build of the server app from `api.steamcmd.net`. In `strict` mode (`steam.filter_mode`, the default) a demo, DLC, soundtrack or video is turned down, `lenient` accepts any type. A listed server needs no `Tool` type, because Steam calls some, such as the one of Rust, a game. The parent in the app info is not used here
-3. Store type: `store.steampowered.com` must list the game as type `game`
+An entry is one dedicated server app with its game, the systems it runs on and, when the game has several servers, a name of its own. The server app can be the game itself, as with Counter-Strike 2. The list decides all of this; what Steam answers later turns nothing down.
 
-A game is added with its description, images, developers, publishers, genres and an empty `default` profile.
+1. An entry whose server app is in the catalogue is left alone. One without any system gets those of the list; one with other systems is only counted in the report
+2. Name patterns (`matcher.rs`): a phrase of `steam.excluded_name_patterns` in the entry's name, the game or the server leaves it out
+3. Server info (`api.steamcmd.net`): the public build. Trouble here is noted and holds nothing up
+4. Store page (`store.steampowered.com`): description, developers, publishers and genres, asked once per game. A game without a page is added without them
+
+Each new entry gets an empty `default` profile.
 
 - A run fails when a source limits the requests or fails 5 times in a row. It adds the games that passed until then, and the reason is the message of the job run. `POST /api/v1/catalogue/steam/sync` starts a run of the same job, so its result shows there too
-- Failed apps (`failures.rs`): a non-game is excluded for good, a server app that is no dedicated server is rechecked after 7 days, other errors are retried after 24 hours and exclude the app for 7 days after 3 failures. `GET` and `DELETE /api/v1/catalogue/steam/failures` list and reset them
+- Failed games (`failures.rs`) are tried again by the next run, and after 7 days once they failed 3 times. `GET` and `DELETE /api/v1/catalogue/steam/failures` list and reset them
 - Requests (`client.rs`): two per second, 60 to 300 s pause on "too many requests". Texts from Steam are stored as plain text
 
 ### Refresh the list of servers
@@ -195,17 +198,30 @@ A game is added with its description, images, developers, publishers, genres and
 just update-steam-servers
 ```
 
-The script (`scripts/update-steam-servers.mjs`, classes in `scripts/lib/steam-server-list.mjs`) takes about 15 minutes, needs no account and is the only thing that contacts the community copy of Steam's app list. It downloads [SteamAppIDList](https://github.com/NearlyTRex/SteamAppIDList) (MIT, notice in `packaging/licenses/`), picks the servers with the default name patterns, confirms names and types with Valve and finds each game through the server's parent, else through a unique exact name.
+The script (`scripts/update-steam-servers.mjs`, classes in `scripts/lib/steam-server-list.mjs`) takes about 20 minutes, needs no account and is the only thing that contacts the community copy of Steam's app list. It downloads [SteamAppIDList](https://github.com/NearlyTRex/SteamAppIDList) (MIT, notice in `packaging/licenses/`), picks the apps whose name says server, confirms names and types with Valve and finds each game through the server's parent, else through a unique exact name.
+
+The systems of an entry come from the server's app info, strongest evidence first:
+
+1. Files that Steam sends to one system only. Smaller ones than 1 MiB and Steam's own runtime do not count
+2. A system in the server's name
+3. The systems Steam lists
+4. The launch entries
+
+Servers of one game that run on different systems all stay and get the system in their name. Where nothing tells the systems, or two servers of a game share one, the script asks for a decision.
 
 1. Read the unresolved, removed and changed entries it prints, then review the diff of `servers.json`
-2. Settle doubtful ones in `overrides.json` beside it: `pairs` sets the game of a server, `exclude` keeps a server out, each with a reason
+2. Settle doubtful ones in `overrides.json` beside it: `pairs` sets the game of a server and, where needed, its `name` and `systems`; `exclude` keeps a server out, each with a reason. A game that is its own server, or an app the community copy lacks, needs a pair
 3. Run it again with `--work-dir <dir>` to reuse the answers of an earlier run with the same folder
+
+The community copy lacks some apps. Now and then run the script with `--fill-gaps`, which also asks Valve about every id the copy does not name and takes about an hour more. A server once on the list stays a candidate in later runs.
+
+The mirror knows nothing about some apps that SteamCMD still installs. `app_info_print <id>` in SteamCMD shows their files.
 
 It stops without writing when more than 5 % of the entries would disappear; `--force` overrides that. Its tests: `just test-steam-servers`.
 
 ## Catalogue bundles
 
-`crates/gw-server/src/catalogue/export.rs` defines the bundle that instances exchange (`gameweaver-catalogue`, `schema_version` 1): `Bundle` and `BundleGame` for export, `RawBundle` for import (size cap after gzip decompression, format and version check, games kept as raw JSON), `Exporter` for the `changes` and `export` routes and `Importer` for the import route and the upstream job. The importer parses and validates each game on its own, matches on slug or Steam ids, writes the accepted games in one transaction and strips `extra_args` from launch steps unless the caller may manage settings (`ProfileRules::check_default` still validates the rest). `catalogue/upstream_job.rs` holds the `catalogue.upstream` job, the guarded fetch and the minisign verification through the `minisign-verify` crate (legacy `Ed`, prehashed `ED` and SLH-DSA signatures, always including the trusted comment; the key kind must match the signature kind, and the signature file is read up to 16 KiB because an SLH-DSA signature is about 10.6 KB). Its tests use the crate's public test vectors, one fixture is kept in `crates/gw-server/tests/support/slh-dsa-sha2-128s.minisig`; the routes are in `crates/gw-server/src/api/catalogue_export.rs`. The user view is in [games](../user/games.md#sharing-catalogues).
+`crates/gw-server/src/catalogue/export.rs` defines the bundle that instances exchange (`gameweaver-catalogue`, `schema_version` 1): `Bundle` and `BundleGame` for export, `RawBundle` for import (size cap after gzip decompression, format and version check, games kept as raw JSON), `Exporter` for the `changes` and `export` routes and `Importer` for the import route and the upstream job. The importer parses and validates each game on its own, matches on the server app id, else on slug and then on a Steam app id that only one game has, refuses to take a system from a game whose servers run on it, writes the accepted games in one transaction and strips `extra_args` from launch steps unless the caller may manage settings (`ProfileRules::check_default` still validates the rest). `catalogue/upstream_job.rs` holds the `catalogue.upstream` job, the guarded fetch and the minisign verification through the `minisign-verify` crate (legacy `Ed`, prehashed `ED` and SLH-DSA signatures, always including the trusted comment; the key kind must match the signature kind, and the signature file is read up to 16 KiB because an SLH-DSA signature is about 10.6 KB). Its tests use the crate's public test vectors, one fixture is kept in `crates/gw-server/tests/support/slh-dsa-sha2-128s.minisig`; the routes are in `crates/gw-server/src/api/catalogue_export.rs`. The user view is in [games](../user/games.md#sharing-catalogues).
 
 ## Portable documents
 

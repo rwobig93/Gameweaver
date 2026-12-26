@@ -98,10 +98,6 @@ pub struct StoreDetails {
     pub publishers: Vec<String>,
     /// Genres.
     pub genres: Vec<String>,
-    /// The game has a Windows build.
-    pub windows: bool,
-    /// The game has a Linux build.
-    pub linux: bool,
 }
 
 /// Addresses of the images the store shows for an app.
@@ -120,12 +116,6 @@ pub struct StoreImages {
 pub struct AppInfo {
     /// Name.
     pub name: String,
-    /// App type such as `Game` or `Tool`.
-    pub kind: String,
-    /// The app has a Windows build.
-    pub windows: bool,
-    /// The app has a Linux build.
-    pub linux: bool,
     /// Build id of the public branch; empty when none is listed.
     pub build_id: String,
     /// App id of the base game named in `common.parent`; many server apps carry none.
@@ -315,22 +305,12 @@ struct RawStoreData {
     publishers: Vec<String>,
     #[serde(default)]
     genres: Vec<RawGenre>,
-    #[serde(default)]
-    platforms: RawPlatforms,
 }
 
 #[derive(Deserialize)]
 struct RawGenre {
     #[serde(default)]
     description: String,
-}
-
-#[derive(Deserialize, Default)]
-struct RawPlatforms {
-    #[serde(default)]
-    windows: bool,
-    #[serde(default)]
-    linux: bool,
 }
 
 fn clean_list<I: IntoIterator<Item = String>>(items: I) -> Vec<String> {
@@ -352,11 +332,22 @@ fn parse_store_details(body: &[u8], app_id: i64) -> Result<StoreLookup, SteamErr
     if !entry.success {
         return Ok(StoreLookup::Missing);
     }
-    let data: RawStoreData =
-        serde_json::from_value(entry.data).map_err(|e| unexpected(&e.to_string()))?;
-    if data.steam_appid != app_id {
-        return Err(unexpected("the answer is about another app"));
-    }
+    // The store answers with the page of another app for some that were merged or replaced.
+    let data = match serde_json::from_value::<RawStoreData>(entry.data) {
+        Ok(data) if data.steam_appid == app_id => data,
+        Ok(data) => {
+            tracing::warn!(
+                app_id,
+                other = data.steam_appid,
+                "the store shows another app"
+            );
+            return Ok(StoreLookup::Missing);
+        }
+        Err(error) => {
+            tracing::warn!(app_id, %error, "a store page is not readable");
+            return Ok(StoreLookup::Missing);
+        }
+    };
     Ok(StoreLookup::Found(Box::new(StoreDetails {
         app_id,
         kind: clean_text(&data.kind, 32, false).to_lowercase(),
@@ -365,8 +356,6 @@ fn parse_store_details(body: &[u8], app_id: i64) -> Result<StoreLookup, SteamErr
         developers: clean_list(data.developers),
         publishers: clean_list(data.publishers),
         genres: clean_list(data.genres.into_iter().map(|g| g.description)),
-        windows: data.platforms.windows,
-        linux: data.platforms.linux,
     })))
 }
 
@@ -464,15 +453,8 @@ fn parse_app_info(body: &[u8], app_id: i64) -> Result<Option<AppInfo>, SteamErro
     {
         return Err(unexpected("the build id is not a number"));
     }
-    let os: Vec<String> = text(&["common", "oslist"])
-        .split(',')
-        .map(|part| part.trim().to_ascii_lowercase())
-        .collect();
     Ok(Some(AppInfo {
         name: clean_text(text(&["common", "name"]), MAX_APP_NAME, false),
-        kind: clean_text(text(&["common", "type"]), 32, false),
-        windows: os.iter().any(|o| o == "windows"),
-        linux: os.iter().any(|o| o == "linux"),
         build_id: build_id.to_owned(),
         parent: text(&["common", "parent"])
             .parse::<i64>()
@@ -506,16 +488,21 @@ mod tests {
         assert_eq!(found.description, "Line\nTwo <b>x</b>");
         assert_eq!(found.developers, ["Dev"]);
         assert_eq!(found.genres, ["RPG"]);
-        assert!(found.windows && !found.linux);
         assert!(parse_store_details(body, 11).is_err());
-        let wrong = br#"{"10":{"success":true,"data":{"steam_appid":99}}}"#;
-        assert!(parse_store_details(wrong, 10).is_err());
-        let missing = br#"{"10":{"success":false}}"#;
-        assert_eq!(
-            parse_store_details(missing, 10).ok(),
-            Some(StoreLookup::Missing)
-        );
-        assert!(parse_store_details(b"[1]", 10).is_err());
+        for no_page in [
+            r#"{"10":{"success":false}}"#,
+            r#"{"10":{"success":true,"data":{"steam_appid":99}}}"#,
+            r#"{"10":{"success":true,"data":[]}}"#,
+        ] {
+            assert_eq!(
+                parse_store_details(no_page.as_bytes(), 10).ok(),
+                Some(StoreLookup::Missing),
+                "{no_page}"
+            );
+        }
+        for unusable in ["[1]", "null", "<html>"] {
+            assert!(parse_store_details(unusable.as_bytes(), 10).is_err());
+        }
     }
 
     #[test]
@@ -600,8 +587,6 @@ mod tests {
             "depots":{"branches":{"public":{"buildid":"4711","timeupdated":"1"}}}}}}"#;
         let info = parse_app_info(body, 7).ok().flatten().unwrap_or_default();
         assert_eq!(info.build_id, "4711");
-        assert_eq!(info.kind, "Tool");
-        assert!(info.windows && info.linux);
         assert_eq!(info.parent, None);
         let child =
             br#"{"status":"success","data":{"7":{"common":{"type":"Tool","parent":"42"}}}}"#;

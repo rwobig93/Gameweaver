@@ -367,7 +367,7 @@ fn stock(stub: &Stub, app: i64) {
 }
 
 fn steam_game(name: &str, app: i64) -> Value {
-    json!({ "name": name, "source_kind": "steam", "steam_app_id": app, "steam_server_app_id": app + 1 })
+    json!({ "name": name, "source_kind": "steam", "supports_linux": true, "steam_app_id": app, "steam_server_app_id": app + 1 })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -379,12 +379,19 @@ async fn games_get_their_steam_images_by_default() {
         stub.app(20, &[("library_hero", "ff/library_hero.jpg", jpeg((130, 43), BLUE))]);
         stub.parents.lock().unwrap().insert(31, 10);
         let both = create(&world, steam_game("Both", 10)).await;
+        // A second server of the same game, and a game that is its own server app.
+        let mut second = steam_game("Second", 10);
+        second["steam_server_app_id"] = json!(12);
+        let second = create(&world, second).await;
+        let mut itself = steam_game("Itself", 10);
+        itself["steam_server_app_id"] = json!(10);
+        let itself = create(&world, itself).await;
         let hero = create(&world, steam_game("Hero", 20)).await;
-        let server_only = |name: &str, id: i64| json!({ "name": name, "source_kind": "steam", "steam_server_app_id": id });
+        let server_only = |name: &str, id: i64| json!({ "name": name, "source_kind": "steam", "supports_linux": true, "steam_server_app_id": id });
         let with_parent = create(&world, server_only("Parent", 31)).await;
         let without_parent = create(&world, server_only("Orphan", 41)).await;
         let unknown = create(&world, steam_game("Unknown", 50)).await;
-        let manual = create(&world, json!({ "name": "Manual", "source_kind": "manual" })).await;
+        let manual = create(&world, json!({ "name": "Manual", "source_kind": "manual", "supports_linux": true })).await;
         for id in [&both, &hero, &with_parent, &without_parent, &unknown, &manual] {
             let game = game(&world, id).await;
             let none = json!({ "url": null, "source": null, "custom_type": null });
@@ -392,9 +399,9 @@ async fn games_get_their_steam_images_by_default() {
         }
 
         let report = refresh(&world, &settings).await;
-        assert_eq!((report.stored, report.absent, report.failed), (5, 5, 0), "{report}");
+        assert_eq!((report.stored, report.absent, report.failed), (9, 5, 0), "{report}");
         assert_eq!(report.trouble, None);
-        for id in [&both, &with_parent] {
+        for id in [&both, &second, &itself, &with_parent] {
             let game = game(&world, id).await;
             assert_eq!(shown(&world, &game, "cover_image").await, steam(COVER, 0));
             assert_eq!(shown(&world, &game, "header_image").await, steam(HEADER, 1));
@@ -420,7 +427,7 @@ async fn games_get_their_steam_images_by_default() {
         assert_eq!(stub.take_seen(), ["store", "info/41"]);
         // After a month the copies are checked; the same address is not loaded again.
         let report = refresh_at(&world.app, Some(&settings), in_days(31)).await;
-        assert_eq!((report.unchanged, report.stored), (5, 0), "{report}");
+        assert_eq!((report.unchanged, report.stored), (9, 0), "{report}");
         assert!(stub.take_seen().iter().all(|hit| !hit.contains("steamstatic")));
     })
     .await;
@@ -495,7 +502,11 @@ async fn the_image_route_allows_denies_and_hides() {
         let (world, settings, stub) = rigged(db).await;
         stock(&stub, 10);
         let id = create(&world, steam_game("Guarded", 10)).await;
-        let bare = create(&world, json!({ "name": "Bare", "source_kind": "manual" })).await;
+        let bare = create(
+            &world,
+            json!({ "name": "Bare", "source_kind": "manual", "supports_linux": true }),
+        )
+        .await;
         refresh(&world, &settings).await;
         let leak = |path: String| -> &'static str { Box::leak(path.into_boxed_str()) };
         let row = |path, who, expect| case(Method::GET, path, who, Relation::Own, expect);
@@ -544,7 +555,7 @@ fn bundle_game(slug: &str, app: i64, cover: &str, header: &str) -> Value {
     json!({
         "name": slug, "slug": slug, "source_kind": "steam",
         "steam_app_id": app, "steam_server_app_id": app + 1,
-        "metadata": { "cover_image_url": cover, "header_image_url": header },
+        "metadata": { "supports_linux": true, "cover_image_url": cover, "header_image_url": header },
     })
 }
 
@@ -802,7 +813,7 @@ async fn a_link_that_cannot_be_stored_is_saved_with_a_warning() {
             Method::POST,
             GAMES,
             Some(json!({
-                "name": "New", "source_kind": "manual",
+                "name": "New", "source_kind": "manual", "supports_linux": true,
                 "cover_image_url": art("missing.jpg"), "header_image_url": art("moved"),
             })),
         )
@@ -842,7 +853,11 @@ fn resolving_to(world: &mut World, ip: Option<&str>) {
 async fn links_to_private_addresses_are_refused() {
     with_each_backend(|db, _| async move {
         let (mut world, settings, _) = rigged(db).await;
-        let id = create(&world, json!({ "name": "Inner", "source_kind": "manual" })).await;
+        let id = create(
+            &world,
+            json!({ "name": "Inner", "source_kind": "manual", "supports_linux": true }),
+        )
+        .await;
         for ip in [
             "10.0.0.5",
             "127.0.0.1",
@@ -919,7 +934,7 @@ async fn without_a_network_the_copies_stay_and_nothing_fails() {
         create(&world, steam_game("New", 60)).await;
         create(
             &world,
-            json!({ "name": "Tool", "source_kind": "steam", "steam_server_app_id": 71 }),
+            json!({ "name": "Tool", "source_kind": "steam", "supports_linux": true, "steam_server_app_id": 71 }),
         )
         .await;
 
@@ -1340,7 +1355,11 @@ async fn a_file_and_a_link_replace_each_other() {
         assert_eq!(upload_count(&world).await, 0);
 
         // Without an image from Steam there is none.
-        let manual = create(&world, json!({ "name": "Manual", "source_kind": "manual" })).await;
+        let manual = create(
+            &world,
+            json!({ "name": "Manual", "source_kind": "manual", "supports_linux": true }),
+        )
+        .await;
         let view = upload(&world, &manual, "header", &jpeg((30, 20), GREEN)).await;
         assert_eq!(
             shown(&world, &view, "header_image").await,
@@ -1443,7 +1462,11 @@ async fn a_backup_holds_the_uploads() {
     let config = auth_support::test_config(dir.path());
     let db = gw_server::database::open(&config).await.unwrap();
     let (world, _settings) = rig(db.clone()).await;
-    let id = create(&world, json!({ "name": "Saved", "source_kind": "manual" })).await;
+    let id = create(
+        &world,
+        json!({ "name": "Saved", "source_kind": "manual", "supports_linux": true }),
+    )
+    .await;
     upload(&world, &id, "cover", &jpeg((40, 60), BLUE)).await;
     let file = dir.path().join("backup.sqlite3");
     let access = PgAccess::new(&config.database_url(), None);
@@ -1465,7 +1488,11 @@ async fn a_backup_holds_the_uploads() {
 async fn hostile_uploads_are_refused_and_change_nothing() {
     with_each_backend(|db, _| async move {
         let (world, _settings, _) = rigged(db).await;
-        let id = create(&world, json!({ "name": "Target", "source_kind": "manual" })).await;
+        let id = create(
+            &world,
+            json!({ "name": "Target", "source_kind": "manual", "supports_linux": true }),
+        )
+        .await;
         let good = jpeg((20, 30), GREEN);
         let before = upload(&world, &id, "cover", &good).await;
 
@@ -1569,7 +1596,7 @@ async fn only_catalogue_managers_change_images_and_never_across_sites() {
         let (world, _settings, _) = rigged(db).await;
         let id = create(
             &world,
-            json!({ "name": "Guarded", "source_kind": "manual" }),
+            json!({ "name": "Guarded", "source_kind": "manual", "supports_linux": true }),
         )
         .await;
         let before = upload(&world, &id, "cover", &jpeg((20, 30), GREEN)).await;

@@ -19,6 +19,7 @@
 //! | Kind | Order | Hook | Feature |
 //! | --- | --- | --- | --- |
 //! | guard | 100 | idempotency replay lookup | create wizard |
+//! | guard | 150 | operating system of the host ([`HostSystem`]) | built in |
 //! | guard | 200 | host availability and allotment | host allotment |
 //! | guard | 300 | currency balance | currency |
 //! | effect | 100 | port allocation | port management |
@@ -35,17 +36,20 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Context;
-use gw_db::repo::game_servers::GameServerRow;
+use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::grants::SqlGrantRepo;
 use gw_db::{Db, DbError, Tx};
 
 use crate::app::AppState;
+use crate::catalogue::systems::Systems;
 use crate::error::ApiError;
 use crate::rbac::manage::grant_owner_in;
 use crate::rbac::{Authz, Scope};
 
 /// Guard order of the idempotency replay lookup.
 pub const ORDER_IDEMPOTENCY_REPLAY: u32 = 100;
+/// Guard order of the check that the game supports the host's operating system.
+pub const ORDER_HOST_SYSTEM: u32 = 150;
 /// Guard order of the host availability and allotment check.
 pub const ORDER_HOST_ALLOTMENT: u32 = 200;
 /// Guard order of the currency balance check.
@@ -276,6 +280,49 @@ impl CreateEffect for OwnerGrant {
     }
 }
 
+/// Refuses a host whose operating system the game does not support. The service checks the same
+/// before it prepares the create; this one runs in the transaction, so a change of the game's
+/// systems at the same moment cannot slip through.
+#[derive(Debug, Clone)]
+pub struct HostSystem {
+    servers: SqlGameServerRepo,
+}
+
+impl HostSystem {
+    /// The guard over `db`.
+    pub fn new(db: Db) -> Self {
+        Self {
+            servers: SqlGameServerRepo::new(db),
+        }
+    }
+}
+
+impl CreateGuard for HostSystem {
+    fn order(&self) -> u32 {
+        ORDER_HOST_SYSTEM
+    }
+
+    fn name(&self) -> &'static str {
+        "host_system"
+    }
+
+    fn check<'a>(&'a self, tx: &'a mut Tx, ctx: &'a CreateContext) -> HookFuture<'a, GuardOutcome> {
+        Box::pin(async move {
+            let request = &ctx.request;
+            let found = self
+                .servers
+                .placement_in(tx, &request.game_id, &request.host_id)
+                .await?;
+            Systems {
+                windows: found.supports_windows,
+                linux: found.supports_linux,
+            }
+            .check_host("the game", &found.os)?;
+            Ok(GuardOutcome::Proceed)
+        })
+    }
+}
+
 /// The registration list: every create hook, one line per feature. Append-only.
 pub fn register(hooks: &mut CreateHooks, state: &AppState) -> anyhow::Result<()> {
     let db = state.db.clone().context("no database is attached")?;
@@ -283,6 +330,7 @@ pub fn register(hooks: &mut CreateHooks, state: &AppState) -> anyhow::Result<()>
     hooks.effect(Arc::new(super::ports::PortAllocator::new(db.clone())));
     hooks.guard(Arc::new(super::idempotency::IdempotencyReplay::new()));
     hooks.effect(Arc::new(super::idempotency::IdempotencyRecord::new()));
+    hooks.guard(Arc::new(HostSystem::new(db.clone())));
     crate::hosts::register_create_hooks(hooks, state)?;
     crate::currency::register_create_hooks(hooks, state)?;
     Ok(())

@@ -13,6 +13,7 @@ pub mod portable;
 pub mod profiles;
 pub mod source;
 pub mod steam;
+pub mod systems;
 pub mod upstream_job;
 
 use serde_json::json;

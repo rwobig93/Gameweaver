@@ -11,6 +11,9 @@ pub enum DbError {
     /// A versioned update matched no row at the expected version (HTTP 412).
     #[error("the row changed since it was read")]
     VersionConflict,
+    /// A game would lose a system that hosts of its servers run (HTTP 409).
+    #[error("the game has servers on {0} hosts")]
+    SystemInUse(&'static str),
     /// The addressed row does not exist.
     #[error("row not found")]
     NotFound,

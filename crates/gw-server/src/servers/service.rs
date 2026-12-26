@@ -52,6 +52,7 @@ use crate::catalogue::source::{GameSource, VersionSources};
 use crate::catalogue::steam::version_job::{
     OwnersFuture, ServerOwnerSources, ServerOwners, SteamVersionSource,
 };
+use crate::catalogue::systems::Systems;
 use crate::crypto::{SecretBinding, SecretStore};
 use crate::error::ApiError;
 use crate::events::EventBus;
@@ -650,24 +651,7 @@ impl ServerService {
         let host = self.host(&request.host_id).await?;
         authz.authorize(Verb::GameView, None)?;
         let game = self.game(&request.game_id).await?;
-        let supported = match host.os.as_str() {
-            "linux" => game.supports_linux,
-            "windows" => game.supports_windows,
-            _ => {
-                return Err(coded(
-                    StatusCode::CONFLICT,
-                    "host_os_unknown",
-                    "the host has not reported its operating system yet; wait until it connects",
-                ));
-            }
-        };
-        if !supported {
-            return Err(coded(
-                StatusCode::CONFLICT,
-                "unsupported_os",
-                format!("{} does not run on {}", game.name, host.os),
-            ));
-        }
+        Systems::of(&game).check_host(&game.name, &host.os)?;
         if !host.enabled {
             return Err(coded(
                 StatusCode::CONFLICT,
@@ -1056,12 +1040,19 @@ impl ServerService {
             None
         };
         let kind = match action {
-            ServerAction::Install => CommandKind::ServerInstall {
-                server_id,
-                game_id: row.game_id.clone(),
-                branch: None,
-                manual: self.install_plan(row).await?.map(Box::new),
-            },
+            ServerAction::Install => {
+                let (game, host) = (
+                    self.game(&row.game_id).await?,
+                    self.host(&row.host_id).await?,
+                );
+                Systems::of(&game).check_host(&game.name, &host.os)?;
+                CommandKind::ServerInstall {
+                    server_id,
+                    game_id: row.game_id.clone(),
+                    branch: None,
+                    manual: self.install_plan(row).await?.map(Box::new),
+                }
+            }
             ServerAction::Update { validate } => CommandKind::ServerUpdate {
                 server_id,
                 branch: None,

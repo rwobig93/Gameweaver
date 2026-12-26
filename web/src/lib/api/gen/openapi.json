@@ -2577,7 +2577,7 @@
 			"get": {
 				"tags": ["games"],
 				"summary": "Steam apps the sync gave up on or is skipping.",
-				"description": "Filters: `filter[reason]` (`not_game`, `no_server` or `error`) and\n`filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),\n`app_id` or `failure_count`. Needs `game.manage`.",
+				"description": "Filter: `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),\n`app_id` or `failure_count`. Needs `game.manage`.",
 				"operationId": "steam_failures_list",
 				"parameters": [
 					{
@@ -2948,7 +2948,7 @@
 			},
 			"post": {
 				"tags": ["games"],
-				"summary": "Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`.\nNeeds `game.manage`.",
+				"summary": "Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`. At\nleast one of `supports_windows` and `supports_linux` must be true.\nNeeds `game.manage`.",
 				"operationId": "games_create",
 				"requestBody": {
 					"content": {
@@ -3209,6 +3209,7 @@
 			"patch": {
 				"tags": ["games"],
 				"summary": "Change a game. Needs `game.manage`.",
+				"description": "Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's\nservers run.",
 				"operationId": "games_patch",
 				"parameters": [
 					{
@@ -19044,7 +19045,7 @@
 					},
 					"slug": {
 						"type": "string",
-						"description": "Unique URL-safe name; the primary match key."
+						"description": "Unique URL-safe name; matches a game whose dedicated server app is not known here."
 					},
 					"source_kind": {
 						"type": "string",
@@ -19058,7 +19059,7 @@
 					"steam_server_app_id": {
 						"type": ["integer", "null"],
 						"format": "int64",
-						"description": "Steam app id of the dedicated server; required for Steam games."
+						"description": "Steam app id of the dedicated server; required for Steam games and the primary match key."
 					},
 					"updated_at": {
 						"type": "string",
@@ -19110,11 +19111,11 @@
 					},
 					"supports_linux": {
 						"type": "boolean",
-						"description": "A Linux build exists."
+						"description": "Servers can be created on Linux hosts."
 					},
 					"supports_windows": {
 						"type": "boolean",
-						"description": "A Windows build exists."
+						"description": "Servers can be created on Windows hosts; at least one system must be supported."
 					}
 				},
 				"additionalProperties": false
@@ -20398,7 +20399,7 @@
 					},
 					"reason": {
 						"type": "string",
-						"description": "`not_game`, `no_server` or `error`."
+						"description": "Always `error`: the store could not be read."
 					}
 				}
 			},
@@ -20599,7 +20600,7 @@
 					},
 					"slug": {
 						"type": "string",
-						"description": "The game's slug; the first match key."
+						"description": "The game's slug; matches a game whose dedicated server app is not known here."
 					},
 					"source_kind": {
 						"type": "string",
@@ -20613,7 +20614,7 @@
 					"steam_server_app_id": {
 						"type": ["integer", "null"],
 						"format": "int64",
-						"description": "Steam app id of the dedicated server; the second match key."
+						"description": "Steam app id of the dedicated server; the first match key."
 					}
 				},
 				"additionalProperties": false
@@ -20735,11 +20736,11 @@
 					},
 					"supports_linux": {
 						"type": "boolean",
-						"description": "A Linux build exists."
+						"description": "Servers can be created on Linux hosts."
 					},
 					"supports_windows": {
 						"type": "boolean",
-						"description": "A Windows build exists."
+						"description": "Servers can be created on Windows hosts."
 					},
 					"updated_at": {
 						"type": "string",
@@ -22050,7 +22051,7 @@
 								},
 								"reason": {
 									"type": "string",
-									"description": "`not_game`, `no_server` or `error`."
+									"description": "Always `error`: the store could not be read."
 								}
 							}
 						},
@@ -22200,11 +22201,11 @@
 								},
 								"supports_linux": {
 									"type": "boolean",
-									"description": "A Linux build exists."
+									"description": "Servers can be created on Linux hosts."
 								},
 								"supports_windows": {
 									"type": "boolean",
-									"description": "A Windows build exists."
+									"description": "Servers can be created on Windows hosts."
 								},
 								"updated_at": {
 									"type": "string",

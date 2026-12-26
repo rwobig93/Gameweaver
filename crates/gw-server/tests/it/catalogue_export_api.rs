@@ -59,6 +59,14 @@ fn manual(slug: &str, name: &str, profile: Option<&Value>) -> Value {
     })
 }
 
+/// One of several servers of the game 1250, on one system.
+fn sibling(slug: &str, name: &str, server_app_id: i64, system: &str) -> Value {
+    let mut game = steam(slug, name, server_app_id);
+    game["steam_app_id"] = json!(1250);
+    game["metadata"] = json!({ format!("supports_{system}"): true });
+    game
+}
+
 fn steam(slug: &str, name: &str, server_app_id: i64) -> Value {
     json!({
         "slug": slug, "name": name, "source_kind": "steam",
@@ -665,6 +673,109 @@ async fn imports_accept_bodies_up_to_the_import_limit_only() {
         assert_eq!(
             post_raw(&world, "/api/v1/games", padded_bundle(3 * MIB)).await,
             StatusCode::PAYLOAD_TOO_LARGE
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_servers_of_one_game_stay_two_games() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db.clone()).await;
+        let import = format!("{BASE}/import");
+        let send = |games: Vec<Value>| {
+            let (world, import) = (&world, &import);
+            async move {
+                let (status, report) = call(
+                    world,
+                    Who::Admin,
+                    Method::POST,
+                    import,
+                    Some(bundle(&games)),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "{report}");
+                report
+            }
+        };
+        let pair = vec![
+            sibling(
+                "killing-floor-linux",
+                "Killing Floor (Linux)",
+                215_360,
+                "linux",
+            ),
+            sibling(
+                "killing-floor-windows",
+                "Killing Floor (Windows)",
+                215_350,
+                "windows",
+            ),
+        ];
+        let report = send(pair.clone()).await;
+        assert_eq!(report["new"].as_array().unwrap().len(), 2, "{report}");
+
+        // What is exported comes back unchanged.
+        let (_, exported) = call(
+            &world,
+            Who::Admin,
+            Method::GET,
+            &format!("{BASE}/export"),
+            None,
+        )
+        .await;
+        let exported = exported["games"].as_array().unwrap().clone();
+        assert_eq!(exported.len(), 2);
+        let report = send(exported).await;
+        assert_eq!(report["unchanged"].as_array().unwrap().len(), 2, "{report}");
+
+        // The server app decides, even when the slug is the one of the other entry.
+        let report = send(vec![sibling(
+            "killing-floor-linux",
+            "KF Windows",
+            215_350,
+            "windows",
+        )])
+        .await;
+        assert_eq!(
+            report["updated"][0]["slug"], "killing-floor-windows",
+            "{report}"
+        );
+        assert_eq!(report["updated"][0]["changed"], json!(["name"]));
+
+        // An unknown server app never takes over the entry that has its slug.
+        let other = || vec![sibling("killing-floor-linux", "KF Other", 999, "windows")];
+        let report = send(other()).await;
+        assert_eq!(
+            report["new"][0]["slug"], "killing-floor-linux-999",
+            "{report}"
+        );
+        assert!(
+            report["new"][0]["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("another server app")
+        );
+        let report = send(other()).await;
+        assert_eq!(report["unchanged"].as_array().unwrap().len(), 1, "{report}");
+        let stored = games(&db).await;
+        let linux = stored
+            .iter()
+            .find(|g| g.slug == "killing-floor-linux")
+            .unwrap();
+        assert_eq!(linux.steam_server_app_id, Some(215_360));
+        assert!(linux.supports_linux && !linux.supports_windows);
+
+        // A game that no host could run is turned down and changes nothing.
+        let mut nowhere = sibling("killing-floor-linux", "KF", 215_360, "linux");
+        nowhere["metadata"] = json!({});
+        let report = send(vec![nowhere]).await;
+        assert!(
+            report["rejected"][0]["reasons"][0]
+                .as_str()
+                .unwrap()
+                .contains("at least one"),
+            "{report}"
         );
     })
     .await;

@@ -131,7 +131,8 @@ pub trait GameRepo: Send + Sync {
     /// Replace every editable column of a game and its metadata. An image link is dropped while the
     /// game has an uploaded image of that kind, so a row read before the upload cannot bring the
     /// link back; to set a link, delete the upload first in the same transaction.
-    /// [`DbError::NotFound`] when the id is unknown and [`DbError::Conflict`] on a slug clash.
+    /// [`DbError::NotFound`] when the id is unknown, [`DbError::Conflict`] on a slug clash and
+    /// [`DbError::SystemInUse`] when the game would lose a system that a host of its servers runs.
     fn update_in(
         &self,
         tx: &mut Tx,
@@ -144,6 +145,9 @@ pub trait GameRepo: Send + Sync {
         &self,
         query: &GameQuery,
     ) -> impl Future<Output = Result<(Vec<GameRow>, u64), DbError>> + Send;
+    /// Every pair of a game and the operating system of a host that has servers of it.
+    fn systems_in_use(&self)
+    -> impl Future<Output = Result<Vec<(String, String)>, DbError>> + Send;
     /// Delete a game with its metadata and versions; [`DbError::NotFound`] when unknown.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// A game's versions, newest detection first.
@@ -200,6 +204,16 @@ mod sql {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)";
     pub const INSERT_META: &str = "INSERT INTO game_metadata (game_id, developers, publishers, \
         genres) VALUES ($1, $2, $3, $4)";
+    pub const SYSTEMS_SQLITE: &str =
+        "SELECT supports_windows, supports_linux FROM games WHERE id = $1";
+    /// The lock orders this change and a create that reads the systems with `FOR SHARE`: the later
+    /// one sees what the other wrote.
+    pub const SYSTEMS_PG: &str =
+        "SELECT supports_windows, supports_linux FROM games WHERE id = $1 FOR UPDATE";
+    pub const RUNS_ON: &str = "SELECT EXISTS (SELECT 1 FROM game_servers s \
+        JOIN hosts h ON h.id = s.host_id WHERE s.game_id = $1 AND h.os = $2)";
+    pub const SYSTEMS_IN_USE: &str = "SELECT DISTINCT s.game_id, h.os FROM game_servers s \
+        JOIN hosts h ON h.id = s.host_id";
     pub const UPDATE: &str = "UPDATE games SET name = $2, slug = $3, description = $4, \
         source_kind = $5, steam_app_id = $6, steam_server_app_id = $7, supports_windows = $8, \
         supports_linux = $9, latest_version = $10, latest_version_checked_at = $11, \
@@ -348,7 +362,25 @@ impl GameRepo for SqlGameRepo {
 
     async fn update_in(&self, tx: &mut Tx, game: &GameRow) -> Result<(), DbError> {
         macro_rules! run {
-            ($c:expr) => {{
+            ($c:expr, $systems:expr) => {{
+                let (windows, linux): (bool, bool) = sqlx::query_as($systems)
+                    .bind(&game.id)
+                    .fetch_one(&mut *$c)
+                    .await?;
+                for (system, dropped) in [
+                    ("windows", windows && !game.supports_windows),
+                    ("linux", linux && !game.supports_linux),
+                ] {
+                    if dropped
+                        && sqlx::query_scalar::<_, bool>(sql::RUNS_ON)
+                            .bind(&game.id)
+                            .bind(system)
+                            .fetch_one(&mut *$c)
+                            .await?
+                    {
+                        return Err(DbError::SystemInUse(system));
+                    }
+                }
                 let affected = bind_game!(sqlx::query(sql::UPDATE), game)
                     .bind(&game.updated_at)
                     .execute(&mut *$c)
@@ -369,8 +401,8 @@ impl GameRepo for SqlGameRepo {
             }};
         }
         match tx.conn() {
-            TxConn::Sqlite(c) => run!(c),
-            TxConn::Postgres(c) => run!(c),
+            TxConn::Sqlite(c) => run!(c, sql::SYSTEMS_SQLITE),
+            TxConn::Postgres(c) => run!(c, sql::SYSTEMS_PG),
         }
         Ok(())
     }
@@ -415,6 +447,21 @@ impl GameRepo for SqlGameRepo {
             Db::Postgres(p) => run!(&p.pool),
         };
         Ok((rows, u64::try_from(total).unwrap_or(0)))
+    }
+
+    async fn systems_in_use(&self) -> Result<Vec<(String, String)>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(sql::SYSTEMS_IN_USE)
+                    .fetch_all(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_as(sql::SYSTEMS_IN_USE)
+                    .fetch_all(&p.pool)
+                    .await?
+            }
+        })
     }
 
     async fn delete_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {

@@ -14,9 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 
 use gw_db::Db;
-use gw_db::repo::game_images::{
-    GameImageRepo, GameImageUpload, KIND_COVER, KIND_HEADER, SqlGameImageRepo,
-};
+use gw_db::repo::game_images::{GameImageRepo, KIND_COVER, KIND_HEADER, SqlGameImageRepo};
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
@@ -31,6 +29,7 @@ use super::games::{
 };
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
 use super::source::GameSource;
+use super::systems::{Systems, in_use_reason, system_in_use};
 use crate::auth::{now, timestamp};
 use crate::error::ApiError;
 use crate::settings::{SettingDef, Settings, SettingsRegistry};
@@ -95,7 +94,7 @@ pub struct Bundle {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BundleGame {
-    /// Unique URL-safe name; the primary match key.
+    /// Unique URL-safe name; matches a game whose dedicated server app is not known here.
     pub slug: String,
     /// Name shown in the UI.
     pub name: String,
@@ -105,7 +104,7 @@ pub struct BundleGame {
     #[serde(default)]
     #[schema(required = true)]
     pub steam_app_id: Option<i64>,
-    /// Steam app id of the dedicated server; required for Steam games.
+    /// Steam app id of the dedicated server; required for Steam games and the primary match key.
     #[serde(default)]
     #[schema(required = true)]
     pub steam_server_app_id: Option<i64>,
@@ -129,10 +128,10 @@ pub struct BundleMetadata {
     /// Free text.
     #[serde(default)]
     pub description: String,
-    /// A Windows build exists.
+    /// Servers can be created on Windows hosts; at least one system must be supported.
     #[serde(default)]
     pub supports_windows: bool,
-    /// A Linux build exists.
+    /// Servers can be created on Linux hosts.
     #[serde(default)]
     pub supports_linux: bool,
     /// Cover image link; empty when none. An uploaded image is never in a bundle.
@@ -440,21 +439,43 @@ enum Plan {
     Update(GameRow, Option<ProfileWrite>),
 }
 
+/// The keys a document names a game by.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct GameKeys<'a> {
+    pub slug: &'a str,
+    pub server_app_id: Option<i64>,
+    pub app_id: Option<i64>,
+}
+
+/// What a document's game is in the catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Found {
+    /// No game here.
+    None,
+    /// The game at this position.
+    One(usize),
+    /// Several games fit and nothing tells them apart.
+    Several,
+}
+
 /// Existing games with lookups for the match keys.
-struct Index {
+pub(super) struct Index {
     rows: Vec<GameRow>,
     /// Game id and kind of the images uploaded here.
     uploads: HashSet<(String, String)>,
+    /// Game id and system of the hosts that have servers.
+    in_use: HashSet<(String, String)>,
     by_slug: HashMap<String, usize>,
     by_server: HashMap<i64, Vec<usize>>,
     by_app: HashMap<i64, Vec<usize>>,
 }
 
 impl Index {
-    fn new(rows: Vec<GameRow>, uploads: Vec<GameImageUpload>) -> Self {
+    pub(super) fn new(rows: Vec<GameRow>) -> Self {
         let mut index = Self {
             rows: Vec::new(),
-            uploads: uploads.into_iter().map(|u| (u.game_id, u.kind)).collect(),
+            uploads: HashSet::new(),
+            in_use: HashSet::new(),
             by_slug: HashMap::new(),
             by_server: HashMap::new(),
             by_app: HashMap::new(),
@@ -463,6 +484,11 @@ impl Index {
             index.push(row);
         }
         index
+    }
+
+    /// Take the game at `at` out of the index.
+    pub(super) fn take(mut self, at: usize) -> GameRow {
+        self.rows.swap_remove(at)
     }
 
     fn link(&mut self, at: usize) {
@@ -490,25 +516,47 @@ impl Index {
         self.link(at);
     }
 
-    /// Existing games the bundle game may be: same slug, same dedicated server app, or, for
-    /// a game without a server app, the same base app among games without one.
-    fn candidates(&self, game: &BundleGame) -> BTreeSet<usize> {
-        let mut found = BTreeSet::new();
-        if let Some(at) = self.by_slug.get(&game.slug) {
-            found.insert(*at);
-        }
-        if let Some(id) = game.steam_server_app_id {
-            found.extend(self.by_server.get(&id).into_iter().flatten());
-        } else if let Some(id) = game.steam_app_id {
-            found.extend(
-                self.by_app
-                    .get(&id)
-                    .into_iter()
-                    .flatten()
-                    .filter(|i| self.rows[**i].steam_server_app_id.is_none()),
+    /// The game `keys` name: by its dedicated server app, which no two entries of a game share.
+    /// Otherwise by slug, unless the game there has another server app and so is another entry. A
+    /// game without a server app may also be the only one here with its Steam app and none.
+    pub(super) fn find(&self, keys: GameKeys<'_>) -> Found {
+        let by_slug = self.by_slug.get(keys.slug).copied();
+        let only = |hits: &[usize]| match hits {
+            [] => Found::None,
+            [at] => Found::One(*at),
+            _ => Found::Several,
+        };
+        let Some(server) = keys.server_app_id else {
+            return by_slug.map_or_else(
+                || {
+                    let same = keys.app_id.and_then(|id| self.by_app.get(&id));
+                    let bare: Vec<usize> = same
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|at| self.rows[*at].steam_server_app_id.is_none())
+                        .collect();
+                    only(&bare)
+                },
+                Found::One,
             );
+        };
+        let hits = self.by_server.get(&server).map_or(&[][..], Vec::as_slice);
+        match (only(hits), by_slug) {
+            (Found::None, Some(at)) if self.rows[at].steam_server_app_id.is_none() => {
+                Found::One(at)
+            }
+            (Found::Several, Some(at)) if hits.contains(&at) => Found::One(at),
+            (found, _) => found,
         }
-        found
+    }
+
+    /// A slug for a new game: `slug`, or with the server app id when another entry has it.
+    fn free_slug(&self, slug: &str, server_app_id: Option<i64>) -> Option<String> {
+        let numbered = server_app_id.map(|id| Slug::numbered(slug, id));
+        std::iter::once(slug.to_owned())
+            .chain(numbered)
+            .find(|slug| !self.by_slug.contains_key(slug))
     }
 }
 
@@ -570,7 +618,14 @@ impl Importer {
             .uploads()
             .await
             .map_err(ApiError::internal)?;
-        let mut index = Index::new(all_games(&self.db).await?, uploads);
+        let mut index = Index::new(all_games(&self.db).await?);
+        index.uploads = uploads.into_iter().map(|u| (u.game_id, u.kind)).collect();
+        index.in_use = SqlGameRepo::new(self.db.clone())
+            .systems_in_use()
+            .await
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .collect();
         let mut report = ImportReport {
             dry_run,
             ..ImportReport::default()
@@ -668,6 +723,7 @@ impl Importer {
                 gw_db::DbError::Conflict | gw_db::DbError::VersionConflict => {
                     ApiError::Conflict("the catalogue changed during the import; try again".into())
                 }
+                gw_db::DbError::SystemInUse(system) => system_in_use(system),
                 other => ApiError::internal(other),
             })
     }
@@ -728,11 +784,14 @@ impl Importer {
         {
             warnings.push("free-form extra arguments were removed".to_owned());
         }
-        let candidates = index.candidates(game);
-        let existing_at = match candidates.len() {
-            0 => None,
-            1 => candidates.first().copied(),
-            _ => {
+        let existing_at = match index.find(GameKeys {
+            slug: &game.slug,
+            server_app_id: game.steam_server_app_id,
+            app_id: game.steam_app_id,
+        }) {
+            Found::None => None,
+            Found::One(at) => Some(at),
+            Found::Several => {
                 problems.push("matches several games in the catalogue".into());
                 None
             }
@@ -745,6 +804,41 @@ impl Importer {
                 "source_kind: the catalogue's {} game cannot change source",
                 existing.slug
             ));
+        }
+        let systems = Systems {
+            windows: game.metadata.supports_windows,
+            linux: game.metadata.supports_linux,
+        };
+        let had = existing.as_ref().map_or_default(Systems::of);
+        // A game that never named a system may stay so; it cannot have a new server anyway.
+        if let Err(reason) = systems.check()
+            && (existing.is_none() || had.any())
+        {
+            problems.push(format!("metadata: {reason}"));
+        }
+        if let Some(existing) = &existing {
+            for (system, dropped) in [
+                ("windows", had.windows && !systems.windows),
+                ("linux", had.linux && !systems.linux),
+            ] {
+                let key = (existing.id.clone(), system.to_owned());
+                if dropped && index.in_use.contains(&key) {
+                    problems.push(in_use_reason(system));
+                }
+            }
+        }
+        let mut slug = slug;
+        if existing.is_none() && !slug.is_empty() {
+            match index.free_slug(&slug, game.steam_server_app_id) {
+                Some(free) if free == slug => {}
+                Some(free) => {
+                    warnings.push(format!(
+                        "`{slug}` is the game of another server app here, so this one is `{free}`"
+                    ));
+                    slug = free;
+                }
+                None => problems.push("slug: another game has it".into()),
+            }
         }
         if !problems.is_empty() {
             return Err(problems);

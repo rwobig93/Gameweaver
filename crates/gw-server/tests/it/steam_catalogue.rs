@@ -1,6 +1,6 @@
 //! The Steam catalogue sync and version check against an in-process mock of the Steam hosts:
-//! the shipped list and its filters, failures an admin sees, rate limit backoff, manual games
-//! and new builds.
+//! the shipped list, games with several servers, catalogues of earlier syncs, failures an admin
+//! sees, rate limit backoff, manual games and new builds.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::{auth_support, authz, harness, woven_support};
@@ -30,9 +30,8 @@ use gw_server::catalogue::steam::SteamCatalogue;
 use gw_server::catalogue::steam::client::{
     MAX_RETRIES, SteamClient, SteamEndpoints, SteamError, backoff_after,
 };
-use gw_server::catalogue::steam::matcher::MatchRules;
+use gw_server::catalogue::steam::matcher::Matcher;
 use gw_server::catalogue::steam::servers::ServerList;
-use gw_server::catalogue::steam::settings::{FilterMode, SteamFilters};
 use gw_server::catalogue::steam::sync_job::{MAX_FAILED_IN_A_ROW, SteamSync};
 use gw_server::catalogue::steam::version_job::{CheckOutcome, OwnersFuture, ServerOwners};
 use gw_server::events::EventBus;
@@ -54,6 +53,8 @@ struct Mock {
     store_down: Arc<AtomicBool>,
     /// Apps whose info the mirror answers with 500.
     broken_info: Arc<Mutex<Vec<i64>>>,
+    /// Apps whose page the store answers with 500.
+    broken_pages: Arc<Mutex<Vec<i64>>>,
 }
 
 impl Mock {
@@ -69,36 +70,45 @@ impl Mock {
     }
 }
 
-/// Apps the store knows; 700 is a DLC to it.
+/// Apps with a store page; 700 is a DLC to the store.
 const APPS: &[(i64, &str)] = &[
-    (892_970, "Valheim"),
+    (892_970, "Valheim™"),
     (100, "Foo Game"),
-    (700, "Qux Expansion Pass"),
-    (801, "Zap"),
-    (901, "Trailer Park"),
+    (700, "Qux"),
+    (730, "Counter-Strike 2"),
+    (1250, "Killing Floor"),
 ];
+/// The store shows the page of another app for this one.
+const ODD_PAGE: i64 = 901;
 
-/// Server id, server name, game id, game name.
-type Entry = (i64, &'static str, i64, &'static str);
+/// Server id, game id, name of the entry, systems.
+type Entry = (i64, i64, &'static str, &'static [&'static str]);
+
+const BOTH: &[&str] = &["windows", "linux"];
+const LINUX: &[&str] = &["linux"];
+const WINDOWS: &[&str] = &["windows"];
 
 const SERVERS: &[Entry] = &[
-    (101, "Foo Game Dedicated Server", 100, "Foo Game"),
-    (301, "Baz Beta Dedicated Server", 300, "Baz"),
-    (701, "Qux Dedicated Server", 700, "Qux Expansion Pass"),
-    (800, "Zap Dedicated Server", 801, "Zap"),
-    (900, "Trailer Park Dedicated Server", 901, "Trailer Park"),
-    (896_660, "Valheim Dedicated Server", 892_970, "Valheim"),
+    (101, 100, "Foo Game", WINDOWS),
+    (701, 700, "Qux", BOTH),
+    (730, 730, "Counter-Strike 2", BOTH),
+    (800, 801, "No Store Page", LINUX),
+    (900, 901, "Odd Store Page", LINUX),
+    (215_350, 1250, "Killing Floor (Windows)", WINDOWS),
+    (215_360, 1250, "Killing Floor (Linux)", LINUX),
+    (896_660, 892_970, "Valheim", BOTH),
 ];
 
 fn list(servers: &[Entry]) -> ServerList {
     let servers: Vec<Value> = servers
         .iter()
-        .map(|(server, server_name, game, game_name)| {
-            json!({ "server_app_id": server, "server_name": server_name,
-                "game_app_id": game, "game_name": game_name })
+        .map(|(server, game, name, systems)| {
+            json!({ "server_app_id": server, "server_name": format!("{name} Dedicated Server"),
+                "game_app_id": game, "game_name": name.split(" (").next().unwrap(),
+                "systems": systems, "name": name })
         })
         .collect();
-    ServerList::parse(&json!({ "schema_version": 1, "servers": servers }).to_string()).unwrap()
+    ServerList::parse(&json!({ "schema_version": 2, "servers": servers }).to_string()).unwrap()
 }
 
 async fn details(
@@ -107,14 +117,17 @@ async fn details(
 ) -> Response {
     let id: i64 = query["appids"].parse().unwrap();
     mock.hit(format!("details:{id}"));
-    if mock.store_down.load(Ordering::SeqCst) {
+    if mock.store_down.load(Ordering::SeqCst) || mock.broken_pages.lock().unwrap().contains(&id) {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    let (kind, name) = APPS
-        .iter()
-        .find(|(app, _)| *app == id)
-        .map(|(_, name)| (if id == 700 { "dlc" } else { "game" }, *name))
-        .unwrap();
+    if id == ODD_PAGE {
+        let other = json!({ "type": "game", "name": "Other", "steam_appid": 1 });
+        return Json(json!({ id.to_string(): { "success": true, "data": other } })).into_response();
+    }
+    let Some((_, name)) = APPS.iter().find(|(app, _)| *app == id) else {
+        return Json(json!({ id.to_string(): { "success": false } })).into_response();
+    };
+    let kind = if id == 700 { "dlc" } else { "game" };
     Json(json!({ id.to_string(): { "success": true, "data": {
         "type": kind, "name": name, "steam_appid": id,
         "short_description": "A <b>fine</b> game", "header_image": IMAGE,
@@ -136,12 +149,6 @@ async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
     if mock.broken_info.lock().unwrap().contains(&id) {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    // Steam calls the server of Zap a plain game, as it does for Rust.
-    let kind = match id {
-        800 => "Game",
-        900 => "Demo",
-        _ => "Tool",
-    };
     let build = mock
         .builds
         .lock()
@@ -150,7 +157,7 @@ async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
         .cloned()
         .unwrap_or_else(|| "111".to_owned());
     Json(json!({ "status": "success", "data": { id.to_string(): {
-        "common": { "name": "Server", "type": kind, "oslist": "windows,linux", "parent": "4242" },
+        "common": { "name": "Server", "oslist": "windows,linux", "parent": "4242" },
         "depots": { "branches": { "public": { "buildid": build, "timeupdated": "1" } } },
     }}}))
     .into_response()
@@ -220,20 +227,43 @@ async fn failures(db: &Db) -> Vec<gw_db::repo::steam_import_failures::SteamImpor
         .0
 }
 
-async fn failure_ids(db: &Db) -> Vec<(i64, String, bool)> {
+async fn failure_ids(db: &Db) -> Vec<(i64, bool)> {
     failures(db)
         .await
         .into_iter()
-        .map(|r| (r.app_id, r.reason, r.excluded))
+        .map(|r| (r.app_id, r.excluded))
         .collect()
 }
 
-fn row(id: i64, reason: &str, excluded: bool) -> (i64, String, bool) {
-    (id, reason.to_owned(), excluded)
+/// Name, slug, server app and systems (Windows, Linux) of every game, by name.
+async fn entries(db: &Db) -> Vec<(String, String, Option<i64>, bool, bool)> {
+    all_games(db)
+        .await
+        .into_iter()
+        .map(|g| {
+            (
+                g.name,
+                g.slug,
+                g.steam_server_app_id,
+                g.supports_windows,
+                g.supports_linux,
+            )
+        })
+        .collect()
+}
+
+fn entry(
+    name: &str,
+    slug: &str,
+    server: i64,
+    windows: bool,
+    linux: bool,
+) -> (String, String, Option<i64>, bool, bool) {
+    (name.into(), slug.into(), Some(server), windows, linux)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_sync_imports_the_listed_games_and_excludes_non_games() {
+async fn the_sync_adds_one_game_per_listed_server() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         let steam = catalogue(&db, &mock).await;
@@ -241,45 +271,73 @@ async fn the_sync_imports_the_listed_games_and_excludes_non_games() {
 
         let first = steam.sync(&cancel).await.unwrap();
         assert_eq!(
-            (first.listed, first.filtered, first.imported, first.not_game),
-            (6, 1, 3, 1),
+            (first.listed, first.imported, first.errors),
+            (8, 8, 0),
             "{first}"
         );
-        assert_eq!((first.no_server, first.errors), (1, 0), "{first}");
-        let counts: Vec<(&str, usize, usize)> = first
-            .stages
-            .iter()
-            .map(|s| (s.name, s.kept, s.rejected))
-            .collect();
-        assert_eq!(counts, [("server info", 4, 1), ("store type", 3, 1)]);
-        assert!(
-            first
-                .to_string()
-                .contains("server info: 4 kept, 1 turned down")
+        // The list says what an entry is called and where it runs, whatever the store and the
+        // mirror answer; a missing or odd store page or another type turns nothing down.
+        assert_eq!(
+            entries(&db).await,
+            [
+                entry("Counter-Strike 2", "counter-strike-2", 730, true, true),
+                entry("Foo Game", "foo-game", 101, true, false),
+                entry(
+                    "Killing Floor (Linux)",
+                    "killing-floor-linux",
+                    215_360,
+                    false,
+                    true
+                ),
+                entry(
+                    "Killing Floor (Windows)",
+                    "killing-floor-windows",
+                    215_350,
+                    true,
+                    false
+                ),
+                entry("No Store Page", "no-store-page", 800, false, true),
+                entry("Odd Store Page", "odd-store-page", 900, false, true),
+                entry("Qux", "qux", 701, true, true),
+                entry("Valheim", "valheim", 896_660, true, true),
+            ]
+        );
+        assert_eq!(
+            mock.hits("details:1250"),
+            1,
+            "both servers share the answer"
         );
 
         let games = all_games(&db).await;
-        let names: Vec<&str> = games.iter().map(|g| g.name.as_str()).collect();
-        // Zap's server is no tool app to Steam, yet the list vouches for it.
-        assert_eq!(names, ["Foo Game", "Valheim", "Zap"]);
-        let valheim = &games[1];
-        // The pair on the list counts, not the parent the third-party mirror names.
-        assert_eq!(valheim.steam_app_id, Some(892_970));
-        assert_eq!(valheim.steam_server_app_id, Some(896_660));
-        assert_eq!(valheim.latest_version, "111");
-        assert!(valheim.supports_windows && valheim.supports_linux);
-        // The links belong to admins; the Steam images are the default without one.
-        assert_eq!(
-            (
-                valheim.cover_image_url.as_str(),
-                valheim.header_image_url.as_str()
-            ),
-            ("", "")
-        );
-        assert_eq!(valheim.description, "A <b>fine</b> game");
-        assert_eq!(valheim.genres, r#"["Survival"]"#);
+        let of = |name: &str| games.iter().find(|g| g.name == name).unwrap();
+        let hosted = of("Counter-Strike 2");
+        assert_eq!(hosted.steam_app_id, hosted.steam_server_app_id);
+        for name in [
+            "Killing Floor (Linux)",
+            "Killing Floor (Windows)",
+            "Valheim",
+        ] {
+            let game = of(name);
+            assert_eq!(game.description, "A <b>fine</b> game");
+            assert_eq!(game.genres, r#"["Survival"]"#);
+            assert_eq!(game.latest_version, "111");
+            // The links belong to admins; the Steam images are the default without one.
+            assert_eq!(
+                (
+                    game.cover_image_url.as_str(),
+                    game.header_image_url.as_str()
+                ),
+                ("", "")
+            );
+            let store = format!(
+                "https://store.steampowered.com/app/{}",
+                game.steam_app_id.unwrap()
+            );
+            assert_eq!(game.store_url, store);
+        }
+        assert_eq!(of("No Store Page").store_url, "");
 
-        // Every imported game starts with an empty default profile.
+        // Every new game starts with an empty default profile.
         for game in &games {
             let id = game.default_profile_id.clone().expect("default profile");
             let profile = SqlProfileRepo::new(db.clone()).get(&id).await.unwrap();
@@ -290,51 +348,119 @@ async fn the_sync_imports_the_listed_games_and_excludes_non_games() {
             let definition = Definition::from_json(&profile.definition_json).unwrap();
             validate_definition(&definition).unwrap();
         }
+        assert_eq!(failure_ids(&db).await, []);
 
-        assert_eq!(
-            failure_ids(&db).await,
-            [row(700, "not_game", true), row(900, "no_server", true)]
-        );
-        let rows = failures(&db).await;
-        assert_eq!(rows[0].next_recheck_at, None);
-        assert!(
-            rows[1].next_recheck_at.is_some(),
-            "a missing server is rechecked later"
-        );
-        assert_eq!(mock.hits("info:301"), 0, "left out by name, never fetched");
-
-        // Excluded and imported apps are not fetched again.
+        // Nothing is fetched or added again.
         let requests = || mock.hits.lock().unwrap().values().sum::<usize>();
         let before = requests();
         let second = steam.sync(&cancel).await.unwrap();
-        assert_eq!(
-            (second.imported, second.existing, second.skipped),
-            (0, 3, 2),
-            "{second}"
-        );
+        assert_eq!((second.imported, second.existing), (0, 8), "{second}");
+        assert_eq!((second.completed, second.differing), (0, 0), "{second}");
         assert_eq!(requests(), before);
-        assert_eq!(all_games(&db).await.len(), 3);
+        assert_eq!(all_games(&db).await.len(), 8);
     })
     .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_filter_settings_narrow_the_list() {
+async fn a_catalogue_of_an_earlier_sync_stays_and_gets_the_missing_servers() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
-        let steam = catalogue(&db, &mock).await.with_filters(SteamFilters {
-            rules: MatchRules::new(&["zap dedicated".to_owned(), "trailer".to_owned()], &[]),
-            mode: FilterMode::Lenient,
-        });
+        // An earlier sync kept one server per game, under the name of the game.
+        let mut floor = game("steam", Some(215_350), "110");
+        floor.name = "Killing Floor".into();
+        floor.slug = "killing-floor".into();
+        floor.steam_app_id = Some(1250);
+        // It knew no system for some, and took those of the game's client for others.
+        let mut valheim = game("steam", Some(896_660), "");
+        valheim.name = "Valheim, ours".into();
+        valheim.slug = "valheim".into();
+        valheim.description = "Edited".into();
+        (valheim.supports_windows, valheim.supports_linux) = (false, false);
+        // Somebody else's game has the slug an entry of the list would get.
+        let mut taken = game("manual", None, "");
+        taken.name = "Taken".into();
+        taken.slug = "qux".into();
+        for row in [&floor, &valheim, &taken] {
+            add(&db, row).await;
+        }
+
+        let steam = catalogue(&db, &mock).await;
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        // Lenient mode takes the server that Steam calls a demo.
-        assert_eq!(
-            (report.imported, report.filtered, report.no_server),
-            (2, 4, 0),
-            "{report}"
+        assert_eq!((report.existing, report.imported), (2, 6), "{report}");
+        assert_eq!((report.completed, report.differing), (1, 1), "{report}");
+        let text = report.to_string();
+        assert!(
+            text.contains("1 name other operating systems than the list"),
+            "{text}"
         );
-        let names: Vec<String> = all_games(&db).await.into_iter().map(|g| g.name).collect();
-        assert_eq!(names, ["Trailer Park", "Zap"]);
+
+        let repo = SqlGameRepo::new(db.clone());
+        assert_eq!(repo.get(&floor.id).await.unwrap(), floor, "untouched");
+        let after = repo.get(&valheim.id).await.unwrap();
+        assert!(after.supports_windows && after.supports_linux);
+        assert_eq!(
+            (after.name, after.description),
+            (valheim.name, valheim.description)
+        );
+        let found = entries(&db).await;
+        let added = |name: &str| found.iter().find(|e| e.0 == name).cloned();
+        assert_eq!(
+            added("Killing Floor (Linux)"),
+            Some(entry(
+                "Killing Floor (Linux)",
+                "killing-floor-linux",
+                215_360,
+                false,
+                true
+            ))
+        );
+        assert_eq!(
+            added("Killing Floor (Windows)"),
+            None,
+            "it is there as Killing Floor"
+        );
+        assert_eq!(added("Qux"), Some(entry("Qux", "qux-701", 701, true, true)));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_name_patterns_leave_entries_out() {
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        let patterns = ["windows".to_owned(), "store page".to_owned()];
+        let steam = catalogue(&db, &mock)
+            .await
+            .with_matcher(Matcher::new(&patterns));
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!((report.imported, report.filtered), (5, 3), "{report}");
+        assert_eq!(mock.hits("info:215350"), 0, "left out before any request");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mirror_that_does_not_answer_holds_nothing_up() {
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        let ids = SERVERS.iter().map(|(server, ..)| *server);
+        mock.broken_info.lock().unwrap().extend(ids);
+        let steam = catalogue(&db, &mock).await;
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!((report.imported, report.errors), (8, 0), "{report}");
+        assert!(report.to_string().contains("api.steamcmd.net"), "{report}");
+        let asked: usize = SERVERS
+            .iter()
+            .map(|e| mock.hits(&format!("info:{}", e.0)))
+            .sum();
+        assert_eq!(asked, MAX_FAILED_IN_A_ROW, "it is not asked for every app");
+        assert!(
+            all_games(&db)
+                .await
+                .iter()
+                .all(|g| g.latest_version.is_empty())
+        );
     })
     .await;
 }
@@ -343,44 +469,18 @@ async fn the_filter_settings_narrow_the_list() {
 async fn a_single_failed_lookup_skips_only_that_game() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
-        mock.broken_info.lock().unwrap().push(101);
+        mock.broken_pages.lock().unwrap().push(1250);
         let steam = catalogue(&db, &mock).await;
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!((report.imported, report.errors), (2, 1), "{report}");
-        assert_eq!(failure_ids(&db).await[0], row(101, "error", false));
+        // One failure for the game, not one for each of its servers.
+        assert_eq!((report.imported, report.errors), (6, 1), "{report}");
+        assert_eq!(mock.hits("details:1250"), 1);
+        assert_eq!(failure_ids(&db).await, [(1250, false)]);
 
-        // The next run tries it again.
-        mock.broken_info.lock().unwrap().clear();
+        mock.broken_pages.lock().unwrap().clear();
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!((report.imported, report.errors), (1, 0), "{report}");
-        assert!(failure_ids(&db).await.iter().all(|(id, ..)| *id != 101));
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn apps_that_always_fail_do_not_stop_every_run() {
-    with_each_backend(|db, _| async move {
-        let mock = Mock::default();
-        let failing = i64::try_from(MAX_FAILED_IN_A_ROW).unwrap();
-        let mut servers: Vec<Entry> = (1..=failing)
-            .map(|i| (i, "Bad Dedicated Server", i + 1000, "Bad"))
-            .collect();
-        servers.push((896_660, "Valheim Dedicated Server", 892_970, "Valheim"));
-        mock.broken_info.lock().unwrap().extend(1..=failing);
-        let steam = catalogue(&db, &mock).await.with_servers(list(&servers));
-        for _ in 0..3 {
-            let error = steam.sync(&CancellationToken::new()).await.unwrap_err();
-            assert!(error.to_string().contains("api.steamcmd.net"), "{error}");
-            assert_eq!(all_games(&db).await.len(), 0);
-        }
-        // After three failures the apps are left out for a while and the rest gets its turn.
-        let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!(
-            (report.imported, report.skipped),
-            (1, MAX_FAILED_IN_A_ROW),
-            "{report}"
-        );
+        assert_eq!((report.imported, report.errors), (2, 0), "{report}");
+        assert_eq!(failure_ids(&db).await, [], "forgotten once it worked");
     })
     .await;
 }
@@ -390,13 +490,18 @@ async fn a_run_that_breaks_off_keeps_what_it_has() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         let failing = i64::try_from(MAX_FAILED_IN_A_ROW).unwrap();
-        let mut servers: Vec<Entry> = vec![(101, "Foo Game Dedicated Server", 100, "Foo Game")];
-        servers.extend((1..=failing).map(|i| (i + 1000, "Bad Dedicated Server", i + 2000, "Bad")));
-        servers.push((896_660, "Valheim Dedicated Server", 892_970, "Valheim"));
-        mock.broken_info
-            .lock()
-            .unwrap()
-            .extend((1..=failing).map(|i| i + 1000));
+        let names: Vec<&'static str> = (1..=failing)
+            .map(|i| &*Box::leak(format!("Bad {i}").into_boxed_str()))
+            .collect();
+        let mut servers: Vec<Entry> = vec![(101, 100, "Foo Game", LINUX)];
+        servers.extend(
+            (1..=failing)
+                .zip(names)
+                .map(|(i, name)| (i + 1000, i + 2000, name, LINUX)),
+        );
+        servers.push((896_660, 892_970, "Valheim", LINUX));
+        let broken = (1..=failing).map(|i| i + 2000);
+        mock.broken_pages.lock().unwrap().extend(broken);
         let steam = catalogue(&db, &mock).await.with_servers(list(&servers));
         let error = steam.sync(&CancellationToken::new()).await.unwrap_err();
         assert!(
@@ -405,6 +510,16 @@ async fn a_run_that_breaks_off_keeps_what_it_has() {
         );
         let names: Vec<String> = all_games(&db).await.into_iter().map(|g| g.name).collect();
         assert_eq!(names, ["Foo Game"]);
+        // Apps that keep failing are left out for a while, so a later run reaches the rest.
+        for _ in 0..2 {
+            steam.sync(&CancellationToken::new()).await.unwrap_err();
+        }
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!(
+            (report.imported, report.skipped),
+            (1, MAX_FAILED_IN_A_ROW),
+            "{report}"
+        );
     })
     .await;
 }

@@ -100,9 +100,8 @@ The config file holds what the server needs before it can start: addresses, the 
 | `hosts.default_visibility` | `private` | `public` or `private`: the visibility a newly enrolled host starts with; see [hosts](hosts.md#sharing-and-limits) |
 | `ui.banner_top`, `ui.banner_bottom` | off | Banners above and below the page content; only an Admin can change them; see [administer the server](admin.md#banners) |
 | `steam.sync_enabled` | `false` | Add the Steam games with a dedicated server that this release knows, once a day; only an Admin can change it; see [Steam sync](games.md#steam-sync) |
-| `steam.filter_mode` | `strict` | `strict` leaves out server apps that Steam lists as a demo, DLC, soundtrack or video; `lenient` accepts every type; only an Admin can change it |
 | `steam.images_enabled` | `true` | Fetch the default images of games with a Steam app id from Steam and keep a copy on this server; off keeps the copies already stored; only an Admin can change it; see [images](games.md#images) |
-| `steam.server_name_patterns`, `steam.excluded_name_patterns` | built-in lists | Phrases a server's name must contain and words that leave out beta, demo and tool builds; they narrow the list the release knows; only an Admin can change them |
+| `steam.excluded_name_patterns` | empty | Words or phrases; the Steam sync leaves out an entry whose name, game or server contains one; only an Admin can change it |
 | `profiles.max_file_bytes` | `10485760` | Largest profile document and raw config file, 1 KiB to 1 GiB; only an Admin can change it |
 | `profiles.auto_cleanup` | `true` | Delete shared profiles that allow it once unused for 30 days; see [profiles](profiles.md#automatic-cleanup) |
 | `ports.reachability_probe` | `false` | Let a port test probe the host's public addresses from the server; see [ports](game-servers.md#ports-and-firewall) |

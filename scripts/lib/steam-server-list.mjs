@@ -16,7 +16,7 @@ export const SOURCES = Object.freeze({
 	info: "https://api.steamcmd.net/v1/info/",
 });
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 /** Share of the current entries that may disappear before a refresh stops. */
 export const MAX_DROP = 0.05;
 /** A complete community copy holds far more apps than this. */
@@ -25,8 +25,19 @@ const USER_AGENT = "steam-server-list-updater/1.0 (maintenance script, few reque
 const CONFIRM_BATCH = 100;
 const MAX_NAME = 128;
 const MAX_APP_ID = 2 ** 32 - 1;
-/** `app_type` of a released or upcoming game in Valve's answer. */
+/** Far above the ids Steam gives to new apps; the few higher ones are its own. */
+const MAX_NEW_APP = 10_000_000;
+/** `app_type` of a released or upcoming game, and of a tool, in Valve's answer. */
 const TYPE_GAME = 1;
+const TYPE_TOOL = 4;
+/** The operating systems an entry can name, in the order of the file. */
+export const SYSTEMS = Object.freeze(["windows", "linux"]);
+const SYSTEM_NAMES = Object.freeze({ windows: "Windows", linux: "Linux" });
+/** Steam's own runtime files; they come with every kind of app and say nothing about it. */
+const SHARED_APPS = new Set([1002, 1007, 228980]);
+const SHARED_DEPOTS = new Set([1004, 1005, 1006]);
+/** Smaller depots are placeholders without a server in them. */
+const MIN_DEPOT = MIB;
 
 /** A problem the maintainer has to look at; the message is all they need. */
 export class ListError extends Error {}
@@ -136,23 +147,20 @@ export class PoliteClient {
 	}
 }
 
-/** The name rules of the server's sync, with the phrases read from its source so they cannot drift. */
+/** Tells by name which apps may be servers and which are test builds. */
 export class NameRules {
-	constructor(servers, excluded) {
-		this.servers = servers;
-		this.excluded = excluded;
+	static #BUILDS = ["beta", "test", "demo", "playtest", "experimental", "soundtrack", "sdk", "editor", "developer build", "dev build"];
+	/** Words that only say what kind of server app it is. */
+	static #EXTRA = ["dedicated", "server", "dedicatedserver", "linux", "windows", "win32", "win64"];
+
+	/** Whether `name` calls the app a dedicated server, which needs no further proof. */
+	isDedicated(name) {
+		return /dedicated ?server/i.test(name);
 	}
 
-	static fromRust(source) {
-		const list = (name) => {
-			const match = new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`).exec(source);
-			const items = [...(match?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-			if (items.length === 0) {
-				throw new ListError(`the sync source no longer declares ${name}`);
-			}
-			return items;
-		};
-		return new NameRules(list("DEFAULT_SERVER_PATTERNS"), list("DEFAULT_EXCLUDED_PATTERNS"));
+	/** Whether `name` may be the name of a server; Valve has to call such an app a tool. */
+	isServer(name) {
+		return /server|serveur|servidor|dedicated|服务器|伺服器|サーバー|서버|сервер/iu.test(name.replace(/observer/gi, ""));
 	}
 
 	static words(name) {
@@ -162,29 +170,17 @@ export class NameRules {
 			.filter(Boolean);
 	}
 
-	isServer(name) {
-		const lower = name.toLowerCase();
-		return this.servers.some((phrase) => lower.includes(phrase));
-	}
-
-	/** The words of `name` without the first server phrase, joined by spaces. */
+	/** The words of `name` without those that only mark a server app, joined by spaces. */
 	base(name) {
-		const words = NameRules.words(name);
-		for (const phrase of this.servers) {
-			const run = NameRules.words(phrase);
-			const at = words.findIndex((_, i) => run.every((word, j) => words[i + j] === word));
-			if (at >= 0) {
-				words.splice(at, run.length);
-				break;
-			}
-		}
-		return words.join(" ");
+		return NameRules.words(name)
+			.filter((word) => !NameRules.#EXTRA.includes(word))
+			.join(" ");
 	}
 
 	/** Whether `name` marks a beta, demo, test or tool build. */
 	isBuild(name) {
 		const text = ` ${NameRules.words(name).join(" ")} `;
-		return [...this.excluded, "developer build", "dev build"].some((phrase) => text.includes(` ${NameRules.words(phrase).join(" ")} `));
+		return NameRules.#BUILDS.some((phrase) => text.includes(` ${phrase} `));
 	}
 }
 
@@ -220,12 +216,23 @@ export class AppList {
 		return new AppList(apps, malformed);
 	}
 
-	/** Ids of the server apps by name, ascending. */
+	/** Ids of the apps whose name allows a server, ascending. */
 	servers(rules) {
 		return [...this.apps]
 			.filter(([, name]) => rules.isServer(name))
 			.map(([id]) => id)
 			.sort((a, b) => a - b);
+	}
+
+	/** Ids below the highest one that the copy does not name; Steam hands out multiples of ten. */
+	gaps() {
+		let last = 0;
+		for (const id of this.apps.keys()) {
+			if (id > last && id < MAX_NEW_APP) {
+				last = id;
+			}
+		}
+		return Array.from({ length: Math.floor(last / 10) }, (_, i) => (i + 1) * 10).filter((id) => !this.apps.has(id));
 	}
 
 	/** Ids per name for the apps that are no servers, limited to the names in `wanted`. */
@@ -235,9 +242,9 @@ export class AppList {
 			if (rules.isServer(name)) {
 				continue;
 			}
-			const base = rules.base(name);
-			if (wanted.has(base)) {
-				index.set(base, [...(index.get(base) ?? []), id]);
+			const words = NameRules.words(name).join(" ");
+			if (wanted.has(words)) {
+				index.set(words, [...(index.get(words) ?? []), id]);
 			}
 		}
 		return index;
@@ -291,6 +298,11 @@ export class Valve {
 		return this.#known.get(id) ?? null;
 	}
 
+	/** Whether Valve calls the app a tool, as it does with most dedicated servers. */
+	isTool(id) {
+		return this.get(id)?.type === TYPE_TOOL;
+	}
+
 	/** The app when Valve says it is a game. */
 	game(id) {
 		const app = this.get(id);
@@ -298,24 +310,101 @@ export class Valve {
 	}
 }
 
-/** Reads the parent of an app from the mirror of SteamCMD's app info. */
+/** What Steam's app info says about a server app. */
+export class AppInfo {
+	constructor(data) {
+		const record = (value) => (value !== null && typeof value === "object" ? value : {});
+		const common = record(data?.common);
+		/** Whether Steam shows the app to everybody; without that nothing below is known. */
+		this.known = data?.common !== undefined && data?._missing_token !== true;
+		this.parent = appId(common.parent);
+		this.listed = AppInfo.#systems(common.oslist);
+		const filled = Object.entries(record(data?.depots))
+			.filter(([id, depot]) => appId(id) !== null && !SHARED_DEPOTS.has(appId(id)) && !depot?.dlcappid && AppInfo.#hasFiles(depot))
+			.map(([, depot]) => AppInfo.#systems(depot?.config?.oslist));
+		/** Systems with files of their own. */
+		this.depots = SYSTEMS.filter((system) => filled.some((list) => list.length === 1 && list[0] === system));
+		/** Whether there are files that Steam sends to every system. */
+		this.plainDepot = filled.some((list) => list.length !== 1);
+		/** Whether the public branch holds anything to install. */
+		this.installable = filled.length > 0;
+		const launch = Object.values(record(record(data?.config).launch));
+		this.launch = SYSTEMS.filter((system) => launch.some((entry) => AppInfo.#starts(entry, system)));
+		/** Steam lets an account that does not own the game download the app. */
+		this.free = String(common.freetodownload ?? "") === "1";
+	}
+
+	/** Whether `depot` brings files of the server, its own or those of the game, not only placeholders. */
+	static #hasFiles(depot) {
+		const from = appId(depot?.depotfromapp);
+		if (SHARED_APPS.has(from)) {
+			return false;
+		}
+		const manifest = depot?.manifests?.public;
+		const size = Number(manifest?.size);
+		// Neither the depots of another app nor old answers name a size.
+		return Number.isFinite(size) ? size >= MIN_DEPOT : Boolean(manifest) || from !== null;
+	}
+
+	static #systems(list) {
+		const names = typeof list === "string" ? list.split(",").map((name) => name.trim()) : [];
+		return SYSTEMS.filter((system) => names.includes(system));
+	}
+
+	static #starts(entry, system) {
+		const named = entry?.config?.oslist;
+		if (named) {
+			return AppInfo.#systems(named).includes(system);
+		}
+		const file = typeof entry?.executable === "string" ? entry.executable.toLowerCase().trim() : "";
+		return (system === "windows" ? /\.(exe|bat|cmd)$/ : /\.(sh|x86|x86_64|x64)$/).test(file);
+	}
+
+	/**
+	 * The systems the server runs on and what that rests on, strongest first: files for one system, a
+	 * system in the name, the systems Steam lists, the launch entries. Several servers of a game often
+	 * share one description, so the name says more than the list. `systems` is empty when nothing tells.
+	 */
+	systems(name) {
+		const union = (...lists) => SYSTEMS.filter((system) => lists.some((list) => list.includes(system)));
+		if (this.depots.length > 0) {
+			// Files for every system can hold the server of a system that Steam lists as well.
+			const systems = this.plainDepot ? union(this.depots, this.listed) : this.depots;
+			return { systems, evidence: systems.length === this.depots.length ? "files" : "files and system list" };
+		}
+		const words = NameRules.words(name);
+		const named = SYSTEMS.filter((system) => words.some((word) => word === system || (system === "windows" && /^win(32|64)$/.test(word))));
+		if (named.length > 0) {
+			return { systems: named, evidence: "name" };
+		}
+		if (this.listed.length > 0) {
+			return { systems: this.listed, evidence: "system list" };
+		}
+		return { systems: this.launch, evidence: this.launch.length > 0 ? "launch entries" : "nothing" };
+	}
+}
+
+/** Reads app info from the mirror of SteamCMD's answers. */
 export class Mirror {
 	constructor(client, url = SOURCES.info) {
 		this.client = client;
 		this.url = url;
 	}
 
-	async parent(id) {
+	async info(id) {
 		const body = await this.client.get(`${this.url}${id}`, 4 * MIB);
 		try {
-			return appId(JSON.parse(body)?.data?.[id]?.common?.parent);
+			return new AppInfo(JSON.parse(body)?.data?.[id]);
 		} catch {
 			throw new ListError(`the app info of ${id} is not JSON`);
 		}
 	}
 }
 
-/** The hand-kept decisions: pairs nothing else finds, and servers that stay out. */
+/**
+ * The hand-kept decisions: pairs that count whatever their names say, with a name or systems of their
+ * own where the sources are silent or wrong, and servers that stay out.
+ */
 export class Overrides {
 	constructor({ pairs = [], exclude = [] } = {}) {
 		this.pairs = new Map(pairs.map((p) => [p.server_app_id, p]));
@@ -328,65 +417,97 @@ export class Overrides {
 		if (!valid) {
 			throw new ListError("the overrides need unique server ids, game ids and a reason for each entry");
 		}
+		for (const pair of pairs) {
+			const systems = pair.systems === undefined || (Array.isArray(pair.systems) && pair.systems.length > 0 && SYSTEMS.filter((s) => pair.systems.includes(s)).join() === pair.systems.join());
+			if (!systems || (pair.name !== undefined && (pair.name === "" || cleanName(pair.name) !== pair.name))) {
+				throw new ListError(`the override of ${pair.server_app_id} has an unusable name or systems other than ${SYSTEMS.join(", ")}`);
+			}
+		}
 	}
 }
 
 /** Turns the three sources into entries and a list of what needs a person. */
 export class ListBuilder {
-	constructor({ apps, valve, mirror, rules, overrides, log = () => {} }) {
-		Object.assign(this, { apps, valve, mirror, rules, overrides, log });
+	/** `listed` holds the server ids of the current list; they stay candidates whatever the copy knows. */
+	constructor({ apps, valve, mirror, rules, overrides, listed = [], log = () => {} }) {
+		Object.assign(this, { apps, valve, mirror, rules, overrides, listed, log });
 	}
 
-	/** `{ entries, unresolved, excluded }`, each sorted by server id. */
+	/** Asks Valve about every id the community copy lacks, which is slow, and adds what it names. */
+	async fillGaps() {
+		const gaps = this.apps.gaps();
+		this.log(`asking Valve about ${gaps.length} ids that the community copy lacks`);
+		await this.valve.load(gaps);
+		for (const app of gaps.map((id) => this.valve.get(id)).filter(Boolean)) {
+			this.apps.apps.set(app.id, app.name);
+		}
+	}
+
+	/** `{ entries, unresolved, excluded, evidence }`, sorted by server id; `evidence` says per entry what its systems rest on. */
 	async build() {
 		const { rules, overrides, valve } = this;
-		const ids = [...new Set([...this.apps.servers(rules), ...overrides.pairs.keys()])].filter((id) => !overrides.exclude.has(id)).sort((a, b) => a - b);
-		this.log(`${ids.length} apps are servers by name; confirming them with Valve`);
+		const ids = [...new Set([...this.apps.servers(rules), ...this.listed, ...overrides.pairs.keys()])].filter((id) => !overrides.exclude.has(id)).sort((a, b) => a - b);
+		this.log(`${ids.length} apps may be servers by name; confirming them with Valve`);
 		await valve.load(ids);
 		const unresolved = [];
 		const note = (id, why) => unresolved.push({ id, name: valve.get(id)?.name ?? this.apps.apps.get(id) ?? "", why });
 		const named = [];
 		for (const id of ids) {
 			const app = valve.get(id);
-			if (app && rules.isServer(app.name)) {
+			const known = this.apps.apps.get(id) ?? "";
+			if (app && (overrides.pairs.has(id) || rules.isDedicated(app.name) || (rules.isServer(app.name) && valve.isTool(id)))) {
 				named.push(app);
-			} else {
+			} else if (rules.isDedicated(known) || overrides.pairs.has(id)) {
 				note(id, app ? "Valve's name is no server name" : "Valve does not name it");
 			}
 		}
 
-		this.log("reading the parents");
-		const parents = new Map();
+		this.log(`reading the app info of ${named.length} servers`);
+		const infos = new Map();
 		for (const [done, app] of named.entries()) {
-			if (!overrides.pairs.has(app.id)) {
-				parents.set(app.id, await this.mirror.parent(app.id));
-			}
+			infos.set(app.id, await this.mirror.info(app.id));
 			if (done > 0 && done % 100 === 0) {
 				this.log(`${done} of ${named.length} read`);
 			}
 		}
 		const sameName = this.apps.byName(rules, new Set(named.map((app) => rules.base(app.name)).filter(Boolean)));
-		await valve.load([...[...overrides.pairs.values()].map((p) => p.game_app_id), ...[...parents.values()].filter(Boolean), ...[...sameName.values()].flat()]);
+		await valve.load([...[...overrides.pairs.values()].map((p) => p.game_app_id), ...[...infos.values()].map((info) => info.parent).filter(Boolean), ...[...sameName.values()].flat()]);
 
-		const pairs = [];
+		const found = [];
 		for (const server of named) {
-			const found = this.#gameOf(server, parents.get(server.id), sameName.get(rules.base(server.name)) ?? []);
-			if (typeof found === "string") {
-				note(server.id, found);
+			const info = infos.get(server.id);
+			const pinned = overrides.pairs.get(server.id);
+			const game = this.#gameOf(server, info.parent, sameName.get(rules.base(server.name)) ?? []);
+			if (typeof game === "string") {
+				note(server.id, game);
+			} else if (!info.known && !pinned?.systems) {
+				note(server.id, `its app info is not public, game ${game.id} (${game.name}); an override can name its systems`);
+			} else if (!info.installable && !pinned?.systems) {
+				note(server.id, `nothing to install in its public branch, game ${game.id} (${game.name})`);
 			} else {
-				pairs.push({ server, game: found });
+				const { systems, evidence } = pinned?.systems ? { systems: pinned.systems, evidence: "by hand" } : info.systems(server.name);
+				if (systems.length === 0) {
+					note(server.id, `no source tells its system, game ${game.id} (${game.name})`);
+				} else {
+					found.push({ server, game, systems, evidence, free: info.free, pinned });
+				}
 			}
 		}
-		const entries = this.#onePerGame(pairs, note);
+		const kept = this.#perGame(found, note).sort((a, b) => a.server.id - b.server.id);
 		const byId = (a, b) => a.id - b.id;
-		return { entries, unresolved: unresolved.sort(byId), excluded: [...overrides.exclude.values()] };
+		return {
+			entries: kept.map(({ server, game, systems, name }) => ({ server_app_id: server.id, server_name: server.name, game_app_id: game.id, game_name: game.name, systems, ...(name && name !== game.name ? { name } : {}) })),
+			evidence: kept.map(({ server, evidence, free }) => ({ id: server.id, evidence, free })),
+			unresolved: unresolved.sort(byId),
+			excluded: [...overrides.exclude.values()],
+		};
 	}
 
 	/** The game of `server`, or why there is none. */
 	#gameOf(server, parent, sameName) {
 		const pinned = this.overrides.pairs.get(server.id);
 		if (pinned) {
-			return this.valve.game(pinned.game_app_id) ?? "the game of its override is no game";
+			return this.valve.get(pinned.game_app_id) ?? "Valve does not name the game of its override";
 		}
 		const exact = sameName.map((id) => this.valve.game(id)).filter(Boolean);
 		const game = this.valve.game(parent) ?? (exact.length === 1 ? exact[0] : null);
@@ -403,27 +524,31 @@ export class ListBuilder {
 		return game;
 	}
 
-	/** The catalogue holds one server app per game: a pinned pair wins, then the one named after the game. */
-	#onePerGame(pairs, note) {
+	/**
+	 * Names the servers of each game. Servers for different systems all stay and carry the system in
+	 * their name. Of servers that share a system a person picks: pinned ones win, then the only one
+	 * named after the game.
+	 */
+	#perGame(found, note) {
 		const groups = new Map();
-		for (const pair of pairs) {
+		for (const pair of found) {
 			groups.set(pair.game.id, [...(groups.get(pair.game.id) ?? []), pair]);
 		}
 		const kept = [];
 		for (const group of groups.values()) {
-			const pinned = group.filter((p) => this.overrides.pairs.has(p.server.id));
-			const named = group.filter((p) => this.rules.base(p.server.name) === this.rules.base(p.game.name));
-			const winner = [pinned, named, group].find((list) => list.length === 1)?.[0];
-			if (winner) {
-				kept.push(winner);
+			const pinned = group.filter((p) => p.pinned);
+			const named = group.filter((p) => this.rules.base(p.server.name) === NameRules.words(p.game.name).join(" "));
+			const apart = (list) => list.length > 0 && SYSTEMS.every((system) => list.filter((p) => p.systems.includes(system)).length <= 1);
+			const winners = [group, pinned, named].find(apart) ?? (pinned.length > 0 && pinned.every((p) => p.pinned.name) ? pinned : []);
+			for (const pair of winners) {
+				const own = winners.length > 1 ? `${pair.game.name} (${pair.systems.map((system) => SYSTEM_NAMES[system]).join(", ")})` : pair.game.name;
+				kept.push({ ...pair, name: pair.pinned?.name ?? own });
 			}
-			for (const pair of group.filter((p) => p !== winner)) {
-				note(pair.server.id, `another server of ${pair.game.id} (${pair.game.name})${winner ? `, which has ${winner.server.id}` : ", none stands out"}`);
+			for (const pair of group.filter((p) => !winners.includes(p))) {
+				note(pair.server.id, `another server of ${pair.game.id} (${pair.game.name})${winners.length > 0 ? `, which has ${winners.map((p) => p.server.id).join(", ")}` : ", none stands out"}`);
 			}
 		}
-		return kept
-			.map(({ server, game }) => ({ server_app_id: server.id, server_name: server.name, game_app_id: game.id, game_name: game.name }))
-			.sort((a, b) => a.server_app_id - b.server_app_id);
+		return kept;
 	}
 }
 

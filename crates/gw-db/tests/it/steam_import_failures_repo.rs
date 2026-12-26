@@ -105,7 +105,7 @@ async fn put_setting(db: &Db, key: &str, json: Option<&str>, secret: Option<&str
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_upgrade_removes_the_web_api_key_and_old_verdicts() {
+async fn the_upgrade_removes_retired_settings_and_old_verdicts() {
     with_each_backend(|db, backend| async move {
         let secrets = SqlSecretRepo::new(db.clone());
         let secret = |marker: u8| SecretRow {
@@ -122,6 +122,9 @@ async fn the_upgrade_removes_the_web_api_key_and_old_verdicts() {
         put_setting(&db, "steam.web_api_key", None, Some(&retired.id)).await;
         put_setting(&db, "smtp.password", None, Some(&other.id)).await;
         put_setting(&db, "steam.sync_enabled", Some("true"), None).await;
+        put_setting(&db, "steam.filter_mode", Some(r#""lenient""#), None).await;
+        put_setting(&db, "steam.server_name_patterns", Some(r#"["x"]"#), None).await;
+        put_setting(&db, "steam.excluded_name_patterns", Some(r#"["y"]"#), None).await;
         let failures = SqlSteamImportFailureRepo::new(db.clone());
         failures
             .upsert(&row(258_550, "no_server", true, Some(T1)))
@@ -153,7 +156,15 @@ async fn the_upgrade_removes_the_web_api_key_and_old_verdicts() {
                 .into_iter()
                 .map(|s| s.key)
                 .collect();
-            assert_eq!(keys, ["smtp.password", "steam.sync_enabled"], "{backend:?}");
+            assert_eq!(
+                keys,
+                [
+                    "smtp.password",
+                    "steam.excluded_name_patterns",
+                    "steam.sync_enabled"
+                ],
+                "{backend:?}"
+            );
             assert!(matches!(
                 secrets.get(&retired.id).await,
                 Err(DbError::NotFound)

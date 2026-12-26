@@ -1,6 +1,8 @@
 //! `GameServerRepo` and `FavoriteRepo` conformance on every available backend.
 #![allow(clippy::expect_used)]
 
+use crate::harness::with_each_backend;
+
 use gw_db::repo::favorites::{FavoriteRepo, SqlFavoriteRepo};
 use gw_db::repo::game_servers::{
     DESIRED_RUNNING, DESIRED_STOPPED, GameServerQuery, GameServerRepo, GameServerRow, Ports,
@@ -405,3 +407,59 @@ repo_suite!(favorite_repo_suite, |db: Db| async move {
         .expect("delete");
     assert_eq!(repo.server_ids(&f.user).await.expect("gone").len(), 0);
 });
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_cannot_lose_the_system_of_a_host_with_its_servers() {
+    with_each_backend(|db, _| async move {
+        let fx = fixture(&db).await;
+        let games = SqlGameRepo::new(db.clone());
+        let servers = SqlGameServerRepo::new(db.clone());
+        let override_id = profile(&db, &fx.game, "server").await;
+        let busy = server(&fx, "busy", &override_id);
+        add(&db, &busy).await.expect("server");
+        assert_eq!(
+            games.systems_in_use().await.expect("in use"),
+            [(fx.game.clone(), "linux".to_owned())]
+        );
+        let placement = {
+            let (repo, game, host) = (servers.clone(), fx.game.clone(), fx.host.clone());
+            db.tx(move |tx| Box::pin(async move { repo.placement_in(tx, &game, &host).await }))
+                .await
+                .expect("placement")
+        };
+        assert_eq!(
+            (placement.supports_windows, placement.supports_linux),
+            (true, true)
+        );
+        assert_eq!(placement.os, "linux");
+
+        let set = |windows: bool, linux: bool| {
+            let (db, games, id) = (db.clone(), games.clone(), fx.game.clone());
+            async move {
+                let mut game = games.get(&id).await.expect("game");
+                game.supports_windows = windows;
+                game.supports_linux = linux;
+                game.name = format!("{windows} {linux}");
+                tx(&db, move |tx| {
+                    Box::pin(async move { games.update_in(tx, &game).await })
+                })
+                .await
+            }
+        };
+        assert!(matches!(
+            set(true, false).await,
+            Err(DbError::SystemInUse("linux"))
+        ));
+        let kept = games.get(&fx.game).await.expect("game");
+        assert_eq!((kept.name.as_str(), kept.supports_linux), ("Game", true));
+        set(false, true).await.expect("no server runs on Windows");
+        let gone = busy.id;
+        tx(&db, move |tx| {
+            Box::pin(async move { servers.delete_in(tx, &gone).await })
+        })
+        .await
+        .expect("delete");
+        set(true, false).await.expect("no server is left");
+    })
+    .await;
+}

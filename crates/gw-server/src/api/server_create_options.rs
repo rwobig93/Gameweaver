@@ -9,7 +9,7 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use gw_db::DbError;
-use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_gamedef::{Definition, Placeholder};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::openapi::{BadRequest, NotFound, Unauthorized};
 use crate::app::AppState;
+use crate::catalogue::systems::Systems;
 use crate::currency::Currency;
 use crate::error::ApiError;
 use crate::hosts::availability::{Free, Need, Reason, Standing, open_to};
@@ -197,14 +198,6 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
     out
 }
 
-fn supports(game: &GameRow, os: &str) -> Option<bool> {
-    match os {
-        "linux" => Some(game.supports_linux),
-        "windows" => Some(game.supports_windows),
-        _ => None,
-    }
-}
-
 fn port_preview(found: &Preview) -> PortPreview {
     match found {
         Preview::NotNeeded => PortPreview {
@@ -302,7 +295,7 @@ async fn options(
         } else if !row.enabled {
             Some("disabled")
         } else {
-            match supports(&game, &row.os) {
+            match Systems::of(&game).supports(&row.os) {
                 None => Some("os_unknown"),
                 Some(false) => Some("os_unsupported"),
                 Some(true) if status != "online" => Some("offline"),

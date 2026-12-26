@@ -1,11 +1,12 @@
-//! The `steam.sync` job: take the shipped list of games with a dedicated server, look the new
-//! ones up and import those that pass.
+//! The `steam.sync` job: add the entries of the shipped list that the catalogue lacks.
 //!
-//! The configured name patterns narrow the list first. The stages then run in order; each one
-//! fills in what the import needs and may turn candidates down, which the failure table records
-//! so later runs skip those apps before any request.
+//! The list is the authority: it says which servers exist, what the entries are called and which
+//! systems they support. The stages only look up details of new entries, so an app without a store
+//! page is added with less to show. An entry is known by its server app id; an existing one is
+//! left alone, except that one without any system gets those of the list.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -20,14 +21,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::SteamCatalogue;
 use super::client::{AppInfo, SteamClient, SteamError, StoreDetails, StoreLookup, clean_text};
-use super::failures::{FailureLog, FailureReason};
-use super::matcher::Matcher;
+use super::failures::FailureLog;
 use super::servers::{KnownServer, ServerList};
-use super::settings::FilterMode;
 use crate::auth::{now, timestamp};
-use crate::catalogue::games::{MAX_NAME, MAX_SLUG, Slug, list_json};
+use crate::catalogue::games::{MAX_NAME, Slug, list_json};
 use crate::catalogue::images::GameImages;
 use crate::catalogue::source::GameSource;
+use crate::catalogue::systems::Systems;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
 
@@ -38,11 +38,6 @@ const SYNC_TIMEOUT: Duration = Duration::from_hours(3);
 /// Failed requests in a row after which a run gives up on a source instead of recording a
 /// failure for every remaining app.
 pub const MAX_FAILED_IN_A_ROW: usize = 5;
-/// App types that are never a dedicated server, as the app info names them.
-const OTHER_TYPES: &[&str] = &[
-    "demo", "dlc", "music", "video", "series", "episode", "hardware",
-];
-
 /// An entry of the shipped list on its way through the stages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -54,23 +49,19 @@ pub struct Candidate {
     pub details: Option<StoreDetails>,
 }
 
-/// An app a stage turned down and why.
+/// An app whose details could not be read; the entry waits for a later run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejection {
     /// The app the failure is recorded for.
     pub app_id: i64,
     /// Its name.
     pub name: String,
-    /// Why it was turned down.
-    pub reason: FailureReason,
 }
 
 /// Everything a stage may look at.
 pub struct StageContext<'a> {
     /// The Steam client.
     pub client: &'a SteamClient,
-    /// How hard server apps are checked.
-    pub mode: FilterMode,
     /// Fires when the run is stopped.
     pub cancel: &'a CancellationToken,
 }
@@ -80,8 +71,10 @@ pub struct StageContext<'a> {
 pub struct StageOutput {
     /// Candidates that go to the next stage.
     pub kept: Vec<Candidate>,
-    /// Apps the stage turned down.
+    /// Apps the stage could not read.
     pub rejected: Vec<Rejection>,
+    /// Something the operator should know although the run goes on.
+    pub note: Option<String>,
     /// Why the stage could not finish. The run still adds what was kept and records what was
     /// turned down, so it makes progress and apps that always fail are excluded in time, and
     /// then fails with this error.
@@ -91,7 +84,7 @@ pub struct StageOutput {
 /// Boxed future of a [`SyncStage`].
 pub type StageFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<StageOutput>> + Send + 'a>>;
 
-/// One step of the sync's filter pipeline; it receives what the stage before kept.
+/// One step of the sync's lookups; it receives what the stage before kept.
 pub trait SyncStage: Send + Sync {
     /// Short name for reports.
     fn name(&self) -> &'static str;
@@ -101,7 +94,7 @@ pub trait SyncStage: Send + Sync {
 
 /// The stages the sync runs unless a feature replaces them.
 pub fn default_stages() -> Vec<Arc<dyn SyncStage>> {
-    vec![Arc::new(ServerInfoStage), Arc::new(StoreTypeStage)]
+    vec![Arc::new(ServerInfoStage), Arc::new(StoreDetailsStage)]
 }
 
 /// Decides when failed requests to one source end the run rather than only skip an app.
@@ -138,9 +131,8 @@ impl SourceHealth {
     }
 }
 
-/// Reads the server app's platforms and build from the app info mirror and, in strict mode,
-/// turns down apps whose type cannot be a server. A listed server needs no `Tool` type: some,
-/// such as the one of Rust, are plain games to Steam.
+/// Reads the public build of the server app from the app info mirror. The version check reads it
+/// again for every game with servers, so a mirror that does not answer holds nothing up.
 #[derive(Debug, Clone, Copy)]
 pub struct ServerInfoStage;
 
@@ -157,89 +149,75 @@ impl SyncStage for ServerInfoStage {
                 if cx.cancel.is_cancelled() {
                     anyhow::bail!("the sync was stopped");
                 }
-                let app_id = candidate.known.server_app_id;
-                let reject = |reason| Rejection {
-                    app_id,
-                    name: candidate.known.server_name.clone(),
-                    reason,
-                };
-                match cx.client.app_info(app_id).await {
-                    Ok(info) => {
-                        health.answered();
-                        let Some(info) = info else {
-                            out.rejected.push(reject(FailureReason::Error));
-                            continue;
-                        };
-                        let other = OTHER_TYPES
-                            .iter()
-                            .any(|kind| info.kind.eq_ignore_ascii_case(kind));
-                        if cx.mode == FilterMode::Strict && other {
-                            out.rejected.push(reject(FailureReason::NoServer));
-                            continue;
+                if out.note.is_none() {
+                    let app_id = candidate.known.server_app_id;
+                    match cx.client.app_info(app_id).await {
+                        Ok(info) => {
+                            health.answered();
+                            candidate.info = info;
                         }
-                        candidate.info = Some(info);
-                        out.kept.push(candidate);
-                    }
-                    Err(error) => {
-                        out.rejected.push(reject(FailureReason::Error));
-                        out.stopped = health.failed(app_id, &error);
-                        if out.stopped.is_some() {
-                            break;
+                        Err(error) => {
+                            out.note = health.failed(app_id, &error).map(|error| {
+                                format!(
+                                    "the newest version of some games is unknown for now: {error}"
+                                )
+                            });
                         }
                     }
                 }
+                out.kept.push(candidate);
             }
             Ok(out)
         })
     }
 }
 
-/// Keeps the candidates whose game the store lists as a game, and keeps its details.
+/// Reads the description, genres and makers of the game from its store page. Servers of one game
+/// share the answer.
 #[derive(Debug, Clone, Copy)]
-pub struct StoreTypeStage;
+pub struct StoreDetailsStage;
 
-impl SyncStage for StoreTypeStage {
+impl SyncStage for StoreDetailsStage {
     fn name(&self) -> &'static str {
-        "store type"
+        "store details"
     }
 
     fn run<'a>(&'a self, cx: &'a StageContext<'a>, candidates: Vec<Candidate>) -> StageFuture<'a> {
         Box::pin(async move {
             let mut out = StageOutput::default();
             let mut health = SourceHealth::new("store.steampowered.com");
+            // `None` for a game whose lookup failed.
+            let mut asked: HashMap<i64, Option<Option<StoreDetails>>> = HashMap::new();
             for mut candidate in candidates {
                 if cx.cancel.is_cancelled() {
                     anyhow::bail!("the sync was stopped");
                 }
                 let app_id = candidate.known.game_app_id;
-                let reject = |reason| Rejection {
-                    app_id,
-                    name: candidate.known.game_name.clone(),
-                    reason,
-                };
-                match cx.client.store_details(app_id).await {
-                    Ok(lookup) => {
-                        health.answered();
-                        match lookup {
-                            StoreLookup::Found(details) if details.kind == "game" => {
-                                candidate.details = Some(*details);
-                                out.kept.push(candidate);
-                            }
-                            StoreLookup::Found(_) => {
-                                out.rejected.push(reject(FailureReason::NotGame));
-                            }
-                            StoreLookup::Missing => {
-                                out.rejected.push(reject(FailureReason::Error));
+                if let Entry::Vacant(slot) = asked.entry(app_id) {
+                    match cx.client.store_details(app_id).await {
+                        Ok(answer) => {
+                            health.answered();
+                            slot.insert(Some(match answer {
+                                StoreLookup::Found(details) => Some(*details),
+                                StoreLookup::Missing => None,
+                            }));
+                        }
+                        Err(error) => {
+                            slot.insert(None);
+                            out.rejected.push(Rejection {
+                                app_id,
+                                name: candidate.known.game_name.clone(),
+                            });
+                            out.stopped = health.failed(app_id, &error);
+                            if out.stopped.is_some() {
+                                break;
                             }
                         }
                     }
-                    Err(error) => {
-                        out.rejected.push(reject(FailureReason::Error));
-                        out.stopped = health.failed(app_id, &error);
-                        if out.stopped.is_some() {
-                            break;
-                        }
-                    }
+                }
+                if let Some(Some(details)) = asked.get(&app_id) {
+                    candidate.details.clone_from(details);
+                    out.kept.push(candidate);
                 }
             }
             Ok(out)
@@ -252,55 +230,43 @@ impl SyncStage for StoreTypeStage {
 pub struct SyncReport {
     /// Entries of the shipped list.
     pub listed: usize,
-    /// Entries whose game or server app is in the catalogue already.
+    /// Entries whose server app is in the catalogue already.
     pub existing: usize,
+    /// Existing games without any system that got those of the list.
+    pub completed: usize,
+    /// Existing games whose systems are not those of the list; they stay as they are.
+    pub differing: usize,
     /// Entries the configured name patterns leave out.
     pub filtered: usize,
-    /// Entries skipped because the failure table excludes one of their apps.
+    /// Entries skipped because one of their apps failed earlier.
     pub skipped: usize,
     /// Games added to the catalogue.
     pub imported: usize,
-    /// Games the store does not list as a game.
-    pub not_game: usize,
-    /// Server apps of a type that is no dedicated server.
-    pub no_server: usize,
     /// Apps that could not be read or added.
     pub errors: usize,
-    /// What each stage kept and turned down.
-    pub stages: Vec<StageCount>,
-}
-
-/// What one stage of a run kept and turned down.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StageCount {
-    /// Stage name.
-    pub name: &'static str,
-    /// Candidates handed on.
-    pub kept: usize,
-    /// Apps turned down.
-    pub rejected: usize,
+    /// What the operator should know although the run went through.
+    pub notes: Vec<String>,
 }
 
 impl fmt::Display for SyncReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} imported; {} games on the list, {} already in the catalogue, {} left out by name, {} skipped after earlier failures, {} not games, {} no server, {} errors",
-            self.imported,
-            self.listed,
-            self.existing,
-            self.filtered,
-            self.skipped,
-            self.not_game,
-            self.no_server,
-            self.errors,
+            "{} added; {} servers on the list, {} already in the catalogue, {} left out by name, {} skipped after earlier failures, {} errors",
+            self.imported, self.listed, self.existing, self.filtered, self.skipped, self.errors,
         )?;
-        for stage in &self.stages {
+        if self.completed > 0 {
+            write!(f, "; {} got their operating systems", self.completed)?;
+        }
+        if self.differing > 0 {
             write!(
                 f,
-                "; {}: {} kept, {} turned down",
-                stage.name, stage.kept, stage.rejected
+                "; {} name other operating systems than the list and stay as they are",
+                self.differing
             )?;
+        }
+        for note in &self.notes {
+            write!(f, "; {note}")?;
         }
         Ok(())
     }
@@ -313,33 +279,39 @@ impl SteamCatalogue {
         let started = jiff::Timestamp::now();
         let log = FailureLog::new(self.db.clone());
         let skip = log.skipped(started).await?;
-        let filters = self.filters();
+        let matcher = self.matcher();
         let list = match &self.servers {
             Some(list) => list.clone(),
             None => ServerList::shipped()?,
         };
         let repo = SqlGameRepo::new(self.db.clone());
         let known = self.steam_games(&repo).await?;
-        let known: HashSet<i64> = known
-            .iter()
-            .flat_map(|g| [g.steam_app_id, g.steam_server_app_id])
-            .flatten()
-            .collect();
-        let matcher = Matcher::new(filters.rules);
+        let mut by_server: HashMap<i64, Vec<&GameRow>> = HashMap::new();
+        for game in &known {
+            if let Some(id) = game.steam_server_app_id {
+                by_server.entry(id).or_default().push(game);
+            }
+        }
         let mut report = SyncReport {
             listed: list.entries().len(),
             ..SyncReport::default()
         };
         let mut candidates = Vec::new();
         for entry in list.entries() {
-            let either = |ids: &HashSet<i64>| {
-                ids.contains(&entry.server_app_id) || ids.contains(&entry.game_app_id)
-            };
-            if either(&known) {
+            if let Some(games) = by_server.get(&entry.server_app_id) {
                 report.existing += 1;
+                for game in games {
+                    if !Systems::of(game).any() {
+                        self.complete(&repo, game, entry.systems).await?;
+                        report.completed += 1;
+                    } else if Systems::of(game) != entry.systems {
+                        tracing::info!(game = %game.slug, "the game names other systems than the list of Steam servers");
+                        report.differing += 1;
+                    }
+                }
             } else if !matcher.accepts(entry) {
                 report.filtered += 1;
-            } else if either(&skip) {
+            } else if skip.contains(&entry.server_app_id) || skip.contains(&entry.game_app_id) {
                 report.skipped += 1;
             } else {
                 candidates.push(Candidate {
@@ -351,26 +323,17 @@ impl SteamCatalogue {
         }
         let cx = StageContext {
             client: &self.client,
-            mode: filters.mode,
             cancel,
         };
         let mut stopped = None;
         for stage in &self.stages {
             let out = stage.run(&cx, candidates).await?;
-            report.stages.push(StageCount {
-                name: stage.name(),
-                kept: out.kept.len(),
-                rejected: out.rejected.len(),
-            });
             for rejection in &out.rejected {
-                match rejection.reason {
-                    FailureReason::NotGame => report.not_game += 1,
-                    FailureReason::NoServer => report.no_server += 1,
-                    FailureReason::Error => report.errors += 1,
-                }
-                log.record(rejection.app_id, &rejection.name, rejection.reason, started)
+                report.errors += 1;
+                log.record(rejection.app_id, &rejection.name, started)
                     .await?;
             }
+            report.notes.extend(out.note);
             stopped = stopped.or(out.stopped);
             candidates = out.kept;
         }
@@ -383,7 +346,7 @@ impl SteamCatalogue {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(app_id = candidate.known.game_app_id, %error, "cannot import a Steam game");
+                    tracing::warn!(app_id = candidate.known.server_app_id, %error, "cannot add a Steam game");
                     report.errors += 1;
                 }
             }
@@ -417,25 +380,33 @@ impl SteamCatalogue {
         Ok(rows)
     }
 
-    /// Add the game of `candidate`; a slug clash is resolved with the Steam app id.
+    /// Give an entry that supports no system those of the list.
+    async fn complete(
+        &self,
+        repo: &SqlGameRepo,
+        game: &GameRow,
+        systems: Systems,
+    ) -> Result<(), DbError> {
+        let (repo, mut row) = (repo.clone(), game.clone());
+        row.supports_windows = systems.windows;
+        row.supports_linux = systems.linux;
+        row.updated_at = timestamp(now());
+        self.db
+            .tx(move |tx| Box::pin(async move { repo.update_in(tx, &row).await }))
+            .await
+    }
+
+    /// Add the entry of `candidate`; a slug clash is resolved with the server app id.
     async fn import(&self, repo: &SqlGameRepo, candidate: &Candidate) -> Result<(), DbError> {
         let at = timestamp(now());
         let known = &candidate.known;
+        let has_page = candidate.details.is_some();
         let details = candidate.details.clone().unwrap_or_default();
         let info = candidate.info.clone().unwrap_or_default();
-        let name = [details.name.as_str(), known.game_name.as_str()]
-            .into_iter()
-            .map(|n| clean_text(n, MAX_NAME, false))
-            .find(|n| !n.is_empty())
-            .unwrap_or_else(|| format!("Steam app {}", known.game_app_id));
+        let name = clean_text(known.title(), MAX_NAME, false);
         let base_slug = Slug::from_name(&name).unwrap_or_else(|| "steam".to_owned());
         let list = |what: &str, items: &[String]| {
             list_json(what, items).unwrap_or_else(|_| "[]".to_owned())
-        };
-        let (windows, linux) = if info.windows || info.linux {
-            (info.windows, info.linux)
-        } else {
-            (details.windows, details.linux)
         };
         let mut row = GameRow {
             id: gw_db::new_id(),
@@ -445,15 +416,19 @@ impl SteamCatalogue {
             source_kind: GameSource::Steam.as_str().to_owned(),
             steam_app_id: Some(known.game_app_id),
             steam_server_app_id: Some(known.server_app_id),
-            supports_windows: windows,
-            supports_linux: linux,
+            supports_windows: known.systems.windows,
+            supports_linux: known.systems.linux,
             latest_version: String::new(),
             latest_version_checked_at: None,
             default_profile_id: None,
             // Links are for an admin's own images; the Steam ones are the default.
             cover_image_url: String::new(),
             header_image_url: String::new(),
-            store_url: format!("https://store.steampowered.com/app/{}", known.game_app_id),
+            store_url: if has_page {
+                format!("https://store.steampowered.com/app/{}", known.game_app_id)
+            } else {
+                String::new()
+            },
             created_at: at.clone(),
             updated_at: at.clone(),
             developers: list("developers", &details.developers),
@@ -495,10 +470,7 @@ impl SteamCatalogue {
                 .await;
             match result {
                 Err(DbError::Conflict) if attempt == 0 => {
-                    let suffix = format!("-{}", known.game_app_id);
-                    let keep = MAX_SLUG.saturating_sub(suffix.len());
-                    let stem: String = base_slug.chars().take(keep).collect();
-                    row.slug = format!("{}{suffix}", stem.trim_end_matches('-'));
+                    row.slug = Slug::numbered(&base_slug, known.server_app_id);
                 }
                 other => return other,
             }
@@ -507,7 +479,7 @@ impl SteamCatalogue {
     }
 }
 
-/// Imports games that have a dedicated server from Steam once a day, when the operator
+/// Adds the dedicated servers on Steam that this release knows once a day, when the operator
 /// turned `steam.sync_enabled` on.
 pub struct SteamSync {
     db: gw_db::Db,
@@ -545,7 +517,7 @@ impl Job for SteamSync {
     }
 
     fn description(&self) -> &'static str {
-        "Import games that have a dedicated server from Steam; runs only when steam.sync_enabled is on"
+        "Add the dedicated servers on Steam that this release knows to the catalogue; runs only when steam.sync_enabled is on"
     }
 
     fn schedule(&self) -> Schedule {

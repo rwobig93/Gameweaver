@@ -703,8 +703,7 @@ export interface paths {
 		};
 		/**
 		 * Steam apps the sync gave up on or is skipping.
-		 * @description Filters: `filter[reason]` (`not_game`, `no_server` or `error`) and
-		 *     `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
+		 * @description Filter: `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
 		 *     `app_id` or `failure_count`. Needs `game.manage`.
 		 */
 		get: operations["steam_failures_list"];
@@ -790,7 +789,8 @@ export interface paths {
 		get: operations["games_list"];
 		put?: never;
 		/**
-		 * Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`.
+		 * Add a game. A manual game needs no Steam ids; a Steam game needs `steam_server_app_id`. At
+		 *     least one of `supports_windows` and `supports_linux` must be true.
 		 *     Needs `game.manage`.
 		 */
 		post: operations["games_create"];
@@ -838,7 +838,11 @@ export interface paths {
 		delete: operations["games_delete"];
 		options?: never;
 		head?: never;
-		/** Change a game. Needs `game.manage`. */
+		/**
+		 * Change a game. Needs `game.manage`.
+		 * @description Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
+		 *     servers run.
+		 */
 		patch: operations["games_patch"];
 		trace?: never;
 	};
@@ -4106,7 +4110,7 @@ export interface components {
 			metadata?: components["schemas"]["BundleMetadata"];
 			/** @description Name shown in the UI. */
 			name: string;
-			/** @description Unique URL-safe name; the primary match key. */
+			/** @description Unique URL-safe name; matches a game whose dedicated server app is not known here. */
 			slug: string;
 			/** @description `steam` or `manual`. */
 			source_kind: string;
@@ -4117,7 +4121,7 @@ export interface components {
 			steam_app_id: number | null;
 			/**
 			 * Format: int64
-			 * @description Steam app id of the dedicated server; required for Steam games.
+			 * @description Steam app id of the dedicated server; required for Steam games and the primary match key.
 			 */
 			steam_server_app_id: number | null;
 			/** @description When the game last changed on the producing instance; informational on import. */
@@ -4139,9 +4143,9 @@ export interface components {
 			publishers?: string[];
 			/** @description Store page URL; empty when none. */
 			store_url?: string;
-			/** @description A Linux build exists. */
+			/** @description Servers can be created on Linux hosts. */
 			supports_linux?: boolean;
-			/** @description A Windows build exists. */
+			/** @description Servers can be created on Windows hosts; at least one system must be supported. */
 			supports_windows?: boolean;
 		};
 		/** @description The permission catalogue. */
@@ -4758,7 +4762,7 @@ export interface components {
 			name: string;
 			/** @description When an excluded app is tried again; null excludes it for good. */
 			next_recheck_at: string | null;
-			/** @description `not_game`, `no_server` or `error`. */
+			/** @description Always `error`: the store could not be read. */
 			reason: string;
 		};
 		/** @description An upload: one `file` field. */
@@ -4867,7 +4871,7 @@ export interface components {
 		GameRef: {
 			/** @description Name shown in the UI; informational. */
 			name?: string;
-			/** @description The game's slug; the first match key. */
+			/** @description The game's slug; matches a game whose dedicated server app is not known here. */
 			slug: string;
 			/** @description `steam` or `manual`; informational. */
 			source_kind?: string;
@@ -4878,7 +4882,7 @@ export interface components {
 			steam_app_id: number | null;
 			/**
 			 * Format: int64
-			 * @description Steam app id of the dedicated server; the second match key.
+			 * @description Steam app id of the dedicated server; the first match key.
 			 */
 			steam_server_app_id: number | null;
 		};
@@ -4928,9 +4932,9 @@ export interface components {
 			steam_server_app_id: number | null;
 			/** @description Store page URL; empty when none. */
 			store_url: string;
-			/** @description A Linux build exists. */
+			/** @description Servers can be created on Linux hosts. */
 			supports_linux: boolean;
-			/** @description A Windows build exists. */
+			/** @description Servers can be created on Windows hosts. */
 			supports_windows: boolean;
 			/** @description Last change. */
 			updated_at: string;
@@ -5598,7 +5602,7 @@ export interface components {
 				name: string;
 				/** @description When an excluded app is tried again; null excludes it for good. */
 				next_recheck_at: string | null;
-				/** @description `not_game`, `no_server` or `error`. */
+				/** @description Always `error`: the store could not be read. */
 				reason: string;
 			}[];
 			/**
@@ -5665,9 +5669,9 @@ export interface components {
 				steam_server_app_id: number | null;
 				/** @description Store page URL; empty when none. */
 				store_url: string;
-				/** @description A Linux build exists. */
+				/** @description Servers can be created on Linux hosts. */
 				supports_linux: boolean;
-				/** @description A Windows build exists. */
+				/** @description Servers can be created on Windows hosts. */
 				supports_windows: boolean;
 				/** @description Last change. */
 				updated_at: string;

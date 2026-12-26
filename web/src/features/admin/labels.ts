@@ -50,7 +50,6 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 	["smtp.tls_mode", "SMTP encryption"],
 	["smtp.trust_all_certificates", "Trust all SMTP certificates"],
 	["steam.excluded_name_patterns", "Excluded name patterns"],
-	["steam.server_name_patterns", "Dedicated server name patterns"],
 	["steam.sync_enabled", "Daily Steam sync"],
 	["ui.banner_bottom", "Bottom banner"],
 	["ui.banner_top", "Top banner"],

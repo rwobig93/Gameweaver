@@ -14,30 +14,11 @@ use crate::jobs::clock::stamp;
 pub const EXCLUDE_AFTER: i32 = 3;
 /// Time before an app that failed but is not excluded is tried again.
 pub const RETRY_AFTER: SignedDuration = SignedDuration::from_hours(24);
-/// Time before an excluded app, except a non-game, is tried again.
+/// Time before an excluded app is tried again.
 pub const RECHECK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 7);
 
-/// Why an app was not imported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailureReason {
-    /// The store says it is not a game (DLC, demo, soundtrack and so on).
-    NotGame,
-    /// The server app is of a type that is no dedicated server.
-    NoServer,
-    /// Fetching or reading the app failed.
-    Error,
-}
-
-impl FailureReason {
-    /// Stored and wire form.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NotGame => "not_game",
-            Self::NoServer => "no_server",
-            Self::Error => "error",
-        }
-    }
-}
+/// Why an app was not added: fetching or reading it failed. The table once held other reasons too.
+pub const REASON_ERROR: &str = "error";
 
 /// The failure table with the sync's exclusion rules.
 #[derive(Debug, Clone)]
@@ -63,33 +44,22 @@ impl FailureLog {
             .collect())
     }
 
-    /// Record one failure of `app_id`. A non-game, and a server app that is no dedicated
-    /// server, is excluded at once (the latter until the recheck time); any other reason
-    /// excludes the app after [`EXCLUDE_AFTER`] failures until the recheck time.
-    pub async fn record(
-        &self,
-        app_id: i64,
-        name: &str,
-        reason: FailureReason,
-        now: Timestamp,
-    ) -> Result<(), DbError> {
+    /// Record one failure of `app_id`; after [`EXCLUDE_AFTER`] of them the app is excluded until
+    /// the recheck time.
+    pub async fn record(&self, app_id: i64, name: &str, now: Timestamp) -> Result<(), DbError> {
         let count = self
             .repo
             .get(app_id)
             .await?
             .map_or(1, |row| row.failure_count.saturating_add(1));
-        let excluded = matches!(reason, FailureReason::NotGame | FailureReason::NoServer)
-            || count >= EXCLUDE_AFTER;
-        let next_recheck_at = match (reason, excluded) {
-            (FailureReason::NotGame, _) => None,
-            (_, true) => now.checked_add(RECHECK_AFTER).ok().map(stamp),
-            (_, false) => now.checked_add(RETRY_AFTER).ok().map(stamp),
-        };
+        let excluded = count >= EXCLUDE_AFTER;
+        let wait = if excluded { RECHECK_AFTER } else { RETRY_AFTER };
+        let next_recheck_at = now.checked_add(wait).ok().map(stamp);
         self.repo
             .upsert(&SteamImportFailureRow {
                 app_id,
                 name: super::client::clean_text(name, 128, false),
-                reason: reason.as_str().to_owned(),
+                reason: REASON_ERROR.to_owned(),
                 failure_count: count,
                 last_attempt_at: stamp(now),
                 next_recheck_at,

@@ -83,7 +83,7 @@ async fn new_game(world: &World, name: &str) -> String {
         Who::Admin,
         Method::POST,
         GAMES,
-        Some(json!({ "name": name, "source_kind": "manual" })),
+        Some(json!({ "name": name, "source_kind": "manual", "supports_linux": true })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{game}");
@@ -922,6 +922,8 @@ fn hostile_game(slug: &str, patch: Value) -> Value {
     for (key, value) in patch.as_object().unwrap() {
         game[key] = value.clone();
     }
+    // Every other field is fine, so a rejection is about the hostile one.
+    game["metadata"]["supports_linux"] = json!(true);
     game
 }
 

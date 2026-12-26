@@ -29,7 +29,8 @@ To create a game:
 1. Open **Games** and choose **Create game**
 2. Enter the **Name** and pick the **Source**. You cannot change the source later
 3. For Steam, enter the **Dedicated server app id**. The **Steam app id** of the game is optional
-4. Fill in the rest and choose **Create**
+4. Choose the operating systems the server runs on, at least one
+5. Fill in the rest and choose **Create**
 
 A manual game gets its files on its page. See [manual games](manual-games.md)
 
@@ -49,6 +50,10 @@ A manual game gets its files on its page. See [manual games](manual-games.md)
 The page also has **Profiles of this game**, **Export game**, and **Cost of one server** when [currency](currency.md) is on
 
 ![Game detail](../images/screenshots/game-detail.png)
+
+### Operating systems
+
+A server can only be placed on a host whose operating system its game supports. A system cannot be taken from a game while one of its servers is on a host that runs it. This also holds for imports and the upstream catalogue
 
 ## Remove a game
 
@@ -94,7 +99,7 @@ The server stores the images and the game details it reads from Steam. Gameweave
 
 ## Steam sync
 
-The sync adds the Steam games with a dedicated server that this Gameweaver release knows. It is off by default and needs no Steam account or key
+The sync adds the dedicated servers on Steam that this Gameweaver release knows, one entry for each server. It is off by default and needs no Steam account or key
 
 1. Open **Admin > Settings** and turn on **Daily Steam sync**
 2. To run it now, open **Admin > Jobs** and choose **Run now** on **Steam sync**
@@ -103,24 +108,20 @@ It then runs once a day. A Steam game page also has **Sync Steam catalogue**. Th
 
 - **Last run** on **Admin > Jobs** shows how many games were added, or why a run failed. A failed run keeps the games it added, and the next run continues
 - New games arrive with Gameweaver updates. To have one sooner, [add it yourself](#add-a-game)
-- DLC, soundtracks, demos and tools are never added
-- Games already in the catalogue are left alone
+- A game with separate servers for Windows and Linux gets two entries, such as **Killing Floor (Linux)** and **Killing Floor (Windows)**
+- The list of the release says which systems a server supports
+- Entries already in the catalogue stay as they are. Only one without any system gets those of the list
+- Some servers, such as DayZ, need a Steam account that owns the game. See [Steam accounts](steam.md#use-a-steam-account)
 - A new game gets an empty `default` profile. See [install discovery](profiles.md#install-discovery)
-- The sync stores the description, images, developers, publishers, genres, supported systems and version number
+- The sync stores the description, images, developers, publishers, genres and version number
 
-These settings leave out games the release knows. They cannot add others
-
-| Setting | What it does |
-| --- | --- |
-| **Dedicated server name patterns** | Only servers whose name contains one of these are added |
-| **Excluded name patterns** | Words such as beta or demo. A server is left out when only its own name or only the game's name has one |
-| **Steam filter mode** | `strict` (default) leaves out server apps that Steam lists as a demo, DLC, soundtrack or video; `lenient` accepts every type |
+To leave out entries, add words to **Excluded name patterns** (empty by default). An entry is left out when its name, the game's name or the server's name contains one of them
 
 The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-party service not run by Valve. It sends app ids, no account data. The default images also need `api.steampowered.com` and Steam's image hosts
 
 ### Why a game is missing
 
-`GET /api/v1/catalogue/steam/failures` lists apps that were tried and not added. A non-game is excluded for good; other apps are tried again later. `DELETE /api/v1/catalogue/steam/failures/<app id>` makes the next sync look again
+`GET /api/v1/catalogue/steam/failures` lists games that Steam gave no answer about. The next run tries them again; after 3 failures they wait a week. `DELETE /api/v1/catalogue/steam/failures/<app id>` makes the next sync look again
 
 ## Check for new versions
 
@@ -150,6 +151,6 @@ A private upstream host must be in **Allowed private hosts**
 | `POST /api/v1/catalogue/steam/sync` | `game.manage` | Start a sync |
 | `POST /api/v1/catalogue/steam/check/<game id>` | `game.manage` | Check one game now |
 
-A game matches an existing one by slug or Steam ids. Version history is never imported. An upload is limited by **Largest catalogue import (bytes)** (default 16 MiB, also after unpacking)
+A game matches an existing one by its dedicated server app id. Without one it matches by slug, then by Steam app id when only one game has it. Version history is never imported. An upload is limited by **Largest catalogue import (bytes)** (default 16 MiB, also after unpacking)
 
 Back to the [user guide](README.md)

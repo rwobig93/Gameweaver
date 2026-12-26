@@ -21,6 +21,7 @@ use gw_db::repo::game_servers::{
 };
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::{GrantPrincipal, GrantRepo, SqlGrantRepo};
+use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_protocol::browser::EventPayload;
 use gw_protocol::command::CommandKind;
@@ -33,7 +34,8 @@ use gw_server::events::Topic;
 use gw_server::rbac::Level;
 use gw_server::servers::ServerService;
 use gw_server::servers::create::{
-    CreateContext, CreateEffect, CreateGuard, GuardOutcome, HookError, HookFuture, Replay,
+    CreateContext, CreateEffect, CreateGuard, GuardOutcome, HookError, HookFuture,
+    ORDER_HOST_SYSTEM, Replay,
 };
 use gw_server::servers::desired_state::DesiredStateSource;
 use gw_server::servers::service::{ServerRemoval, ServerSources};
@@ -200,6 +202,19 @@ async fn insert_server(db: &Db, row: GameServerRow) {
     })
     .await
     .unwrap();
+}
+
+async fn set_os(db: &Db, host: &str, os: &str) {
+    let hello = HostHello {
+        os,
+        arch: "x86_64",
+        woven_version: "0.1.0",
+        failed_versions: "[]",
+    };
+    SqlHostRepo::new(db.clone())
+        .set_hello(host, &hello)
+        .await
+        .unwrap();
 }
 
 fn service(world: &World) -> Arc<ServerService> {
@@ -440,24 +455,6 @@ async fn creating_queues_an_install_and_makes_the_creator_owner() {
         assert_eq!(headers[header::ETAG], "\"1\"");
         assert!(!read.to_string().contains(&join));
 
-        // The game must run on the host's operating system.
-        let games = SqlGameRepo::new(world.db().clone());
-        let mut game = games.get(GAME).await.unwrap();
-        game.supports_linux = false;
-        let db = world.db().clone();
-        db.tx(move |tx| Box::pin(async move { games.update_in(tx, &game).await }))
-            .await
-            .unwrap();
-        let (status, refused) = send(
-            &world,
-            Who::Operator,
-            Method::POST,
-            SERVERS,
-            Some(create_body("Nope", &world.entities.host_own)),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-        assert_eq!(refused["code"], "unsupported_os");
         world.app.state.shutdown.cancel();
     })
     .await;
@@ -1602,6 +1599,148 @@ async fn degraded_steps_are_stored_and_cleared_by_the_next_report() {
             woven.close().await;
             stop(&world, handle).await;
         })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_keeps_the_system_its_servers_run_on() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let (status, created) = send(
+            &world,
+            Who::Operator,
+            Method::POST,
+            SERVERS,
+            Some(create_body("Stays", &world.entities.host_own)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+
+        let path = format!("/api/v1/games/{GAME}");
+        let change = |body: Value| send(&world, Who::Admin, Method::PATCH, &path, Some(body));
+        let (status, refused) = change(json!({ "supports_linux": false })).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "game_system_in_use");
+
+        // An import, and so the upstream job, is held to the same rule.
+        let bundle = |windows: bool, linux: bool| {
+            json!({
+                "format": "gameweaver-catalogue", "schema_version": 1,
+                "generated_at": OLD, "source_instance": "test",
+                "games": [{ "slug": "server-game", "name": "Server Game", "source_kind": "manual",
+                    "metadata": { "supports_windows": windows, "supports_linux": linux } }],
+            })
+        };
+        for dry in ["?dry_run=true", ""] {
+            let import = format!("/api/v1/catalogue/import{dry}");
+            let (_, report) = send(
+                &world,
+                Who::Admin,
+                Method::POST,
+                &import,
+                Some(bundle(true, false)),
+            )
+            .await;
+            let reason = report["rejected"][0]["reasons"][0].as_str().unwrap();
+            assert!(reason.contains("run on linux hosts"), "{report}");
+        }
+        let kept = SqlGameRepo::new(db.clone()).get(GAME).await.unwrap();
+        assert!(kept.supports_linux);
+
+        // A system no server uses can go.
+        let (status, game) = change(json!({ "supports_windows": false })).await;
+        assert_eq!(status, StatusCode::OK, "{game}");
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_of_another_system_gets_no_files() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let body = || Some(create_body("Stays", &world.entities.host_own));
+        let (status, created) = send(&world, Who::Operator, Method::POST, SERVERS, body()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+        let games = SqlGameRepo::new(db.clone());
+        let mut game = games.get(GAME).await.unwrap();
+        game.supports_windows = false;
+        let write = games.clone();
+        db.tx(move |tx| Box::pin(async move { write.update_in(tx, &game).await }))
+            .await
+            .unwrap();
+
+        // The host comes back on another system: neither its server nor a new one is installed.
+        set_os(&db, &world.entities.host_own, "windows").await;
+        let id = created["server"]["id"].as_str().unwrap();
+        let install = format!("{}/install", server_path(id));
+        for (path, body) in [(install.as_str(), None), (SERVERS, body())] {
+            let (status, refused) = send(&world, Who::Operator, Method::POST, path, body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{path}: {refused}");
+            assert_eq!(refused["code"], "unsupported_os");
+        }
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+/// Takes Linux away from a game without servers after the service looked at it.
+#[derive(Debug)]
+struct Narrow(GameRow, SqlGameRepo);
+
+impl CreateGuard for Narrow {
+    fn order(&self) -> u32 {
+        ORDER_HOST_SYSTEM - 1
+    }
+
+    fn name(&self) -> &'static str {
+        "narrow"
+    }
+
+    fn check<'a>(&'a self, tx: &'a mut Tx, _: &'a CreateContext) -> HookFuture<'a, GuardOutcome> {
+        Box::pin(async move {
+            let mut game = self.0.clone();
+            game.supports_linux = false;
+            self.1.update_in(tx, &game).await?;
+            Ok(GuardOutcome::Proceed)
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_systems_during_a_create_is_not_missed() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let game = GameRow {
+            id: gw_db::new_id(),
+            slug: "unused-game".into(),
+            ..game_row()
+        };
+        let mut profile = profile_row(&gw_db::new_id(), "default", &default_definition());
+        profile.game_id.clone_from(&game.id);
+        let (games, profiles) = (
+            SqlGameRepo::new(db.clone()),
+            SqlProfileRepo::new(db.clone()),
+        );
+        let (writer, row) = (games.clone(), game.clone());
+        db.tx(move |tx| {
+            Box::pin(async move {
+                writer.create_in(tx, &row).await?;
+                profiles.create_in(tx, &profile).await
+            })
+        })
+        .await
+        .unwrap();
+        woven_support::add_game_file(&db, &game.id).await;
+        let mut body = create_body("Late", &world.entities.host_own);
+        body["game_id"] = json!(game.id);
+        service(&world).update_hooks(|hooks| hooks.guard(Arc::new(Narrow(game, games))));
+        let (status, refused) =
+            send(&world, Who::Operator, Method::POST, SERVERS, Some(body)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "unsupported_os");
+        world.app.state.shutdown.cancel();
     })
     .await;
 }
