@@ -35,7 +35,7 @@ Only the owner can set these; the pipeline cannot
 | 2.8 | The Linux runner runs `package:docker`: `privileged = true` and `volumes = ["/certs/client"]` in its `config.toml` | `package:docker` and `dryrun:verify` start their dind service in the dry run | 2026-12-21 (owner confirmed the config) |
 | 2.9 | Duplicate generic files for the pointers: add the exception regex `^gameweaver(-dryrun)?-latest$` (covers `gameweaver-latest` and `gameweaver-dryrun-latest`) in **Group > Settings > Packages and registries > Duplicate packages** (otherwise `upload-generic.sh latest` deletes the old pointer file first, which needs the Maintainer role of the merging user) | the pointer step of `dryrun:publish` does not log "the registry refuses duplicate files" | 2026-12-21 |
 | 2.10 | The owner of the schedule that runs `release:cleanup` has the Maintainer role (deleting packages) | the cleanup job in the first scheduled pipeline passes; `dryrun:publish` also deletes dry-run packages as the user who started it | |
-| 2.11 | Optional: a read-only `GITLAB_TOKEN` variable (project access token, `read_api`, masked and protected) so the release notes link merge requests; without it the notes list commits only | `release:prepare` log | created 2026-12-21, expires 2027-12-21 (project access token "release-notes (read_api)", Reporter; variable protected, masked, hidden, all environments); rotate before expiry |
+| 2.11 | No `GITLAB_TOKEN` variable: the release notes call no API. Remove a variable made for earlier notes and revoke its token | **Settings > CI/CD > Variables** and **Access tokens** | the token created 2026-12-21 (project access token "release-notes (read_api)") is to be removed |
 
 ## 3. Signing keys and variables
 
@@ -44,7 +44,7 @@ Only the owner can set these; the pipeline cannot
 | 3.1 | CI variables `GW_MINISIGN_SECRET_KEY` and `GW_MINISIGN_PASSWORD` exist: protected, masked, hidden, environment scope `production`; "Expand variable reference" is off for the signing variables (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE`), and the key value is exactly the second line of the secret key file without CR | **Settings > CI/CD > Variables** | created, date: |
 | 3.2 | CI variables `GW_RPM_SIGNING_KEY` and `GW_RPM_SIGNING_PASSPHRASE` exist with the same settings (the key in `keys/rpm-signing.asc`, ID `6AE0C302FC40B443`) | **Settings > CI/CD > Variables** | created 2026-12-21, scope production |
 | 3.3 | Offline backup of the minisign secret key, its password and the rpm key confirmed by the owner; the next key's backup too | the owner's own record (never in the repository) | |
-| 3.4 | No test or throwaway key variable exists in the project: the dry run makes its key in the job | **Settings > CI/CD > Variables** lists no variable other than the four above and the optional `GITLAB_TOKEN` | |
+| 3.4 | No test or throwaway key variable exists in the project: the dry run makes its key in the job | **Settings > CI/CD > Variables** lists no variable other than the four above | |
 
 ## 4. Dry run
 

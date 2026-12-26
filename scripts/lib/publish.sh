@@ -24,6 +24,8 @@ GW_PUBLISH_LIB_LOADED=1
 source "$GW_ROOT/scripts/lib/package.sh"
 # shellcheck source=gitlab.sh
 source "$GW_ROOT/scripts/lib/gitlab.sh"
+# shellcheck source=project-url.sh
+source "$GW_ROOT/scripts/lib/project-url.sh"
 
 readonly GW_LATEST_VERSION="stable"
 # Release files: flat names, also valid generic package file names.
@@ -191,32 +193,57 @@ check_manifest_files() { # dir name version
     done < <(manifest_entries "$1/$2")
 }
 
-# The description of a release: the notes file, then a "Downloads" section that says the server
-# packages carry the Woven bundle of the same version, lists the file groups, explains the checks
-# (the gameweaver-verify-<version>-<target> checker the install scripts use, with minisign 2.0 or
-# newer as the optional independent check) and names the server image <image>:<version>. <image>
-# is a repository without tag or digest; empty leaves the image out. A caller that needs other
+# The description of a release: the notes file, then "Install" (the pull of the server image
+# <image>:<version> with its moving tag, what the packages hold, the install guide) and "Verify"
+# (the signature and hashes with the gameweaver-verify-<version>-<target> checker the install scripts
+# use, minisign 2.0 or newer as the optional independent check, the image digest and the SBOMs).
+# <image> is a repository without tag or digest; empty leaves the image out. <project files> is the
+# address of the files at the release tag (.../blob/v<version>); empty leaves the guide link out.
+# <moving> 0 leaves out that latest-v<major> points at this release. A caller that needs other
 # links or mentions in the notes rewrites them in the notes file it passes.
 # shellcheck disable=SC2016 # the backticks are Markdown code spans
-write_release_description() { # notes out version image
-    local notes="$1" out="$2" version="$3" image="$4" moving="" update_manifests='manifest `manifest.json`'
+write_release_description() { # notes out version image [project files] [moving]
+    local notes="$1" out="$2" version="$3" image="$4" files="${5:-}" moving="${6:-1}"
+    local update_manifests='manifest `manifest.json`' checker="gameweaver-verify-$3-x86_64-unknown-linux-musl"
     if has_github_manifest "$version"; then
         update_manifests='manifests `manifest.json` (files on GitLab) and `manifest-github.json` (files on GitHub)'
     fi
     # docker-build.sh moves latest-v<major> for X.Y.Z releases only
-    if is_plain_release "$version"; then moving=", also tagged \`latest-v${version%%.*}\`"; fi
+    is_plain_release "$version" || moving=0
     {
-        cat "$notes"
-        printf '\n\n## Downloads\n\n'
-        printf 'Every server package (tarball, .deb, .rpm, zip, setup program and the server image) includes the Woven bundle of the same version, %s, so the server can install and update Woven on your hosts.\n\n' "$version"
+        # Without the blank lines the notes end with.
+        printf '%s\n\n## Install\n\n' "$(cat "$notes")"
+        if [[ -n "$image" ]]; then
+            printf '```sh\ndocker pull %s:%s\n```\n\n' "$image" "$version"
+            if [[ "$moving" == 1 ]]; then
+                printf '`%s:latest-v%s` now points at this release\n\n' "$image" "${version%%.*}"
+            fi
+        fi
+        printf 'Every server package (tarball, .deb, .rpm, zip, setup program and the server image) includes the Woven bundle of the same version, %s, so the server can install and update Woven on your hosts\n\n' "$version"
         printf -- '- Linux: server, Woven and update helper tarballs, .deb and .rpm packages for x86_64 (tested) and aarch64\n'
         printf -- '- Windows: server and Woven zips and setup programs for x64 (tested) and arm64\n'
-        printf -- '- Checksums and signatures: `SHA256SUMS` with its signature `SHA256SUMS.minisig2`, the update %s, the Woven bundle manifest `woven-bundle.json` with their signatures, and the rpm signing key `RPM-GPG-KEY-gameweaver`\n' "$update_manifests"
-        printf -- '- `gameweaver-verify-%s-<target>`: the signature checker the install scripts use. Run `gameweaver-verify-%s-<target> verify SHA256SUMS SHA256SUMS.minisig2`, then `sha256sum --check --ignore-missing SHA256SUMS`. minisign 2.0 or newer is an optional independent check with `release-signing.pub` from the repository: `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -p release-signing.pub`\n' "$version" "$version"
-        printf -- '- SBOMs: CycloneDX files for every shipped crate and the web app\n'
         if [[ -n "$image" ]]; then
-            printf -- '- Server image (linux/amd64 tested, linux/arm64): `%s:%s`%s\n' "$image" "$version" "$moving"
+            printf -- '- Server image: linux/amd64 (tested) and linux/arm64\n'
         fi
+        printf -- '- Checksums and signatures: `SHA256SUMS` with its signature `SHA256SUMS.minisig2`, the update %s, the Woven bundle manifest `woven-bundle.json` with their signatures, and the rpm signing key `RPM-GPG-KEY-gameweaver`\n' "$update_manifests"
+        if [[ -n "$files" ]]; then
+            printf '\nFollow the [install guide](%s/docs/user/README.md) for your system\n' "$files"
+        fi
+
+        printf '\n## Verify\n\n'
+        printf 'Download the files you need, `SHA256SUMS`, `SHA256SUMS.minisig2` and the signature checker `gameweaver-verify-%s-<target>` for your system. Check the signature, then the files:\n\n' "$version"
+        printf '```sh\nchmod +x %s\n./%s verify SHA256SUMS SHA256SUMS.minisig2\nsha256sum --check --ignore-missing SHA256SUMS\n```\n\n' "$checker" "$checker"
+        printf 'On Windows run the `.exe` checker with the same arguments, then compare `Get-FileHash <file>` with the line of the file in `SHA256SUMS`\n\n'
+        printf 'An optional independent check uses minisign 2.0 or newer and `release-signing.pub` from the repository:\n\n'
+        printf '```sh\nminisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -p release-signing.pub\n```\n\n'
+        if [[ -n "$image" ]]; then
+            printf 'Check the image you pulled. The digest shown must end in the same `sha256:` value as the one in the attached `image-digest.txt`:\n\n'
+            printf '```sh\ndocker image inspect --format \047{{index .RepoDigests 0}}\047 %s:%s\n```\n\n' "$image" "$version"
+        fi
+        printf 'The SBOMs are CycloneDX JSON lists of what is inside the release. Read one with `jq`:\n\n'
+        printf '```sh\njq -r \047.components[] | "\\(.name) \\(.version)"\047 sbom-web.cdx.json\n```\n\n'
+        printf -- '- `sbom-rust-<crate>.cdx.json`: the Rust crates a program is built from\n'
+        printf -- '- `sbom-web.cdx.json`: the npm packages bundled in the web app\n'
     } >"$out"
 }
 
@@ -226,25 +253,27 @@ github_image() {
     printf 'ghcr.io/%s' "${GW_GITHUB_REPOSITORY,,}"
 }
 
-# Rewrites a notes file for GitHub. A merge request "(!12)" becomes a link to <project>, the project
-# page on GitLab. GitHub notifies whoever "@name" names and links "#12" and "GH-12" to an issue of
-# the mirror that has nothing to do with it, so a zero-width space after the sign keeps commit text
-# from doing either; it is invisible and, unlike a character reference, also right in a code span.
-# A character reference could spell the signs, so it is broken up the same way; &lt; is the one
-# release-notes.sh writes.
+# Rewrites a notes file for GitHub. A commit link to <project>, the project page on GitLab, points
+# at the same commit of the mirror. GitHub notifies whoever "@name" names and links "#12" and "GH-12"
+# to an issue of the mirror that has nothing to do with it, so a zero-width space after the sign keeps
+# commit text from doing either; it is invisible and, unlike a character reference, also right in a
+# code span. A character reference could spell the signs, so it is broken up the same way; &lt; is
+# the one release-notes.sh writes. Commit text cannot spell a link: release-notes.sh breaks up "](".
 write_github_notes() { # notes out project
-    [[ "$3" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$ ]] || die "CI_PROJECT_URL is not a plain https URL"
+    local releases
+    [[ "$3" =~ $GW_PROJECT_URL_PATTERN ]] || die "CI_PROJECT_URL is not a plain https URL"
+    releases="$(github_releases_url)" || exit 1
     node -e '
         const fs = require("fs");
-        const [notes, out, project] = process.argv.slice(1);
+        const [notes, out, project, mirror] = process.argv.slice(1);
         const text = fs.readFileSync(notes, "utf8")
             .replace(/&(?!lt;)(?=#?[A-Za-z0-9]+;)/g, "&\u200b")
             .replace(/(?<![A-Za-z0-9])@(?=[A-Za-z0-9])/g, "@\u200b")
             .replace(/#(?=[0-9])/g, "#\u200b")
             .replace(/\bGH-(?=[0-9])/gi, (sign) => sign + "\u200b")
-            .replace(/(?<=\s)\(!([0-9]+)\)/g, (_, n) => "([!" + n + "](" + project + "/-/merge_requests/" + n + "))");
+            .split("](" + project + "/-/commit/").join("](" + mirror + "/commit/");
         fs.writeFileSync(out, text);
-    ' "$1" "$2" "$3"
+    ' "$1" "$2" "$3" "${releases%/releases}"
 }
 
 # "<link_type> <name>" of a release asset link: the name carries the group shown on the release

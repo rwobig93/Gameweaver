@@ -1,16 +1,15 @@
 # git-cliff configuration: next version, release notes and changelog (docs/dev/release.md).
 #
 # Used by scripts/ci/next-version.sh and scripts/ci/release-notes.sh. Only strict vX.Y.Z tags
-# count as releases. Merge requests are not linked unless the notes script is given a GitLab
-# token; the API address is supplied at run time, never committed.
+# count as releases.
 #
 # Version rules: a `feat` bumps the minor, a `fix`, `perf` or `revert` bumps the patch, and a
 # breaking change (`!` before the colon or a `BREAKING CHANGE` footer) bumps the minor while
 # the major version is 0. Other types never release on their own. Switch
 # breaking_always_bump_major to true when v1.0.0 ships.
 #
-# Every parser of a listed commit sets default_scope: the notes sort by scope, and sorting fails
-# on a commit without one. The first parser takes any type, so that a breaking `refactor!:` or
+# Every parser of a listed commit sets default_scope: every entry starts with its scope, and the
+# template fails on a commit without one. The first parser takes any type, so that a breaking `refactor!:` or
 # `chore!:` does not fall through to the skip parser and end up without a group.
 
 [bump]
@@ -30,9 +29,9 @@ tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
 commit_parsers = [
     { message = "^[A-Za-z]+(\\([^)]*\\))?!:", group = "0|Breaking changes", default_scope = "general" },
     { footer = "^BREAKING[ -]CHANGE", group = "0|Breaking changes", default_scope = "general" },
-    { message = "^feat", group = "1|What's new", default_scope = "general" },
+    { message = "^feat", group = "1|New features", default_scope = "general" },
     { message = "^fix", group = "2|Fixes", default_scope = "general" },
-    { message = "^perf", group = "3|Improvements", default_scope = "general" },
+    { message = "^perf", group = "3|Performance", default_scope = "general" },
     { message = "^revert", group = "2|Fixes", default_scope = "general" },
     { message = "^(ci|chore|build|test|docs|refactor|style)", skip = true },
 ]
@@ -44,26 +43,63 @@ header = """
 All notable changes to Gameweaver. Entries are generated from conventional commits.
 
 """
-# Entry text is the Release-Note footer when a commit has one, otherwise the subject with the
-# first letter capitalised. Every entry starts with its category, the commit scope (`general`
-# without one), and each section is sorted by it, oldest first within a category. `<` is escaped
-# so commit text cannot inject HTML into the Markdown.
+# The one definition of an entry, for the release notes and the changelog:
+#   - **Scope:** Text ([short](<GW_NOTES_COMMIT_URL><sha>))
+# The scope is shown as words ("steam-sync" reads "Steam sync"). The text is the Release-Note footer
+# when a commit has one, otherwise the subject, without a final full stop; a breaking change adds its
+# BREAKING CHANGE text. Each section is sorted by the shown scope ignoring case, oldest first within
+# one (Tera cannot sort by a computed value, so the scopes are sorted and the commits walked for each).
+# Identical entries are listed once; notes without any say so. Commit text is untrusted: `<` is
+# escaped, a zero-width space keeps "](" from making a link of its own and footer lines are joined.
 body = """
+{% set mark = "###" -%}
 {% if get_env(name="GW_NOTES_HEADING", default="1") == "1" -%}
 ## {% if version %}{{ version | trim_start_matches(pat="v") }} - {{ timestamp | date(format="%Y-%m-%d") }}{% else %}Unreleased{% endif %}
 
+{% else -%}
+{% set mark = "##" -%}
+{% endif -%}
+{% set url = get_env(name="GW_NOTES_COMMIT_URL", default="") -%}
+{% if commits | length == 0 -%}
+Maintenance release with internal improvements
 {% endif -%}
 {% for group, commits in commits | group_by(attribute="group") -%}
-### {{ group | split(pat="|") | last }}
+{{ mark }} {{ group | split(pat="|") | last }}
 
-{% for commit in commits | sort(attribute="scope") -%}
-{% set_global text = commit.message | upper_first -%}
+{% set_global scopes = [] -%}
+{% for commit in commits -%}
+{% set scope = commit.scope | lower | replace(from="-", to=" ") | replace(from="_", to=" ") -%}
+{% set_global scopes = scopes | concat(with=scope) -%}
+{% endfor -%}
+{% set_global seen = [] -%}
+{% for wanted in scopes | unique | sort -%}
+{% for commit in commits -%}
+{% set scope = commit.scope | lower | replace(from="-", to=" ") | replace(from="_", to=" ") -%}
+{% if scope == wanted -%}
+{% set_global text = commit.message -%}
+{% set_global breaking = "" -%}
 {% for footer in commit.footers -%}
 {% if footer.token | lower == "release-note" -%}
-{% set_global text = footer.value | upper_first -%}
+{% set_global text = footer.value -%}
+{% elif footer.breaking -%}
+{% set_global breaking = footer.value -%}
 {% endif -%}
 {% endfor -%}
-- **{{ commit.scope | replace(from="<", to="&lt;") }}:** {{ text | trim | replace(from="<", to="&lt;") }}{% if commit.remote.pr_number %} (!{{ commit.remote.pr_number }}){% endif %}
+{% set label = commit.scope | replace(from="-", to=" ") | replace(from="_", to=" ") | upper_first -%}
+{% set text = text | trim | upper_first | trim_end_matches(pat=".") -%}
+{% set_global entry = "**" ~ label ~ ":** " ~ text -%}
+{% if breaking -%}
+{% set breaking = breaking | trim | upper_first | trim_end_matches(pat=".") -%}
+{% set_global entry = entry ~ ". " ~ breaking -%}
+{% endif -%}
+{% set_global entry = entry | split(pat="\n") | join(sep=" ") | replace(from="\r", to="") | replace(from="<", to="&lt;") | replace(from="](", to="]\u200B(") -%}
+{% if entry not in seen -%}
+{% set_global seen = seen | concat(with=entry) -%}
+{% set short = commit.id | truncate(length=7, end="") -%}
+- {{ entry }}{% if url %} ([{{ short }}]({{ url }}{{ commit.id }})){% else %} ({{ short }}){% endif %}
+{% endif -%}
+{% endif -%}
+{% endfor -%}
 {% endfor %}
 {% endfor %}
 """

@@ -51,8 +51,7 @@ variables:
 
 #region prepare
 # Needs the full history and the tags (GIT_DEPTH 0), never cancelled by a newer commit, and runs
-# on the digest-pinned image. GITLAB_TOKEN is an optional masked read-only variable that makes
-# the notes link their merge requests; without it no API call is made.
+# on the digest-pinned image. The notes link their commits and call no API.
 release:prepare:
   extends: [.linux]
   stage: .pre

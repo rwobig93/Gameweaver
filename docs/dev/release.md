@@ -65,12 +65,13 @@ A job reads them with `needs: [{job: release:prepare, artifacts: true, optional:
 
 ### Notes and changelog
 
-- Sections in order: Breaking changes, What's new (`feat`), Fixes (`fix`, `revert`), Improvements (`perf`). Every entry starts with its category, the commit scope (`general` without one), and the first letter of the text is capitalised. Each section is sorted by category, oldest first within one. Every releasable commit is listed, `fix(ci)` and similar included
+- `cliff.toml` defines the sections and the entries of both files. Sections in order, each only with entries: Breaking changes, New features (`feat`), Fixes (`fix`, `revert`), Performance (`perf`). Notes without any say "Maintenance release with internal improvements"
+- An entry reads `- **Scope:** Text ([short hash](<project>/-/commit/<sha>))`. The scope is shown as words (`steam-sync` reads "Steam sync"), `General` without one. The text is the subject with a capital first letter and no final full stop; a breaking change adds `. ` and its `BREAKING CHANGE` text
+- Each section is sorted by the shown scope, ignoring case, oldest first within one. Identical entries are listed once. Every releasable commit is listed, `fix(ci)` and similar included
+- The project address comes from `CI_PROJECT_URL` and must be a plain https URL; without one, for example in a local run, entries show the short hash without a link. No API is called and no token is needed
 - A `Release-Note:` footer replaces the subject, so the notes read well for users; see [CONTRIBUTING.md](../../CONTRIBUTING.md#release-notes)
-- When the GitLab API run that links merge requests fails, `release-notes.sh` logs a warning with git-cliff's error (token masked) and writes the notes and changelog again without the links
 - An `Upgrade-Note:` footer adds a line to the "Upgrade notes" section at the top of `RELEASE_NOTES.md`
-- Commit text is untrusted. `<` is escaped (`&lt;`) so a commit cannot put HTML into the release page; GitLab also sanitises release descriptions, which is not relied on
-- Merge request links (`!123`) need the GitLab API: set the masked CI variable `GITLAB_TOKEN` (read-only API scope) on the project. It exists since 2026-12-21 (project access token "release-notes (read_api)", Reporter role; protected, masked, hidden, all environments) and expires 2027-12-21: rotate it before then. Without it no API call is made and entries have no links. The API address and project come from the CI variables `CI_API_V4_URL`, `CI_PROJECT_NAMESPACE` and `CI_PROJECT_NAME`, never from a committed file; without an address git-cliff would send the token to gitlab.com, so the script sets all of them or none
+- Commit text is untrusted. `<` is escaped (`&lt;`) so a commit cannot put HTML into the release page, a zero-width space keeps `](` from making a link of its own, and footer lines are joined so an entry stays one line. GitLab also sanitizes release descriptions, which is not relied on
 
 ### Test locally
 
@@ -153,7 +154,7 @@ docker buildx imagetools inspect "$(cat image-digest.txt)"   # both platforms an
 
 1. `scripts/ci/upload-generic.sh release dist/release CHANGELOG.md` checks the release directory (`SHA256SUMS` lists and matches every file, [both manifests](#two-manifests-and-the-addresses-they-use) are for this version, use their own addresses and agree, and the signatures of all three verify with `keys/release-signing.pub`), then uploads every file to the generic package `gameweaver/<version>`
 2. `scripts/ci/create-tag.sh` creates the annotated tag `v<version>` on the pipeline commit and pushes it over https as `gitlab-ci-token`; the token comes from a one-shot git credential helper that reads the variable, so it is never in a URL, an argument or the log
-3. `scripts/ci/create-release.sh dist/release CHANGELOG.md` creates the GitLab release with `RELEASE_NOTES.md`, a "Downloads" section and one asset link per file
+3. `scripts/ci/create-release.sh dist/release CHANGELOG.md` creates the GitLab release with `RELEASE_NOTES.md`, the "Install" and "Verify" sections and one asset link per file
 4. `scripts/ci/upload-generic.sh latest dist/release` moves the latest pointer to the new `manifest.json` and its signature
 
 Then `release:github` publishes the same release on GitHub ([GitHub release](#github-release)). **Update checks see the new release only after `release:github` passed**, unless GitHub gives no answer and they ask GitLab. When it fails, the pipeline fails: the release is on GitLab, but installs that reach GitHub are not offered it until the job is retried
@@ -175,7 +176,12 @@ The checker names and path `<registry>/gameweaver/<version>/gameweaver-verify-<v
 
 ### Release page
 
-The release is named `Gameweaver <version>`. Its description is `RELEASE_NOTES.md` followed by a "Downloads" section: every server package includes the Woven bundle of the same version, the file groups, how to check the files with the `gameweaver-verify-<version>-<target>` checker the install scripts use (minisign 2.0 or newer as the optional independent check) and the server image as `<image>:<version>`, with `latest-v<major>` for an `X.Y.Z` release. `<image>` is the repository of the reference in `image-digest.txt`. `write_release_description` in `scripts/lib/publish.sh` writes the description. Asset links point at the generic registry and are grouped by name prefix:
+The release is named `Gameweaver v<version>`, on GitLab and on GitHub. Its description is `RELEASE_NOTES.md` followed by two sections, written by `write_release_description` in `scripts/lib/publish.sh`:
+
+- "Install": the pull of the server image as `<image>:<version>`, that `latest-v<major>` points at this release (`X.Y.Z` releases only), what the packages hold (each server package includes the Woven bundle of the same version) and a link to the [user guide](../user/README.md) at the tag
+- "Verify": the signature and hashes with the `gameweaver-verify-<version>-<target>` checker the install scripts use (minisign 2.0 or newer as the optional independent check), the image digest against `image-digest.txt` and the SBOMs
+
+`<image>` is the repository of the reference in `image-digest.txt`; the description names no digest. Asset links point at the generic registry and are grouped by name prefix:
 
 | Prefix | Files | Link type |
 | --- | --- | --- |
@@ -198,7 +204,7 @@ Links with plain file names also get a direct asset path, so `<project>/-/releas
 5. Reads the list of assets back and compares name, size and SHA-256 of every file
 6. Publishes the draft. It becomes the latest release only when it is no pre-release and no newer version is published. The job then checks that the latest release is the right one
 
-The files are the same as on GitLab. The description is the same text with three changes: `(!12)` links the merge request on GitLab, the server image is `ghcr.io/rwobig93/gameweaver:<version>`, and an invisible character after `@` and before the number in `#12` keeps commit text from notifying people on GitHub or linking unrelated issues
+The files are the same as on GitLab. The description is the same text with these changes: commit links point at the mirror, the server image is `ghcr.io/rwobig93/gameweaver:<version>`, the user guide link points at GitHub, and an invisible character after `@` and before the number in `#12` keeps commit text from notifying people on GitHub or linking unrelated issues (`write_github_notes`). A backfilled older release does not say that `latest-v<major>` points at it
 
 **Retry:** retry `release:github` after any failure; it continues with what is missing. When a job says that GitHub limits the rate of requests, wait for the time it names. On a release that is already published the job only checks the files and adds a missing one; it changes neither the files nor the notes. These messages need a decision first:
 

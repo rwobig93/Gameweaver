@@ -15,8 +15,8 @@
 #   4. upload the missing files, after deleting what an interrupted upload left in the draft
 #   5. read all assets back and compare name, size and SHA-256 with the local files
 #   6. publish the draft. It becomes the latest release only when no newer version is published
-# Description: the notes with GitLab merge request links and without mentions (write_github_notes),
-# then the "Downloads" section with the server image on GHCR.
+# Name: "Gameweaver v<version>". Description: the notes with commit links to the mirror and without
+# mentions (write_github_notes), then "Install" and "Verify" with the server image on GHCR.
 #
 # Safe to rerun after any failure: it continues with what is missing. A published release keeps its
 # files, name and notes. A published file that differs, or an asset that is no release file, fails the
@@ -25,7 +25,7 @@
 # Env:
 #   VERSION file or GW_VERSION   the release version
 #   GW_RELEASE_NOTES             notes file; default RELEASE_NOTES.md in the repository root
-#   CI_PROJECT_URL               project page on GitLab (https), for the merge request links
+#   CI_PROJECT_URL               project page on GitLab (https), whose commit links are rewritten
 #   GW_REGISTRY_BASE             registry base of the URLs in manifest.json (default from CI)
 #   GW_RELEASE_PUBKEY            key the signatures must verify with; default
 #                                keys/release-signing.pub. For tests and the dry run only
@@ -82,7 +82,7 @@ collect_files() { # dir extra...
 }
 
 write_description() { # dir
-    local notes="${GW_RELEASE_NOTES:-$GW_ROOT/RELEASE_NOTES.md}" image=""
+    local notes="${GW_RELEASE_NOTES:-$GW_ROOT/RELEASE_NOTES.md}" image="" releases moving=1
     [[ -s "$notes" ]] || die "no release notes at $notes"
     if [[ -f "$1/image-digest.txt" ]]; then
         image="$(github_image)" || exit 1
@@ -90,7 +90,11 @@ write_description() { # dir
         log_warn "no image-digest.txt: the release names no server image"
     fi
     write_github_notes "$notes" "$WORK/notes.md" "${CI_PROJECT_URL:-}"
-    write_release_description "$WORK/notes.md" "$WORK/description.md" "$VERSION_PKG" "$image"
+    releases="$(github_releases_url)" || exit 1
+    # A backfilled older release does not get the moving tag.
+    [[ "$(is_newest)" == true ]] || moving=0
+    write_release_description "$WORK/notes.md" "$WORK/description.md" "$VERSION_PKG" "$image" \
+        "${releases%/releases}/blob/$TAG" "$moving"
 }
 #endregion
 
@@ -122,7 +126,7 @@ is_published() {
 
 create_draft() {
     local code
-    json_build "$WORK/release.json" --str tag_name "$TAG" --str name "Gameweaver $VERSION_PKG" \
+    json_build "$WORK/release.json" --str tag_name "$TAG" --str name "Gameweaver $TAG" \
         --file body "$WORK/description.md" --bool draft true --bool prerelease "$PRERELEASE"
     code="$(github_write POST "$GITHUB_API/releases" --json "$WORK/release.json")" || code="no response"
     if [[ "$GITHUB_DRY_RUN" == 1 ]]; then
@@ -168,7 +172,7 @@ publish_draft() {
     github_get_all "$GITHUB_API/releases" "$WORK/releases"
     newest="$(is_newest)"
     [[ "$newest" == true ]] || log_info "$TAG will not become the latest release: it is a pre-release or a newer version is published"
-    json_build "$WORK/release.json" --str tag_name "$TAG" --str name "Gameweaver $VERSION_PKG" \
+    json_build "$WORK/release.json" --str tag_name "$TAG" --str name "Gameweaver $TAG" \
         --file body "$WORK/description.md" --bool draft false --bool prerelease "$PRERELEASE" --str make_latest "$newest"
     for ((try = 1; try <= ATTEMPTS; try++)); do
         code="$(github_write PATCH "$GITHUB_API/releases/$RELEASE_ID" --json "$WORK/release.json")" || code="no response"
@@ -343,11 +347,10 @@ main() {
 
     check_release_dir "$dir" "$VERSION_PKG" 1
     collect_files "$dir" "$@"
-    write_description "$dir"
-
     github_check_access
     github_push_refs refs/heads/main "refs/tags/$TAG"
     find_release
+    write_description "$dir"
     if [[ -z "$RELEASE_ID" ]]; then create_draft; fi
     upload_missing
     verify_assets

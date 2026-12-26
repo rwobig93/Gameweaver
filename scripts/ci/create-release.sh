@@ -8,7 +8,8 @@
 #   extra files   the other uploaded files (CHANGELOG.md); only their names are used
 #   --dry-run     print every request instead of sending it (same as GW_DRY_RUN=1)
 #
-# Description: RELEASE_NOTES.md, then the "Downloads" section of write_release_description
+# Name: "Gameweaver v<version>".
+# Description: RELEASE_NOTES.md, then the "Install" and "Verify" sections of write_release_description
 # (scripts/lib/publish.sh). It names the server image by its version tag; image-digest.txt must
 # hold the pushed digest reference, whose repository is that image.
 # Links point at <registry base>/<package>/<version>/<file>, grouped by name prefix: Linux
@@ -22,7 +23,7 @@
 # Env:
 #   VERSION file or GW_VERSION   the release version
 #   GW_RELEASE_NOTES             notes file; default RELEASE_NOTES.md in the repository root
-#   CI_PROJECT_URL               project page (https), for the image link
+#   CI_PROJECT_URL               project page (https), for the image and install guide links
 #   CI_API_V4_URL, CI_PROJECT_ID, CI_JOB_TOKEN, GW_API_URL, GW_DRY_RUN   see scripts/lib/gitlab.sh
 #   GW_REGISTRY_PACKAGE, GW_REGISTRY_BASE   see scripts/lib/package.sh
 # Exit: 0 created, updated or unchanged, or skipped on a main pipeline without VERSION; 1 a failed
@@ -92,23 +93,25 @@ main() {
         reference="$(head -n 1 "$dir/image-digest.txt" | tr -d '[:space:]')"
         [[ "$reference" =~ $IMAGE_REF_PATTERN ]] || die "image-digest.txt does not hold <image>@sha256:<digest>"
         image="${reference%@*}"
-        [[ "$project" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+$ ]] || die "CI_PROJECT_URL is not a plain https URL"
+        [[ "$project" =~ $GW_PROJECT_URL_PATTERN ]] || die "CI_PROJECT_URL is not a plain https URL"
     else
         log_warn "no image-digest.txt: the release names no server image"
     fi
 
-    write_release_description "$notes" "$WORK/description.md" "$version" "$image"
+    local files=""
+    [[ ! "$project" =~ $GW_PROJECT_URL_PATTERN ]] || files="$project/-/blob/$tag"
+    write_release_description "$notes" "$WORK/description.md" "$version" "$image" "$files"
     local release_url code
     release_url="$(gitlab_project_url)/releases/$tag"
     code="$(gitlab_request GET "$release_url")" || exit 1
     gitlab_expect "$code" "GET the release $tag" 200 404
     if [[ "$code" == 200 ]]; then
-        json_build "$WORK/release.json" --str name "Gameweaver $version" --file description "$WORK/description.md"
+        json_build "$WORK/release.json" --str name "Gameweaver $tag" --file description "$WORK/description.md"
         code="$(gitlab_request PUT "$release_url" --json "$WORK/release.json")" || exit 1
         gitlab_expect "$code" "updating the release $tag" 200
         log_ok "updated the release $tag"
     else
-        json_build "$WORK/release.json" --str tag_name "$tag" --str name "Gameweaver $version" \
+        json_build "$WORK/release.json" --str tag_name "$tag" --str name "Gameweaver $tag" \
             --file description "$WORK/description.md"
         code="$(gitlab_request POST "$(gitlab_project_url)/releases" --json "$WORK/release.json")" || exit 1
         gitlab_expect "$code" "creating the release $tag (does the tag exist?)" 201

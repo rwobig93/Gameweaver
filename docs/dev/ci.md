@@ -438,7 +438,7 @@ Release-producing jobs, the dind service, the Trivy jobs, the fuzz job and the w
 
 ## Release preparation
 
-Defined in `.gitlab/ci/release.yml`. `release:prepare` runs in stage `.pre` on `main` pushes only, on `$PIPELINE_IMAGE_DIGEST` with `GIT_DEPTH: 0` and `interruptible: false`, and runs `scripts/ci/release-prepare.sh`. Its artifact (`VERSION`, `RELEASE_NOTES.md`, `CHANGELOG.md`, 1 week) is read by `web:build` and the Linux build jobs through an optional `needs`, so they stamp the release version on `main` and `0.0.0-dev+<commit>` elsewhere. `release:test-scripts` (MR, `main` and `develop` pushes) runs `scripts/ci/tests/release-versioning.sh` on throwaway repositories. Version rules, files and the optional `GITLAB_TOKEN` variable: [release.md](release.md#versioning-and-release-notes).
+Defined in `.gitlab/ci/release.yml`. `release:prepare` runs in stage `.pre` on `main` pushes only, on `$PIPELINE_IMAGE_DIGEST` with `GIT_DEPTH: 0` and `interruptible: false`, and runs `scripts/ci/release-prepare.sh`. Its artifact (`VERSION`, `RELEASE_NOTES.md`, `CHANGELOG.md`, 1 week) is read by `web:build` and the Linux build jobs through an optional `needs`, so they stamp the release version on `main` and `0.0.0-dev+<commit>` elsewhere. `release:test-scripts` (MR, `main` and `develop` pushes) runs `scripts/ci/tests/release-versioning.sh` on throwaway repositories. Version rules, notes and files: [release.md](release.md#versioning-and-release-notes).
 
 ## Publishing
 

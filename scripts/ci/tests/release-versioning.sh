@@ -56,10 +56,14 @@ next() {
     OUT="$(GW_REPO="$1" GW_OUT_DIR="$1/.out" bash "$NEXT" --no-fetch 2>/dev/null)"
 }
 
-# notes <repo> <version>: runs release-notes.sh and echoes RELEASE_NOTES.md.
+# notes <repo> <version>: runs release-notes.sh, which writes RELEASE_NOTES.md and CHANGELOG.md.
+# The commits are linked only when CI_PROJECT_URL is set for the call.
 notes() {
-    GW_REPO="$1" GW_OUT_DIR="$1/.out" bash "$NOTES" "$2" >/dev/null 2>&1
+    GW_REPO="$1" GW_OUT_DIR="$1/.out" bash "$NOTES" "$2" >/dev/null 2>&1 || fail "release-notes.sh failed in $1"
 }
+unset CI_PROJECT_URL
+# The headings and entries of a notes file, without the short hash of each entry.
+outline() { grep -E '^(##|###|-) ' "$1" | sed -E 's/ \([0-9a-f]{7}\)$//'; }
 
 # feat, fix and chore after a release
 repo="$(new_repo bump)"
@@ -74,8 +78,8 @@ expect_eq "feat after v0.1.0 bumps the minor" "$OUT" "0.2.0"
 expect_eq "VERSION is written" "$(cat "$repo/.out/VERSION")" "0.2.0"
 notes "$repo" 0.2.0
 text="$(cat "$repo/.out/RELEASE_NOTES.md")"
-expect_in "notes list the feature" "$text" "- **web:** Add alpha &lt;b>"
-expect_in "notes list the fix" "$text" "- **general:** Repair beta"
+expect_in "notes list the feature" "$text" "- **Web:** Add alpha &lt;b> ("
+expect_in "notes list the fix" "$text" "- **General:** Repair beta ("
 expect_not_in "notes skip chore" "$text" "gamma"
 expect_not_in "notes skip docs" "$text" "delta"
 expect_not_in "notes show no commit type" "$text" "feat(web)"
@@ -102,11 +106,11 @@ next "$repo"
 expect_eq "breaking change before 1.0 bumps the minor" "$OUT" "0.5.0"
 notes "$repo" 0.5.0
 text="$(cat "$repo/.out/RELEASE_NOTES.md")"
-expect_in "breaking section exists" "$text" "### Breaking changes"
+expect_in "breaking section exists" "$text" "## Breaking changes"
 breaking_line="$(grep -n 'Breaking changes' <<<"$text" | head -n 1 | cut -d: -f1)"
 fixes_line="$(grep -n 'Fixes' <<<"$text" | head -n 1 | cut -d: -f1)"
 if [[ "$breaking_line" -lt "$fixes_line" ]]; then pass; else fail "breaking changes come first"; fi
-expect_in "breaking commit is listed" "$text" "- **api:** Drop the old route"
+expect_in "breaking commit is listed" "$text" "- **Api:** Drop the old route ("
 
 # entries are sorted by category within a section and stay oldest first within a category
 repo="$(new_repo sorting)"
@@ -121,15 +125,74 @@ commit "$repo" "fix(ci): pipeline repair"
 commit "$repo" "feat(auth): auth change"
 notes "$repo" 0.2.0
 text="$(cat "$repo/.out/RELEASE_NOTES.md" 2>/dev/null)"
-expect_eq "entries are sorted by category within each section" "$(grep -E '^(###|-) ' <<<"$text")" "### What's new
-- **auth:** Auth change
-- **general:** Unscoped change
-- **server:** Server change
-- **web:** Zulu change
-- **web:** Alpha change
-### Fixes
-- **ci:** Pipeline repair
-- **woven:** Repair"
+expect_eq "entries are sorted by prefix within each section" "$(outline "$repo/.out/RELEASE_NOTES.md")" "## New features
+- **Auth:** Auth change
+- **General:** Unscoped change
+- **Server:** Server change
+- **Web:** Zulu change
+- **Web:** Alpha change
+## Fixes
+- **Ci:** Pipeline repair
+- **Woven:** Repair"
+expect_eq "the changelog has the same sections under the version" "$(outline "$repo/.out/CHANGELOG.md" | sed -E 's/^(## 0\.2\.0) - .*/\1/' | head -n 4)" "## 0.2.0
+### New features
+- **Auth:** Auth change
+- **General:** Unscoped change"
+
+# the sort ignores case, scopes read as words, final full stops and repeats are dropped
+repo="$(new_repo format)"
+commit "$repo" "feat: first"
+git -C "$repo" tag v0.1.0
+commit "$repo" "feat(steam-sync): sync the list."
+commit "$repo" "feat(Zed): last"
+commit "$repo" "feat(api_keys): rotate keys"
+commit "$repo" "feat(steam-sync): sync the list"
+commit "$repo" "fix: repair"
+commit "$repo" "revert: take back a change"
+commit "$repo" "perf(db): faster lists"
+notes "$repo" 0.2.0
+expect_eq "prefixes, order, full stops and repeats" "$(outline "$repo/.out/RELEASE_NOTES.md")" "## New features
+- **Api keys:** Rotate keys
+- **Steam sync:** Sync the list
+- **Zed:** Last
+## Fixes
+- **General:** Repair
+- **General:** Take back a change
+## Performance
+- **Db:** Faster lists"
+
+# commits are linked to the project, only when its address is a plain https URL
+sha="$(git -C "$repo" rev-parse HEAD)"
+link=" ([${sha:0:7}](https://gitlab.example.test/group/gameweaver/-/commit/$sha))"
+CI_PROJECT_URL="https://gitlab.example.test/group/gameweaver" notes "$repo" 0.2.0
+expect_in "an entry links its commit" "$(cat "$repo/.out/RELEASE_NOTES.md")" "- **Db:** Faster lists$link"
+expect_in "the changelog links it too" "$(cat "$repo/.out/CHANGELOG.md")" "- **Db:** Faster lists$link"
+CI_PROJECT_URL="https://gitlab.example.test/a) [x](https://evil.example" notes "$repo" 0.2.0
+expect_in "a bad address leaves the short hash" "$(cat "$repo/.out/RELEASE_NOTES.md")" "- **Db:** Faster lists (${sha:0:7})"
+expect_not_in "a bad address is in no link" "$(cat "$repo/.out/RELEASE_NOTES.md")" "evil.example"
+
+# commit text cannot make a link or HTML, or leave its line
+repo="$(new_repo hostile)"
+commit "$repo" "feat: first"
+git -C "$repo" tag v0.1.0
+commit "$repo" "feat(a](x): see [here](https://evil.example) <img> \`code"
+commit "$repo" "$(printf 'feat(web)!: change\n\nBREAKING CHANGE: first line [x](https://evil.example)\nsecond <line>')"
+commit "$repo" "$(printf 'fix: x\n\nUpgrade-Note: read [this](https://evil.example)')"
+notes "$repo" 0.2.0
+text="$(cat "$repo/.out/RELEASE_NOTES.md")"
+expect_not_in "no link is made of commit text" "$text" "]("
+expect_not_in "no tag is made of commit text" "$text" "<"
+expect_eq "every entry stays one list item" "$(grep -cvE '^(## .*|- .*)?$' <<<"$text")" "0"
+expect_in "the breaking text follows the entry on its line" "$text" "Change. First line [x]"
+expect_in "its second line is joined" "$text" "second &lt;line>"
+
+# a release without entries says so
+repo="$(new_repo maintenance)"
+commit "$repo" "feat: first"
+git -C "$repo" tag v0.1.0
+commit "$repo" "chore: tidy"
+notes "$repo" 0.1.1
+expect_eq "a release without entries" "$(cat "$repo/.out/RELEASE_NOTES.md")" "Maintenance release with internal improvements"
 
 # breaking changes without a scope are listed under general, whatever the type
 repo="$(new_repo breaking-unscoped)"
@@ -141,11 +204,11 @@ commit "$repo" "$(printf 'docs: retire the old format\n\nBREAKING CHANGE: the ol
 commit "$repo" "chore(api)!: remove the alias"
 notes "$repo" 0.2.0
 text="$(cat "$repo/.out/RELEASE_NOTES.md" 2>/dev/null)"
-expect_eq "breaking changes share one sorted section" "$(grep -E '^(###|-) ' <<<"$text")" "### Breaking changes
-- **api:** Remove the alias
-- **general:** Rename settings
-- **general:** Retire the old format
-- **web:** New layout"
+expect_eq "breaking changes share one sorted section" "$(outline "$repo/.out/RELEASE_NOTES.md")" "## Breaking changes
+- **Api:** Remove the alias
+- **General:** Rename settings
+- **General:** Retire the old format. The old format is gone
+- **Web:** New layout"
 
 # a breaking refactor is not skipped
 repo="$(new_repo breaking-refactor)"
@@ -199,24 +262,12 @@ commit "$repo" "$(printf 'fix: change the default\n\nUpgrade-Note: Set data_dir 
 next "$repo"
 notes "$repo" "$OUT"
 text="$(cat "$repo/.out/RELEASE_NOTES.md")"
-expect_in "Release-Note replaces the subject" "$text" "- **web:** Friendly wording for users"
+expect_in "Release-Note replaces the subject" "$text" "- **Web:** Friendly wording for users ("
 expect_not_in "internal subject is hidden" "$text" "Internal wording"
 expect_in "upgrade notes section" "$text" "## Upgrade notes"
 expect_in "upgrade note is listed and escaped" "$text" "- Set data_dir before upgrading &lt;now>"
 head_line="$(head -n 1 <<<"$text")"
 expect_eq "upgrade notes come first" "$head_line" "## Upgrade notes"
-
-# a failing GitLab remote falls back to notes without merge request links
-repo="$(new_repo remote-fail)"
-commit "$repo" "feat: first"
-git -C "$repo" tag v0.1.0
-commit "$repo" "feat: linked change"
-if warn_log="$(GITLAB_TOKEN=dummy-token-value CI_PROJECT_NAMESPACE=o CI_PROJECT_NAME=r CI_API_V4_URL=http://127.0.0.1:9/api/v4 \
-    GW_REPO="$repo" GW_OUT_DIR="$repo/.out" bash "$NOTES" 0.2.0 2>&1)"; then pass; else fail "remote failure must not fail the notes"; fi
-expect_in "remote failure is warned" "$warn_log" "merge request links are skipped"
-expect_not_in "token is not logged" "$warn_log" "dummy-token-value"
-expect_in "notes are written without the remote" "$(cat "$repo/.out/RELEASE_NOTES.md" 2>/dev/null)" "- **general:** Linked change"
-expect_in "changelog is written without the remote" "$(cat "$repo/.out/CHANGELOG.md" 2>/dev/null)" "Linked change"
 
 # a shallow clone is refused
 repo="$(new_repo shallow-src)"

@@ -21,7 +21,7 @@
 # Env:
 #   CI_API_V4_URL, CI_PROJECT_ID, CI_JOB_TOKEN, GW_API_URL, GW_API_MAX_TIME   see scripts/lib/gitlab.sh
 #   GW_REPO        checkout with the full history and the tags; default the repository root
-#   GITLAB_TOKEN and the CI variables of release-notes.sh   optional, for the merge request links
+#   CI_PROJECT_URL optional, the project page the commits in the notes link
 #   GW_REGISTRY_BASE, GW_RELEASE_PUBKEY, GW_GITHUB_REPOSITORY   see check_release_dir
 # Exit: 0 written; 1 a failed check or request, or dist/release exists already.
 # shellcheck source=../lib/common.sh

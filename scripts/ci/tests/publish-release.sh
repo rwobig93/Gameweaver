@@ -151,12 +151,13 @@ check "the checker link says what it is" \
     test "$(stub_state 's.releases[0].links.some(l => l.name.startsWith("Checksums and signatures: gameweaver-verify-0.1.0-x86_64-unknown-linux-musl (signature checker"))')" = true
 # shellcheck disable=SC2016 # the backticks are Markdown code spans
 check "the description has the notes, the bundle sentence, the checker and the version tag of the image" \
-    test "$(stub_state '["A feature", "includes the Woven bundle of the same version", "gameweaver-verify-0.1.0-<target>", "minisign 2.0 or newer", "`registry.example.test/group/gameweaver/server:0.1.0`, also tagged `latest-v0`"].every(x => s.releases[0].description.includes(x))')" = true
+    test "$(stub_state '["A feature", "includes the Woven bundle of the same version", "gameweaver-verify-0.1.0-<target>", "minisign 2.0 or newer", "docker pull registry.example.test/group/gameweaver/server:0.1.0", "`registry.example.test/group/gameweaver/server:latest-v0` now points at this release", "## Install", "## Verify", "[install guide](https://gitlab.example.test/group/gameweaver/-/blob/v0.1.0/docs/user/README.md)"].every(x => s.releases[0].description.includes(x))')" = true
 image_name="Docker image: registry.example.test/group/gameweaver/server:0.1.0"
 image_links() { stub_state 's.releases[0].links.filter(l => l.url.endsWith("/container_registry")).map(l => l.name).join()'; }
 no_digest() {
     [[ "$(stub_state 's.releases.some(r => [r.description, ...r.links.map(l => l.name)].some(x => x.includes("@sha256:")))')" == false ]]
 }
+check "the release is named after the tag" test "$(stub_state 's.releases[0].name')" = "Gameweaver v0.1.0"
 check "the image link is named after the version tag" test "$(image_links)" = "$image_name"
 check "neither the notes nor a link name holds a digest" no_digest
 check "the pointer holds the 0.1.0 manifest and signature" \

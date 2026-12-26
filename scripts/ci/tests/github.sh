@@ -352,7 +352,7 @@ printf '# Changelog\n' >"$T/CHANGELOG.md"
 cat >"$T/notes.md" <<'NOTES'
 ### Fixes
 
-- **api:** Thank @octocat and @org/team, see #12 and GH-13 (!45)
+- **Api:** Thank @octocat and @org/team, see #12 and GH-13 ([abc1234](https://gitlab.example.test/group/gameweaver/-/commit/abc1234abc1234abc1234abc1234abc1234abc12))
 - **web:** Mail a@example.test, `@types/node`, &#64;octocat, &commat;octocat and a &lt;b> tag
 NOTES
 
@@ -410,11 +410,14 @@ check "it has every file with the same bytes" has_files v0.2.0 "$T/r2"
 check "it was complete when it became public" was_complete v0.2.0 "$T/r2"
 check "the tag on GitHub is the tag object of GitLab" \
     test "$(git -C "$GITHUB" rev-parse refs/tags/v0.2.0)" = "$(git -C "$GITLAB" rev-parse refs/tags/v0.2.0)"
-check "it is no pre-release and has the usual name" is 'tag("v0.2.0").prerelease + " " + tag("v0.2.0").name' "false Gameweaver 0.2.0"
+check "it is no pre-release and has the usual name" is 'tag("v0.2.0").prerelease + " " + tag("v0.2.0").name' "false Gameweaver v0.2.0"
 state 'tag("v0.2.0").body' >"$T/body"
-check "the notes link the merge request on GitLab" \
-    grep -qF ' ([!45](https://gitlab.example.test/group/gameweaver/-/merge_requests/45))' "$T/body"
-check "the notes name the image on GHCR" grep -qF "\`ghcr.io/stub/publish:0.2.0\`, also tagged \`latest-v0\`" "$T/body"
+check "the notes link the commit on the mirror" \
+    grep -qF ' ([abc1234](https://github.com/stub/publish/commit/abc1234abc1234abc1234abc1234abc1234abc12))' "$T/body"
+check "and not on GitLab" not grep -qF 'gameweaver/-/commit/' "$T/body"
+check "the install guide is the one of the tag" grep -qF '(https://github.com/stub/publish/blob/v0.2.0/docs/user/README.md)' "$T/body"
+check "the notes name the image on GHCR" grep -qF "\`ghcr.io/stub/publish:latest-v0\` now points at this release" "$T/body"
+check "the image is pulled by version" grep -qxF 'docker pull ghcr.io/stub/publish:0.2.0' "$T/body"
 no_references() {
     node -e '
         const text = require("fs").readFileSync(process.argv[1], "utf8");
@@ -688,11 +691,12 @@ check "the fetched files are the ones of GitLab" diff -r "$T/gitlab-0.2.0" "$T/b
 check "GitHub has the same bytes" has_files v0.2.0 "$T/gitlab-0.2.0"
 check "the image is on GHCR with its digest" holds 0.2.0 "$T/gitlab-0.2.0"
 check "the changelog is the published one" cmp "$T/CHANGELOG.md" "$T/back2/CHANGELOG.md"
+sha="$(git -C "$GITLAB" rev-parse 'v0.2.0^{commit}')"
 check "the notes are made from the commits of the tag, with their category" \
-    test "$(grep '^- ' "$T/back2/RELEASE_NOTES.md")" = "- **api:** Second release"
+    test "$(grep '^- ' "$T/back2/RELEASE_NOTES.md")" = "- **Api:** Second release ([${sha:0:7}]($CI_PROJECT_URL/-/commit/$sha))"
 check "nothing was written to GitLab" test "$(grep -cv '^GET ' "$T/gitlab-requests.log")" = "$before"
 check "the first release is copied after it" run backfill 0.1.0 "$T/back1"
-check "it has notes too" grep -q '^- \*\*general:\*\* A$' "$T/back1/RELEASE_NOTES.md"
+check "it has notes too" grep -qE '^- \*\*General:\*\* A \(\[[0-9a-f]{7}\]\(' "$T/back1/RELEASE_NOTES.md"
 check "the newer one stays the latest" public "v0.1.0,v0.2.0 latest v0.2.0"
 check "latest-v0 stays at the newer image" holds latest-v0 "$T/gitlab-0.2.0"
 check "a second backfill changes nothing" unchanged run backfill 0.1.0 "$T/back1b"
