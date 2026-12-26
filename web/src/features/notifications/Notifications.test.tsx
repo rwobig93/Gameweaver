@@ -93,6 +93,16 @@ describe("JobToasts", () => {
 		expect(await screen.findByText("Backup create failed", undefined, SETTLE)).toBeInTheDocument();
 		expect(screen.getByText("disk full")).toBeInTheDocument();
 	});
+
+	it("stays quiet about lookups", async () => {
+		render(wrap(<JobToasts />));
+		const finish = (kind: string) =>
+			act(() => topics.get("jobs")?.({ type: "activity", activity: { id: kind, kind, state: "succeeded", message: null } as never }, 1));
+		finish("file_list");
+		finish("server_install");
+		expect(await screen.findByText("Server install finished", undefined, SETTLE)).toBeInTheDocument();
+		expect(screen.queryByText("File list finished")).not.toBeInTheDocument();
+	});
 });
 
 describe("NotificationCenter", () => {

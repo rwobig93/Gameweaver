@@ -1,4 +1,5 @@
 import { useToast } from "@/components/ui";
+import { isLookup } from "@/lib/api/activityKinds";
 import { useTopic } from "@/lib/ws/useTopic";
 
 /** Human text of a command kind such as `server_install`. */
@@ -8,8 +9,9 @@ export function kindLabel(kind: string): string {
 }
 
 /**
- * Toasts when an activity finishes: a short one on success, a persistent one on failure. The `jobs` topic needs the
- * `jobs.manage` verb, so mount this only for accounts that hold it.
+ * Toasts when an activity finishes: a short one on success, a persistent one on failure. Lookups are left out, because the
+ * page that started one shows its result. The `jobs` topic needs the `jobs.manage` verb, so mount this only for accounts
+ * that hold it.
  */
 export function JobToasts() {
 	const { toast } = useToast();
@@ -18,6 +20,9 @@ export function JobToasts() {
 			return;
 		}
 		const { kind, state, message } = payload.activity;
+		if (isLookup(kind)) {
+			return;
+		}
 		if (state === "succeeded") {
 			toast({ title: `${kindLabel(kind)} finished`, tone: "success" });
 		} else if (state === "failed") {

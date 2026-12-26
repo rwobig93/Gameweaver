@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api/errors";
 import type { EventPayload } from "@/lib/protocol/gen/browser/EventPayload";
 import { axeViolations } from "@/test/axe";
 import { renderWithApp } from "@/test/renderApp";
-import { type Activity, backupsApi, type EffectiveConfig, type Game, type Server, serversApi } from "./api";
+import { type Activity, backupsApi, type EffectiveConfig, filesApi, type Game, type Server, serversApi } from "./api";
 import { rowsOfEffective } from "./configRows";
 import { degradedSteps, hostAddress, steamConnectUrl } from "./connect";
 import { consoleSteps } from "./launchSteps";
@@ -209,6 +209,20 @@ describe("helpers", () => {
 });
 
 describe("ServerDetailPage", () => {
+	it("lists the files again after a change, not after its own lookup", async () => {
+		stub(server());
+		const list = vi.spyOn(filesApi, "list").mockResolvedValue({ entries: [], truncated: false } as never);
+		await renderWithApp(page("files"));
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+		const finish = (kind: string) =>
+			act(async () => topics.get("server:s1")?.({ type: "activity", activity: activity({ kind, state: "succeeded" }) } as never, 1));
+
+		await finish("file_list");
+		expect(list).toHaveBeenCalledTimes(1);
+		await finish("backup_restore");
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+	});
+
 	it("starts a stopped server and shows the transitional and running states from the topic", async () => {
 		const user = userEvent.setup();
 		stub(server());

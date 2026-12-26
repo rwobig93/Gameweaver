@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { isLookup } from "@/lib/api/activityKinds";
 import { queryKeys } from "@/lib/api/keys";
 import { useTopic } from "@/lib/ws/useTopic";
 import { type Server, serversApi } from "./api";
@@ -19,6 +20,7 @@ export function useServerLive(serverId: string, onRemoved?: () => void): ServerL
 	const client = useQueryClient();
 	const query = useQuery({ queryKey: queryKeys.servers.detail(serverId), queryFn: () => serversApi.get(serverId) });
 	const [players, setPlayers] = useState<number | null>(null);
+	/** The key of the detail is the start of the keys of all tabs, so this covers backups, mods and files too. */
 	const refresh = (): void => {
 		void client.invalidateQueries({ queryKey: queryKeys.servers.detail(serverId) });
 		void client.invalidateQueries({ queryKey: queryKeys.servers.lists() });
@@ -49,11 +51,9 @@ export function useServerLive(serverId: string, onRemoved?: () => void): ServerL
 				void client.invalidateQueries({ queryKey: queryKeys.servers.lists() });
 			} else if (payload.type === "activity") {
 				void client.invalidateQueries({ queryKey: queryKeys.servers.activity(serverId) });
-				if (["succeeded", "failed", "cancelled", "expired"].includes(payload.activity.state)) {
+				// The files tab starts a lookup itself: refreshing after one would start the next
+				if (!isLookup(payload.activity.kind) && ["succeeded", "failed", "cancelled", "expired"].includes(payload.activity.state)) {
 					refresh();
-					void client.invalidateQueries({ queryKey: queryKeys.servers.backups(serverId) });
-					void client.invalidateQueries({ queryKey: queryKeys.servers.mods(serverId) });
-					void client.invalidateQueries({ queryKey: ["servers", "detail", serverId, "files"] });
 				}
 			} else if (payload.type === "server_metrics") {
 				setPlayers(payload.players ?? null);
