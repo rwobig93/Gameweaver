@@ -3,7 +3,7 @@
 
 use crate::{auth_support, harness};
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use auth_support::{Call, TestApp, all_sessions, password, set_all_sessions};
 use axum::http::{StatusCode, header};
@@ -21,40 +21,28 @@ use harness::with_each_backend;
 use serde_json::json;
 use tower::ServiceExt;
 
-fn median(mut samples: Vec<Duration>) -> Duration {
-    samples.sort();
-    samples[samples.len() / 2]
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn unknown_user_and_wrong_password_take_comparable_time() {
+async fn unknown_user_and_wrong_password_cost_the_same_and_answer_alike() {
     with_each_backend(|db, _| async move {
-        // Costlier than the other tests so hashing dominates request overhead.
-        let app = TestApp::with_config(db, |c| c.security.password_memory_kib = 4096);
+        let app = TestApp::new(db);
         let (alice, _) = app.user("alice", false).await;
-        app.state.auth.passwords.warm_up().await;
-        let mut wrong = Vec::new();
-        let mut unknown = Vec::new();
+        // The password hash dominates the time of a refusal, so both must compute exactly one.
+        let passwords = &app.state.auth.passwords;
+        passwords.warm_up().await;
         for i in 0..5_u8 {
-            let started = Instant::now();
+            let before = passwords.runs();
             let (reply, _) = app.login(&alice.username, &password(), 10 + i).await;
-            wrong.push(started.elapsed());
+            assert_eq!(passwords.runs() - before, 1, "wrong password");
             assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
 
-            let started = Instant::now();
+            let before = passwords.runs();
             let (reply_unknown, _) = app.login(&format!("ghost{i}"), &password(), 20 + i).await;
-            unknown.push(started.elapsed());
+            assert_eq!(passwords.runs() - before, 1, "unknown user");
             assert_eq!(reply_unknown.status, StatusCode::UNAUTHORIZED);
             // Identical bodies apart from the request id.
             assert_eq!(reply.body["code"], reply_unknown.body["code"]);
             assert_eq!(reply.body["message"], reply_unknown.body["message"]);
         }
-        let (wrong, unknown) = (median(wrong), median(unknown));
-        let ratio = wrong.as_secs_f64() / unknown.as_secs_f64();
-        assert!(
-            (0.33..3.0).contains(&ratio),
-            "wrong password {wrong:?} vs unknown user {unknown:?}"
-        );
         let denied = app
             .audit
             .events()

@@ -19,7 +19,6 @@ use gw_db::repo::secrets::SqlSecretRepo;
 use gw_db::repo::users::{SqlUserRepo, UserRepo, UserRow};
 use gw_server::auth::now;
 use gw_server::auth::password::MAX_PASSWORD_CHARS;
-use gw_server::config::ServerConfig;
 use gw_server::crypto::{self, KekLocator, SecretStore};
 use gw_server::email::{EmailService, OutboxOptions};
 use gw_server::jobs::builtin::SessionCleanup;
@@ -48,12 +47,7 @@ struct Rig {
 /// A world with the email service attached; SMTP is configured but not yet verified and
 /// registration is off.
 async fn rig(db: Db) -> Rig {
-    rig_with(db, |_| {}).await
-}
-
-/// [`rig`] with `adjust` applied to the test configuration.
-async fn rig_with(db: Db, adjust: impl FnOnce(&mut ServerConfig)) -> Rig {
-    let mut world = World::with_config(db.clone(), adjust).await;
+    let mut world = World::new(db.clone()).await;
     let dir = world.app.dir.path().to_path_buf();
     let repo = SqlSecretRepo::new(db.clone());
     let locator = KekLocator {
@@ -282,98 +276,35 @@ fn stripped(reply: &Reply) -> (StatusCode, Value) {
     (reply.status, body)
 }
 
-/// Rounds of refused sign-ins, interleaved so that load on the machine falls on every kind.
-const TIMING_ROUNDS: u8 = 5;
-
-/// How long refused sign-ins take: the right password of an unconfirmed account, unknown
-/// names, and an over-long password, which is refused before any lookup or hash.
-struct SignInTimes {
-    pending: Vec<Duration>,
-    unknown: Vec<Duration>,
-    unhashed: Vec<Duration>,
-}
-
-impl SignInTimes {
-    /// Each round signs in as `alice` by name and by address with `secret`, as two unknown
-    /// names, and once with an over-long password, each from its own address. Takes seven
-    /// attempts from `alice`'s throttle bucket including the two earlier refusals, so the
-    /// right password still gets through after confirming.
-    async fn measure(rig: &Rig, secret: &str) -> Self {
-        // A started server computes the dummy hash up front; the test app is never started.
-        rig.world.app.state.auth.passwords.warm_up().await;
-        let over_long = "x".repeat(MAX_PASSWORD_CHARS + 1);
-        let mut times = Self {
-            pending: Vec::new(),
-            unknown: Vec::new(),
-            unhashed: Vec::new(),
-        };
-        for round in 0..TIMING_ROUNDS {
-            let ip = 100 + round * 5;
-            let nobody = format!("nobody{round}");
-            let nobody_mail = format!("{nobody}@example.com");
-            let pairs = [
-                ("alice", nobody.as_str()),
-                ("alice@example.com", nobody_mail.as_str()),
-            ];
-            for (i, (pending_login, unknown_login)) in (0_u8..).zip(pairs) {
-                let ip = ip + i * 2;
-                // Odd rounds time the unknown name first, so neither kind keeps the same place
-                // in a pattern a loaded machine may impose on back-to-back requests.
-                if round % 2 == 0 {
-                    times
-                        .pending
-                        .push(timed(rig, pending_login, secret, ip).await);
-                    let unknown = timed(rig, unknown_login, &password(), ip + 1).await;
-                    times.unknown.push(unknown);
-                } else {
-                    let unknown = timed(rig, unknown_login, &password(), ip + 1).await;
-                    times.unknown.push(unknown);
-                    times
-                        .pending
-                        .push(timed(rig, pending_login, secret, ip).await);
-                }
-            }
-            let ghost = format!("ghost{round}");
-            times
-                .unhashed
-                .push(timed(rig, &ghost, &over_long, ip + 4).await);
-        }
-        times
-    }
-
-    /// The hash work of a refusal is what it takes beyond a refusal that does none. Both an
-    /// unconfirmed account and an unknown name must do it, and they must differ by less than
-    /// half of it: skipping the hash on one path, or hashing twice, fails. Load only ever adds
-    /// time, so each kind is judged by its fastest sample.
-    fn assert_alike(&self) {
-        let fastest = |samples: &[Duration]| samples.iter().copied().min().unwrap();
-        let pending = fastest(&self.pending);
-        let unknown = fastest(&self.unknown);
-        let unhashed = fastest(&self.unhashed);
-        let work = pending.min(unknown).saturating_sub(unhashed);
-        assert!(
-            pending.abs_diff(unknown) * 2 < work,
-            "fastest: pending {pending:?}, unknown {unknown:?}, without hashing {unhashed:?}; \
-             all: {:?} {:?} {:?}",
-            self.pending,
-            self.unknown,
-            self.unhashed
+/// Refused sign-ins must not tell an unconfirmed account from an unknown name by the time they
+/// take, which the password hash dominates: both compute exactly one. An over-long password is
+/// refused before any lookup and computes none.
+async fn assert_refusals_cost_one_hash(rig: &Rig, secret: &str) {
+    // A started server computes the dummy hash up front; the test app is never started.
+    let passwords = &rig.world.app.state.auth.passwords;
+    passwords.warm_up().await;
+    let over_long = "x".repeat(MAX_PASSWORD_CHARS + 1);
+    let other = password();
+    for (i, (login, secret, hashes)) in (100_u8..).zip([
+        ("alice", secret, 1),
+        ("alice@example.com", secret, 1),
+        ("alice", other.as_str(), 1),
+        ("nobody", other.as_str(), 1),
+        ("nobody@example.com", other.as_str(), 1),
+        ("alice", over_long.as_str(), 0),
+        ("nobody", over_long.as_str(), 0),
+    ]) {
+        let before = passwords.runs();
+        let (reply, cookie) = rig.world.app.login(login, secret, i).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNAUTHORIZED,
+            "{login}: {}",
+            reply.body
         );
+        assert!(cookie.is_none_or(|c| c.is_empty()));
+        assert_eq!(passwords.runs() - before, hashes, "{login}");
     }
-}
-
-async fn timed(rig: &Rig, login: &str, secret: &str, ip: u8) -> Duration {
-    let started = Instant::now();
-    let (reply, cookie) = rig.world.app.login(login, secret, ip).await;
-    let elapsed = started.elapsed();
-    assert_eq!(
-        reply.status,
-        StatusCode::UNAUTHORIZED,
-        "{login}: {}",
-        reply.body
-    );
-    assert!(cookie.is_none_or(|c| c.is_empty()));
-    elapsed
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -438,8 +369,7 @@ async fn sso_only_mode_refuses_registration() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_signs_in_only_after_confirming_and_then_has_no_roles() {
     with_each_backend(|db, _| async move {
-        // Costlier than the other tests so the hash work stands out from request overhead.
-        let rig = rig_with(db, |c| c.security.password_memory_kib = 4096).await;
+        let rig = rig(db).await;
         rig.open().await;
         let secret = password();
         let reply = rig
@@ -472,7 +402,7 @@ async fn an_account_signs_in_only_after_confirming_and_then_has_no_roles() {
         assert_eq!(roles.len(), 0);
 
         // Before confirming, the right password fails exactly like a wrong one or an
-        // unknown name, and the time it takes is alike.
+        // unknown name, and costs the same work.
         let (pending, cookie) = rig.world.app.login("alice", &secret, 22).await;
         let (by_mail, _) = rig.world.app.login("alice@example.com", &secret, 23).await;
         let (wrong, _) = rig.world.app.login("alice", &password(), 24).await;
@@ -482,7 +412,7 @@ async fn an_account_signs_in_only_after_confirming_and_then_has_no_roles() {
         for other in [&by_mail, &wrong, &unknown] {
             assert_eq!(stripped(other), stripped(&pending));
         }
-        SignInTimes::measure(&rig, &secret).await.assert_alike();
+        assert_refusals_cost_one_hash(&rig, &secret).await;
 
         // The existing confirmation flow lets the account in; the link works once.
         let confirmed = rig.confirm(26, &token).await;

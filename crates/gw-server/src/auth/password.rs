@@ -5,6 +5,8 @@
 //! verified against a dummy hash so their timing matches a wrong password.
 
 use std::sync::Arc;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use secrecy::{ExposeSecret, SecretString};
@@ -92,6 +94,8 @@ pub struct Passwords {
     params: Params,
     permits: Arc<Semaphore>,
     dummy: OnceCell<String>,
+    #[cfg(feature = "test-support")]
+    runs: AtomicU64,
 }
 
 impl Passwords {
@@ -114,7 +118,16 @@ impl Passwords {
             params,
             permits: Arc::new(Semaphore::new(concurrency.max(1))),
             dummy: OnceCell::new(),
+            #[cfg(feature = "test-support")]
+            runs: AtomicU64::new(0),
         }
+    }
+
+    /// Hashes computed so far. Every refused sign-in must cost the same number, and counting
+    /// them is exact where timing them depends on the load of the machine.
+    #[cfg(feature = "test-support")]
+    pub fn runs(&self) -> u64 {
+        self.runs.load(Ordering::SeqCst)
     }
 
     /// Hash `password` with a fresh random salt into a PHC string.
@@ -195,6 +208,8 @@ impl Passwords {
             .acquire_owned()
             .await
             .map_err(|_| anyhow::anyhow!("password hasher closed"))?;
+        #[cfg(feature = "test-support")]
+        self.runs.fetch_add(1, Ordering::SeqCst);
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             work()
