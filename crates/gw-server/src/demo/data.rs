@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::Context;
 use gw_db::repo::favorites::{FavoriteRepo, SqlFavoriteRepo};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SecretColumn, SqlGameServerRepo};
+use gw_db::repo::grants::{GrantRepo, GrantRow, SqlGrantRepo};
 use gw_db::repo::profiles::{ORIGIN_NATIVE, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SqlSecretRepo;
 use gw_db::{Db, new_id};
@@ -15,6 +16,9 @@ use super::games::{self, DemoGame};
 use super::history::History;
 use super::people::People;
 use crate::crypto::{SecretBinding, SecretStore};
+use crate::rbac::catalog::Level;
+use crate::rbac::manage::{grant_owner_in, owner_row};
+use crate::rbac::scope::{ScopeKey, ScopeKind};
 use crate::servers::service::SECRET_TABLE;
 
 const DAY: i64 = 24 * 60;
@@ -91,7 +95,7 @@ const SERVERS: [ServerPlan; 8] = [
         name: "Survival World",
         host: 0,
         game: MINECRAFT,
-        owner: "demo-admin",
+        owner: "casey.quinn",
         state: ServerRunState::Running,
         port: 25565,
         players: Some(4),
@@ -104,11 +108,11 @@ const SERVERS: [ServerPlan; 8] = [
         host: 0,
         game: MINECRAFT,
         owner: "jamie.lee",
-        state: ServerRunState::Stopped,
+        state: ServerRunState::Running,
         port: 25566,
-        players: None,
+        players: Some(3),
         max_players: 10,
-        cpu: 0.0,
+        cpu: 19.0,
         overrides: &[("gamemode", "creative")],
     },
     ServerPlan {
@@ -127,7 +131,7 @@ const SERVERS: [ServerPlan; 8] = [
         name: "Stone Keep Test",
         host: 1,
         game: "stonehaven",
-        owner: "demo-admin",
+        owner: "casey.quinn",
         state: ServerRunState::Crashed,
         port: 27025,
         players: None,
@@ -185,10 +189,20 @@ const SERVERS: [ServerPlan; 8] = [
     },
 ];
 
-const FAVORITES: [(&str, &str); 3] = [
-    ("demo-admin", "Survival World"),
-    ("demo-admin", "Stone Keep"),
-    ("demo-viewer", "Survival World"),
+const FAVORITES: [(&str, &str); 7] = [
+    ("casey.quinn", "Survival World"),
+    ("casey.quinn", "Stone Keep"),
+    ("casey.quinn", "Arena Nights"),
+    ("casey.quinn", "Creative Build"),
+    ("jamie.lee", "Arena Nights"),
+    ("jamie.lee", "Creative Build"),
+    ("jamie.lee", "Salvage Run"),
+];
+
+/// Servers shared with someone who does not own them.
+const SHARED: [(&str, &str, Level); 2] = [
+    ("jamie.lee", "Arena Nights", Level::Start),
+    ("noor.haddad", "Survival World", Level::Edit),
 ];
 
 fn state_text(state: ServerRunState) -> &'static str {
@@ -202,6 +216,13 @@ fn state_text(state: ServerRunState) -> &'static str {
         ServerRunState::Updating => "updating",
         ServerRunState::Crashed => "crashed",
         ServerRunState::Failed => "failed",
+    }
+}
+
+fn server_key(id: &str) -> ScopeKey {
+    ScopeKey {
+        kind: ScopeKind::Server,
+        id: id.to_owned(),
     }
 }
 
@@ -300,15 +321,18 @@ impl Servers<'_> {
             created_at: at.clone(),
             updated_at: at,
         };
-        let (repo, profiles) = (
+        let (repo, profiles, grants) = (
             SqlGameServerRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
+            SqlGrantRepo::new(self.db.clone()),
         );
+        let (key, holder) = (server_key(&id), self.people.id(plan.owner).to_owned());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
                     profiles.create_in(tx, &profile).await?;
-                    repo.create_in(tx, &row).await
+                    repo.create_in(tx, &row).await?;
+                    grant_owner_in(tx, &grants, &key, &holder).await
                 })
             })
             .await
@@ -407,6 +431,26 @@ impl<'a> Seed<'a> {
                 .add(self.people.id(user), &server.id, &self.clock.ago(3 * DAY))
                 .await
                 .context("cannot store a favorite")?;
+        }
+        for (user, name, level) in SHARED {
+            let server = servers
+                .iter()
+                .find(|s| s.name == name)
+                .context("a shared server is missing")?;
+            let grant = GrantRow {
+                permission: level.stored(),
+                owner: false,
+                ..owner_row(
+                    &server_key(&server.id),
+                    self.people.id(user),
+                    self.people.admin(),
+                )
+            };
+            let grants = SqlGrantRepo::new(self.db.clone());
+            self.db
+                .tx(move |tx| Box::pin(async move { grants.create_in(tx, &grant).await }))
+                .await
+                .context("cannot share a demo server")?;
         }
         self.history(&servers).insert().await?;
         Ok(World {

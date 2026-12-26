@@ -12,7 +12,6 @@ use gw_protocol::envelope::{Body, Hello};
 use gw_protocol::event::{
     CommandResult, ConsoleLine, ConsoleStream, Event, Outcome, ResultData, ServerRunState,
 };
-use gw_protocol::files::{DirEntry, FileKind};
 use gw_protocol::inventory::{InstallKind, InstalledServer, Inventory, Nic, OsInfo, WovenBuild};
 use gw_protocol::listener::{ENROLL_PATH, EnrollRequest, EnrollResponse};
 use gw_protocol::metrics::{DiskUsage, HostMetrics, ServerMetrics};
@@ -32,7 +31,9 @@ use uuid::Uuid;
 
 use super::clock::DemoClock;
 use super::data::{DemoServer, HostRef, World};
-use super::{LISTENER_WAIT, RELEASE, WOVEN_ADDRESS, enroll_token};
+use super::files;
+use super::release::RELEASE;
+use super::{LISTENER_WAIT, WOVEN_ADDRESS, enroll_token};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 /// How often the live hosts send metrics.
@@ -64,6 +65,8 @@ pub(super) struct HostSpec {
     pub memory_used_gib: u16,
     /// Free disk space in GiB of 1000.
     pub disk_free_gib: u64,
+    /// Network traffic in bytes per second, received and sent.
+    pub network: (u32, u32),
 }
 
 /// The three hosts of the demo.
@@ -81,6 +84,7 @@ pub(super) const HOSTS: [HostSpec; 3] = [
         cpu_percent: 31.0,
         memory_used_gib: 27,
         disk_free_gib: 612,
+        network: (180_000, 420_000),
     },
     HostSpec {
         name: "Rack 2",
@@ -95,6 +99,7 @@ pub(super) const HOSTS: [HostSpec; 3] = [
         cpu_percent: 24.0,
         memory_used_gib: 17,
         disk_free_gib: 448,
+        network: (131_000, 356_000),
     },
     HostSpec {
         name: "Garage Box",
@@ -109,6 +114,7 @@ pub(super) const HOSTS: [HostSpec; 3] = [
         cpu_percent: 18.0,
         memory_used_gib: 7,
         disk_free_gib: 203,
+        network: (64_000, 172_000),
     },
 ];
 
@@ -137,6 +143,8 @@ pub(super) struct Session {
     heartbeat: Duration,
     servers: Vec<DemoServer>,
     clock: DemoClock,
+    port: u16,
+    credentials: Credentials,
 }
 
 impl Session {
@@ -306,6 +314,8 @@ pub(super) async fn connect(
             heartbeat: Duration::from_secs(u64::from(welcome.heartbeat_secs.max(1))),
             servers: world.servers_on(&host.id),
             clock: world.clock,
+            port,
+            credentials: host.credentials,
         });
     }
     Ok(sessions)
@@ -352,7 +362,7 @@ fn inventory(spec: &HostSpec, servers: &[DemoServer]) -> Inventory {
         }],
         woven_build: Some(WovenBuild {
             sha: None,
-            target: "x86_64-unknown-linux-gnu".into(),
+            target: "x86_64-unknown-linux-musl".into(),
             install_kind: spec.install,
         }),
         warnings: Vec::new(),
@@ -437,66 +447,6 @@ fn console_lines(server: &DemoServer, clock: DemoClock) -> Vec<ConsoleLine> {
         .collect()
 }
 
-/// What a directory of a server holds: name, size of a file (`None` for a directory) and age
-/// in minutes.
-fn listing(server: &DemoServer, path: &str) -> &'static [(&'static str, Option<u64>, i64)] {
-    match (server.minecraft, path) {
-        (true, "") => &[
-            ("logs", None, 4),
-            ("plugins", None, 2900),
-            ("world", None, 6),
-            ("banned-players.json", Some(2), 8600),
-            ("eula.txt", Some(158), 8640),
-            ("ops.json", Some(183), 4300),
-            ("server.jar", Some(57_264_102), 1800),
-            ("server.properties", Some(1_468), 310),
-            ("usercache.json", Some(612), 55),
-            ("whitelist.json", Some(331), 1450),
-        ],
-        (false, "") => &[
-            ("logs", None, 4),
-            ("saves", None, 6),
-            ("content", None, 2900),
-            ("license.txt", Some(3_204), 8640),
-            ("server.cfg", Some(742), 310),
-        ],
-        (_, "logs") => &[
-            ("latest.log", Some(48_213), 1),
-            ("2026-01-02-1.log.gz", Some(9_870), 1500),
-            ("2026-01-01-1.log.gz", Some(11_024), 2900),
-        ],
-        (_, "world") => &[
-            ("data", None, 6),
-            ("playerdata", None, 12),
-            ("region", None, 6),
-            ("level.dat", Some(2_411), 6),
-            ("session.lock", Some(3), 540),
-        ],
-        _ => &[],
-    }
-}
-
-fn directory(server: &DemoServer, path: &str, clock: DemoClock) -> ResultData {
-    let entries = listing(server, path)
-        .iter()
-        .map(|(name, size, minutes)| DirEntry {
-            name: (*name).to_owned(),
-            kind: if size.is_some() {
-                FileKind::File
-            } else {
-                FileKind::Dir
-            },
-            size_bytes: size.unwrap_or_default(),
-            modified_at: Some(clock.millis_ago(minutes * 60)),
-        })
-        .collect();
-    ResultData::DirListing {
-        entries,
-        truncated: false,
-        skipped: 0,
-    }
-}
-
 impl Session {
     async fn announce(&mut self) {
         let inventory = inventory(self.host(), &self.servers);
@@ -541,8 +491,8 @@ impl Session {
             memory_used_bytes: u64::from(spec.memory_used_gib) * GIB,
             memory_total_bytes: spec.memory_gib * GIB,
             disks: vec![disk(spec)],
-            net_rx_bytes_per_sec: 180_000,
-            net_tx_bytes_per_sec: 420_000,
+            net_rx_bytes_per_sec: spec.network.0.into(),
+            net_tx_bytes_per_sec: spec.network.1.into(),
             uptime_secs: 9 * 86_400,
             load_average: Some([0.8, 0.7, 0.6]),
         };
@@ -589,16 +539,47 @@ impl Session {
         }
     }
 
+    fn server(&self, id: Uuid) -> Option<&DemoServer> {
+        let id = id.to_string();
+        self.servers.iter().find(|s| s.id == id)
+    }
+
+    async fn send_file(
+        &self,
+        server_id: Uuid,
+        path: &str,
+        transfer_id: Uuid,
+    ) -> Option<ResultData> {
+        let server = self.server(server_id)?;
+        files::send(
+            self.port,
+            &self.credentials,
+            server,
+            path,
+            transfer_id,
+            self.clock,
+        )
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, path, "cannot send a demo file");
+            None
+        })
+    }
+
     /// Takes any command the server hands out and reports it as done, so no work stays queued.
     async fn finish_work(&mut self, body: Body) {
         if let Body::Command(command) = body {
             self.fake.ack(command.command_id).await;
             let data = match &command.kind {
                 CommandKind::FileList { server_id, path } => self
-                    .servers
-                    .iter()
-                    .find(|s| s.id == server_id.to_string())
-                    .map(|server| directory(server, path, self.clock)),
+                    .server(*server_id)
+                    .map(|server| files::directory(server, path, self.clock)),
+                CommandKind::FileRead {
+                    server_id,
+                    path,
+                    transfer_id,
+                    ..
+                } => self.send_file(*server_id, path, *transfer_id).await,
                 _ => None,
             };
             self.fake

@@ -10,13 +10,14 @@
 mod art;
 mod clock;
 mod data;
+mod files;
 mod games;
 mod history;
 mod people;
 mod quiet;
+mod release;
 #[cfg(test)]
 mod tests;
-mod update_check;
 mod woven;
 
 use std::net::{IpAddr, Ipv4Addr};
@@ -35,25 +36,13 @@ use serde::Serialize;
 use self::clock::DemoClock;
 use self::data::Seed;
 use self::people::SignIns;
+pub(crate) use self::release::presented_release;
 use crate::auth::{OpaqueToken, now, timestamp};
 use crate::config::ServerConfig;
 use crate::crypto::{self, SecretStore};
 
-/// The release a demo server and its up-to-date hosts present.
-const RELEASE: &str = "1.4.0";
-/// Makes a server built with the `demo` feature present [`RELEASE`] instead of its own
-/// version, so hosts have an update to show.
-const RELEASE_ENV: &str = "GW_DEMO_RELEASE";
-
 /// How long the fake hosts run before the seed reports it is ready.
 const SETTLE: Duration = Duration::from_secs(5);
-
-/// The version to present instead of the built one, when asked for.
-pub(crate) fn presented_release() -> Option<&'static str> {
-    std::env::var_os(RELEASE_ENV)
-        .is_some_and(|value| value == "1")
-        .then_some(RELEASE)
-}
 
 /// Actions under `demo`.
 #[derive(Debug, Subcommand)]
@@ -164,7 +153,7 @@ async fn seed_and_hold(db: &Db, args: &SeedArgs) -> anyhow::Result<()> {
     }
     seeding.history(&world.servers).audit().await?;
     if let Some(path) = &args.config {
-        update_check::record(path, clock)?;
+        release::record_check(path, clock)?;
     }
     if let Some(ready) = &args.ready_file {
         write_private(ready, b"ready")?;

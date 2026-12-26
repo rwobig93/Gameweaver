@@ -27,7 +27,8 @@ pub(super) struct Account {
 #[derive(Debug, Serialize)]
 pub(super) struct SignIns {
     pub admin: Account,
-    pub viewer: Account,
+    /// A player who runs servers without being an admin.
+    pub member: Account,
 }
 
 /// An account that is about to be stored.
@@ -54,11 +55,11 @@ const fn person(
 
 /// The first two are the sign-ins of the credentials file; the first claims the setup.
 const ACCOUNTS: [NewAccount; 7] = [
-    person("demo-admin", "Demo Admin", Some(ADMIN_ROLE_ID)),
-    person("demo-viewer", "Demo Viewer", Some(VIEWER_ROLE_ID)),
-    person("alex.morgan", "Alex Morgan", Some(OPERATOR_ROLE_ID)),
+    person("casey.quinn", "Casey Quinn", Some(ADMIN_ROLE_ID)),
     person("jamie.lee", "Jamie Lee", Some(USER_ROLE_ID)),
-    person("noor.haddad", "Noor Haddad", Some(USER_ROLE_ID)),
+    person("alex.morgan", "Alex Morgan", Some(ADMIN_ROLE_ID)),
+    person("noor.haddad", "Noor Haddad", Some(OPERATOR_ROLE_ID)),
+    person("riley.chen", "Riley Chen", Some(VIEWER_ROLE_ID)),
     person("sam.rivera", "Sam Rivera", None),
     NewAccount {
         username: "taylor.brooks",
@@ -76,7 +77,11 @@ pub(super) struct People {
 
 impl People {
     pub(super) fn admin(&self) -> &str {
-        self.id("demo-admin")
+        self.id("casey.quinn")
+    }
+
+    pub(super) fn member(&self) -> &str {
+        self.id("jamie.lee")
     }
 
     /// The id of the account called `username`.
@@ -147,14 +152,14 @@ pub(super) async fn create(db: &Db, clock: DemoClock) -> anyhow::Result<(SignIns
         ids.push((row.id, account.username));
     }
     let people = People { ids };
-    for user in [people.admin(), people.id("demo-viewer")] {
+    for user in [people.admin(), people.member()] {
         save_preferences(db, clock, user).await?;
     }
     let mut sign_ins = sign_ins.into_iter();
-    let (Some(admin), Some(viewer)) = (sign_ins.next(), sign_ins.next()) else {
+    let (Some(admin), Some(member)) = (sign_ins.next(), sign_ins.next()) else {
         bail!("the demo accounts were not created");
     };
-    Ok((SignIns { admin, viewer }, people))
+    Ok((SignIns { admin, member }, people))
 }
 
 async fn create_role(db: &Db, clock: DemoClock) -> anyhow::Result<String> {

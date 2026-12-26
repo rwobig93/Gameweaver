@@ -26,6 +26,30 @@ fn the_clock_anchors_to_the_start_of_the_hour() {
     assert_eq!(clock.anchor(), hour);
     assert!(clock.ago(1) < clock.text() && clock.text() < clock.ahead(1));
     assert_eq!(clock.millis_ago(0), clock.anchor().unix_timestamp() * 1000);
+    assert_eq!(clock.daily_cron(610), "50 21 * * *");
+}
+
+#[test]
+fn the_presented_release_has_a_bundle_and_a_newer_release_to_offer() {
+    let release = super::release::PresentedRelease {
+        version: gw_update::Version::parse(super::release::RELEASE).unwrap(),
+        install: crate::updates::Install::Managed(gw_update::InstallKind::Tarball),
+    };
+    let bundle = release.bundle("/opt/gameweaver".into()).unwrap();
+    assert_eq!(bundle.version, release.version);
+    assert!(bundle.entry_named("install-sh").is_some());
+    let kinds: HashSet<&str> = bundle
+        .entries
+        .keys()
+        .filter_map(|key| match key {
+            gw_update::ArtifactKey::Package { kind, .. } => Some(kind.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds.len(), 5);
+
+    let latest = super::release::check(DemoClock::current()).latest.unwrap();
+    assert!(gw_update::Version::parse(&latest.version).unwrap() > release.version);
 }
 
 #[test]
@@ -115,7 +139,7 @@ async fn a_seeded_demo_is_complete_and_stays_offline() {
     seeding.history(&world.servers).audit().await.unwrap();
 
     let names = serde_json::to_string(&sign_ins).unwrap();
-    assert!(names.contains("demo-admin") && names.contains("demo-viewer"));
+    assert!(names.contains("casey.quinn") && names.contains("jamie.lee"));
     assert_eq!(world.servers.len(), 8);
     assert!(world.servers.iter().any(|s| s.name == "Survival World"));
 
@@ -171,7 +195,15 @@ async fn a_seeded_demo_is_complete_and_stays_offline() {
         })
         .await
         .unwrap();
-    assert_eq!(audit.len(), 16);
+    assert_eq!(audit.len(), 21);
+    let changed = audit
+        .iter()
+        .find(|row| row.target_id.as_deref() == Some("security.autoblock.threshold"))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(changed.changes.as_deref().unwrap()).unwrap(),
+        serde_json::json!({"value": {"before": 20, "after": 10}})
+    );
     assert!(audit.iter().all(|row| row.at < clock.text()));
     db.close().await;
 }

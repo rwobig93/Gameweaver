@@ -583,12 +583,15 @@ pub fn start(state: &AppState) -> Option<JoinHandle<()>> {
         paths.status_file.clone(),
     ));
     woven.set_update_targets(Arc::clone(&targets) as Arc<dyn super::update_target::UpdateTargets>);
-    // A demo has no signed bundle: compare hosts with the presented release alone.
+    // A demo has no signed bundle: show the one of the presented release and verify nothing.
     #[cfg(feature = "demo")]
     if let Some(release) = crate::demo::presented_release() {
-        woven.set_update_targets(Arc::new(super::update_target::ServerVersionTargets::new(
-            release,
-        )));
+        let location = BundleLocation::locate(None, &release.install);
+        match release.bundle(location.dir.clone().unwrap_or_default()) {
+            Ok(shown) => bundle.set(BundleStatus::Verified(Arc::new(shown)), Some(location)),
+            Err(error) => tracing::warn!(%error, "cannot show a demo woven bundle"),
+        }
+        return None;
     }
     let shutdown = state.shutdown.clone();
     Some(tokio::spawn(async move {

@@ -232,6 +232,10 @@ impl UpdatePaths {
     /// Detects the install kind. The kind is read from the root-owned `install-kind` file
     /// with the helper's own checks, never from a request or setting.
     pub fn detect_install(&self) -> Install {
+        #[cfg(feature = "demo")]
+        if let Some(release) = crate::demo::presented_release() {
+            return release.install;
+        }
         if self.docker {
             return Install::Docker;
         }
@@ -255,8 +259,8 @@ impl UpdatePaths {
 /// The version of this binary.
 pub fn running_version() -> Version {
     #[cfg(feature = "demo")]
-    if let Some(release) = crate::demo::presented_release().and_then(|v| Version::parse(v).ok()) {
-        return release;
+    if let Some(release) = crate::demo::presented_release() {
+        return release.version;
     }
     Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0))
 }

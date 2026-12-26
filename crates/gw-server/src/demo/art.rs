@@ -325,7 +325,7 @@ fn orbit(c: &mut Canvas) {
 
 fn embers(c: &mut Canvas) {
     c.sky([58, 24, 48], [214, 92, 52]);
-    c.disc(0.5, 0.5, 0.2, [255, 190, 96]);
+    c.disc(0.42, 0.34, 0.17, [255, 190, 96]);
     c.ground(
         &[
             (0.0, 0.66),

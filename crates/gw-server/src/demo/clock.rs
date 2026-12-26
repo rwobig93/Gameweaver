@@ -45,6 +45,12 @@ impl DemoClock {
         self.ago(-minutes)
     }
 
+    /// The daily cron schedule that ran `minutes` before the anchor.
+    pub(super) fn daily_cron(self, minutes: i64) -> String {
+        let at = self.anchor - Duration::minutes(minutes);
+        format!("{} {} * * *", at.minute(), at.hour())
+    }
+
     /// Milliseconds since the Unix epoch of the time `seconds` before the anchor.
     pub(super) fn millis_ago(self, seconds: i64) -> i64 {
         (self.anchor.unix_timestamp() - seconds) * 1000

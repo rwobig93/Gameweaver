@@ -45,6 +45,28 @@ struct Entry {
     outcome: &'static str,
     ip: &'static str,
     summary: &'static str,
+    /// The setting changed, with its value before and after as JSON.
+    setting: Option<(&'static str, &'static str, &'static str)>,
+}
+
+/// A changed setting, recorded the way the settings API does.
+const fn setting(
+    minutes: i64,
+    key: &'static str,
+    before: &'static str,
+    after: &'static str,
+) -> Entry {
+    Entry {
+        setting: Some((key, before, after)),
+        ..entry(
+            minutes,
+            "alex.morgan",
+            "setting.update",
+            "setting",
+            None,
+            "",
+        )
+    }
 }
 
 const fn entry(
@@ -64,11 +86,12 @@ const fn entry(
         outcome: "success",
         ip: "192.0.2.50",
         summary,
+        setting: None,
     }
 }
 
-const AUDIT: [Entry; 16] = [
-    entry(8, "demo-admin", "auth.login", "user", None, "signed in"),
+const AUDIT: &[Entry] = &[
+    entry(8, "casey.quinn", "auth.login", "user", None, "signed in"),
     entry(
         12,
         "alex.morgan",
@@ -79,7 +102,7 @@ const AUDIT: [Entry; 16] = [
     ),
     entry(
         26,
-        "demo-admin",
+        "casey.quinn",
         "backup.create",
         "server",
         Some("Survival World"),
@@ -98,7 +121,7 @@ const AUDIT: [Entry; 16] = [
         ip: "198.51.100.23",
         ..entry(
             67,
-            "noor.haddad",
+            "jamie.lee",
             "authz.denied",
             "server",
             Some("Stone Keep"),
@@ -107,7 +130,7 @@ const AUDIT: [Entry; 16] = [
     },
     entry(
         95,
-        "demo-admin",
+        "casey.quinn",
         "user.invite",
         "user",
         None,
@@ -115,7 +138,7 @@ const AUDIT: [Entry; 16] = [
     ),
     entry(
         150,
-        "demo-admin",
+        "casey.quinn",
         "role.create",
         "role",
         None,
@@ -123,7 +146,7 @@ const AUDIT: [Entry; 16] = [
     ),
     entry(
         152,
-        "demo-admin",
+        "casey.quinn",
         "role.assign",
         "user",
         None,
@@ -149,21 +172,19 @@ const AUDIT: [Entry; 16] = [
         outcome: "error",
         ..entry(
             620,
-            "demo-admin",
+            "casey.quinn",
             "server.start",
             "server",
             Some("Stone Keep Test"),
             "could not start Stone Keep Test",
         )
     },
-    entry(
-        900,
-        "demo-admin",
-        "setting.update",
-        "setting",
-        None,
-        "changed auth.registration_enabled",
-    ),
+    setting(200, "metrics.server_retention_days", "14", "30"),
+    setting(202, "metrics.host_retention_days", "30", "90"),
+    setting(DAY + 90, "security.autoblock.threshold", "20", "10"),
+    setting(3 * DAY + 15, "updates.keep_snapshots", "1", "3"),
+    setting(3 * DAY + 16, "updates.health_timeout_secs", "300", "600"),
+    setting(5 * DAY + 45, "auth.registration_enabled", "true", "false"),
     entry(
         DAY + 30,
         "alex.morgan",
@@ -186,7 +207,7 @@ const AUDIT: [Entry; 16] = [
     },
     entry(
         2 * DAY,
-        "demo-admin",
+        "casey.quinn",
         "host.enroll_token_create",
         "host",
         None,
@@ -194,7 +215,7 @@ const AUDIT: [Entry; 16] = [
     ),
     entry(
         6 * DAY,
-        "demo-admin",
+        "casey.quinn",
         "server.create",
         "server",
         Some("Survival World"),
@@ -300,18 +321,15 @@ impl<'a> History<'a> {
                 .await
                 .context("cannot store a backup")?;
         }
-        for (name, cron, keep) in [
-            ("Survival World", "0 4 * * *", 7),
-            ("Stone Keep", "30 3 * * *", 5),
-        ] {
+        for (name, last_run, keep) in [("Survival World", 600, 7), ("Stone Keep", 610, 5)] {
             repo.put_schedule(&BackupScheduleRow {
                 server_id: self.server(name)?.id.clone(),
-                cron: Some(cron.to_owned()),
+                cron: Some(self.clock.daily_cron(last_run)),
                 keep_last: keep,
                 pre_update: true,
                 // Far enough ahead that no run starts while the demo is up.
-                next_run_at: Some(self.clock.ahead(DAY)),
-                last_run_at: Some(self.clock.ago(600)),
+                next_run_at: Some(self.clock.ahead(DAY - last_run)),
+                last_run_at: Some(self.clock.ago(last_run)),
                 updated_at: self.clock.ago(6 * DAY),
             })
             .await
@@ -385,14 +403,14 @@ impl<'a> History<'a> {
         let repo = SqlCommandRepo::new(self.db.clone());
         let past = [
             ("Arena Nights", "server_start", 12, "alex.morgan", None),
-            ("Survival World", "server_restart", 180, "demo-admin", None),
-            ("Creative Build", "server_stop", 300, "jamie.lee", None),
+            ("Survival World", "server_restart", 180, "casey.quinn", None),
+            ("Creative Build", "server_start", 300, "jamie.lee", None),
             ("Hardcore Weekend", "server_start", 410, "sam.rivera", None),
             (
                 "Stone Keep Test",
                 "server_start",
                 620,
-                "demo-admin",
+                "casey.quinn",
                 Some("start_failed"),
             ),
             ("Stone Keep", "server_start", 700, "alex.morgan", None),
@@ -499,22 +517,20 @@ impl<'a> History<'a> {
                 true,
             ),
         ];
-        for user in [self.people.admin(), self.people.id("demo-viewer")] {
-            for (level, title, body, link, minutes, read) in &items {
-                let at = self.clock.ago(*minutes);
-                repo.insert(&NotificationRow {
-                    id: new_id(),
-                    user_id: user.to_owned(),
-                    level: (*level).to_owned(),
-                    title: (*title).to_owned(),
-                    body: (*body).to_owned(),
-                    link: link.clone(),
-                    created_at: at.clone(),
-                    read_at: read.then_some(at),
-                })
-                .await
-                .context("cannot store a notification")?;
-            }
+        for (level, title, body, link, minutes, read) in &items {
+            let at = self.clock.ago(*minutes);
+            repo.insert(&NotificationRow {
+                id: new_id(),
+                user_id: self.people.admin().to_owned(),
+                level: (*level).to_owned(),
+                title: (*title).to_owned(),
+                body: (*body).to_owned(),
+                link: link.clone(),
+                created_at: at.clone(),
+                read_at: read.then_some(at),
+            })
+            .await
+            .context("cannot store a notification")?;
         }
         Ok(())
     }
@@ -523,9 +539,10 @@ impl<'a> History<'a> {
     /// entries the server wrote for that then come after these.
     pub(super) async fn audit(&self) -> anyhow::Result<()> {
         // Ids are time ordered and the log pages by them, so the oldest is stored first.
-        let rows: Vec<AuditRow> = AUDIT
-            .iter()
-            .rev()
+        let mut entries: Vec<&Entry> = AUDIT.iter().collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.minutes));
+        let rows: Vec<AuditRow> = entries
+            .into_iter()
             .map(|entry| AuditRow {
                 id: new_id(),
                 at: self.clock.ago(entry.minutes),
@@ -538,6 +555,7 @@ impl<'a> History<'a> {
                     .server
                     .and_then(|name| self.server(name).ok())
                     .map(|s| s.id.clone())
+                    .or_else(|| entry.setting.map(|(key, ..)| key.to_owned()))
                     .or_else(|| {
                         (entry.target == "user").then(|| self.people.id(entry.actor).to_owned())
                     }),
@@ -545,7 +563,9 @@ impl<'a> History<'a> {
                 ip: Some(entry.ip.to_owned()),
                 request_id: None,
                 summary: entry.summary.to_owned(),
-                changes: None,
+                changes: entry.setting.map(|(_, before, after)| {
+                    format!(r#"{{"value":{{"before":{before},"after":{after}}}}}"#)
+                }),
             })
             .collect();
         SqlAuditRepo::new(self.db.clone())
@@ -620,8 +640,8 @@ impl<'a> History<'a> {
             cpu_avg: f64::from(spec.cpu_percent) * (1.0 + 0.5 * swing(minute, 53.0)),
             ram_avg: (f64::from(spec.memory_used_gib) * GIB * (1.0 + 0.1 * swing(minute, 89.0)))
                 as i64,
-            rx_avg: (180_000.0 * (1.0 + 0.6 * swing(minute, 29.0))) as i64,
-            tx_avg: (420_000.0 * (1.0 + 0.6 * swing(minute, 37.0))) as i64,
+            rx_avg: (f64::from(spec.network.0) * (1.0 + 0.6 * swing(minute, 29.0))) as i64,
+            tx_avg: (f64::from(spec.network.1) * (1.0 + 0.6 * swing(minute, 37.0))) as i64,
         }
     }
 }
