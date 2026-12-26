@@ -150,6 +150,7 @@ export class Showcase {
 				id: "g1",
 				principal_type: "user",
 				principal_id: "u2",
+				principal_name: "Grace Hopper",
 				scope_type: "server",
 				scope_id: IDS.server,
 				permission: "server.view",

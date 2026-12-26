@@ -1,13 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Stack } from "@/components/layout";
-import { Alert, AlertDialog, Button, Dialog, type GameArtKind, Switch, TextArea, TextField } from "@/components/ui";
+import { Alert, AlertDialog, Button, Dialog, type GameArtKind, TextArea, TextField } from "@/components/ui";
 import { UnsavedGuard } from "@/features/account/UnsavedGuard";
 import { describeError } from "@/lib/api/describeError";
+import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { type Game, type GameChanges, gamesApi, type ImageWarning } from "./api";
 import classes from "./EditGameDialog.module.css";
 import { GameImageField, IMAGE_LABEL } from "./GameImageField";
+import { SYSTEM_REQUIRED, SystemsField } from "./SystemsField";
 import { IMAGE_KINDS, imageError, useGameImages } from "./useGameImages";
 
 const LINK_FIELD = { cover: "coverUrl", header: "headerUrl" } as const;
@@ -135,6 +137,8 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 	const [base, setBase] = useState(game);
 	const [draft, setDraft] = useState(() => draftOf(game));
 	const [serverError, setServerError] = useState<string | null>(null);
+	// The server refused to take a system away
+	const [systemError, setSystemError] = useState<string | null>(null);
 	const [outcome, setOutcome] = useState<Outcome | null>(null);
 	const images = useGameImages();
 	const steam = base.source_kind === "steam";
@@ -146,7 +150,8 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 	const slugError = draft.slug.trim() === "" ? "Enter a slug" : undefined;
 	const appError = steam && draft.appId !== "" && numberOrNull(draft.appId) === null ? "Enter a numeric Steam app id" : undefined;
 	const serverAppError = steam && draft.serverAppId !== "" && numberOrNull(draft.serverAppId) === null ? "Enter a numeric Steam app id" : undefined;
-	const invalid = Boolean(nameError || slugError || appError || serverAppError);
+	const noSystem = !draft.linux && !draft.windows;
+	const invalid = Boolean(nameError || slugError || appError || serverAppError || noSystem);
 
 	const apply = (answer: Game) => {
 		setBase(answer);
@@ -195,7 +200,13 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 				setOutcome(result);
 			}
 		},
-		onError: (error) => setServerError(describeError(error).message),
+		onError: (error) => {
+			if (error instanceof ApiError && error.code === "game_system_in_use") {
+				setSystemError(error.message);
+			} else {
+				setServerError(describeError(error).message);
+			}
+		},
 	});
 
 	const reset = useMutation({
@@ -219,6 +230,7 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 						setBase(game);
 						setDraft(draftOf(game));
 						setServerError(null);
+						setSystemError(null);
 						setOutcome(null);
 						images.reset();
 						setOpen(true);
@@ -240,6 +252,7 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 						event.preventDefault();
 						if (!invalid && dirty && !busy) {
 							setServerError(null);
+							setSystemError(null);
 							setOutcome(null);
 							save.mutate();
 						}
@@ -320,8 +333,15 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 							onChange={(e) => set({ publishers: e.target.value })}
 						/>
 						<TextField label="Genres" value={draft.genres} hint="Separated by commas" onChange={(e) => set({ genres: e.target.value })} />
-						<Switch label="Runs on Linux" checked={draft.linux} onCheckedChange={(linux) => set({ linux })} />
-						<Switch label="Runs on Windows" checked={draft.windows} onCheckedChange={(windows) => set({ windows })} />
+						<SystemsField
+							linux={draft.linux}
+							windows={draft.windows}
+							onChange={(systems) => {
+								setSystemError(null);
+								set(systems);
+							}}
+							error={noSystem ? SYSTEM_REQUIRED : (systemError ?? undefined)}
+						/>
 						{serverError ? <Alert tone="error">{serverError}</Alert> : null}
 						{outcome?.warnings.map((warning) => (
 							<Alert key={warning.kind} tone="warning" title={`Saved, but the ${warning.kind} link could not be fetched`}>

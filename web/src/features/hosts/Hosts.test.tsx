@@ -308,13 +308,21 @@ describe("HostDetailPage", () => {
 		const user = userEvent.setup();
 		stubDetail();
 		vi.spyOn(hostsApi, "grants").mockResolvedValue([
-			{ id: "gr1", principal_type: "role", principal_id: "r1", permission: "level:view", owner: false, created_at: "2026-12-01T00:00:00Z" } as never,
+			{
+				id: "gr1",
+				principal_type: "role",
+				principal_id: "r1",
+				principal_name: "Operator",
+				permission: "level:view",
+				owner: false,
+				created_at: "2026-12-01T00:00:00Z",
+			} as never,
 		]);
 		const remove = vi.spyOn(hostsApi, "removeGrant").mockResolvedValue();
 		await renderWithApp(<HostDetailPage hostId="h1" />);
 		await user.click(await screen.findByRole("tab", { name: "Permissions" }));
 		expect(await screen.findByRole("form", { name: "Add a grant" })).toBeInTheDocument();
-		await user.click(await screen.findByRole("button", { name: "Remove grant of role r1" }));
+		await user.click(await screen.findByRole("button", { name: "Remove grant of role Operator" }));
 		await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
 		await waitFor(() => expect(remove).toHaveBeenCalledWith("gr1"));
 	});

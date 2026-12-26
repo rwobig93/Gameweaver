@@ -364,6 +364,11 @@ async fn permission_level_holders_share_up_to_their_level() {
         )
         .await;
         assert_eq!(reply.0, StatusCode::CREATED, "{reply:?}");
+        let created_name = reply.1["principal_name"].as_str().unwrap().to_owned();
+        assert!(
+            !created_name.is_empty() && created_name != member,
+            "{reply:?}"
+        );
         let grants = call(
             &world,
             Who::Owner,
@@ -372,6 +377,11 @@ async fn permission_level_holders_share_up_to_their_level() {
             None,
         )
         .await;
+        for row in grants.1.as_array().unwrap() {
+            if row["principal_id"] == member.as_str() {
+                assert_eq!(row["principal_name"], created_name.as_str(), "{row}");
+            }
+        }
         let owner_grant = grants
             .1
             .as_array()

@@ -29,16 +29,31 @@
 	}
 
 	/* Without a name bar the cover fills the height its row gives it */
-	.link > img:only-child {
+	.link > img:has(+ .foot) {
 		flex-grow: 1;
+	}
+
+	.name,
+	.foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--gw-space-1) var(--gw-space-2);
+		background: var(--gw-surface-2);
 	}
 
 	.name {
 		flex: 1;
+		align-content: flex-start;
 		padding: var(--gw-space-2) var(--gw-space-3);
 		font-weight: 500;
-		background: var(--gw-surface-2);
 		overflow-wrap: anywhere;
+	}
+
+	.foot {
+		justify-content: flex-end;
+		padding: var(--gw-space-1) var(--gw-space-2);
 	}
 
 	.subheading {

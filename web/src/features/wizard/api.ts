@@ -1,3 +1,4 @@
+import { allGames } from "@/lib/api/allGames";
 import { api, unwrap } from "@/lib/api/client";
 import type { components } from "@/lib/api/gen/schema";
 
@@ -28,8 +29,7 @@ export function narrowOptions(options: components["schemas"]["CreateOptions"]): 
 /** Calls behind the create-server wizard. */
 export class WizardApi {
 	public async games(): Promise<GameView[]> {
-		const page = unwrap(await api.GET("/api/v1/games", { params: { query: { per_page: 200 } } }));
-		return page.items;
+		return allGames();
 	}
 
 	/** Shared profiles of `gameId` the caller can see. */

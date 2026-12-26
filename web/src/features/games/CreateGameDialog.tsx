@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Stack } from "@/components/layout";
-import { Alert, Button, Dialog, DialogClose, Select, Switch, TextArea, TextField } from "@/components/ui";
+import { Alert, Button, Dialog, DialogClose, Select, TextArea, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { type CreateGame, type Game, gamesApi } from "./api";
+import { SYSTEM_REQUIRED, SystemsField } from "./SystemsField";
 
 export interface CreateGameDialogProps {
 	onCreated: (game: Game) => void;
@@ -24,14 +25,17 @@ export function CreateGameDialog({ onCreated }: CreateGameDialogProps) {
 	const [serverAppId, setServerAppId] = useState("");
 	const [storeUrl, setStoreUrl] = useState("");
 	const [description, setDescription] = useState("");
-	const [linux, setLinux] = useState(true);
-	const [windows, setWindows] = useState(true);
+	// null until a box was used, so an untouched form shows no error
+	const [systems, setSystems] = useState<{ linux: boolean; windows: boolean } | null>(null);
+	const linux = systems?.linux ?? false;
+	const windows = systems?.windows ?? false;
+	const noSystem = !linux && !windows;
 	const [serverError, setServerError] = useState<string | null>(null);
 
 	const steam = source === "steam";
 	const nameError = name.trim() === "" ? "Enter a name" : undefined;
 	const serverAppError = steam && numberOrNull(serverAppId) === null ? "Enter the numeric Steam app id of the dedicated server" : undefined;
-	const invalid = Boolean(nameError || serverAppError);
+	const invalid = Boolean(nameError || serverAppError || noSystem);
 
 	const create = useMutation({
 		mutationFn: () => {
@@ -106,8 +110,7 @@ export function CreateGameDialog({ onCreated }: CreateGameDialogProps) {
 					) : null}
 					<TextField label="Store page" type="url" value={storeUrl} onChange={(e) => setStoreUrl(e.target.value)} hint="Optional, https only" />
 					<TextArea label="Description" maxLength={4000} rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
-					<Switch label="Runs on Linux" checked={linux} onCheckedChange={setLinux} />
-					<Switch label="Runs on Windows" checked={windows} onCheckedChange={setWindows} />
+					<SystemsField linux={linux} windows={windows} onChange={setSystems} error={systems && noSystem ? SYSTEM_REQUIRED : undefined} />
 					{serverError ? <Alert tone="error">{serverError}</Alert> : null}
 					<Stack direction="row" gap="sm">
 						<Button type="submit" variant="filled" pending={create.isPending} disabled={invalid}>

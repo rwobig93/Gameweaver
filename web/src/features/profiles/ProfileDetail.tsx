@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar, PageHeader, type PageHeaderProps, PageLayout, Section, Stack } from "@/components/layout";
+import { SystemList } from "@/components/status";
 import { Alert, Badge, Button, Card, ConfirmDestructive, ErrorState, Skeleton, Tabs, Text, TextField, useToast } from "@/components/ui";
 import { gamesApi } from "@/features/games/api";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
@@ -320,7 +321,8 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 							Game:{" "}
 							<Link to="/games/$gameId" params={{ gameId: gameQuery.data.id }}>
 								{gameQuery.data.name}
-							</Link>
+							</Link>{" "}
+							<SystemList game={gameQuery.data} compact />
 						</p>
 					) : undefined
 				}

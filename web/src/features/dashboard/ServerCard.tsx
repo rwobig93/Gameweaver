@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { MdPlayArrow, MdRefresh, MdStop } from "react-icons/md";
 import { EntityCard } from "@/components/data";
-import { StatusBadge } from "@/components/status";
+import { GameName, StatusBadge } from "@/components/status";
 import { Button, GameArt } from "@/components/ui";
 import { dashboardApi, type GameItem, type ServerAction, type ServerItem } from "./api";
 import { serverStatus } from "./format";
@@ -38,7 +38,7 @@ export function ServerCard({ server, game }: ServerCardProps) {
 						{server.name}
 					</Link>
 				}
-				subtitle={game?.name ?? "Unknown game"}
+				subtitle={game ? <GameName game={game} /> : "Unknown game"}
 				status={<StatusBadge state={serverStatus(server.actual_state)} />}
 				media={<GameArt kind="header" src={game?.header_image.url} lazy />}
 				alertState={effect(server.actual_state)}

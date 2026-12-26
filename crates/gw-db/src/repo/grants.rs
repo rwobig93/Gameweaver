@@ -68,6 +68,22 @@ pub struct GrantRow {
     pub created_at: String,
 }
 
+/// A grant with the name of its grantee.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedGrantRow {
+    /// The grant.
+    pub grant: GrantRow,
+    /// Display name of the account or name of the role; `None` when the grantee is gone.
+    pub principal_name: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct RawNamedGrant {
+    #[sqlx(flatten)]
+    grant: RawGrant,
+    principal_name: Option<String>,
+}
+
 #[derive(sqlx::FromRow)]
 struct RawGrant {
     id: String,
@@ -112,6 +128,17 @@ fn convert(rows: Vec<RawGrant>) -> Result<Vec<GrantRow>, DbError> {
     rows.into_iter().map(GrantRow::try_from).collect()
 }
 
+fn convert_named(rows: Vec<RawNamedGrant>) -> Result<Vec<NamedGrantRow>, DbError> {
+    rows.into_iter()
+        .map(|raw| {
+            Ok(NamedGrantRow {
+                grant: raw.grant.try_into()?,
+                principal_name: raw.principal_name,
+            })
+        })
+        .collect()
+}
+
 /// Storage for grants.
 pub trait GrantRepo: Send + Sync {
     /// One grant; [`DbError::NotFound`] when the id is unknown.
@@ -138,6 +165,17 @@ pub trait GrantRepo: Send + Sync {
         scope_type: &str,
         scope_id: &str,
     ) -> impl Future<Output = Result<Vec<GrantRow>, DbError>> + Send;
+    /// [`for_principal`](Self::for_principal) with the grantee's name.
+    fn named_for_principal(
+        &self,
+        principal: &GrantPrincipal,
+    ) -> impl Future<Output = Result<Vec<NamedGrantRow>, DbError>> + Send;
+    /// [`for_scope`](Self::for_scope) with each grantee's name.
+    fn named_for_scope(
+        &self,
+        scope_type: &str,
+        scope_id: &str,
+    ) -> impl Future<Output = Result<Vec<NamedGrantRow>, DbError>> + Send;
     /// Insert a grant; [`DbError::Conflict`] when the same grant exists or the principal is
     /// unknown.
     fn create_in(
@@ -212,7 +250,23 @@ macro_rules! grant_columns {
     };
 }
 
+macro_rules! named_grants {
+    ($filter:literal) => {
+        concat!(
+            "SELECT g.id, g.user_id, g.role_id, g.permission, g.scope_type, g.scope_id, g.owner, ",
+            "g.created_by, g.created_at, COALESCE(u.display_name, r.name) AS principal_name ",
+            "FROM grants g LEFT JOIN users u ON u.id = g.user_id ",
+            "LEFT JOIN roles r ON r.id = g.role_id WHERE ",
+            $filter,
+            " ORDER BY g.id"
+        )
+    };
+}
+
 mod sql {
+    pub const NAMED_FOR_USER: &str = named_grants!("g.user_id = $1");
+    pub const NAMED_FOR_ROLE: &str = named_grants!("g.role_id = $1");
+    pub const NAMED_FOR_SCOPE: &str = named_grants!("g.scope_type = $1 AND g.scope_id = $2");
     pub const GET: &str = concat!("SELECT ", grant_columns!(), " FROM grants WHERE id = $1");
     pub const FOR_USER: &str = concat!(
         "SELECT ",
@@ -304,6 +358,34 @@ impl GrantRepo for SqlGrantRepo {
             .bind(scope_id)
             .fetch_all(e)
             .await?))
+    }
+
+    async fn named_for_principal(
+        &self,
+        principal: &GrantPrincipal,
+    ) -> Result<Vec<NamedGrantRow>, DbError> {
+        let query = match principal {
+            GrantPrincipal::User(_) => sql::NAMED_FOR_USER,
+            GrantPrincipal::Role(_) => sql::NAMED_FOR_ROLE,
+        };
+        convert_named(on_reader!(&self.db, |e| sqlx::query_as(query)
+            .bind(principal.id())
+            .fetch_all(e)
+            .await?))
+    }
+
+    async fn named_for_scope(
+        &self,
+        scope_type: &str,
+        scope_id: &str,
+    ) -> Result<Vec<NamedGrantRow>, DbError> {
+        convert_named(on_reader!(&self.db, |e| sqlx::query_as(
+            sql::NAMED_FOR_SCOPE
+        )
+        .bind(scope_type)
+        .bind(scope_id)
+        .fetch_all(e)
+        .await?))
     }
 
     async fn create_in(&self, tx: &mut Tx, grant: &GrantRow) -> Result<(), DbError> {

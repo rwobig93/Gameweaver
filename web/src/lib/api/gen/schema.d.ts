@@ -4966,6 +4966,8 @@ export interface components {
 			permission: string;
 			/** @description Account or role id. */
 			principal_id: string;
+			/** @description Display name of the account or name of the role; null when the grantee is gone. */
+			principal_name: string | null;
 			/** @description `user` or `role`. */
 			principal_type: string;
 			/** @description Entity id; empty for global grants. */

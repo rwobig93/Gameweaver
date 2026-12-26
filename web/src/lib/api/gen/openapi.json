@@ -20770,7 +20770,18 @@
 			"GrantView": {
 				"type": "object",
 				"description": "A grant as returned by the API.",
-				"required": ["id", "principal_type", "principal_id", "permission", "scope_type", "scope_id", "owner", "created_by", "created_at"],
+				"required": [
+					"id",
+					"principal_type",
+					"principal_id",
+					"principal_name",
+					"permission",
+					"scope_type",
+					"scope_id",
+					"owner",
+					"created_by",
+					"created_at"
+				],
 				"properties": {
 					"created_at": {
 						"type": "string",
@@ -20795,6 +20806,10 @@
 					"principal_id": {
 						"type": "string",
 						"description": "Account or role id."
+					},
+					"principal_name": {
+						"type": ["string", "null"],
+						"description": "Display name of the account or name of the role; null when the grantee is gone."
 					},
 					"principal_type": {
 						"type": "string",

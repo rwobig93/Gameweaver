@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SimpleTable } from "@/components/data";
 import { Section, Stack } from "@/components/layout";
-import { Badge, Button, ConfirmDestructive, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
-import { AddGrantForm } from "@/features/people";
+import { Button, ConfirmDestructive, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
+import { AddGrantForm, GrantPrincipal, principalLabel } from "@/features/people";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDate } from "@/lib/format/dateTime";
@@ -77,11 +77,7 @@ export function PermissionsTab({ serverId, canManage }: { serverId: string; canM
 							id: "who",
 							header: "Who",
 							primary: true,
-							cell: (grant) => (
-								<>
-									{grant.principal_type} <code>{grant.principal_id}</code> {grant.owner ? <Badge tone="primary">Owner</Badge> : null}
-								</>
-							),
+							cell: (grant) => <GrantPrincipal grant={grant} />,
 						},
 						{ id: "permission", header: "Permission", cell: (grant) => levelOf(grant.permission) },
 						{ id: "since", header: "Since", cell: (grant) => formatDate(grant.created_at) },
@@ -96,11 +92,11 @@ export function PermissionsTab({ serverId, canManage }: { serverId: string; canM
 											grant.owner ? null : (
 												<ConfirmDestructive
 													trigger={
-														<Button intent="error" aria-label={`Remove grant of ${grant.principal_type} ${grant.principal_id}`}>
+														<Button intent="error" aria-label={`Remove grant of ${principalLabel(grant)}`}>
 															Remove
 														</Button>
 													}
-													targetName={`${grant.principal_type} ${grant.principal_id}`}
+													targetName={principalLabel(grant)}
 													verb="Remove"
 													consequences="The grant is removed. Access that comes from other grants stays."
 													onConfirm={() => remove.mutateAsync(grant)}

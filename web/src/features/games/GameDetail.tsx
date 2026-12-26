@@ -3,7 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { type KeyValueItem, KeyValueList } from "@/components/data";
 import { PageHeader, PageLayout, Section, Stack } from "@/components/layout";
 import { SafeRichText } from "@/components/safe";
-import { Badge, Button, Card, ConfirmDestructive, ErrorState, GameArt, Skeleton, Text, useToast } from "@/components/ui";
+import { SystemList, systemsOf } from "@/components/status";
+import { Alert, Badge, Button, Card, ConfirmDestructive, ErrorState, GameArt, Skeleton, Text, useToast } from "@/components/ui";
 import { GameCostField } from "@/features/currency";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
@@ -11,7 +12,6 @@ import { queryKeys } from "@/lib/api/keys";
 import { downloadJson } from "@/lib/download";
 import { type Game, gamesApi } from "./api";
 import { EditGameDialog } from "./EditGameDialog";
-import { OsBadges } from "./GamesPage";
 import { VersionCheckForm } from "./VersionCheckForm";
 import { VersionFilesDialog } from "./VersionFilesDialog";
 import { VersionTable } from "./VersionTable";
@@ -119,6 +119,12 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 				}}
 			/>
 
+			{systemsOf(data).length === 0 ? (
+				<Alert tone="warning" title="No system set">
+					No server can be created from this game. Choose Edit game and select the systems it runs on
+				</Alert>
+			) : null}
+
 			<Section title="Details">
 				<KeyValueList items={facts.filter((item) => item.value !== "")} />
 				<GameCostField gameId={gameId} />
@@ -193,7 +199,7 @@ function GameHeader({ game, onExport }: { game: Game; onExport: () => Promise<vo
 			meta={
 				<>
 					<Badge tone={steam ? "info" : "neutral"}>{steam ? "Steam" : "Manual"}</Badge>
-					<OsBadges game={game} />
+					<SystemList game={game} />
 				</>
 			}
 			actions={

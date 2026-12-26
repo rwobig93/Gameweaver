@@ -13,11 +13,15 @@ export interface PermissionChecklistProps {
 	onChange: (verbs: string[]) => void;
 	/** When set, only these verbs can be toggled; the editor cannot change what it does not hold itself. */
 	editableVerbs?: readonly string[];
+	/** When set, only these verbs are listed. */
+	shownVerbs?: readonly string[];
+	/** Shows the name of the checklist above it, not only to assistive technology. */
+	showLabel?: boolean;
 	readOnly?: boolean;
 }
 
-/** Every verb of the permission catalogue as a checklist grouped by area. */
-export function PermissionChecklist({ label, selected, onChange, editableVerbs, readOnly = false }: PermissionChecklistProps) {
+/** Verbs of the permission catalogue as a checklist grouped by area, each named by what it allows. */
+export function PermissionChecklist({ label, selected, onChange, editableVerbs, shownVerbs, showLabel = false, readOnly = false }: PermissionChecklistProps) {
 	const catalog = useQuery({ queryKey: queryKeys.admin.catalog(), queryFn: () => rolesApi.catalog(), retry: false, staleTime: 60_000 });
 	if (catalog.isPending) {
 		return <Skeleton shape="block" />;
@@ -28,8 +32,8 @@ export function PermissionChecklist({ label, selected, onChange, editableVerbs, 
 	}
 
 	return (
-		<CheckboxGroup label={label} hideLabel>
-			{groupVerbs(catalog.data.verbs).map((group) => (
+		<CheckboxGroup label={label} hideLabel={!showLabel}>
+			{groupVerbs(shownVerbs ? catalog.data.verbs.filter((entry) => shownVerbs.includes(entry.verb)) : catalog.data.verbs).map((group) => (
 				<CheckboxGroup
 					key={group.name}
 					className={classes.permissionGroup}

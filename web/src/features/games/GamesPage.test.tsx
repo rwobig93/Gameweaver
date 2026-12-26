@@ -51,7 +51,7 @@ describe("GamesPage", () => {
 		await renderWithApp(<GamesPage />, "/?source=steam&os=linux");
 		const grid = await screen.findByRole("list", { name: "Games" });
 		expect(grid.querySelectorAll("a")).toHaveLength(2);
-		expect(screen.getByRole("link", { name: "Minecraft" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Minecraft" })).toHaveAccessibleDescription("Linux");
 		const search = vi.mocked(gamesApi.list).mock.calls[0]?.[0];
 		expect(search).toMatchObject({ source: "steam", os: "linux" });
 		expect(screen.getByRole("button", { name: "Steam" })).toHaveAttribute("aria-pressed", "true");
@@ -69,6 +69,21 @@ describe("GamesPage", () => {
 		expect(screen.getByText("Valheim")).toBeInTheDocument();
 		fireEvent.error(screen.getByRole("link", { name: "Minecraft" }).querySelector("img") as HTMLImageElement);
 		expect(screen.getByText("Minecraft")).toBeInTheDocument();
+	});
+
+	it("tells two entries of one game apart, also with the names hidden", async () => {
+		const art: Partial<Game> = { cover_image: { url: "/api/v1/games/g1/images/cover?v=1", source: "steam", custom_type: null } };
+		vi.mocked(gamesApi.list).mockResolvedValue({
+			items: [game("g1", "Valheim", art), game("g2", "Valheim", { ...art, supports_linux: false, supports_windows: true })],
+			page: 1,
+			per_page: 50,
+			total: 2,
+		});
+		localStorage.setItem("gw.games-names", "hidden");
+		await renderWithApp(<GamesPage />);
+		const [linux, windows] = await screen.findAllByRole("link", { name: "Valheim" });
+		expect(linux).toHaveAccessibleDescription("Linux");
+		expect(windows).toHaveAccessibleDescription("Windows");
 	});
 
 	it("switches to the table view and remembers it", async () => {

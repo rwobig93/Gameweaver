@@ -83,6 +83,24 @@ describe("CreateWizard", () => {
 		expect(screen.getByRole("radio", { name: /Alpha/ })).toBeEnabled();
 	});
 
+	it("says why each host does not fit the system of the game and what to do when none does", async () => {
+		vi.spyOn(wizardApi, "games").mockResolvedValue([{ ...GAME, supports_windows: false }]);
+		vi.spyOn(wizardApi, "options").mockResolvedValue({
+			...OPTIONS,
+			hosts: [
+				{ id: "h1", name: "Alpha", os: "windows", status: "online", eligible: false, reason: "os_unsupported", cost: 0, affordable: true },
+				{ id: "h2", name: "Beta", os: "", status: "pending", eligible: false, reason: "os_unknown", cost: 0, affordable: true },
+			],
+		});
+		const { container } = renderWizard();
+		await userEvent.click(await screen.findByRole("radio", { name: /Minecraft/ }));
+		await next();
+		expect(await screen.findByRole("radio", { name: /Alpha/ })).toHaveAccessibleDescription("Minecraft does not run on Windows");
+		expect(screen.getByRole("radio", { name: /Beta/ })).toHaveAccessibleDescription("Minecraft needs Linux, and this host has not reported its system yet");
+		expect(screen.getByText("Add a Linux host, or choose another game")).toBeInTheDocument();
+		expect(await axeViolations(container)).toEqual([]);
+	});
+
 	it("walks every step and creates and starts the server", async () => {
 		const create = vi.spyOn(wizardApi, "create").mockResolvedValue(CREATED);
 		const start = vi.spyOn(wizardApi, "start").mockResolvedValue();

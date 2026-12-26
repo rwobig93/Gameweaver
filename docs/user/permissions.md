@@ -10,7 +10,7 @@ Anything not allowed is refused. Give access with roles (everywhere) or by shari
 2. Under **Add a grant**, choose **A role** or **A user** (search by display name)
 3. Pick a **Level** and choose **Add grant**
 
-Choose **Remove** on a row to take it back. Profiles are shared through the [API](#api)
+The list shows who holds each grant, by user or role name. Choose **Remove** on a row to take it back. Profiles are shared through the [API](#api)
 
 The creator of something owns it. The owner, an admin and anyone with the Permission level can share it
 

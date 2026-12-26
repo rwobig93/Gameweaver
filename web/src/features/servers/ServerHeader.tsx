@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { MdCloudDownload, MdDelete, MdEdit, MdOpenInNew, MdPlayArrow, MdRefresh, MdStar, MdStarBorder, MdStop, MdSwapHoriz } from "react-icons/md";
 import { type OverflowItem, OverflowMenu, PageHeader } from "@/components/layout";
-import { StatusBadge } from "@/components/status";
+import { GameName, StatusBadge } from "@/components/status";
 import { Alert, Badge, Button, ConfirmDestructive, CopyButton, GameArt, Text } from "@/components/ui";
 import { describeReason, serverStatus } from "@/features/dashboard/format";
 import type { HostDetail } from "@/features/hosts/api";
@@ -188,7 +188,7 @@ export function ServerHeader({
 				<dl className={classes.facts}>
 					<div>
 						<dt>Game</dt>
-						<dd>{game?.name ?? "Unknown game"}</dd>
+						<dd>{game ? <GameName game={game} /> : "Unknown game"}</dd>
 					</div>
 					<div>
 						<dt>Host</dt>

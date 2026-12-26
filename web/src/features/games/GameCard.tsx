@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { SystemList } from "@/components/status";
 import { Card, GameArt } from "@/components/ui";
 import type { Game } from "./api";
 import classes from "./Games.module.css";
@@ -10,16 +11,21 @@ export interface GameCardProps {
 	showName: boolean;
 }
 
-/** A poster card linking to the game; a game without art of its own always shows its name. */
+/** A poster card linking to the game, with the systems it runs on; a game without art of its own always shows its name. */
 export function GameCard({ game, showName }: GameCardProps) {
 	const { url } = game.cover_image;
 	const [failed, setFailed] = useState<string | null>(null);
 	const hasArt = url !== null && url !== failed;
+	const named = showName || !hasArt;
+	const systemsId = useId();
 	return (
 		<Card interactive className={classes.card}>
-			<Link to="/games/$gameId" params={{ gameId: game.id }} className={classes.link} aria-label={game.name}>
+			<Link to="/games/$gameId" params={{ gameId: game.id }} className={classes.link} aria-label={game.name} aria-describedby={systemsId}>
 				<GameArt kind="cover" src={url} lazy onFallback={() => setFailed(url)} />
-				{showName || !hasArt ? <span className={classes.name}>{game.name}</span> : null}
+				<span className={named ? classes.name : classes.foot}>
+					{named ? <span>{game.name}</span> : null}
+					<SystemList id={systemsId} game={game} compact />
+				</span>
 			</Link>
 		</Card>
 	);

@@ -3,7 +3,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { MdGridView, MdTableRows } from "react-icons/md";
 import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
-import { PageHeader, PageLayout, Stack } from "@/components/layout";
+import { PageHeader, PageLayout } from "@/components/layout";
+import { SystemList } from "@/components/status";
 import { Badge, Button, Card, EmptyState, ErrorState, SegmentedControl, Skeleton, Switch } from "@/components/ui";
 import { ImportExportDialog } from "@/features/profiles/ImportExportDialog";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
@@ -62,16 +63,6 @@ function filterGroups(search: Record<string, unknown>): FilterGroup[] {
 	];
 }
 
-/** Which systems a game supports, as badges. */
-export function OsBadges({ game }: { game: Pick<Game, "supports_linux" | "supports_windows"> }) {
-	return (
-		<Stack direction="row" gap="sm">
-			{game.supports_linux ? <Badge>Linux</Badge> : null}
-			{game.supports_windows ? <Badge>Windows</Badge> : null}
-		</Stack>
-	);
-}
-
 const COLUMNS: DataColumn<Game>[] = [
 	{
 		id: "name",
@@ -90,7 +81,7 @@ const COLUMNS: DataColumn<Game>[] = [
 		sortField: "source",
 		cell: (game) => <Badge tone={game.source_kind === "steam" ? "info" : "neutral"}>{game.source_kind}</Badge>,
 	},
-	{ id: "os", header: "Systems", cell: (game) => <OsBadges game={game} /> },
+	{ id: "os", header: "Systems", cell: (game) => <SystemList game={game} /> },
 	{ id: "version", header: "Latest version", cell: (game) => game.latest_version || "-" },
 	{ id: "updated", header: "Updated", sortField: "updated_at", cell: (game) => formatDateTime(game.updated_at) },
 ];

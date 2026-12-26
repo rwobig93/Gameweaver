@@ -4,9 +4,10 @@ import { useState } from "react";
 import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
 import { PageHeader, PageLayout, Stack } from "@/components/layout";
+import { GameName, gameLabel } from "@/components/status";
 import { Badge, Button, Dialog, DialogClose, EmptyState, Select, TextField, useToast } from "@/components/ui";
-import { gamesApi } from "@/features/games/api";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { allGames } from "@/lib/api/allGames";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
@@ -31,7 +32,7 @@ function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void })
 	const { toast } = useToast();
 	const games = useQuery({
 		queryKey: [...queryKeys.catalogue.games(), "lookup"],
-		queryFn: () => gamesApi.list({ q: "", sort: "name", dir: "asc", page: 1, per_page: 200 }),
+		queryFn: allGames,
 		enabled: open,
 	});
 	const create = useMutation({
@@ -75,7 +76,7 @@ function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void })
 						showLabel
 						placeholder={games.isPending ? "Loading games" : "Choose a game"}
 						{...(gameId ? { value: gameId } : {})}
-						options={(games.data?.items ?? []).map((game) => ({ value: game.id, label: game.name }))}
+						options={(games.data ?? []).map((game) => ({ value: game.id, label: gameLabel(game) }))}
 						onValueChange={setGameId}
 					/>
 					<Stack direction="row" gap="sm">
@@ -107,9 +108,9 @@ export function ProfileList() {
 	});
 	const games = useQuery({
 		queryKey: [...queryKeys.catalogue.games(), "lookup"],
-		queryFn: () => gamesApi.list({ q: "", sort: "name", dir: "asc", page: 1, per_page: 200 }),
+		queryFn: allGames,
 	});
-	const gameNames = new Map((games.data?.items ?? []).map((game) => [game.id, game.name]));
+	const gameById = new Map((games.data ?? []).map((game) => [game.id, game]));
 
 	const columns: DataColumn<ProfileSummary>[] = [
 		{
@@ -123,7 +124,14 @@ export function ProfileList() {
 				</Link>
 			),
 		},
-		{ id: "game", header: "Game", cell: (row) => gameNames.get(row.game_id) ?? "" },
+		{
+			id: "game",
+			header: "Game",
+			cell: (row) => {
+				const game = gameById.get(row.game_id);
+				return game ? <GameName game={game} /> : "";
+			},
+		},
 		{
 			id: "kind",
 			header: "Kind",

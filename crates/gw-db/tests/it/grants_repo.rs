@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used)]
 
 use gw_db::repo::grants::{
-    ADMIN_LEVEL, GLOBAL_SCOPE, GrantPrincipal, GrantRepo, GrantRow, SqlGrantRepo,
+    ADMIN_LEVEL, GLOBAL_SCOPE, GrantPrincipal, GrantRepo, GrantRow, NamedGrantRow, SqlGrantRepo,
 };
 use gw_db::repo::roles::{RoleRepo, SqlRoleRepo, VIEWER_ROLE_ID};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
@@ -147,6 +147,36 @@ repo_suite!(grant_repo_suite, |db: Db| async move {
         repo.for_scope("server", "s-1").await.expect("scope").len(),
         2
     );
+    let listed = repo
+        .named_for_scope("server", "s-1")
+        .await
+        .expect("named scope");
+    let mut names: Vec<_> = listed
+        .iter()
+        .map(|row| (row.grant.id.clone(), row.principal_name.clone()))
+        .collect();
+    names.sort();
+    let mut expected_names = vec![
+        (direct.id.clone(), Some("alice".to_owned())),
+        (via_role.id.clone(), Some("Viewer".to_owned())),
+    ];
+    expected_names.sort();
+    assert_eq!(names, expected_names);
+    assert_eq!(
+        repo.named_for_principal(&GrantPrincipal::Role(VIEWER_ROLE_ID.into()))
+            .await
+            .expect("named role"),
+        vec![NamedGrantRow {
+            grant: via_role.clone(),
+            principal_name: Some("Viewer".to_owned()),
+        }]
+    );
+    let bobs_own = repo
+        .named_for_principal(&GrantPrincipal::User(bob.clone()))
+        .await
+        .expect("named user");
+    assert_eq!(bobs_own.len(), 1);
+    assert_eq!(bobs_own[0].principal_name.as_deref(), Some("bob"));
 
     // Ownership: one owner row per entity; a transfer replaces it.
     let mut owned = grant(GrantPrincipal::User(alice.clone()), ADMIN_LEVEL, server);

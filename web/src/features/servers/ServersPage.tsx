@@ -5,7 +5,7 @@ import { MdAdd, MdPlayArrow, MdStop } from "react-icons/md";
 import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
 import { PageHeader, PageLayout } from "@/components/layout";
-import { StatusBadge } from "@/components/status";
+import { GameName, gameLabel, StatusBadge } from "@/components/status";
 import { Button, Card, Checkbox, EmptyState, GameArt, Text, useToast } from "@/components/ui";
 import { dashboardApi } from "@/features/dashboard/api";
 import { serverStatus } from "@/features/dashboard/format";
@@ -79,7 +79,7 @@ export function ServersPage() {
 			options: STATES.map((state) => ({ value: state, label: STATE_LABEL[state] })),
 		},
 		...(games.data && games.data.length > 0
-			? [{ key: "game_id", label: "Game", value: search.game_id, options: games.data.map((game) => ({ value: game.id, label: game.name })) }]
+			? [{ key: "game_id", label: "Game", value: search.game_id, options: games.data.map((game) => ({ value: game.id, label: gameLabel(game) })) }]
 			: []),
 		...(hosts.data && hosts.data.length > 1
 			? [{ key: "host_id", label: "Host", value: search.host_id, options: hosts.data.map((host) => ({ value: host.id, label: host.name })) }]
@@ -151,7 +151,7 @@ export function ServersPage() {
 						<span className={classes.thumb}>
 							<GameArt kind="cover" src={game.cover_image.url} lazy />
 						</span>
-						{game.name}
+						<GameName game={game} />
 					</span>
 				) : (
 					"-"

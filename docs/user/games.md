@@ -53,6 +53,8 @@ The page also has **Profiles of this game**, **Export game**, and **Cost of one 
 
 ### Operating systems
 
+Tiles, lists and the page of a game show the systems its servers run on. **No system set** means an old entry names none: open it and choose **Edit game** to set one
+
 A server can only be placed on a host whose operating system its game supports. A system cannot be taken from a game while one of its servers is on a host that runs it. This also holds for imports and the upstream catalogue
 
 ## Remove a game

@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { type FormEvent, useState } from "react";
 import { SimpleTable } from "@/components/data";
 import { Section, Stack } from "@/components/layout";
-import { Alert, Badge, Button, CheckboxGroup, CodeBlock, ErrorState, FormRow, Skeleton, Text, TextField } from "@/components/ui";
+import { Alert, Badge, Button, CodeBlock, ErrorState, FormRow, Skeleton, Text, TextField } from "@/components/ui";
+import { PermissionChecklist } from "@/features/admin/roles/PermissionChecklist";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDate } from "@/lib/format/dateTime";
@@ -133,13 +134,7 @@ export function TokensPanel({ verbs }: { verbs: readonly string[] }) {
 					{verbs.length === 0 ? (
 						<Text tone="muted">Your account holds no permissions a token could use.</Text>
 					) : (
-						<CheckboxGroup
-							label="Permissions the token may use"
-							columns
-							options={verbs.map((verb) => ({ value: verb, label: verb }))}
-							value={scopes}
-							onChange={setScopes}
-						/>
+						<PermissionChecklist label="Permissions the token may use" showLabel shownVerbs={verbs} selected={scopes} onChange={setScopes} />
 					)}
 					{create.isError ? <Alert tone="error">{describeError(create.error).message}</Alert> : null}
 				</Section>

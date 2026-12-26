@@ -50,9 +50,35 @@ describe("EditGameDialog", () => {
 		const name = within(dialog).getByLabelText("Name");
 		await userEvent.clear(name);
 		await userEvent.type(name, "Minecraft Java");
-		await userEvent.click(within(dialog).getByRole("switch", { name: "Runs on Windows" }));
+		await userEvent.click(within(dialog).getByRole("checkbox", { name: "Windows" }));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 		await waitFor(() => expect(patch).toHaveBeenCalledWith("g1", { name: "Minecraft Java", supports_windows: false }));
+	});
+
+	it("does not save a game left without a system", async () => {
+		const patch = vi.spyOn(gamesApi, "patch");
+		await renderWithApp(<EditGameDialog game={game({ supports_windows: false })} trigger={<Button>Edit game</Button>} />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit game" }));
+		const dialog = await screen.findByRole("dialog", { name: "Edit game" });
+		await userEvent.click(within(dialog).getByRole("checkbox", { name: "Linux" }));
+		expect(within(dialog).getByRole("group", { name: "Runs on" })).toHaveAccessibleDescription(/Choose at least one system/);
+		expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it("shows a refused system change at the systems field until it is changed", async () => {
+		const message = "servers of this game run on Windows hosts";
+		vi.spyOn(gamesApi, "patch").mockRejectedValue(new ApiError(409, "game_system_in_use", message, "r1"));
+		await renderWithApp(<EditGameDialog game={game()} trigger={<Button>Edit game</Button>} />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit game" }));
+		const dialog = await screen.findByRole("dialog", { name: "Edit game" });
+		await userEvent.click(within(dialog).getByRole("checkbox", { name: "Windows" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+		const systems = within(dialog).getByRole("group", { name: "Runs on" });
+		await waitFor(() => expect(systems).toHaveAccessibleDescription(new RegExp(message)));
+		expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+		await userEvent.click(within(dialog).getByRole("checkbox", { name: "Windows" }));
+		expect(systems).not.toHaveAccessibleDescription(new RegExp(message));
 	});
 
 	it("shows the server's refusal and keeps the dialog open", async () => {

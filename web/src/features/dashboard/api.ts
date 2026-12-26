@@ -1,4 +1,6 @@
+import { allGames } from "@/lib/api/allGames";
 import { api, unwrap } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/gen/schema";
 
 export type ServerItem = components["schemas"]["ListPage_ServerView"]["items"][number];
@@ -37,8 +39,14 @@ export class DashboardApi {
 
 	/** Names and art; people without the permission to list games get none and cards show the default picture. */
 	public async games(): Promise<GameItem[]> {
-		const result = await api.GET("/api/v1/games", { params: { query: { per_page: PAGE_SIZE } } });
-		return result.response.ok ? (result.data?.items ?? []) : [];
+		try {
+			return await allGames();
+		} catch (error) {
+			if (error instanceof ApiError) {
+				return [];
+			}
+			throw error;
+		}
 	}
 
 	public async hostLoad(id: string): Promise<HostLoad | null> {

@@ -107,7 +107,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/src/components/ui/ - shared accessible kit on Radix and CSS Modules (Button, Dialog, forms and choice controls, Alert, SegmentedControl, Toaster, states, GameArt with the default game pictures); barrel index.ts; web/src/components/KitGallery.tsx shows every shared component on /__style
 - web/src/components/data/ - data display and list pattern: SimpleTable, KeyValueList, StatTile, EntityCard, CardGrid, DataTable, ListToolbar, Pagination, listSearchSchema (zod URL search), useListSearch (debounced URL state, API query and key helpers); dev reference page ListPreview at /__list
 - crates/gw-server/src/api/list.rs - shared list endpoint extractor (ListSpec, ListQuery, ListParams) and ListPage envelope
-- web/src/components/status/ - StatusBadge and the server and host status vocabulary (status.ts)
+- web/src/components/status/ - StatusBadge and the server and host status vocabulary (status.ts); SystemList, GameName and gameLabel, the one way to show the operating systems of a game
 - web/src/components/safe/ - SafeRichText, the only component allowed to render sanitised HTML
 - web/src/features/auth/ - sign-in, first-run setup and account pages: api.ts, AuthPage, LoginForm, ProviderButtons, SsoLanding, MfaChallenge, MfaEnroll, ReauthModal, email forms (forgot, reset, register, invitation, verify), SetupSteps (append-only step list), SetupAccountStep, SetupSmtpStep, passwordStrength
 - web/src/features/email/ - SmtpSettingsForm (shared by setup and the admin settings page) and its SMTP/settings API calls
@@ -204,7 +204,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - web/src/features/updates/, web/src/routes/_authed/admin/updates.tsx - Admin > Updates page: check, apply with pre-check and acknowledgements, phase checklist and log, rollback, restore notices; the route mounts further sections (Woven updates) as UpdatesPage children
 - crates/gw-server/src/api/permission_summary.rs - PermissionSummary (owner, admin, verbs on one entity) behind GET /api/v1/servers/{id}/permissions and /hosts/{id}/permissions; GET /api/v1/users/lookup (api/users_admin.rs) and PATCH /api/v1/me/profile (api/me.rs); tests/it/server_ui_api.rs
 - crates/gw-db/migrations/*/20261221180000_server_degraded_steps.sql - game_servers.degraded_steps (comma-joined step keys, GameServerRepo::set_degraded_steps)
-- web/src/features/people/ - UserPicker (least-privilege account search), AddGrantForm, grant roles api; used by server and host Permissions tabs and OwnershipDialog
+- web/src/features/people/ - UserPicker (least-privilege account search), AddGrantForm, GrantPrincipal (who a grant is for), grant roles api; used by server and host Permissions tabs and OwnershipDialog
 - web/src/lib/format/dateTime.ts - shared date and time formatter honouring the account time zone (applyDisplay in features/account/AccountPreferencesSync.tsx also sets data-density)
 - web/src/features/hosts/{access.ts,HostWarnings.tsx,RenameHostDialog.tsx} - host verbs from the permission summary, host warning and certificate banners, rename dialog; web/src/features/servers/{permissions.ts,tabs/SteamGuardPrompt.tsx}; web/src/features/profiles/ArgumentListEditor.tsx
 - packaging/docker/{Dockerfile.server,Dockerfile.server.dockerignore,compose.example.yaml}, scripts/docker-build-local.sh (`just docker-build`) - server image (distroless, uid 65532, Woven bundle at /usr/share/gameweaver/woven-bundle/) and its local build; docs/user/install-server-docker.md

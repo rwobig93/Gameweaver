@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use gw_db::repo::grants::{
-    ADMIN_LEVEL, GLOBAL_SCOPE, GrantPrincipal, GrantRepo, GrantRow, SqlGrantRepo,
+    ADMIN_LEVEL, GLOBAL_SCOPE, GrantPrincipal, GrantRepo, GrantRow, NamedGrantRow, SqlGrantRepo,
 };
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, RoleRow, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
@@ -118,6 +118,9 @@ pub struct GrantView {
     pub principal_type: &'static str,
     /// Account or role id.
     pub principal_id: String,
+    /// Display name of the account or name of the role; null when the grantee is gone.
+    #[schema(required = true)]
+    pub principal_name: Option<String>,
     /// Verb or `level:<name>`.
     pub permission: String,
     /// `global` or an entity kind.
@@ -133,9 +136,11 @@ pub struct GrantView {
     pub created_at: String,
 }
 
-impl From<GrantRow> for GrantView {
-    fn from(row: GrantRow) -> Self {
+impl From<NamedGrantRow> for GrantView {
+    fn from(named: NamedGrantRow) -> Self {
+        let row = named.grant;
         Self {
+            principal_name: named.principal_name,
             id: row.id,
             principal_type: row.principal.kind(),
             principal_id: row.principal.id().to_owned(),
@@ -810,7 +815,7 @@ impl<'a> Rbac<'a> {
                 let scope = self.entity(key.kind, &key.id).await?;
                 authz.authorize(key.kind.permissions_verb(), Some(&scope))?;
                 self.grants()
-                    .for_scope(key.kind.as_str(), &key.id)
+                    .named_for_scope(key.kind.as_str(), &key.id)
                     .await
                     .map_err(db_error)?
             }
@@ -826,7 +831,7 @@ impl<'a> Rbac<'a> {
                     }
                 }
                 self.grants()
-                    .for_principal(&principal)
+                    .named_for_principal(&principal)
                     .await
                     .map_err(db_error)?
             }
@@ -972,7 +977,15 @@ impl<'a> Rbac<'a> {
                 }
             )),
         );
-        Ok(row.into())
+        let principal_name = Some(match &row.principal {
+            GrantPrincipal::User(id) => self.user(id).await?.display_name,
+            GrantPrincipal::Role(id) => self.role(id).await?.name,
+        });
+        Ok(NamedGrantRow {
+            grant: row,
+            principal_name,
+        }
+        .into())
     }
 
     /// Insert or delete `row`, then drop the cached grants it affects once committed.

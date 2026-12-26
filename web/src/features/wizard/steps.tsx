@@ -1,8 +1,9 @@
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { MdAutorenew } from "react-icons/md";
 import { KeyValueList } from "@/components/data";
 import { Stack } from "@/components/layout";
-import { Badge, Button, Checkbox, GameArt, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
+import { SystemList } from "@/components/status";
+import { Button, Checkbox, GameArt, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
 import type { CreateOptions, GameView, PortRole, ProfileSummary } from "./api";
 import { HostPicker } from "./HostPicker";
 import { PortPreview } from "./PortPreview";
@@ -17,10 +18,6 @@ export interface StepProps {
 	change: (patch: Partial<WizardValues>) => void;
 	/** Mark a field as visited so its error shows. */
 	blur: (field: string) => void;
-}
-
-function osLabel(game: GameView): string[] {
-	return [game.supports_linux ? "Linux" : null, game.supports_windows ? "Windows" : null].filter((os): os is string => os !== null);
 }
 
 export interface GameStepProps extends StepProps {
@@ -51,10 +48,7 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 								<GameArt kind="cover" src={game.cover_image.url} lazy />
 							</span>
 							<span className={classes.choiceLabel}>
-								{game.name}{" "}
-								{osLabel(game).map((os) => (
-									<Badge key={os}>{os}</Badge>
-								))}
+								{game.name} <SystemList game={game} />
 							</span>
 						</span>
 					),
@@ -67,9 +61,10 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 
 export interface HostStepProps extends StepProps {
 	options: CreateOptions | undefined;
+	game: GameView | undefined;
 }
 
-export function HostStep({ values, errors, change, options }: HostStepProps) {
+export function HostStep({ values, errors, change, options, game }: HostStepProps) {
 	const errorId = useId();
 	return (
 		<Stack>
@@ -77,6 +72,7 @@ export function HostStep({ values, errors, change, options }: HostStepProps) {
 				<Text tone="muted">No host is available to you. Ask an admin for access to a host.</Text>
 			) : (
 				<HostPicker
+					game={game}
 					hosts={options?.hosts ?? []}
 					currencyName={options?.currency?.name}
 					value={values.hostId}
@@ -257,7 +253,7 @@ export interface ReviewStepProps extends StepProps {
 export function ReviewStep({ values, errors, change, options, game, profileName, hostName, edit }: ReviewStepProps) {
 	const eulaRequired = options?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false;
 	const settings = options?.settings ?? [];
-	const row = (label: string, value: string, step: StepId) => ({
+	const row = (label: string, value: ReactNode, step: StepId) => ({
 		label,
 		value: (
 			<span className={classes.summaryValue}>
@@ -273,7 +269,17 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 		<Stack>
 			<KeyValueList
 				items={[
-					row("Game", game?.name ?? "", "game"),
+					row(
+						"Game",
+						game ? (
+							<>
+								{game.name} <SystemList game={game} />
+							</>
+						) : (
+							""
+						),
+						"game",
+					),
 					row("Host", hostName, "host"),
 					row("Profile", profileName, "settings"),
 					...settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || `${setting.default} (suggested)`, "settings")),

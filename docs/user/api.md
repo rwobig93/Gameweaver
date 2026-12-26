@@ -10,7 +10,7 @@ A token acts as you, limited to the permissions you pick (its scopes)
 
 1. Open **Account > Security**
 2. Under **API tokens**, find **New token**
-3. Enter the **Token name**, lifetime (1 to 365 days) and permissions
+3. Enter the **Token name**, lifetime (1 to 365 days) and permissions. Permissions are grouped and named by what they allow, as in the role editor, with their id underneath
 4. Choose **Create token**
 5. Copy the token. It is not shown again
 

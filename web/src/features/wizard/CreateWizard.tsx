@@ -206,7 +206,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 	} else if (options.isPending && values.gameId) {
 		body = <Skeleton />;
 	} else if (step === "host") {
-		body = <HostStep {...stepProps} options={options.data} />;
+		body = <HostStep {...stepProps} options={options.data} game={game} />;
 	} else if (step === "settings") {
 		body = <SettingsStep {...stepProps} options={options.data} profiles={profiles.data ?? []} />;
 	} else if (step === "access") {
