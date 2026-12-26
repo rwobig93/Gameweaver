@@ -72,7 +72,7 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 axum.workspace = true
 gw-db.workspace = true
-gw-server = { path = "../gw-server" }
+gw-server = { path = "../gw-server", features = ["test-support"] }
 gw-shim = { workspace = true, features = ["shim"] }
 gw-testkit.workspace = true
 # Swaps in the test-only release keys so the signed fixtures verify in update tests.

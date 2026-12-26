@@ -64,12 +64,12 @@ const TOOLS: [(&str, &str, u64); 4] = [
     ("install-ps1", "install.ps1", 52_094),
     (
         "verifier-x86_64-unknown-linux-musl",
-        "gw-verify-x86_64-unknown-linux-musl",
+        "verifier-x86_64-unknown-linux-musl",
         1_402_880,
     ),
     (
         "verifier-x86_64-pc-windows-msvc",
-        "gw-verify-x86_64-pc-windows-msvc.exe",
+        "verifier-x86_64-pc-windows-msvc.exe",
         1_187_328,
     ),
 ];
