@@ -30,7 +30,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | `http.bind` | `127.0.0.1:8080` | Listener for the web UI and API |
 | `http.public_url` | unset | External URL, `http://` or `https://` |
 | `http.trusted_proxies` | `[]` | Proxy addresses or CIDR ranges whose `X-Forwarded-For` and `Forwarded` headers are trusted |
-| `http.body_limit_bytes` | `2097152` | Largest accepted request body; profile create, update and preview requests use `profiles.max_file_bytes` and catalogue and portable imports use `catalogue.max_import_bytes` instead when those are larger, and game file uploads use `files.max_upload_bytes` |
+| `http.body_limit_bytes` | `2097152` | Largest accepted request body; profile create, update and preview requests use `profiles.max_file_bytes` and catalog and portable imports use `catalog.max_import_bytes` instead when those are larger, and game file uploads use `files.max_upload_bytes` |
 | `http.request_timeout_secs` | `30` | Per-request timeout |
 | `http.csp_report_only` | `false` | Send the Content-Security-Policy as report-only while testing a change |
 | `http.web_dir` | unset | Serve the web UI from this directory instead of the embedded build; `GW_WEB_DIR` sets it from the environment |
@@ -84,13 +84,13 @@ The config file holds what the server needs before it can start: addresses, the 
 | `auth.sso_only` | `false` | Hide the local sign-in form; it stays reachable at `/login?local=1`. Only an Admin can turn it on, after an Admin has used a provider; see [SSO](sso.md#use-sso-only-mode) |
 | `net.allowed_private_hosts` | `[]` | Private or loopback hosts the server may contact on behalf of users |
 | `metrics.host_retention_days` | `14` | Days to keep one-minute host metric history, 1 to 365; see [hosts](hosts.md#live-metrics) |
-| `commands.retention_days` | `30` | Days to keep finished activities (succeeded, failed, cancelled or expired) before the daily `commands.retention` job deletes them, 1 to 365; only an Admin can change it; see [activity](activity.md#history) |
+| `commands.retention_days` | `30` | Days to keep finished activities (succeeded, failed, canceled or expired) before the daily `commands.retention` job deletes them, 1 to 365; only an Admin can change it; see [activity](activity.md#history) |
 | `files.max_upload_bytes` | `2147483648` | Largest game file in bytes that can be uploaded or fetched by a version check, 1 MiB to 64 GiB; only an Admin can change it; see [manual games](manual-games.md#add-a-game-and-upload-a-file) |
 | `users.avatar_max_bytes` | `1048576` | Largest avatar upload in bytes, 16 KiB to 16 MiB; the picture is stored again as a PNG of at most 256 by 256 pixels; see [themes and avatar](themes.md#avatar) |
-| `catalogue.public_export` | `false` | Let anyone without an account read the catalogue `changes` and `export` routes; only an Admin can change it; see [sharing catalogues](games.md#sharing-catalogues) |
-| `catalogue.upstream_url` | empty | Base URL (https) of an upstream catalogue imported once a day; only an Admin can change it; see [sharing catalogues](games.md#follow-an-upstream-catalogue) |
-| `catalogue.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
-| `catalogue.max_import_bytes` | `16777216` | Largest catalogue import bundle in bytes after decompression, 1 KiB to 256 MiB |
+| `catalog.public_export` | `false` | Let anyone without an account read the catalog `changes` and `export` routes; only an Admin can change it; see [sharing catalogs](games.md#sharing-catalogs) |
+| `catalog.upstream_url` | empty | Base URL (https) of an upstream catalog imported once a day; only an Admin can change it; see [sharing catalogs](games.md#follow-an-upstream-catalog) |
+| `catalog.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
+| `catalog.max_import_bytes` | `16777216` | Largest catalog import bundle in bytes after decompression, 1 KiB to 256 MiB |
 | `ui.allowed_image_hosts` | the Steam CDN hosts | Hosts the server may fetch the game images from that admins link to (`https` only, up to 32 entries); browsers load the server's own copy; see [images](games.md#images) |
 | `currency.enabled` | `false` | Charge a cost per game when a server is created on a host the creator does not own; see [currency](currency.md) |
 | `currency.name` | `Server Tokens` | What the currency is called, up to 32 characters |
@@ -192,7 +192,7 @@ TLS is required. The `sslmode` parameter decides how:
 
 Every Gameweaver table, including the migrations table, lives in a dedicated `gameweaver` schema. The server creates the schema if it does not exist and never touches other schemas, so you can share a database with other applications and back up or restore Gameweaver on its own.
 
-The database role needs the `CREATE` privilege on the database only on the first start, when the server creates the schema. Afterwards owning the schema is enough, and you can revoke `CREATE` on the database. The simplest setup is a database owned by the role:
+The database role needs the `CREATE` privilege on the database only on the first start, when the server creates the schema. Afterward owning the schema is enough, and you can revoke `CREATE` on the database. The simplest setup is a database owned by the role:
 
 ```sql
 CREATE DATABASE gameweaver OWNER gameweaver;

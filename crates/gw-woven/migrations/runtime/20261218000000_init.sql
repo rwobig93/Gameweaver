@@ -29,6 +29,7 @@ CREATE TABLE runtime_secrets (
     nonce BLOB NOT NULL
 );
 
+-- status is received, running, succeeded, failed or canceled.
 CREATE TABLE command_journal (
     command_id TEXT PRIMARY KEY NOT NULL,
     kind TEXT NOT NULL,

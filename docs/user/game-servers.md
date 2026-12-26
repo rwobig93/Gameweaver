@@ -29,7 +29,7 @@ The search and filters are part of the address, so you can share a view. On a na
 
 To start or stop several servers, tick them in the list and choose **Start selected** or **Stop selected**
 
-A stop sends the game its stop command and waits before it forces the game to close. To close it at once, open the menu at the end of the header and choose **Kill process**. A kill cannot be cancelled
+A stop sends the game its stop command and waits before it forces the game to close. To close it at once, open the menu at the end of the header and choose **Kill process**. A kill cannot be canceled
 
 ![Server overview](../images/screenshots/server-overview.png)
 
@@ -84,9 +84,9 @@ A CPU value of 100 means one full core, so a game using three cores shows about 
 
 ![Server metrics](../images/screenshots/server-metrics.png)
 
-## Favourite and watch
+## Favorite and watch
 
-- Open the menu in the header and choose **Add to favourites**. Favourites show on the dashboard
+- Open the menu in the header and choose **Add to favorites**. Favorites show on the dashboard
 - Choose **Watch** to get notified when the server crashes or a backup fails. Owners are always notified. See [notifications](notifications.md)
 
 ## Give other people access
@@ -165,7 +165,7 @@ Actions answer `202` with an `activity_id`. See [activity](activity.md)
 | Ports | `PATCH .../ports` with `{"ports": {"game": 27020}, "expected_version": 3}`; `POST .../reachability` |
 | Metrics | `GET .../metrics?range=5m`, `1h`, `24h` or `7d` |
 | Logs | `GET .../logs`, `.../logs/download?key=<key>` (add `&tail=<n>` for the last lines) |
-| Favourite, watch | `POST` or `DELETE .../favorite`; `GET`, `PUT` or `DELETE .../watch` |
+| Favorite, watch | `POST` or `DELETE .../favorite`; `GET`, `PUT` or `DELETE .../watch` |
 | Owner | `POST .../owner` with `{"user_id": "..."}` |
 | Delete | `DELETE /api/v1/servers/<id>`, with `?delete_backups=true` to remove backups too |
 

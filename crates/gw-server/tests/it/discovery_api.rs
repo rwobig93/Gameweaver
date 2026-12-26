@@ -106,7 +106,7 @@ async fn setup(db: Db) -> (World, String) {
         insert_server(&db, &id, &host, &owner).await;
     }
     world.app.state = gw_server::servers::start(world.app.state.clone()).unwrap();
-    gw_server::catalogue::discovery::start(&world.app.state).unwrap();
+    gw_server::catalog::discovery::start(&world.app.state).unwrap();
     (world, default_id)
 }
 

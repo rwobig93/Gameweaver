@@ -6,7 +6,7 @@ export interface StatTileProps {
 	label: string;
 	value: ReactNode;
 	detail?: ReactNode;
-	/** Colours the value; the label and detail have to say the same in words. */
+	/** Colors the value; the label and detail have to say the same in words. */
 	tone?: "neutral" | "success" | "warning" | "error" | "info";
 }
 

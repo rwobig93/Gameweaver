@@ -52,7 +52,7 @@ pub enum Placeholder {
     MemoryMin,
     /// Maximum JVM heap, such as `2048M`.
     MemoryMax,
-    /// `true` once a user accepted the game's end user licence agreement, otherwise `false`.
+    /// `true` once a user accepted the game's end user license agreement, otherwise `false`.
     EulaAccepted,
 }
 
@@ -191,7 +191,7 @@ pub enum Segment<'a> {
 
 /// A validated string template with `{{gw.<name>}}` placeholders.
 ///
-/// Serialises as a plain string. Deserialisation parses it and rejects unknown placeholders.
+/// Serializes as a plain string. Deserialization parses it and rejects unknown placeholders.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Template {
@@ -446,7 +446,7 @@ impl PlaceholderValues {
         self.with(Placeholder::MemoryMax, value.into())
     }
 
-    /// Sets whether the game's licence agreement was accepted (`true` or `false`).
+    /// Sets whether the game's license agreement was accepted (`true` or `false`).
     #[must_use]
     pub fn with_eula_accepted(self, accepted: bool) -> Self {
         self.with(Placeholder::EulaAccepted, accepted.to_string())

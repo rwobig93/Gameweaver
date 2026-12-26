@@ -3,7 +3,7 @@
 //!
 //! Server activities are visible to holders of `server.view` on the server (or its host);
 //! host activities (no server) only to holders of `host.manage` on the host. Anyone else gets
-//! 404 for one and does not see it in the list. Cancelling needs the verb that authorizes the
+//! 404 for one and does not see it in the list. Canceling needs the verb that authorizes the
 //! activity's kind; relaying a Steam Guard code needs to be the activity's actor or the owner
 //! of its Steam account.
 
@@ -63,7 +63,7 @@ pub struct ActivityView {
     /// The game server, for server activities.
     #[schema(required = true)]
     server_id: Option<String>,
-    /// `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+    /// `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or
     /// `expired`.
     state: String,
     /// Deliveries to the host so far.
@@ -88,8 +88,8 @@ pub struct ActivityView {
     /// The activity this one acts on (cancellations and Steam Guard codes).
     #[schema(required = true)]
     target_id: Option<String>,
-    /// Whether the kind can be cancelled at all; the caller still needs the kind's verb.
-    cancellable: bool,
+    /// Whether the kind can be canceled at all; the caller still needs the kind's verb.
+    cancelable: bool,
     /// A result arrived after the activity had expired; it is recorded anyway.
     completed_after_expiry: bool,
     /// When it was queued.
@@ -106,7 +106,7 @@ pub struct ActivityView {
 
 impl From<CommandRow> for ActivityView {
     fn from(row: CommandRow) -> Self {
-        let cancellable =
+        let cancelable =
             commands::stored_kind(&row).is_some_and(|kind| policy(&kind).cancel != CancelRule::No);
         Self {
             id: row.id,
@@ -122,7 +122,7 @@ impl From<CommandRow> for ActivityView {
             error_code: row.error_code,
             actor_id: row.actor_id,
             target_id: row.target_id,
-            cancellable,
+            cancelable,
             completed_after_expiry: row.completed_after_expiry,
             created_at: row.created_at,
             started_at: row.started_at,
@@ -242,8 +242,8 @@ async fn get_one(
     Ok(Json(row.into()))
 }
 
-/// Cancel an activity. A queued one is cancelled at once; a running one is asked to stop and
-/// ends as `cancelled` when the host confirms. Asking again changes nothing.
+/// Cancel an activity. A queued one is canceled at once; a running one is asked to stop and
+/// ends as `canceled` when the host confirms. Asking again changes nothing.
 #[utoipa::path(
     post,
     path = "/api/v1/activity/{id}/cancel",
@@ -252,11 +252,11 @@ async fn get_one(
     security(("session_cookie" = [])),
     params(("id" = String, Path, description = "Activity id")),
     responses(
-        (status = 202, description = "The activity, cancelled or asked to stop", body = ActivityView),
+        (status = 202, description = "The activity, canceled or asked to stop", body = ActivityView),
         Unauthorized,
         (status = 403, description = "The caller lacks the verb that cancels this kind", body = ApiErrorBody),
         NotFound,
-        (status = 409, description = "The kind cannot be cancelled (`not_cancellable`) or the activity has finished (`already_finished`)", body = ApiErrorBody),
+        (status = 409, description = "The kind cannot be canceled (`not_cancelable`) or the activity has finished (`already_finished`)", body = ApiErrorBody),
     ),
 )]
 async fn cancel(

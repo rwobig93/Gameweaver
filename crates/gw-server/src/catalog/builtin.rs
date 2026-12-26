@@ -1,9 +1,9 @@
-//! Built-in game definitions the catalogue offers for import on demand.
+//! Built-in game definitions the catalog offers for import on demand.
 //!
 //! A built-in is a JSON document compiled into the binary: the game's metadata, the
 //! definition of its default profile, the version check that finds and verifies its server
-//! files, and the prerequisites and licence an operator has to meet. Nothing is created at
-//! startup; [`Builtins::add`] copies one into the catalogue when an authorised user asks.
+//! files, and the prerequisites and license an operator has to meet. Nothing is created at
+//! startup; [`Builtins::add`] copies one into the catalog when an authorized user asks.
 //!
 //! The Minecraft Java definition doubles as the reference for the manual game path.
 
@@ -25,16 +25,16 @@ use crate::auth::{now, timestamp};
 use crate::error::ApiError;
 
 /// The Minecraft Java Edition definition.
-const MINECRAFT_JAVA: &str = include_str!("../../catalogue/builtin/minecraft-java.json");
+const MINECRAFT_JAVA: &str = include_str!("../../catalog/builtin/minecraft-java.json");
 
 /// Every built-in document, in display order.
 const DOCUMENTS: &[&str] = &[MINECRAFT_JAVA];
 
-/// Catalogue metadata of a built-in game.
+/// Catalog metadata of a built-in game.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BuiltinGameInfo {
-    /// Unique URL-safe name the game gets in the catalogue.
+    /// Unique URL-safe name the game gets in the catalog.
     pub slug: String,
     /// Name shown in the UI.
     pub name: String,
@@ -54,7 +54,7 @@ pub struct BuiltinGameInfo {
     pub genres: Vec<String>,
 }
 
-/// A licence agreement a user must accept explicitly; it is never accepted automatically.
+/// A license agreement a user must accept explicitly; it is never accepted automatically.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Eula {
@@ -129,7 +129,7 @@ impl BuiltinGame {
         &self.id
     }
 
-    /// Catalogue metadata.
+    /// Catalog metadata.
     pub fn info(&self) -> &BuiltinGameInfo {
         &self.game
     }
@@ -139,7 +139,7 @@ impl BuiltinGame {
         self.requires
     }
 
-    /// The licence agreement a user must accept, if the game has one.
+    /// The license agreement a user must accept, if the game has one.
     pub fn eula(&self) -> Option<&Eula> {
         self.eula.as_ref()
     }
@@ -197,7 +197,7 @@ impl Builtins {
         self.games.iter().find(|g| g.id == id)
     }
 
-    /// Add the built-in `id` to the catalogue: the game, its default profile and its version
+    /// Add the built-in `id` to the catalog: the game, its default profile and its version
     /// check, in one transaction. The definition goes through the same rules as an uploaded
     /// profile. [`ApiError::Conflict`] when the slug is taken.
     pub async fn add(

@@ -2,7 +2,7 @@
 //!
 //! `permission` holds a verb (`server.start`) or a level (`level:edit`); `scope_type` is
 //! `global` (with an empty `scope_id`) or an entity kind such as `server`. The server
-//! interprets these strings; rows it does not recognise grant nothing. SQL uses `$n`
+//! interprets these strings; rows it does not recognize grant nothing. SQL uses `$n`
 //! placeholders, which both dialects accept.
 
 use std::future::Future;

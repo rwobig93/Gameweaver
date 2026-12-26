@@ -15,7 +15,7 @@ use super::art::Scene;
 use super::clock::DemoClock;
 use super::data::{HostRef, Seed};
 use super::{people, quiet};
-use crate::catalogue::images::{ImageKind, StoredImages};
+use crate::catalog::images::{ImageKind, StoredImages};
 use crate::crypto::{self, KekLocator, SecretStore};
 use crate::users::preferences::Preferences;
 

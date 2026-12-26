@@ -1,7 +1,7 @@
-//! The permission catalogue: every verb the server authorizes, and the entity levels.
+//! The permission catalog: every verb the server authorizes, and the entity levels.
 //!
 //! Append-only registry: a feature adds one line per new verb to the `verbs!` invocation at
-//! the end of the list and leaves neighbouring lines alone. Each line gives the doc text,
+//! the end of the list and leaves neighboring lines alone. Each line gives the doc text,
 //! the variant, the stored string, the entity kinds the verb can be granted on (global is
 //! always allowed) and the non-Admin levels that include it. The Admin level of an entity
 //! includes every verb that can be granted on its kind, so new verbs join it automatically.
@@ -153,7 +153,7 @@ macro_rules! verbs {
         }
 
         impl Verb {
-            /// Every verb, in catalogue order.
+            /// Every verb, in catalog order.
             pub const ALL: &'static [Self] = &[$(Self::$name),+];
 
             /// Stored and wire form.
@@ -219,7 +219,7 @@ verbs! {
     HostManage = "host.manage", [Host], [Configure, Edit];
     /// Enroll new hosts.
     HostEnroll = "host.enroll", [], [];
-    /// See the game catalogue.
+    /// See the game catalog.
     GameView = "game.view", [], [];
     /// Add, edit and remove games.
     GameManage = "game.manage", [], [];

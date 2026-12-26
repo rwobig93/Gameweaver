@@ -300,7 +300,7 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         .expect("revision");
     assert_eq!(revision, 1);
 
-    // Lists filter by every column and by favourites.
+    // Lists filter by every column and by favorites.
     let all = repo.list(&GameServerQuery::all()).await.expect("list");
     assert_eq!(all.len(), 2);
     let mut query = GameServerQuery::all();

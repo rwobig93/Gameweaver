@@ -187,7 +187,7 @@ impl LogReader {
         })
     }
 
-    /// The normalised path when the definition (or the shim) names it as a log file.
+    /// The normalized path when the definition (or the shim) names it as a log file.
     fn allowed_file(&self, path: &str) -> Result<String, CommandError> {
         let path =
             validate_relative(path).map_err(|e| fail(log_codes::NOT_ALLOWED, e.to_string()))?;
@@ -221,7 +221,7 @@ impl LogReader {
         ))
     }
 
-    /// The normalised path when it is a log directory of the definition or the shim's.
+    /// The normalized path when it is a log directory of the definition or the shim's.
     fn allowed_dir(&self, path: &str) -> Result<String, CommandError> {
         let path =
             validate_relative(path).map_err(|e| fail(log_codes::NOT_ALLOWED, e.to_string()))?;

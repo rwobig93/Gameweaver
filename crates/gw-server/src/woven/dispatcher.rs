@@ -117,7 +117,7 @@ impl CommandService {
             }
             let mut candidates = self
                 .repo
-                .queued_unserialised(host_id, DISPATCH_BATCH)
+                .queued_unserialized(host_id, DISPATCH_BATCH)
                 .await?;
             candidates.extend(self.repo.queued_heads(host_id, DISPATCH_BATCH).await?);
             candidates.sort_by(|a, b| a.id.cmp(&b.id));

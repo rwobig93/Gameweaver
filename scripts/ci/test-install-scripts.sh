@@ -106,7 +106,7 @@ export SOURCE_DATE_EPOCH=1700000000
 export GW_KEY_CURRENT_FILE="$WORK/current.pub" GW_KEY_NEXT_FILE="$WORK/next.pub"
 export GW_REGISTRY_PACKAGE=gameweaver GW_REGISTRY_BASE=https://registry.invalid/packages/generic
 unset GW_DOWNLOAD_BASE
-printf 'stand-in third-party licence inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
+printf 'stand-in third-party license inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
 export GW_THIRD_PARTY_LICENSES="$WORK/THIRD_PARTY_LICENSES.md"
 
 # Manifest in the strict one-entry-per-line format the release writes.
@@ -193,10 +193,10 @@ SERVER_TGZ="$WORK/dist-s/gameweaver-server-$VERSION-$TARGET.tar.gz"
 check "the server tarball is written" test -f "$SERVER_TGZ"
 check "the server tarball carries the bundle manifest and signature" bash -c \
     "tar -tzf '$SERVER_TGZ' | grep -q 'share/woven-bundle/woven-bundle.json.minisig2'"
-check "the server tarball carries the licence inventory" bash -c \
+check "the server tarball carries the license inventory" bash -c \
     "tar -xzOf '$SERVER_TGZ' gameweaver-server-$VERSION-$TARGET/THIRD_PARTY_LICENSES.md | cmp -s - '$GW_THIRD_PARTY_LICENSES'"
-check "the woven tarball carries the licence inventory unchanged" cmp "$WOVEN_DIR/THIRD_PARTY_LICENSES.md" "$GW_THIRD_PARTY_LICENSES"
-check_not "a tarball without the licence inventory is refused" env GW_THIRD_PARTY_LICENSES="$WORK/missing.md" \
+check "the woven tarball carries the license inventory unchanged" cmp "$WOVEN_DIR/THIRD_PARTY_LICENSES.md" "$GW_THIRD_PARTY_LICENSES"
+check_not "a tarball without the license inventory is refused" env GW_THIRD_PARTY_LICENSES="$WORK/missing.md" \
     bash "$PACKAGE" woven "$TARGET" "$VERSION" --verifier-dir "$WORK/verifiers" --bin-dir "$BIN" --out-dir "$WORK/dist-nolic"
 
 # --- the stamped download address ---------------------------------------------------------------

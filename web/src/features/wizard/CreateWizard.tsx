@@ -216,7 +216,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 	}
 
 	if (games.isSuccess && games.data.length === 0) {
-		return <EmptyState title="No games yet" description="Add a game to the catalogue before creating a server." />;
+		return <EmptyState title="No games yet" description="Add a game to the catalog before creating a server." />;
 	}
 
 	return (

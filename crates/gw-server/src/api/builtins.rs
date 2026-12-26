@@ -1,5 +1,5 @@
-//! Built-in games under `/api/v1/catalogue/builtins`: the list of games compiled into the
-//! server and the operation that adds one to the catalogue.
+//! Built-in games under `/api/v1/catalog/builtins`: the list of games compiled into the
+//! server and the operation that adds one to the catalog.
 //!
 //! The list needs `game.view`; adding needs `game.manage`. Adding writes the game, its
 //! default profile and its version check in one transaction.
@@ -15,9 +15,9 @@ use super::games::GameView;
 use super::openapi::{Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
-use crate::catalogue::builtin::{BuiltinGame, Builtins};
-use crate::catalogue::images::StoredImages;
-use crate::catalogue::profiles::ProfileRules;
+use crate::catalog::builtin::{BuiltinGame, Builtins};
+use crate::catalog::images::StoredImages;
+use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -32,35 +32,31 @@ pub(super) struct Doc;
 /// Routes of the built-in games.
 pub fn routes() -> Routes {
     Routes::new()
-        .get(
-            "/v1/catalogue/builtins",
-            list,
-            Policy::Global(Verb::GameView),
-        )
+        .get("/v1/catalog/builtins", list, Policy::Global(Verb::GameView))
         .post(
-            "/v1/catalogue/builtins/{id}",
+            "/v1/catalog/builtins/{id}",
             add,
             Policy::Global(Verb::GameManage),
         )
 }
 
-/// A built-in game and whether the catalogue has it already.
+/// A built-in game and whether the catalog has it already.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct BuiltinView {
     /// Stable id of the built-in; send it to the add operation.
     id: String,
-    /// Slug the game gets in the catalogue.
+    /// Slug the game gets in the catalog.
     slug: String,
     /// Name shown in the UI.
     name: String,
     /// Free text.
     description: String,
-    /// Whether a game with this slug is in the catalogue.
+    /// Whether a game with this slug is in the catalog.
     added: bool,
     /// Lowest Java major version the game needs on the host, if it needs Java.
     #[schema(required = true)]
     java_min_major: Option<u16>,
-    /// Where the licence agreement the user must accept is published.
+    /// Where the license agreement the user must accept is published.
     #[schema(required = true)]
     eula_url: Option<String>,
 }
@@ -83,7 +79,7 @@ fn builtins() -> Result<Builtins, ApiError> {
     Builtins::load().map_err(ApiError::internal)
 }
 
-/// Whether the catalogue has a game with `slug`.
+/// Whether the catalog has a game with `slug`.
 async fn slug_taken(repo: &SqlGameRepo, slug: &str) -> Result<bool, ApiError> {
     let (rows, _) = repo
         .list(&GameQuery {
@@ -102,11 +98,11 @@ async fn slug_taken(repo: &SqlGameRepo, slug: &str) -> Result<bool, ApiError> {
     Ok(rows.iter().any(|g| g.slug == slug))
 }
 
-/// The games compiled into the server, with whether each is in the catalogue already. Needs
+/// The games compiled into the server, with whether each is in the catalog already. Needs
 /// `game.view`.
 #[utoipa::path(
     get,
-    path = "/api/v1/catalogue/builtins",
+    path = "/api/v1/catalog/builtins",
     operation_id = "builtins_list",
     tag = "games",
     security(("session_cookie" = [])),
@@ -127,11 +123,11 @@ async fn list(State(state): State<AppState>) -> Result<Json<Vec<BuiltinView>>, A
 }
 
 /// Add a built-in game: the game, its default profile and its version check. 409 when the slug
-/// is taken, 404 for an unknown id. The licence the game names is never accepted here. Needs
+/// is taken, 404 for an unknown id. The license the game names is never accepted here. Needs
 /// `game.manage`.
 #[utoipa::path(
     post,
-    path = "/api/v1/catalogue/builtins/{id}",
+    path = "/api/v1/catalog/builtins/{id}",
     operation_id = "builtins_add",
     tag = "games",
     security(("session_cookie" = [])),

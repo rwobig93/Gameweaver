@@ -1,10 +1,10 @@
 //! The launch values a server pushes to its host: ports, name, passwords, limits and the
-//! licence flag.
+//! license flag.
 //!
 //! Woven stores them sealed and starts the game from them, so a restart by its reconciler after
 //! a crash or a host reboot needs no connection to the server. They are queued as a
 //! `launch_values_set` command before every start and restart, and again after a change to
-//! what they hold (name, licence, a password, the ports, the limits, a profile). The command
+//! what they hold (name, license, a password, the ports, the limits, a profile). The command
 //! carries the complete set, so a value that is gone is removed on the host.
 //!
 //! Woven reports a hash of the set it holds with its inventory; [`super::launch_drift`] pushes

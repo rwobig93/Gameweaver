@@ -7,7 +7,7 @@
 //!
 //! The document is held as an ordered tree, so member order and numbers (`1.0`, `1e3`) of
 //! everything the items do not name are kept. The result is pretty-printed with 2-space indent
-//! and a final newline; string escapes may be normalised.
+//! and a final newline; string escapes may be normalized.
 
 use serde::de::IgnoredAny;
 

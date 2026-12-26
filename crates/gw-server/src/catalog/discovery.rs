@@ -164,7 +164,7 @@ fn key_of(prefix: &str, path: &str) -> String {
 }
 
 /// Ranks `files` for a game called `game_name` on a host running `os`.
-pub fn analyse(game_name: &str, files: &[DiscoveredFile], os: Os) -> Suggestions {
+pub fn analyze(game_name: &str, files: &[DiscoveredFile], os: Os) -> Suggestions {
     Suggestions {
         executables: executables(game_name, files, os),
         configs: configs(files),
@@ -397,7 +397,7 @@ pub fn apply(
     if choices.configs.len() > MAX_ACCEPTED_CONFIGS {
         return Err(ApplyError::TooMany("configuration files"));
     }
-    let suggestions = analyse(game_name, &scan.files, scan.os);
+    let suggestions = analyze(game_name, &scan.files, scan.os);
     let mut next = default.clone();
     if let Some(choice) = &choices.launch {
         if default

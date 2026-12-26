@@ -20,7 +20,7 @@ use secrecy::SecretString;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::accounts::{actor, normalise_email, normalise_username};
+use super::accounts::{actor, normalize_email, normalize_username};
 use super::email_tokens::{INVITATION_TTL, email_handle, mail_error, require_ready, token_matches};
 use super::password::check_policy;
 use super::session::ClientInfo;
@@ -109,7 +109,7 @@ impl<'a> Invitations<'a> {
         let state = self.state;
         let inviter = inviter_id(authz)?;
         require_ready(state).await?;
-        let email = normalise_email(raw_email)?;
+        let email = normalize_email(raw_email)?;
         let roles = clean_roles(role_ids)?;
         self.check_ceiling(authz, &roles, "user.invite", ip).await?;
         require_fresh_mfa(state, authz, OperationGroup::UsersRoles).await?;
@@ -299,7 +299,7 @@ impl<'a> Invitations<'a> {
             .hit_ip(Scope::Reset, client.ip)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
         require_ready(state).await?;
-        let username = normalise_username(raw_username)?;
+        let username = normalize_username(raw_username)?;
         check_policy(password)?;
         let invalid = || ApiError::Validation("the invitation is invalid or has expired".into());
         let token = OpaqueToken::parse(token.trim()).ok_or_else(invalid)?;

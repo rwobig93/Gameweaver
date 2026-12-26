@@ -22,7 +22,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use gw_db::repo::commands::{CANCELLED, EXPIRED, FAILED, SUCCEEDED};
+use gw_db::repo::commands::{CANCELED, EXPIRED, FAILED, SUCCEEDED};
 use gw_db::repo::game_servers::GameServerRow;
 use gw_db::repo::server_schedules::{
     KIND_CRON, KIND_DAILY_AT, OUTCOME_FAILED, OUTCOME_MISSED, OUTCOME_RUNNING, OUTCOME_SKIPPED,
@@ -1028,7 +1028,7 @@ impl ScheduleService {
             };
             let ended = command.as_ref().and_then(|c| match c.state.as_str() {
                 SUCCEEDED => Some((OUTCOME_SUCCEEDED, String::new())),
-                FAILED | CANCELLED | EXPIRED => Some((
+                FAILED | CANCELED | EXPIRED => Some((
                     OUTCOME_FAILED,
                     c.message
                         .clone()

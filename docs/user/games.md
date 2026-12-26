@@ -1,8 +1,8 @@
-# Game catalogue
+# Game catalog
 
 Audience: people who add and manage games
 
-The catalogue lists every game you can create servers for. Reading it needs `game.view`. Adding, changing and removing games needs `game.manage`
+The catalog lists every game you can create servers for. Reading it needs `game.view`. Adding, changing and removing games needs `game.manage`
 
 ## Find a game
 
@@ -55,7 +55,7 @@ The page also has **Profiles of this game**, **Export game**, and **Cost of one 
 
 Tiles, lists and the page of a game show the systems its servers run on. **No system set** means an old entry names none: open it and choose **Edit game** to set one
 
-A server can only be placed on a host whose operating system its game supports. A system cannot be taken from a game while one of its servers is on a host that runs it. This also holds for imports and the upstream catalogue
+A server can only be placed on a host whose operating system its game supports. A system cannot be taken from a game while one of its servers is on a host that runs it. This also holds for imports and the upstream catalog
 
 ## Remove a game
 
@@ -106,13 +106,13 @@ The sync adds the dedicated servers on Steam that this Gameweaver release knows,
 1. Open **Admin > Settings** and turn on **Daily Steam sync**
 2. To run it now, open **Admin > Jobs** and choose **Run now** on **Steam sync**
 
-It then runs once a day. A Steam game page also has **Sync Steam catalogue**. The first run can take half an hour
+It then runs once a day. A Steam game page also has **Sync Steam catalog**. The first run can take half an hour
 
 - **Last run** on **Admin > Jobs** shows how many games were added, or why a run failed. A failed run keeps the games it added, and the next run continues
 - New games arrive with Gameweaver updates. To have one sooner, [add it yourself](#add-a-game)
 - A game with separate servers for Windows and Linux gets two entries, such as **Killing Floor (Linux)** and **Killing Floor (Windows)**
 - The list of the release says which systems a server supports
-- Entries already in the catalogue stay as they are. Only one without any system gets those of the list
+- Entries already in the catalog stay as they are. Only one without any system gets those of the list
 - Some servers, such as DayZ, need a Steam account that owns the game. See [Steam accounts](steam.md#use-a-steam-account)
 - A new game gets an empty `default` profile. See [install discovery](profiles.md#install-discovery)
 - The sync stores the description, images, developers, publishers, genres and version number
@@ -123,23 +123,23 @@ The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-par
 
 ### Why a game is missing
 
-`GET /api/v1/catalogue/steam/failures` lists games that Steam gave no answer about. The next run tries them again; after 3 failures they wait a week. `DELETE /api/v1/catalogue/steam/failures/<app id>` makes the next sync look again
+`GET /api/v1/catalog/steam/failures` lists games that Steam gave no answer about. The next run tries them again; after 3 failures they wait a week. `DELETE /api/v1/catalog/steam/failures/<app id>` makes the next sync look again
 
 ## Check for new versions
 
 Steam games with a server are checked every 15 minutes, and owners are notified of an update. Choose **Check now** on the game page to check at once. For manual games see [version checks](manual-games.md#check-a-url-for-new-versions)
 
-## Sharing catalogues
+## Sharing catalogs
 
 One Gameweaver can run the Steam sync and feed others. A shared bundle holds game details and default profiles, not servers, hosts, files or secrets
 
-To let others read yours without an account, turn on **Public catalogue export**. Imports keep your own images and, unless you may manage settings, remove extra launch arguments
+To let others read yours without an account, turn on **Public catalog export**. Imports keep your own images and, unless you may manage settings, remove extra launch arguments
 
-### Follow an upstream catalogue
+### Follow an upstream catalog
 
 1. Open **Admin > Settings**
-2. Set **Upstream catalogue URL** (`https` only). It is imported daily
-3. To check signatures, set **Upstream catalogue public key**, a minisign key. A bad signature imports nothing and notifies admins
+2. Set **Upstream catalog URL** (`https` only). It is imported daily
+3. To check signatures, set **Upstream catalog public key**, a minisign key. A bad signature imports nothing and notifies admins
 
 A private upstream host must be in **Allowed private hosts**
 
@@ -147,12 +147,12 @@ A private upstream host must be in **Allowed private hosts**
 
 | Route | Needs | Does |
 | --- | --- | --- |
-| `GET /api/v1/catalogue/changes?since=<time>` | `game.view` | Games changed since a time (default 26 hours) |
-| `GET /api/v1/catalogue/export?games=<slug>,<slug>` | `game.view` | The catalogue, or up to 200 named games |
-| `POST /api/v1/catalogue/import` | `game.manage` | Import a bundle, JSON or gzip; `?dry_run=true` only reports |
-| `POST /api/v1/catalogue/steam/sync` | `game.manage` | Start a sync |
-| `POST /api/v1/catalogue/steam/check/<game id>` | `game.manage` | Check one game now |
+| `GET /api/v1/catalog/changes?since=<time>` | `game.view` | Games changed since a time (default 26 hours) |
+| `GET /api/v1/catalog/export?games=<slug>,<slug>` | `game.view` | The catalog, or up to 200 named games |
+| `POST /api/v1/catalog/import` | `game.manage` | Import a bundle, JSON or gzip; `?dry_run=true` only reports |
+| `POST /api/v1/catalog/steam/sync` | `game.manage` | Start a sync |
+| `POST /api/v1/catalog/steam/check/<game id>` | `game.manage` | Check one game now |
 
-A game matches an existing one by its dedicated server app id. Without one it matches by slug, then by Steam app id when only one game has it. Version history is never imported. An upload is limited by **Largest catalogue import (bytes)** (default 16 MiB, also after unpacking)
+A game matches an existing one by its dedicated server app id. Without one it matches by slug, then by Steam app id when only one game has it. Version history is never imported. An upload is limited by **Largest catalog import (bytes)** (default 16 MiB, also after unpacking)
 
 Back to the [user guide](README.md)

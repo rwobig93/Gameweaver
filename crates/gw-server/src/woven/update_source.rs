@@ -85,7 +85,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
     );
 }
 
-/// The update-target provider honouring `updates.woven_source` and the release fallback.
+/// The update-target provider honoring `updates.woven_source` and the release fallback.
 #[derive(Debug)]
 pub struct SourceTargets {
     bundle: Arc<BundledWoven>,

@@ -280,7 +280,7 @@ async fn a_result_produced_while_disconnected_arrives_once_after_the_reconnect()
                 async move {
                     tokio::select! {
                         () = release.notified() => Ok(None),
-                        () = ctx.cancelled() => Err(CommandError::cancelled()),
+                        () = ctx.canceled() => Err(CommandError::canceled()),
                     }
                 }
             });
@@ -341,8 +341,8 @@ async fn a_command_interrupted_by_a_woven_restart_is_retried_and_runs() {
 
         let mut registry = HandlerRegistry::new();
         registry.register_fn("server_start", |ctx, _kind| async move {
-            ctx.cancelled().await;
-            Err(CommandError::cancelled())
+            ctx.canceled().await;
+            Err(CommandError::canceled())
         });
         let mut woven = Woven::start(dir.path(), registry).await;
         let game = Uuid::new_v4();

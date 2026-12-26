@@ -366,7 +366,7 @@ async fn the_detail_shows_what_woven_reported() {
         // older Woven's and leaves the install kind unknown.
         let body = detail_when(&world, &id, |b| b["woven_version"] == "1.1.0").await;
         assert_eq!(body["status"], "online");
-        assert_eq!(body["protocol"], 1);
+        assert_eq!(body["protocol"], gw_protocol::version::PROTOCOL_VERSION);
         assert_eq!(body["inventory"], Value::Null);
         assert_eq!(body["update"]["state"], "unavailable");
         woven

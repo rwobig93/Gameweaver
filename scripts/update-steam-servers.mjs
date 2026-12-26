@@ -1,11 +1,11 @@
-// Refreshes crates/gw-server/catalogue/steam/servers.json, the list of Steam games with a dedicated
+// Refreshes crates/gw-server/catalog/steam/servers.json, the list of Steam games with a dedicated
 // server that gw-server compiles in. Run it before a release (just update-steam-servers), read what it
 // prints and review the diff. Needs Node and network access; takes about 20 minutes.
 //
 // It downloads a community copy of Steam's app list (only here, never on a server), picks the apps
 // whose name allows a server, confirms names and types with Valve, reads the systems of each server
 // from its app info and finds the game through the app's parent or its exact name. Decisions that need
-// a person go in crates/gw-server/catalogue/steam/overrides.json.
+// a person go in crates/gw-server/catalog/steam/overrides.json.
 //
 // Usage: node scripts/update-steam-servers.mjs [--fill-gaps] [--force] [--dry-run] [--work-dir <dir>]
 //   --fill-gaps  also ask Valve about the ids the community copy lacks, to find servers it does not
@@ -22,7 +22,7 @@ import { parseArgs } from "node:util";
 import { AppList, ListBuilder, ListError, ListFile, Mirror, NameRules, Overrides, PoliteClient, SOURCES, Valve } from "./lib/steam-server-list.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const DATA = join(ROOT, "crates/gw-server/catalogue/steam");
+const DATA = join(ROOT, "crates/gw-server/catalog/steam");
 const APP_LIST_CAP = 48 * 1024 * 1024;
 
 const log = (text) => process.stdout.write(`${text}\n`);

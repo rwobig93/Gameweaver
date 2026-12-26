@@ -194,7 +194,7 @@ async fn create_role(db: &Db, clock: DemoClock) -> anyhow::Result<String> {
 /// One filled custom theme; the chosen theme stays unset.
 fn preferences() -> anyhow::Result<Preferences> {
     let theme = CustomTheme {
-        name: "Harbour Night".into(),
+        name: "Harbor Night".into(),
         primary: "#4fd1c5".into(),
         secondary: "#f6ad55".into(),
         tertiary: "#b794f4".into(),

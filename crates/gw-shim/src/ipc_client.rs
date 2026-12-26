@@ -25,7 +25,7 @@ use crate::protocol::{
 const BATCH_BUDGET: usize = MAX_FRAME - 1024;
 /// How long each handshake step may take.
 const HANDSHAKE_STEP: Duration = Duration::from_secs(5);
-/// A connection with no frame from Woven for this long is dropped and re-dialled.
+/// A connection with no frame from Woven for this long is dropped and re-dialed.
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
 /// How long one frame write may block on a Woven that stopped reading.
 const WRITE_LIMIT: Duration = Duration::from_secs(30);
@@ -296,16 +296,16 @@ async fn dial_loop(
                 .run(stream)
                 .await;
                 attached.send_replace(false);
-                tracing::info!(reason = %end, "detached from Woven; re-dialling");
+                tracing::info!(reason = %end, "detached from Woven; re-dialing");
             }
             Err(error) => {
                 let text = error.to_string();
                 // Log each new kind of failure once, not every retry while Woven is down.
                 if text != last_error {
                     if matches!(error, ClientError::Connect(_)) {
-                        tracing::info!(%text, "Woven is unavailable; re-dialling");
+                        tracing::info!(%text, "Woven is unavailable; re-dialing");
                     } else {
-                        tracing::warn!(%text, "cannot attach to Woven; re-dialling");
+                        tracing::warn!(%text, "cannot attach to Woven; re-dialing");
                     }
                     last_error = text;
                 }

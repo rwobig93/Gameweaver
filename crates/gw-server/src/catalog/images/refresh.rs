@@ -18,9 +18,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::fetch::ImageError;
 use super::{GameImages, ImageKind, ImageSource, REFRESH_AFTER, Target, later};
-use crate::catalogue::games::GameUsages;
-use crate::catalogue::steam::client::{IMAGE_BATCH, StoreImages};
-use crate::catalogue::steam::settings::IMAGES_ENABLED_SETTING;
+use crate::catalog::games::GameUsages;
+use crate::catalog::steam::client::{IMAGE_BATCH, StoreImages};
+use crate::catalog::steam::settings::IMAGES_ENABLED_SETTING;
 use crate::jobs::clock::stamp;
 use crate::settings::Settings;
 

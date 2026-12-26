@@ -10,7 +10,7 @@ Report it privately by email to [security@wobigtech.net](mailto:security@wobigte
 - steps to reproduce or a proof of concept
 - the impact you expect
 
-You get an acknowledgement once a maintainer has triaged the report. Please allow time for a fix before any public disclosure.
+You get an acknowledgment once a maintainer has triaged the report. Please allow time for a fix before any public disclosure.
 
 ## Supported versions
 

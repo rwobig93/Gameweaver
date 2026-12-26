@@ -285,7 +285,7 @@ impl SharedAllowlist {
         Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Replace the list; requests started afterwards use it.
+    /// Replace the list; requests started afterward use it.
     pub fn set(&self, list: HostAllowlist) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(list);
     }
@@ -323,7 +323,7 @@ impl CallerHosts {
 }
 
 /// The address a URL host names directly, if it is an IP literal. The URL parser has
-/// already normalised the host, so forms such as `0x7f.1` arrive as `127.0.0.1`.
+/// already normalized the host, so forms such as `0x7f.1` arrive as `127.0.0.1`.
 fn literal(url: &Url) -> Option<IpAddr> {
     url.host_str()?
         .trim_start_matches('[')

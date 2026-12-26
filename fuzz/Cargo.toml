@@ -26,7 +26,7 @@ serde_json = "1.0.157"
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", default-features = false, features = ["rt"] }
 
-# Low optimisation keeps the build of the large crates (gw-server) short; the targets still run
+# Low optimization keeps the build of the large crates (gw-server) short; the targets still run
 # fast enough, and cargo-fuzz adds debug assertions and coverage instrumentation.
 [profile.release]
 opt-level = 1

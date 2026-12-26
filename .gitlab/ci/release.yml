@@ -50,7 +50,7 @@ variables:
   GW_DRYRUN_MANIFEST_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/gameweaver-dryrun-latest/stable/manifest.json
 
 #region prepare
-# Needs the full history and the tags (GIT_DEPTH 0), never cancelled by a newer commit, and runs
+# Needs the full history and the tags (GIT_DEPTH 0), never canceled by a newer commit, and runs
 # on the digest-pinned image. The notes link their commits and call no API.
 release:prepare:
   extends: [.linux]
@@ -93,7 +93,7 @@ release:test-scripts:
 #endregion
 
 #region publish
-# Publishing jobs: pinned image, no cache, never cancelled. They hold no signing variable; uploads,
+# Publishing jobs: pinned image, no cache, never canceled. They hold no signing variable; uploads,
 # the tag push and the release use the job token, which acts as the user who started the pipeline.
 # GitLab settings they rely on (job token push, protected tag v*, generic duplicates for the
 # pointer, Maintainer for deletions): docs/dev/release.md#publishing.

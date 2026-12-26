@@ -12,7 +12,7 @@
 //! chain and the files are opened without following links (the update helper's spool rules).
 //! [`BundledWoven::open`] re-hashes a file through the handle it returns, so a file replaced
 //! after start-up fails with `bundle_changed` and flips the bundle to `invalid` until the next
-//! start. The server's check is defence in depth: Woven, the helper and the install scripts
+//! start. The server's check is defense in depth: Woven, the helper and the install scripts
 //! verify the signed bundle manifest and the artifacts themselves.
 
 use std::collections::{BTreeMap, BTreeSet};

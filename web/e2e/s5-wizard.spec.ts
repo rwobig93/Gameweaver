@@ -59,9 +59,9 @@ test.describe("create-server wizard", () => {
 		await page.getByRole("button", { name: "Next" }).click();
 
 		await page.getByRole("button", { name: "Create and start" }).click();
-		await expect(page.getByRole("alert")).toContainText("Accept the end user licence agreement");
+		await expect(page.getByRole("alert")).toContainText("Accept the end user license agreement");
 		expect(created).toBe(0);
-		await page.getByLabel(/I accept the end user licence agreement/).check();
+		await page.getByLabel(/I accept the end user license agreement/).check();
 		await page.getByRole("button", { name: "Create and start" }).dblclick();
 
 		await expect(page).toHaveURL(new RegExp(`/servers/${NEW_ID}\\?tab=activity`));

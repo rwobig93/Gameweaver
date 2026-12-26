@@ -7,8 +7,8 @@ use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_gamedef::Definition;
-use gw_server::catalogue::builtin::Builtins;
-use gw_server::catalogue::profiles::ProfileRules;
+use gw_server::catalog::builtin::Builtins;
+use gw_server::catalog::profiles::ProfileRules;
 use gw_server::error::ApiError;
 use harness::with_each_backend;
 

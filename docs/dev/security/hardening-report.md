@@ -94,7 +94,7 @@ Docker: `docker inspect` of a stack from `compose.example.yaml` shows `ReadonlyR
 
 ### Scripted variants
 
-The scripts are kept by the maintainers outside the repository (a local `owner-checks` folder, one directory per check); each prints PASS or FAIL and has a cleanup script to run afterwards, also on failure. Run them on a host without Gameweaver installed.
+The scripts are kept by the maintainers outside the repository (a local `owner-checks` folder, one directory per check); each prints PASS or FAIL and has a cleanup script to run afterward, also on failure. Run them on a host without Gameweaver installed.
 
 Ubuntu 24.04 (sudo, polkitd):
 

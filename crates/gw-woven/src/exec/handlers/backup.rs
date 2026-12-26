@@ -246,7 +246,7 @@ async fn blocking<T: Send + 'static>(
     }
 }
 
-/// Run `work` while touching the watchdog, and stop waiting when the command is cancelled
+/// Run `work` while touching the watchdog, and stop waiting when the command is canceled
 /// (dropping the work kills a backup task child).
 async fn supervised<T>(
     ctx: &CommandContext,
@@ -256,7 +256,7 @@ async fn supervised<T>(
     loop {
         tokio::select! {
             result = &mut work => return result.map_err(failed),
-            () = ctx.cancelled() => return Err(CommandError::cancelled()),
+            () = ctx.canceled() => return Err(CommandError::canceled()),
             () = tokio::time::sleep(TOUCH_INTERVAL) => ctx.touch(),
         }
     }
@@ -334,12 +334,12 @@ async fn send_commands(
 
 /// Run `work` inside `quiesce`: the `before` commands go to the console in order, then the
 /// wait, then `work`, then the `after` commands, which are sent whenever a `before` command
-/// went out, also when `work` failed or `cancelled` fired during the wait.
+/// went out, also when `work` failed or `canceled` fired during the wait.
 pub async fn run_quiesced<T>(
     links: QuiesceLinks<'_>,
     server_id: Uuid,
     quiesce: Option<&Quiesce>,
-    cancelled: impl Future<Output = ()>,
+    canceled: impl Future<Output = ()>,
     work: impl Future<Output = Result<T, CommandError>>,
 ) -> Result<T, CommandError> {
     let Some(quiesce) = quiesce else {
@@ -350,11 +350,11 @@ pub async fn run_quiesced<T>(
     if quiesce.wait_secs > 0 {
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(u64::from(quiesce.wait_secs))) => {}
-            () = cancelled => {
+            () = canceled => {
                 if paused {
                     send_commands(links, via, server_id, &quiesce.after).await;
                 }
-                return Err(CommandError::cancelled());
+                return Err(CommandError::canceled());
             }
         }
     }
@@ -399,7 +399,7 @@ async fn create(
         },
         server_id,
         quiesce.as_ref(),
-        ctx.cancelled(),
+        ctx.canceled(),
         supervised(ctx, deps.worker.create(request)),
     )
     .await;

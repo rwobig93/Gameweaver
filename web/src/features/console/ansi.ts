@@ -10,7 +10,7 @@ export const MAX_LINE_LENGTH = 4096;
 const ESC = 0x1b;
 const BEL = 0x07;
 
-/** The 16 base colours in xterm's default rendering, used to fold 256-colour and truecolour values onto the theme tokens. */
+/** The 16 base colors in xterm's default rendering, used to fold 256-color and truecolor values onto the theme tokens. */
 const BASE_PALETTE: ReadonlyArray<readonly [number, number, number]> = [
 	[0, 0, 0],
 	[205, 0, 0],
@@ -66,7 +66,7 @@ function nearestBase(r: number, g: number, b: number): number {
 	return best;
 }
 
-/** Folds an xterm 256-colour index onto the 16 theme colours. */
+/** Folds an xterm 256-color index onto the 16 theme colors. */
 export function indexedToBase(index: number): number {
 	if (index < 16) {
 		return index;
@@ -160,7 +160,7 @@ function applySgr(style: Style, params: string): Style {
 }
 
 /**
- * Turns console text into styled spans. Only colour, bold and underline survive; every other escape sequence, control
+ * Turns console text into styled spans. Only color, bold and underline survive; every other escape sequence, control
  * character and bidirectional override is dropped. Output is meant to be rendered as React text nodes.
  */
 export function parseAnsi(input: string, maxLength: number = MAX_LINE_LENGTH): AnsiSpan[] {

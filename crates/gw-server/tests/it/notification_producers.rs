@@ -375,7 +375,7 @@ async fn a_crash_notifies_once_and_reaches_only_the_owners_channels() {
             assert_eq!(rig.bell(Who::Named("alice"), "First crashed").await, 0);
 
             // The state persists: the same report again notifies nobody. A second server
-            // crashing afterwards is the barrier that shows nothing else was queued.
+            // crashing afterward is the barrier that shows nothing else was queued.
             woven.send(report(&first, ServerRunState::Crashed)).await;
             let second = rig.server("Second", &rig.owner).await;
             woven.send(report(&second, ServerRunState::Running)).await;

@@ -1,5 +1,5 @@
 //! Portable profiles and games: export one profile or game as a versioned JSON document,
-//! import a profile, game, catalogue bundle or original `GameWeaver` export with a dry run, and
+//! import a profile, game, catalog bundle or original `GameWeaver` export with a dry run, and
 //! export the game list as CSV.
 //!
 //! Export of a profile needs `profile.view` on it; the game routes need `game.view`. Import
@@ -22,7 +22,7 @@ use utoipa::OpenApi;
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
-use crate::catalogue::portable::{
+use crate::catalog::portable::{
     Caller, GameExport, Portable, PortableDoc, PortableReport, ProfileExport,
 };
 use crate::client_ip::ClientIp;
@@ -180,22 +180,22 @@ struct ImportQuery {
 #[derive(Serialize, utoipa::ToSchema)]
 #[allow(dead_code)]
 struct PortableDocumentSchema {
-    /// `gameweaver-profile` or `gameweaver-game`; a catalogue bundle uses `format`
-    /// `gameweaver-catalogue` instead and an original export has neither.
+    /// `gameweaver-profile` or `gameweaver-game`; a catalog bundle uses `format`
+    /// `gameweaver-catalog` instead and an original export has neither.
     kind: String,
 }
 
-/// Import a profile, a game, a catalogue bundle or an original `GameWeaver` game export.
+/// Import a profile, a game, a catalog bundle or an original `GameWeaver` game export.
 ///
 /// The document is JSON or gzip, told apart by its `kind` (`gameweaver-profile`,
-/// `gameweaver-game`), its `format` (`gameweaver-catalogue`) or the property names of the
+/// `gameweaver-game`), its `format` (`gameweaver-catalog`) or the property names of the
 /// original export. Everything is validated with the rules of the games and profiles APIs;
 /// the report lists what is new, changed, unchanged or turned down (with the reasons), the
 /// diff of the default profile and, for an original export, what the conversion dropped.
 /// Original exports are marked `origin: legacy` and need a review. With `dry_run=true`
 /// nothing is written. Games and default profiles need `game.manage`, shared profiles
 /// `profile.edit`; free-form launch arguments and new resources are removed or refused unless
-/// the caller holds `settings.manage`. The size cap is `catalogue.max_import_bytes` after
+/// the caller holds `settings.manage`. The size cap is `catalog.max_import_bytes` after
 /// decompression, and `profiles.max_file_bytes` applies to every profile document.
 #[utoipa::path(
     post,
@@ -204,7 +204,7 @@ struct PortableDocumentSchema {
     tag = "games",
     security(("session_cookie" = [])),
     params(("dry_run" = Option<bool>, Query, description = "Report only; write nothing")),
-    request_body(content = PortableDocumentSchema, content_type = "application/json", description = "A profile, game or catalogue document, or an original GameWeaver game export; gzip data is detected by its header"),
+    request_body(content = PortableDocumentSchema, content_type = "application/json", description = "A profile, game or catalog document, or an original GameWeaver game export; gzip data is detected by its header"),
     responses(
         (status = 200, description = "What was or would be imported", body = PortableReport),
         BadRequest,

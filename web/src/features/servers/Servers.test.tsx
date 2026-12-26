@@ -111,7 +111,7 @@ function activity(over: Partial<Activity> = {}): Activity {
 		error_code: null,
 		actor_id: "u1",
 		target_id: null,
-		cancellable: true,
+		cancelable: true,
 		completed_after_expiry: false,
 		created_at: "2026-12-19T10:00:00Z",
 		started_at: null,
@@ -244,14 +244,14 @@ describe("ServerDetailPage", () => {
 		expect(await axeViolations(container)).toEqual([]);
 	});
 
-	it("confirms a kill and says it cannot be cancelled", async () => {
+	it("confirms a kill and says it cannot be canceled", async () => {
 		const user = userEvent.setup();
 		stub(server({ actual_state: "running" }));
 		const act_ = vi.spyOn(serversApi, "act").mockResolvedValue();
 		await renderWithApp(page());
 		await user.click(await screen.findByRole("button", { name: "More server actions" }));
 		await user.click(await screen.findByRole("menuitem", { name: /Kill process/ }));
-		expect(await screen.findByText(/cannot be cancelled/)).toBeInTheDocument();
+		expect(await screen.findByText(/cannot be canceled/)).toBeInTheDocument();
 		expect(act_).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Kill" }));
 		await waitFor(() => expect(act_).toHaveBeenCalledWith("s1", "kill"));
@@ -331,8 +331,8 @@ describe("ServerDetailPage", () => {
 		expect(change).toHaveBeenCalledWith("overview");
 	});
 
-	it("offers cancel only for activities the server says can be cancelled", async () => {
-		stub(server(), { activities: [activity({ id: "a1", cancellable: true }), activity({ id: "a2", kind: "server_kill", cancellable: false })] });
+	it("offers cancel only for activities the server says can be canceled", async () => {
+		stub(server(), { activities: [activity({ id: "a1", cancelable: true }), activity({ id: "a2", kind: "server_kill", cancelable: false })] });
 		await renderWithApp(page("activity"));
 		expect(await screen.findByRole("button", { name: "Cancel Server install" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel Server kill" })).not.toBeInTheDocument();
@@ -387,7 +387,7 @@ describe("ServerDetailPage", () => {
 		expect(screen.queryByRole("tab", { name: "Permissions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("tab", { name: "Console" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "More server actions" }));
-		expect(await screen.findByRole("menuitem", { name: "Add to favourites" })).toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Add to favorites" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Delete server" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Transfer ownership" })).not.toBeInTheDocument();
 	});

@@ -45,7 +45,7 @@ impl TrustState {
         raise(&mut self.highest_floor, signer, m.min_version_allowed());
     }
 
-    /// Honours a verified key statement: the key is revoked and every value recorded from
+    /// Honors a verified key statement: the key is revoked and every value recorded from
     /// manifests it signed is dropped.
     pub fn revoke(&mut self, statement: &Verified<KeyStatement>) {
         let revoked = statement.get().revoke_key_id;

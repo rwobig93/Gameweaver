@@ -1,4 +1,4 @@
-// Renders THIRD_PARTY_LICENSES.md from the cargo-about JSON and the pnpm licence listing of the
+// Renders THIRD_PARTY_LICENSES.md from the cargo-about JSON and the pnpm license listing of the
 // production web dependencies. Run by scripts/ci/licenses.sh; no dependencies beyond Node.
 //
 // Usage: node render.mjs --rust <cargo-about.json> --web <pnpm-licenses.json> --about <about.toml>
@@ -6,9 +6,9 @@
 //
 // Fails (exit 1, nothing written) when
 //   - the accepted list of about.toml differs from the allow list of deny.toml,
-//   - a Rust crate or web package has a licence outside the accepted lists, or none,
+//   - a Rust crate or web package has a license outside the accepted lists, or none,
 //   - a listing is empty,
-//   - a data entry of policy.json has a licence outside the accepted list or no text beside it.
+//   - a data entry of policy.json has a license outside the accepted list or no text beside it.
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -38,7 +38,7 @@ function accepts(expression, accepted) {
 	);
 }
 
-// A fence longer than any backtick run in the text, so licence text cannot end the block early.
+// A fence longer than any backtick run in the text, so license text cannot end the block early.
 function fenced(text) {
 	const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
 	const fence = "`".repeat(longest + 1);
@@ -57,7 +57,7 @@ function renderRust(rust, accepted) {
 	const seen = new Set();
 	for (const license of rust.licenses) {
 		if (!accepted.has(license.id)) {
-			fail(`cargo-about reports licence ${license.id}, which is not on the accepted list`);
+			fail(`cargo-about reports license ${license.id}, which is not on the accepted list`);
 		}
 		for (const use of license.used_by) {
 			const pkg = use.crate;
@@ -86,7 +86,7 @@ function renderRust(rust, accepted) {
 		counts.set(group.id, (counts.get(group.id) ?? 0) + group.used.size);
 	}
 	const out = [`## Rust crates\n\n${crates} crates in the release dependency graph (all four release targets, without build-only and dev-only crates).\n\n`];
-	out.push("| Licence | Crates |\n|---|---|\n");
+	out.push("| License | Crates |\n|---|---|\n");
 	for (const id of [...counts.keys()].sort(compare)) {
 		out.push(`| ${id} | ${counts.get(id)} |\n`);
 	}
@@ -100,7 +100,7 @@ function renderRust(rust, accepted) {
 	return { text: out.join(""), crates };
 }
 
-// The first licence file in a package directory, by the names npm packages use.
+// The first license file in a package directory, by the names npm packages use.
 function licenseFile(dir) {
 	if (!existsSync(dir)) {
 		return null;
@@ -114,7 +114,7 @@ function renderWeb(web, accepted) {
 	const packages = [];
 	for (const [expression, list] of Object.entries(web)) {
 		if (!accepts(expression, accepted)) {
-			fail(`web licence ${expression} (${list.map((p) => p.name).join(", ")}) is not on the accepted list`);
+			fail(`web license ${expression} (${list.map((p) => p.name).join(", ")}) is not on the accepted list`);
 		}
 		for (const pkg of list) {
 			pkg.versions.forEach((version, index) => {
@@ -130,7 +130,7 @@ function renderWeb(web, accepted) {
 		counts.set(pkg.expression, (counts.get(pkg.expression) ?? 0) + 1);
 	}
 	const out = [`## Web application\n\n${packages.length} production packages bundled into the web application.\n\n`];
-	out.push("| Licence | Packages |\n|---|---|\n");
+	out.push("| License | Packages |\n|---|---|\n");
 	for (const expression of [...counts.keys()].sort(compare)) {
 		out.push(`| ${expression} | ${counts.get(expression)} |\n`);
 	}
@@ -152,19 +152,19 @@ function renderWeb(web, accepted) {
 		if (group.text) {
 			out.push(fenced(group.text), "\n");
 		} else {
-			out.push(`These packages ship no licence file; they declare the licence ${group.expression} in their package metadata.\n\n`);
+			out.push(`These packages ship no license file; they declare the license ${group.expression} in their package metadata.\n\n`);
 		}
 	}
 	return { text: out.join(""), packages: packages.length };
 }
 
-// Data that is compiled into the server, listed by hand in policy.json with its licence text.
+// Data that is compiled into the server, listed by hand in policy.json with its license text.
 function renderData(data, accepted, dir) {
 	const out = ["## Bundled data\n\n"];
 	for (const item of data) {
 		const file = join(dir, item.text);
 		if (!accepts(item.license, accepted) || !existsSync(file)) {
-			fail(`the data entry ${item.name} needs an accepted licence and its text`);
+			fail(`the data entry ${item.name} needs an accepted license and its text`);
 		}
 		out.push(`### ${item.license}: ${item.name}\n\n${item.url}. ${item.use}\n\n`, fenced(normalize(readFileSync(file, "utf8"))), "\n");
 	}
@@ -203,9 +203,9 @@ const web = renderWeb(JSON.parse(readFileSync(values.web, "utf8")), webAccepted)
 const data = renderData(policy.data ?? [], rustAccepted, dirname(values.policy));
 
 const header = [
-	"# Third-party licences\n\n",
-	"Gameweaver is released under the MIT licence (see LICENSE). It bundles the third-party software below; ",
-	"each section lists the licence texts and the components that use them. The inventory is generated from ",
+	"# Third-party licenses\n\n",
+	"Gameweaver is released under the MIT license (see LICENSE). It bundles the third-party software below; ",
+	"each section lists the license texts and the components that use them. The inventory is generated from ",
 	"Cargo.lock and web/pnpm-lock.yaml for every release.\n\n",
 ].join("");
 writeFileSync(values.out, `${header}${rust.text}${web.text}${data}`.replace(/\s*$/, "\n"));

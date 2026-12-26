@@ -86,7 +86,7 @@ const COLUMNS: DataColumn<Game>[] = [
 	{ id: "updated", header: "Updated", sortField: "updated_at", cell: (game) => formatDateTime(game.updated_at) },
 ];
 
-/** The games catalogue as a poster grid or a table, with filters kept in the URL. */
+/** The games catalog as a poster grid or a table, with filters kept in the URL. */
 export function GamesPage() {
 	const breadcrumbs = useBreadcrumbs();
 	const controls = useListSearch(gamesSearchSchema);
@@ -97,13 +97,13 @@ export function GamesPage() {
 	const [names, setNames] = useStoredPreference("gw.games-names", NAME_MODES, "shown");
 
 	const query = useQuery({
-		queryKey: listQueryKey(queryKeys.catalogue.games(), search),
+		queryKey: listQueryKey(queryKeys.catalog.games(), search),
 		queryFn: () => gamesApi.list(search),
 		placeholderData: keepPreviousData,
 	});
 	const error = query.isError ? describeError(query.error) : null;
 	const games = query.data?.items;
-	const empty = <EmptyState title="No games" description="Create a game, import a catalogue bundle or run the Steam sync to fill the catalogue." />;
+	const empty = <EmptyState title="No games" description="Create a game, import a catalog bundle or run the Steam sync to fill the catalog." />;
 
 	return (
 		<PageLayout>
@@ -120,7 +120,7 @@ export function GamesPage() {
 						<ImportExportDialog
 							subject="game"
 							trigger={<Button intent="neutral">Import</Button>}
-							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.games() })}
+							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalog.games() })}
 						/>
 						<CreateGameDialog onCreated={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
 					</>

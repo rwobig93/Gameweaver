@@ -7,7 +7,7 @@ export type WovenUpdateBulkResult = components["schemas"]["WovenUpdateBulkResult
 export type Activity = components["schemas"]["ActivityView"];
 
 /** Command states after which an activity no longer changes. */
-export const FINAL_STATES = new Set(["succeeded", "failed", "cancelled", "expired"]);
+export const FINAL_STATES = new Set(["succeeded", "failed", "canceled", "expired"]);
 
 /** Calls behind the Woven update actions; pushes trigger the MFA step-up prompt through the transport. */
 export class WovenUpdateApi {

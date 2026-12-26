@@ -1,8 +1,8 @@
-//! Sharing the catalogue under `/api/v1/catalogue`: the games changed since a time, a full or
+//! Sharing the catalog under `/api/v1/catalog`: the games changed since a time, a full or
 //! partial export and the import of a bundle.
 //!
 //! `changes` and `export` need `game.view`, or nothing at all while
-//! `catalogue.public_export` is on. `import` needs `game.manage`; free-form launch arguments
+//! `catalog.public_export` is on. `import` needs `game.manage`; free-form launch arguments
 //! of imported definitions are kept only when the caller also holds `settings.manage`.
 
 use std::collections::BTreeSet;
@@ -18,11 +18,11 @@ use utoipa::OpenApi;
 use super::openapi::{BadRequest, Forbidden, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
-use crate::catalogue::export::{
+use crate::catalog::export::{
     Bundle, DEFAULT_MAX_IMPORT_BYTES, Exporter, ImportReport, Importer, MAX_EXPORT_SLUGS,
     MAX_IMPORT_SETTING, PUBLIC_EXPORT_SETTING, RawBundle, parse_since,
 };
-use crate::catalogue::games::Slug;
+use crate::catalog::games::Slug;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -34,19 +34,19 @@ use crate::rbac::{Authorized, Authz, Policy, Routes, verb};
 #[openapi(paths(changes, export, import))]
 pub(super) struct Doc;
 
-/// Routes of the catalogue sharing operations.
+/// Routes of the catalog sharing operations.
 pub fn routes() -> Routes {
     Routes::new()
-        .get("/v1/catalogue/changes", changes, Policy::Public)
-        .get("/v1/catalogue/export", export, Policy::Public)
+        .get("/v1/catalog/changes", changes, Policy::Public)
+        .get("/v1/catalog/export", export, Policy::Public)
         .post(
-            "/v1/catalogue/import",
+            "/v1/catalog/import",
             import.layer(DefaultBodyLimit::disable()),
             Policy::Global(Verb::GameManage),
         )
 }
 
-/// `game.view`, or anyone while `catalogue.public_export` is on. The handlers decide because
+/// `game.view`, or anyone while `catalog.public_export` is on. The handlers decide because
 /// the route policy cannot depend on a setting.
 async fn require_reader(state: &AppState, parts: &mut Parts) -> Result<(), ApiError> {
     let public = state
@@ -81,15 +81,15 @@ struct ChangesQuery {
     since: Option<String>,
 }
 
-/// Games created or changed since a time, as a catalogue bundle.
+/// Games created or changed since a time, as a catalog bundle.
 ///
 /// `since` is an RFC 3339 timestamp and defaults to 26 hours ago. A game counts as changed
 /// when its record or its default profile changed. Needs `game.view`, or no sign-in while
-/// `catalogue.public_export` is on.
+/// `catalog.public_export` is on.
 #[utoipa::path(
     get,
-    path = "/api/v1/catalogue/changes",
-    operation_id = "catalogue_changes",
+    path = "/api/v1/catalog/changes",
+    operation_id = "catalog_changes",
     tag = "games",
     security((), ("session_cookie" = [])),
     params(("since" = Option<String>, Query, description = "RFC 3339 timestamp; default 26 hours ago")),
@@ -118,14 +118,14 @@ struct ExportQuery {
     games: Option<String>,
 }
 
-/// The whole catalogue, or the games named in `games`, as a catalogue bundle.
+/// The whole catalog, or the games named in `games`, as a catalog bundle.
 ///
 /// `games` is a comma-separated list of slugs (at most 200); slugs that do not exist are
-/// skipped. Needs `game.view`, or no sign-in while `catalogue.public_export` is on.
+/// skipped. Needs `game.view`, or no sign-in while `catalog.public_export` is on.
 #[utoipa::path(
     get,
-    path = "/api/v1/catalogue/export",
-    operation_id = "catalogue_export",
+    path = "/api/v1/catalog/export",
+    operation_id = "catalog_export",
     tag = "games",
     security((), ("session_cookie" = [])),
     params(("games" = Option<String>, Query, description = "Comma-separated slugs; all games when absent")),
@@ -168,22 +168,22 @@ struct ImportQuery {
     dry_run: bool,
 }
 
-/// Import a catalogue bundle, JSON or gzip.
+/// Import a catalog bundle, JSON or gzip.
 ///
 /// Every game is checked on its own with the rules of the games and profiles APIs; invalid
 /// games are rejected with their reasons and the others are imported. Games match an existing
 /// one by slug or Steam ids. With `dry_run=true` nothing is written and the report shows what
 /// would happen. Free-form launch arguments are removed from imported definitions unless the
-/// caller holds `settings.manage`. The upload is limited by `catalogue.max_import_bytes`, also after
+/// caller holds `settings.manage`. The upload is limited by `catalog.max_import_bytes`, also after
 /// decompression. Needs `game.manage`.
 #[utoipa::path(
     post,
-    path = "/api/v1/catalogue/import",
-    operation_id = "catalogue_import",
+    path = "/api/v1/catalog/import",
+    operation_id = "catalog_import",
     tag = "games",
     security(("session_cookie" = [])),
     params(("dry_run" = Option<bool>, Query, description = "Report only; write nothing")),
-    request_body(content = Bundle, content_type = "application/json", description = "A catalogue bundle; gzip data is detected by its header"),
+    request_body(content = Bundle, content_type = "application/json", description = "A catalog bundle; gzip data is detected by its header"),
     responses(
         (status = 200, description = "What was or would be imported", body = ImportReport),
         BadRequest,
@@ -210,9 +210,9 @@ async fn import(
         .await?;
     if !params.dry_run && (!report.new.is_empty() || !report.updated.is_empty()) {
         state.auth.audit(
-            AuditEvent::new("catalogue.import", audit_actor(&authz))
+            AuditEvent::new("catalog.import", audit_actor(&authz))
                 .ip(ip.addr)
-                .summary(format!("imported a catalogue bundle: {}", report.summary())),
+                .summary(format!("imported a catalog bundle: {}", report.summary())),
         );
         state.game_images.request_run();
     }

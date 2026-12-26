@@ -209,7 +209,7 @@ async fn an_unanswered_guard_prompt_times_out_and_anonymous_logins_never_wait() 
 }
 
 #[tokio::test]
-async fn a_cancelled_run_is_killed() {
+async fn a_canceled_run_is_killed() {
     let setup = setup("guard");
     let events = Events::default();
     events.cancel.cancel();
@@ -218,7 +218,7 @@ async fn a_cancelled_run_is_killed() {
         .run(&spec(&setup, account()), &events)
         .await
         .unwrap_err();
-    assert_eq!(error, SteamError::Cancelled);
+    assert_eq!(error, SteamError::Canceled);
     assert_eq!(runscripts_left(&setup), 0);
 }
 

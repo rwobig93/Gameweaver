@@ -17,7 +17,7 @@ const RETENTION_KEYS: readonly string[] = ["commands.retention_days", "metrics.h
 const SECTIONS: readonly { id: string; title: string; groups: readonly string[] }[] = [
 	{ id: "general", title: "General", groups: ["ui", "ports", "profiles"] },
 	{ id: "authentication", title: "Authentication", groups: ["auth"] },
-	{ id: "catalogue", title: "Catalogue", groups: ["catalogue", "steam"] },
+	{ id: "catalog", title: "Catalog", groups: ["catalog", "steam"] },
 	{ id: "files", title: "Files", groups: ["files"] },
 	{ id: "jobs", title: "Jobs", groups: ["jobs", "commands"] },
 	{ id: "updates", title: "Updates", groups: ["updates"] },

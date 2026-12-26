@@ -38,7 +38,7 @@ pub struct RecoveryCodeRow {
     pub id: String,
     /// The account.
     pub user_id: String,
-    /// SHA-256 of the normalised code.
+    /// SHA-256 of the normalized code.
     pub code_hash: Vec<u8>,
     /// When the code was used; `None` while it is still valid.
     pub used_at: Option<String>,

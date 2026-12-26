@@ -5,7 +5,7 @@
 #   dist/amd64/gw-server, dist/arm64/gw-server   static musl release binaries
 #   woven-bundle/                                woven-bundle.json, its signature and every Woven artifact,
 #                                                directories 0755 and files 0644, identical for both platforms
-#   licenses/THIRD_PARTY_LICENSES.md             the licence inventory (scripts/ci/licenses.sh)
+#   licenses/THIRD_PARTY_LICENSES.md             the license inventory (scripts/ci/licenses.sh)
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 -f packaging/docker/Dockerfile.server .
 
@@ -28,7 +28,7 @@ LABEL org.opencontainers.image.title="Gameweaver server" \
 # in its own layer ahead of the binary so both platforms share it.
 COPY --chown=0:0 woven-bundle/ /usr/share/gameweaver/woven-bundle/
 
-# The licence inventory of the bundled third-party software.
+# The license inventory of the bundled third-party software.
 COPY --chown=0:0 --chmod=0644 licenses/THIRD_PARTY_LICENSES.md /licenses/THIRD_PARTY_LICENSES.md
 
 COPY --chown=0:0 --chmod=0755 dist/${TARGETARCH}/gw-server /usr/local/bin/gw-server

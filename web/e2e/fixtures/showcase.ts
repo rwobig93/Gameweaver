@@ -71,7 +71,7 @@ export class Showcase {
 	public constructor(private readonly world: World) {}
 
 	public install(): void {
-		this.catalogue();
+		this.catalog();
 		this.hosts();
 		this.people();
 		this.admin();
@@ -87,7 +87,7 @@ export class Showcase {
 		this.get(/^\/hosts\/[^/]+\/permissions$/, { admin: true, owner: false, verbs: [] });
 	}
 
-	private catalogue(): void {
+	private catalog(): void {
 		const world = this.world;
 		const [game] = world.games;
 		if (game) {

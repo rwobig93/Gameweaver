@@ -1388,7 +1388,7 @@ mod tests {
             .unwrap();
         let result = ffi::open_job(&job, JOB_OBJECT_TERMINATE).map_or("DENIED", |_| "OPENED");
         lines.push(format!("{result} job {job}"));
-        // Windows PowerShell loads user32, which fails to initialise (0xC0000142) when the
+        // Windows PowerShell loads user32, which fails to initialize (0xC0000142) when the
         // game cannot open its window station.
         let powershell = PathBuf::from(std::env::var("SystemRoot").unwrap_or_default())
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");

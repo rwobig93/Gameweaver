@@ -155,7 +155,7 @@ struct DownloadQuery {
 }
 
 /// One line of a log tail. The text is untrusted game output with control characters
-/// removed except colour sequences; render it as text.
+/// removed except color sequences; render it as text.
 #[derive(Debug, Serialize, ToSchema)]
 struct TailLine {
     /// Time of the line in milliseconds since the Unix epoch; the file's modification time

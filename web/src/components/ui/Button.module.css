@@ -1,7 +1,7 @@
 @layer components {
 	.button {
 		--intent: var(--gw-color-primary);
-		/* Mixing towards black on light themes and white on dark ones keeps any accent readable as text */
+		/* Mixing toward black on light themes and white on dark ones keeps any accent readable as text */
 		--readable: color-mix(in oklab, var(--intent) 65%, var(--gw-ink));
 		display: inline-flex;
 		align-items: center;
@@ -54,7 +54,7 @@
 		--intent: var(--gw-color-info);
 	}
 
-	/* The mix greys the accent, so its chroma is put back without changing the lightness */
+	/* The mix grays the accent, so its chroma is put back without changing the lightness */
 	@supports (color: oklch(from red l c h)) {
 		.button {
 			--readable: oklch(from color-mix(in oklab, var(--intent) 65%, var(--gw-ink)) l calc(c * 1.4) h);

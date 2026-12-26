@@ -211,7 +211,7 @@ pub enum Message {
         /// Why, without detail.
         reason: RejectReason,
     },
-    /// Shim to Woven: console lines `from_seq` onwards, in order and contiguous.
+    /// Shim to Woven: console lines `from_seq` onward, in order and contiguous.
     ConsoleLines {
         /// Sequence number of the first line.
         from_seq: u64,

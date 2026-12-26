@@ -938,7 +938,7 @@ impl Inner {
 
     /// Stops launch steps of `server_id` still recorded while its primary step is not
     /// running, so a new start begins from nothing: gracefully within `graceful`, or killed
-    /// at once with `None`. A step whose process changed identity is never signalled; its
+    /// at once with `None`. A step whose process changed identity is never signaled; its
     /// record is dropped.
     async fn stop_leftover_steps(
         &self,

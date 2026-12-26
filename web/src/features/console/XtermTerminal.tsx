@@ -16,7 +16,7 @@ export interface XtermViewProps {
 	onData?: (data: string) => void;
 }
 
-/** Re-encodes parsed spans as plain SGR colour codes so no other escape from the game reaches the terminal. */
+/** Re-encodes parsed spans as plain SGR color codes so no other escape from the game reaches the terminal. */
 export function spansToSgr(spans: readonly AnsiSpan[]): string {
 	return spans
 		.map((span) => {
@@ -38,7 +38,7 @@ export function spansToSgr(spans: readonly AnsiSpan[]): string {
 		.join("");
 }
 
-/** Interactive terminal view. Links open only for http and https, and window or title control sequences are not honoured. */
+/** Interactive terminal view. Links open only for http and https, and window or title control sequences are not honored. */
 export default function XtermTerminal({ items, label, onData }: XtermViewProps) {
 	const host = useRef<HTMLDivElement>(null);
 	const terminal = useRef<Terminal | null>(null);

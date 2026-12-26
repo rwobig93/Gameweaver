@@ -28,7 +28,7 @@ use super::{
 };
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
-use crate::auth::accounts::{actor, normalise_email, normalise_username};
+use crate::auth::accounts::{actor, normalize_email, normalize_username};
 use crate::auth::mfa::SignIn;
 use crate::auth::session::{ClientInfo, CurrentSession, IssuedSession, Sessions};
 use crate::auth::throttle::Scope;
@@ -691,7 +691,7 @@ async fn free_username(users: &SqlUserRepo, hint: &str) -> Result<String, OidcEr
         .chars()
         .take(56)
         .collect();
-    let base = normalise_username(&cleaned).unwrap_or_else(|_| "user".to_owned());
+    let base = normalize_username(&cleaned).unwrap_or_else(|_| "user".to_owned());
     for attempt in 0..50_u32 {
         let candidate = if attempt == 0 {
             base.clone()
@@ -730,7 +730,7 @@ async fn provision(
     }
     let email = match identity.email.as_deref() {
         Some(email) if identity.email_verified => {
-            normalise_email(email).map_err(|_| refuse("the email address is not valid"))?
+            normalize_email(email).map_err(|_| refuse("the email address is not valid"))?
         }
         _ => return Err(refuse("the provider did not verify an email address")),
     };

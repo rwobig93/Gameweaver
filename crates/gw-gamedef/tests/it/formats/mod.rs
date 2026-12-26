@@ -1,4 +1,4 @@
-//! Golden and behaviour tests of the config merge engine.
+//! Golden and behavior tests of the config merge engine.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -40,7 +40,7 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Fixture text with line endings normalised, so a checkout with CRLF conversion still matches.
+/// Fixture text with line endings normalized, so a checkout with CRLF conversion still matches.
 pub fn fixture(name: &str) -> String {
     std::fs::read_to_string(fixture_path(name))
         .unwrap_or_else(|e| panic!("fixture {name}: {e}"))

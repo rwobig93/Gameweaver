@@ -23,7 +23,7 @@
 #   GW_KEY_CURRENT_FILE     public key stamped as the current key; default keys/release-signing.pub
 #   GW_KEY_NEXT_FILE        public key stamped as the next key; default keys/release-signing-next.pub
 #   REQUIRE_SIGNED_BUNDLE   1 refuses a bundle dir without woven-bundle.json.minisig2
-#   GW_THIRD_PARTY_LICENSES licence inventory shipped as THIRD_PARTY_LICENSES.md; default
+#   GW_THIRD_PARTY_LICENSES license inventory shipped as THIRD_PARTY_LICENSES.md; default
 #                           dist/THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh)
 #   SOURCE_DATE_EPOCH       timestamp of every file; default the HEAD commit time
 #

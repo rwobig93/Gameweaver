@@ -1,4 +1,4 @@
-//! Launch values kept on the host: ports, server name, passwords, limits and the licence flag
+//! Launch values kept on the host: ports, server name, passwords, limits and the license flag
 //! the server pushed with `launch_values_set`.
 //!
 //! One sealed record per server lives in `local_secrets` of `woven.db` under `launch/<server

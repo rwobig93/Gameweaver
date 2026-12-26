@@ -21,7 +21,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
         SettingDef::boolean(
             SYNC_ENABLED_SETTING,
             false,
-            "Add the dedicated servers on Steam that this release knows to the catalogue, once a day (contacts Steam and a third-party SteamCMD mirror)",
+            "Add the dedicated servers on Steam that this release knows to the catalog, once a day (contacts Steam and a third-party SteamCMD mirror)",
         )
         .admin_only(),
     );

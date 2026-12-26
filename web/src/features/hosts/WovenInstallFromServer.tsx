@@ -24,7 +24,7 @@ export class WovenInstallersApi {
 		return unwrap(await api.GET("/api/v1/hosts/woven-installers"));
 	}
 
-	/** Download link of a bundle file; the session cookie authorises it and no token is ever part of it. */
+	/** Download link of a bundle file; the session cookie authorizes it and no token is ever part of it. */
 	public static href(name: string): string {
 		return `/api/v1/hosts/woven-installers/${encodeURIComponent(name)}`;
 	}

@@ -50,7 +50,7 @@ Notes:
 - While a `develop` to `main` merge request is open, pushes to `develop` get the merge request pipeline instead of a branch pipeline
 - The suppression rule only matches `push` events, so schedules and web runs on a branch with an open merge request still run
 - Tags do not start pipelines; the release flow tags from a job on `main`
-- `workflow:auto_cancel:on_new_commit: interruptible` cancels running pipelines on a new commit, but only jobs marked `interruptible: true`; release and secret-holding jobs are never cancelled
+- `workflow:auto_cancel:on_new_commit: interruptible` cancels running pipelines on a new commit, but only jobs marked `interruptible: true`; release and secret-holding jobs are never canceled
 
 ## Pipeline time budget
 
@@ -101,7 +101,7 @@ Not run on every pipeline:
 | Variable | Value | Purpose |
 | --- | --- | --- |
 | `CARGO_INCREMENTAL` | `0` | No incremental builds in CI |
-| `CARGO_TERM_COLOR` | `always` | Coloured logs |
+| `CARGO_TERM_COLOR` | `always` | Colored logs |
 | `CARGO_NET_RETRY` | `5` | Retry registry fetches |
 | `CARGO_HOME` | `$CI_PROJECT_DIR/.cache/cargo` | Project-local registry so it can be cached; installed cargo tools stay on `PATH` from the image |
 | `PNPM_STORE_DIR`, `pnpm_config_store_dir` | `$CI_PROJECT_DIR/.cache/pnpm` | Project-local pnpm store so it can be cached |
@@ -215,7 +215,7 @@ The Linux test binaries compile once per pipeline: `test:rust` (`.gitlab/ci/test
 | `test:rust` | MR, `main` and `develop` pushes, web | One build, then the doc tests and one nextest run per backend in `GW_TEST_BACKENDS`: `sqlite postgres` on MRs targeting `develop` and on `develop` pushes, `sqlite` elsewhere |
 | `test:rust-coverage` | Schedule only | `test-rust.sh coverage`: instrumented build and SQLite run with the `ci` profile (JUnit, Cobertura) |
 
-Behaviour:
+Behavior:
 
 - The doc tests, the SQLite run and the PostgreSQL run all execute even when an earlier one fails; the job prints a summary line per step and fails at the end. A failed build stops the job
 - The SQLite run unsets `GW_TEST_PG_URL`; the PostgreSQL run sets `GW_TEST_SKIP_SQLITE=1` against the job's PostgreSQL service (durability off, `max_connections=300`), so each dual-backend test body runs once per backend across the two runs
@@ -353,7 +353,7 @@ Defined in `.gitlab/ci/build.yml`, stage `build`. The web bundle is built once a
 | Job | Runs | Notes |
 | --- | --- | --- |
 | `web:build` | MR, `main` and `develop` pushes, web | `scripts/ci/build-web.sh`: `pnpm install --frozen-lockfile`, `pnpm build`, then checks that `build-id.txt` is valid and its id is in the bundle. Artifact `web/dist/` for 1 day; pnpm cache refreshed on `develop` |
-| `build:linux-smoke` | MR that changes a build input (Cargo manifests and lockfile, `build.rs` files, `.cargo/config.toml`, `rust-toolchain.toml`, `keys/`, `ci/tool-versions.env`, `build-linux.sh`, `set-version.sh`, `scripts/lib/common.sh`, the root CI file, `build.yml`, `lint.yml`, `templates.yml`); manual on other MRs | `scripts/ci/build-linux.sh x86_64-unknown-linux-musl --smoke`: the unoptimised `smoke` profile with plain `cargo zigbuild` (no `cargo auditable`), x86_64 only. `needs: [web:build]`. `test:rust` already compiles and links every workspace binary natively for the musl host, so this job adds only the zig toolchain and the script's checks |
+| `build:linux-smoke` | MR that changes a build input (Cargo manifests and lockfile, `build.rs` files, `.cargo/config.toml`, `rust-toolchain.toml`, `keys/`, `ci/tool-versions.env`, `build-linux.sh`, `set-version.sh`, `scripts/lib/common.sh`, the root CI file, `build.yml`, `lint.yml`, `templates.yml`); manual on other MRs | `scripts/ci/build-linux.sh x86_64-unknown-linux-musl --smoke`: the unoptimized `smoke` profile with plain `cargo zigbuild` (no `cargo auditable`), x86_64 only. `needs: [web:build]`. `test:rust` already compiles and links every workspace binary natively for the musl host, so this job adds only the zig toolchain and the script's checks |
 | `build:linux` | `develop` pushes, web | `parallel:matrix` over both musl targets, `cargo auditable zigbuild` with the `snapshot` profile. Target cache key `snapshot-<target>`, refreshed on `develop`. Artifact `dist/<target>/` for 1 week |
 | `build:linux-release` | `main` pushes, release dry run | Same matrix with the `dist` profile on `$PIPELINE_IMAGE_DIGEST` with `cache: []` and no `after_script`: nothing is read from or saved to a cache, and a new commit does not cancel it |
 | `build:windows-tls-smoke` | Schedule; manual on MR and web | Windows runner, `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 aws-lc-rs"`; `scripts/ci/tls-smoke.ps1` builds both MSVC targets and runs the x64 binary; a matrix over both targets, each with `resource_group: windows-build-$TARGET`; `scripts/ci/tls-smoke.ps1 -Target` builds that target (the x64 one runs) |
@@ -363,7 +363,7 @@ Defined in `.gitlab/ci/build.yml`, stage `build`. The web bundle is built once a
 | Profile | Settings | Used by |
 | --- | --- | --- |
 | `dist` (default) | `release` (stripped, overflow checks) with thin LTO and 16 codegen units | `build:linux-release` and the `main` and dry-run `build:windows`: every published release |
-| `snapshot` | `release` with third-party crates at `opt-level = 3` and the workspace crates at `opt-level = 1`, no LTO, 16 codegen units | `build:linux` and the `develop` `build:windows`: the `gameweaver-dev` snapshots. The target cache keeps the optimised third-party crates, so a warm build compiles only the workspace crates |
+| `snapshot` | `release` with third-party crates at `opt-level = 3` and the workspace crates at `opt-level = 1`, no LTO, 16 codegen units | `build:linux` and the `develop` `build:windows`: the `gameweaver-dev` snapshots. The target cache keeps the optimized third-party crates, so a warm build compiles only the workspace crates |
 | `smoke` | `release` with `opt-level = 0`, no LTO, 16 codegen units; debug assertions stay off, so `web/dist` is still embedded | `build:linux-smoke` (`--smoke`) |
 
 The script also:
@@ -385,7 +385,7 @@ Defined in `.gitlab/ci/package.yml`, stage `package`, `develop` and `main` pushe
 
 | Job | Runs | Needs | Does |
 | --- | --- | --- | --- |
-| `package:licenses` | `develop`, `main` | - | `licenses.sh`: `THIRD_PARTY_LICENSES.md` (artifact for one day), an input of every package job below; fails on a licence outside the `deny.toml` allow list ([release-builds.md](release-builds.md#third-party-licences)) |
+| `package:licenses` | `develop`, `main` | - | `licenses.sh`: `THIRD_PARTY_LICENSES.md` (artifact for one day), an input of every package job below; fails on a license outside the `deny.toml` allow list ([release-builds.md](release-builds.md#third-party-licenses)) |
 | `package:woven-linux` | `develop`, `main` | `package:licenses`, Linux builds | Woven tarballs and Woven/helper debs; rpms too on `develop` (unsigned) |
 | `release:rpm-woven` | `main`, `production` | Linux builds | GPG-signed Woven and helper rpms (`REQUIRE_SIGNED_RPM=1`) |
 | `package:woven-bundle` | `develop`, `main` | every wave 1 job, Linux and Windows builds | `make-woven-bundle.sh` |
@@ -404,17 +404,17 @@ Defined in `.gitlab/ci/package.yml`, stage `package`, `develop` and `main` pushe
 - Wave 2 jobs also list `dryrun:sign-woven-bundle` as an optional need for the release dry run; an optional need of a job that is not in the pipeline is ignored (checked with the lint API dry run on `develop` and `main`). On `main` the server jobs set `REQUIRE_SIGNED_BUNDLE=1`
 - `RUNNER_GENERATE_ARTIFACTS_METADATA` is set globally in `package.yml`, so every job with artifacts gets a `<artifact name>-metadata.json` provenance statement; `release:assemble` collects the ones it downloads and warns when there are none (the runner version that writes them is unverified)
 - `package:docker` uses the `docker:29.5.2-dind` service pinned by digest over TLS (`DOCKER_TLS_CERTDIR=/certs`). The runner must be privileged and share `/certs/client` (`volumes = ["/certs/client"]` in its `config.toml`). The service sets its own `DOCKER_HOST: unix:///var/run/dind.sock`, so its daemon socket stays off `/var/run/docker.sock` and the job works on runners that mount the host socket into every container
-- `test:docker-build` (end of `package.yml`, stage `test`, merge requests only) builds the image without pushing, so a change to the image build is proven before merge. It runs only when a merge request changes `scripts/ci/docker-build.sh`, `scripts/lib/package.sh`, `packaging/docker/`, `ci/tool-versions.env`, `ci/image-pins.env` (the dind pin) or `package.yml`; it needs no other job and compiles no Rust. It uses the same dind service, buildx builder, Dockerfile, build context staging and attestations as `package:docker` (`docker-build.sh --no-push` writes an OCI archive instead of pushing), with stand-in `gw-server` files and a stub bundle and licence file, because merge requests build no release binaries for both platforms and no bundle. It proves the dind and TLS setup, the builder, both platform builds and the attestations; it does not prove the real binaries, the signed bundle, the registry login, the pushes or the tag rules, which `package:docker` covers on `develop` and `main`.
+- `test:docker-build` (end of `package.yml`, stage `test`, merge requests only) builds the image without pushing, so a change to the image build is proven before merge. It runs only when a merge request changes `scripts/ci/docker-build.sh`, `scripts/lib/package.sh`, `packaging/docker/`, `ci/tool-versions.env`, `ci/image-pins.env` (the dind pin) or `package.yml`; it needs no other job and compiles no Rust. It uses the same dind service, buildx builder, Dockerfile, build context staging and attestations as `package:docker` (`docker-build.sh --no-push` writes an OCI archive instead of pushing), with stand-in `gw-server` files and a stub bundle and license file, because merge requests build no release binaries for both platforms and no bundle. It proves the dind and TLS setup, the builder, both platform builds and the attestations; it does not prove the real binaries, the signed bundle, the registry login, the pushes or the tag rules, which `package:docker` covers on `develop` and `main`.
 - Artifact size: the Woven bundle holds every Woven and helper package, and each server package carries it, so the bundle, server and release artifacts exceed GitLab's 100 MB default. Raise the project's maximum artifact size before the first full pipeline (Settings > CI/CD > General pipelines > Maximum artifacts size, or the instance limit as admin)
 
 ## Package tests
 
-The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge requests, `main` and `develop` pushes and web runs, never scheduled, interruptible, uncached) runs the behavioural tests of the install and packaging scripts with stand-in binaries. They are the only tests of CA pinning before the enrollment token is sent, of the checker hash comparison and of the package scripts.
+The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge requests, `main` and `develop` pushes and web runs, never scheduled, interruptible, uncached) runs the behavioral tests of the install and packaging scripts with stand-in binaries. They are the only tests of CA pinning before the enrollment token is sent, of the checker hash comparison and of the package scripts.
 
 | Job | Image | Runs |
 | --- | --- | --- |
 | `test:install-scripts` | Ubuntu 24.04 (index digest) with `curl` and `openssl` installed | `scripts/ci/test-install-scripts.sh` with `GW_REQUIRE_TLS_CASES=1` |
-| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/steam-server-list.mjs` |
+| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/check-spelling.sh`, `scripts/ci/tests/steam-server-list.mjs` |
 | `test:nfpm-keys` | Fedora 44 (index digest) | `test-nfpm-packages.sh keys`: throwaway rpm signing keys, artifact `dist/nfpm-test/keys/` |
 | `test:nfpm-build` | `$PIPELINE_IMAGE_DIGEST` | `test-nfpm-packages.sh build`: the deb and rpm packages of three versions, artifact for the two install jobs |
 | `test:nfpm-deb` | Ubuntu 24.04 | `test-nfpm-packages.sh deb`: apt install, upgrade, downgrade, remove and purge as root |
@@ -464,7 +464,7 @@ Defined in `.gitlab/ci/release.yml`, stage `publish`. The jobs run on `$PIPELINE
 
 https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab stays the source: code reaches GitHub only through `mirror:github` (`.gitlab/ci/release.yml`, region `github`), which runs `scripts/ci/mirror-github.sh` with the library `scripts/lib/github.sh`. The release jobs push `main` and their tag with the same checks ([release.md](release.md#github-release)).
 
-| Topic | Behaviour |
+| Topic | Behavior |
 | --- | --- |
 | Runs | Pushes to `main` and `develop`, and schedules on those branches. It starts at once, and no job needs it: a failure turns the pipeline red but does not hold back a GitLab release |
 | Pushes | `main`, `develop` and every `v*` tag, as they are on GitLab when the job starts. Other branches and tags are never pushed, tags are never created by the job and nothing is deleted on GitHub |

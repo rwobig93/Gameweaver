@@ -7,7 +7,7 @@ export interface StatusBadgeProps {
 	className?: string;
 }
 
-/** The one status vocabulary component: icon, text label and colour, so colour is never the only signal. */
+/** The one status vocabulary component: icon, text label and color, so color is never the only signal. */
 export function StatusBadge({ state, className }: StatusBadgeProps) {
 	const definition = statusDefinition(state);
 	const Icon = definition.icon;

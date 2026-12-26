@@ -23,7 +23,7 @@ export interface SectionProps extends Omit<ComponentPropsWithRef<"section">, "ti
 	headingRef?: Ref<HTMLHeadingElement>;
 }
 
-/** An opaque surface with its title centred in a header and the content inside it. */
+/** An opaque surface with its title centered in a header and the content inside it. */
 export function Section({ title, level = 2, tone, actions, flush = false, footer, headingRef, className, children, ...rest }: SectionProps) {
 	const headingId = useId();
 	const Heading = `h${level}` as const;

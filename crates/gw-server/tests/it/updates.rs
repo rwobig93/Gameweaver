@@ -465,7 +465,7 @@ async fn a_newer_release_is_offered_and_notified_once() {
         assert_eq!(body["self_update"]["available"], true);
         assert_eq!(body["rollback"]["mode"], "none");
         if matches!(db, Db::Sqlite(_)) {
-            // SQLite never needs the no-database-rollback acknowledgement.
+            // SQLite never needs the no-database-rollback acknowledgment.
             assert_eq!(body["precheck"]["db_kind"], "sqlite");
             assert_eq!(body["precheck"]["ack_required"], false);
         }
@@ -1066,7 +1066,7 @@ async fn apply_hands_over_in_maintenance_and_the_helper_status_ends_it() {
         let rig = rig(db.clone()).await;
         rig.service.run_check().await;
         let postgres = matches!(db, Db::Postgres(_));
-        // Without the PostgreSQL client tools the update needs the acknowledgement.
+        // Without the PostgreSQL client tools the update needs the acknowledgment.
         let body = if postgres {
             json!({ "version": "1.3.0", "ack_no_db_rollback": true })
         } else {
@@ -1297,7 +1297,7 @@ async fn a_failed_version_needs_confirmation_and_is_never_auto_installed() {
 async fn automatic_installs_start_without_an_admin() {
     with_each_backend(|db, _| async move {
         if matches!(db, Db::Postgres(_)) {
-            // Automatic installs never send the acknowledgement, so without the PostgreSQL
+            // Automatic installs never send the acknowledgment, so without the PostgreSQL
             // client tools they are refused; covered by the refusal message below.
             let rig = rig_with(
                 db,

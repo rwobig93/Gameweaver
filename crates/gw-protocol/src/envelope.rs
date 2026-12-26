@@ -64,7 +64,7 @@ pub enum Body {
 /// feature only with a Woven that announces it, so it never sends a field an older Woven would
 /// ignore and act on wrongly.
 pub mod capability {
-    /// `console_input` honours its `step` field (input to a launch step other than the
+    /// `console_input` honors its `step` field (input to a launch step other than the
     /// primary). A Woven without it ignores `step` and would write the line to the primary.
     pub const CONSOLE_STEPS: &str = "console_steps";
 }

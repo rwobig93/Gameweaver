@@ -65,7 +65,7 @@ pub enum KekError {
     #[error("the system random number generator failed")]
     Random,
     /// The crypto library rejected the key.
-    #[error("the key-encryption key could not be initialised")]
+    #[error("the key-encryption key could not be initialized")]
     Init,
 }
 
@@ -399,13 +399,13 @@ pub fn is_inside(path: &Path, data_dir: &Path) -> bool {
     match (std::fs::canonicalize(path), std::fs::canonicalize(data_dir)) {
         (Ok(file), Ok(dir)) => file.starts_with(dir),
         _ => match (std::path::absolute(path), std::path::absolute(data_dir)) {
-            (Ok(file), Ok(dir)) => normalise(&file).starts_with(normalise(&dir)),
+            (Ok(file), Ok(dir)) => normalize(&file).starts_with(normalize(&dir)),
             _ => false,
         },
     }
 }
 
-fn normalise(path: &Path) -> PathBuf {
+fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {

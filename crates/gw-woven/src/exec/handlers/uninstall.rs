@@ -309,8 +309,8 @@ impl Handler for Uninstall {
                     "not an uninstall command",
                 ));
             };
-            if ctx.is_cancelled() {
-                return Err(CommandError::cancelled());
+            if ctx.is_canceled() {
+                return Err(CommandError::canceled());
             }
             // Runs to the end once begun: every step can be repeated, but a stop or a removal
             // cut short helps nobody.

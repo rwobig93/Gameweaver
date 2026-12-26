@@ -4,7 +4,7 @@
 CREATE TABLE woven_auto_rollouts (
     id TEXT PRIMARY KEY NOT NULL,
     version TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'paused', 'completed', 'cancelled')),
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'paused', 'completed', 'canceled')),
     settle_until TEXT NOT NULL,
     pause_reason TEXT,
     created_at TEXT NOT NULL,

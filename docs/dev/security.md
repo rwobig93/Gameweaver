@@ -1,6 +1,6 @@
 # Security
 
-Audience: developers and coding agents. Scanner coverage and the scheduled audit, secrets at rest, background jobs and settings, response and outbound policies, the Woven channel, catalogue input and update signing.
+Audience: developers and coding agents. Scanner coverage and the scheduled audit, secrets at rest, background jobs and settings, response and outbound policies, the Woven channel, catalog input and update signing.
 
 Sign-in, sessions, second factor, API tokens, identity providers, permission checks and IP rules: [security-accounts.md](security-accounts.md).
 
@@ -50,14 +50,14 @@ An expired entry stops applying, so the finding returns and the audit fails.
 
 ## Secrets at rest
 
-User-facing behaviour (key locations, backup, restore, rotation) is in [docs/user/secrets.md](../user/secrets.md). This section covers the design and the contract for code that stores secrets.
+User-facing behavior (key locations, backup, restore, rotation) is in [docs/user/secrets.md](../user/secrets.md). This section covers the design and the contract for code that stores secrets.
 
 ### Envelope encryption
 
 | Piece | Choice | Why |
 | --- | --- | --- |
 | Cipher | AES-256-GCM from `aws-lc-rs` (`LessSafeKey`) | aws-lc-rs is already the only crypto provider ([ADR 0001](adr/0001-tls-crypto-provider.md)); a second AES implementation would add crates without adding safety |
-| Randomness | keys and nonces from `getrandom` (the OS generator), never aws-lc's RNG | aws-lc zeroises its per-thread DRBG at process exit, and on Windows a thread still drawing from it then aborts the process (`0xC0000409`); `RandomizedNonceKey` draws from that RNG, so it is not used |
+| Randomness | keys and nonces from `getrandom` (the OS generator), never aws-lc's RNG | aws-lc zeroizes its per-thread DRBG at process exit, and on Windows a thread still drawing from it then aborts the process (`0xC0000409`); `RandomizedNonceKey` draws from that RNG, so it is not used |
 | Data key (DEK) | 32 random bytes per seal | a DEK encrypts one value, so random 96-bit nonces never repeat under a key |
 | DEK wrap | AES-256-GCM under the KEK with a random nonce, stored as `nonce \|\| ciphertext \|\| tag` | rotation rewraps DEKs without decrypting values; one wrap per stored secret stays far below the 2^32 random-nonce limit |
 | Binding | AAD = length-prefixed `table`, `row_id`, `column`; its SHA-256 is stored as `aad_hash` and also authenticates the DEK wrap | a sealed value copied to another row or column fails to open |
@@ -68,7 +68,7 @@ Rows live in `secrets(id, key_id, wrapped_dek, nonce, ciphertext, aad_hash, crea
 
 ### aws-lc randomness on Windows
 
-rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroisation has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/it/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead. Builds set `AWS_LC_SYS_NO_JITTER_ENTROPY=1` in `.cargo/config.toml`, so aws-lc is compiled without CPU jitter entropy and seeds its DRBG from the OS generator; any build that bypasses the repository's cargo config (for example a container build from another directory) must set the same variable.
+rustls handshakes and the self-signed certificate (rcgen) still draw from aws-lc's random generator. On Windows, aws-lc-sys 0.48.0 aborts the process (`0xC0000409`) in two known ways: a thread draws after the exit-time zeroization has begun (related upstream issue [aws/aws-lc#3818](https://github.com/aws/aws-lc/issues/3818)), or the process's first draw runs while the CPU jitter entropy source fails its start-up checks (`tree_jitter_initialize_once`), which the library tests hit in about 1 run in 10 under parallel load. Mitigations: `main` shuts the tokio runtime down and joins its threads before returning, certificate generation runs on one thread that lives until the process exits, nothing on the blocking pool draws from aws-lc, and the certificate test runs in `tests/it/tls.rs`, away from the CPU-heavy library tests. The jitter abort can still hit the first handshake or the first certificate on a busy host; building aws-lc-sys with `AWS_LC_SYS_NO_JITTER_ENTROPY=1` removes it, seeding from the operating system generator instead. Builds set `AWS_LC_SYS_NO_JITTER_ENTROPY=1` in `.cargo/config.toml`, so aws-lc is compiled without CPU jitter entropy and seeds its DRBG from the OS generator; any build that bypasses the repository's cargo config (for example a container build from another directory) must set the same variable.
 
 ### Where the code lives
 
@@ -150,7 +150,7 @@ Notification channels (`notifications/channels.rs`, `delivery.rs`, `webhook.rs`)
 
 ### Game images
 
-`catalogue/images/` fetches the images of games: the defaults from Steam, and the links that holders of `game.manage` set. They can also upload a file (`api/game_images.rs`).
+`catalog/images/` fetches the images of games: the defaults from Steam, and the links that holders of `game.manage` set. They can also upload a file (`api/game_images.rs`).
 
 - Every hop must be `https` without credentials or a port on an allowed host: Steam's image hosts for the defaults, `ui.allowed_image_hosts` for links. The guarded client follows no redirects by itself; `fetch.rs` follows at most 3 and applies the same rule to each
 - `net.allowed_private_hosts` applies to links only; the requests for the defaults never reach a private address
@@ -258,7 +258,7 @@ The game life cycle (console and RCON, files, backups, SteamCMD, mods, schedules
 | --- | --- |
 | Hostile peers on the runtime IPC (malformed, truncated, misordered and Woven-only frames, a claimed launch of another server) close only their connection; a squatter never gets a proof | `crates/gw-woven/tests/it/lifecycle_security_ipc.rs` |
 | Wrong pid, unit, creation time, MAC, unknown launch and an oversized frame | `crates/gw-woven/src/runtime/ipc_server.rs` tests |
-| A runtime record whose process changed identity is never signalled | `runtime/native/tests.rs`, `runtime/native/step_tests.rs` |
+| A runtime record whose process changed identity is never signaled | `runtime/native/tests.rs`, `runtime/native/step_tests.rs` |
 | Hard-linked and foreign-owned files are refused by the file manager, log reads and backup creation (Linux and Windows) | `crates/gw-woven/tests/it/lifecycle_security_files.rs` |
 | The game user cannot reach Woven state or SteamCMD files; SteamCMD never runs as the game user; polkit allows only `gw-game@<uuid>.service` and `-s1` to `-s3` | `crates/gw-woven/tests/it/lifecycle_security_packaging.rs` |
 | Secrets in commands never reach `Debug` output | `crates/gw-woven/tests/it/lifecycle_security_secrets.rs` |
@@ -267,7 +267,7 @@ The game life cycle (console and RCON, files, backups, SteamCMD, mods, schedules
 | A Steam account of another user is refused (422) and a dispatch after an ownership transfer fails with `steam_account_forbidden` without opening the password | `crates/gw-server/tests/it/steam_accounts_api.rs` |
 | Passwords stay out of argv, environment and logs of SteamCMD; configuration passwords stay out of responses, stored commands and the log | `steamcmd/runner/tests.rs`, `crates/gw-server/tests/it/servers_config.rs` |
 | Hostile paths and executables in definitions | `crates/gw-gamedef/tests/it/hostile_definitions.rs`, `launch.rs` tests |
-| DNS rebinding and redirects to private addresses or unlisted hosts | `crates/gw-common/src/net/tests.rs`, `crates/gw-woven/src/install/tests.rs`, `catalogue_security.rs` |
+| DNS rebinding and redirects to private addresses or unlisted hosts | `crates/gw-common/src/net/tests.rs`, `crates/gw-woven/src/install/tests.rs`, `catalog_security.rs` |
 
 The Windows named-pipe, hard-link and ownership cases run in `test:rust-windows` with the rest of these binaries.
 
@@ -275,20 +275,20 @@ The Windows named-pipe, hard-link and ownership cases run in `test:rust-windows`
 
 Running a game or SteamCMD as the isolation user needs root and systemd, so no automated test does it in the default run (`crates/gw-shim/tests/it/systemd.rs` is root-only and covers the unit mechanics). After a change to the units or the isolation code, run them on a Linux host as root and record the result in the merge request: the game process runs as `gameweaver-game`, cannot read `backups_root`, `/var/lib/gameweaver-woven`, the SteamCMD runscript directory or sentry files, and SteamCMD runs as `gameweaver-steam` with its per-account home.
 
-## Catalogue untrusted input
+## Catalog untrusted input
 
-The catalogue reads input from Steam and its SteamCMD mirror, version-check hosts, an optional upstream catalogue, uploads, imported bundles and original exports. Definitions, overlays and placeholders are covered in [game-definitions.md](game-definitions.md); this section lists what is validated and which tests pin it.
+The catalog reads input from Steam and its SteamCMD mirror, version-check hosts, an optional upstream catalog, uploads, imported bundles and original exports. Definitions, overlays and placeholders are covered in [game-definitions.md](game-definitions.md); this section lists what is validated and which tests pin it.
 
 | Input | Control | Test |
 | --- | --- | --- |
-| Paths in definitions, overlays and legacy exports | `gw_common::paths::validate_relative`: relative only, no `..`, drive, UNC, `:` (ADS), device names, trailing dots or spaces, control, format (bidi, zero width) and line separator characters, lookalikes of `.` `/` `\` `:`, 1024 bytes and 64 components; also applied to the Linux path when only Windows is used | `hostile_definitions.rs` `hostile_paths_are_refused_in_every_definition_field`, `catalogue_security.rs` `a_hostile_original_export_converts_without_unsafe_paths_or_leaks` |
+| Paths in definitions, overlays and legacy exports | `gw_common::paths::validate_relative`: relative only, no `..`, drive, UNC, `:` (ADS), device names, trailing dots or spaces, control, format (bidi, zero width) and line separator characters, lookalikes of `.` `/` `\` `:`, 1024 bytes and 64 components; also applied to the Linux path when only Windows is used | `hostile_definitions.rs` `hostile_paths_are_refused_in_every_definition_field`, `catalog_security.rs` `a_hostile_original_export_converts_without_unsafe_paths_or_leaks` |
 | Launch interpreters, JVM options, environment | Interpreter enum allowlist, explicit JVM option allowlist (everything else, including `-XX:Flags` and `-D` class loader properties, is refused), denied environment names, `extra_args` and new resources admin-only | `hostile_definitions.rs` `only_allowlisted_interpreters_parse`, `jvm_options_outside_the_allowlist_are_refused`, `raw_args_need_an_admin_in_definitions_and_overlays` |
 | Placeholder values | Per-context escaping or rejection (INI, JSON, XML, raw, argv, batch, env); secrets masked in `Debug` and absent from errors | `hostile_definitions.rs` placeholder tests |
-| Version-check and upstream fetches | `gw_common::net::NetClient` for every request: https only, connect-time address vetting, 3 redirects each re-checked, per-game `allowed_download_hosts`, 5 MiB response cap, query strings never in errors | `catalogue_security.rs` `version_check_*`, `redirects_to_internal_targets_are_refused`, `dns_rebinding_gets_no_second_chance`, `the_upstream_refuses_internal_urls` |
-| Steam sync | The games come from a list compiled into the server, never from the network; answers of `api.steamcmd.net` and `store.steampowered.com` are size-capped, matched to the requested app and cleaned, and cannot change which server belongs to which game | `catalogue/steam/servers.rs` unit tests, `steam_catalogue.rs`, `catalogue_security.rs` `steam_responses_are_size_capped_and_redirects_to_internal_hosts_refused` |
-| Bundles and portable documents | Size cap after decompression, strict parsing with unknown fields refused, per-game validation, `extra_args` stripped without `settings.manage`, one transaction | `catalogue_security.rs` `bundle_bombs_are_cut_off_at_the_cap`, `hostile_games_in_a_bundle_are_rejected_one_by_one` |
-| Uploads | Server-generated UUID paths, file name kept as cleaned metadata, cap enforced while streaming, one current file | `catalogue_security.rs` `upload_filenames_are_metadata_and_never_paths`, `concurrent_set_current_calls_never_leave_two_current_files` |
-| Authorization and CSRF | Every catalogue write is `game.manage` (profiles `profile.edit` or a grant); form content types and cross-site requests are refused; multipart only on the upload routes | `catalogue_security.rs` `catalogue_routes_*`, `catalogue_writes_refuse_cross_site_form_posts`, `woven_downloads_are_denied_to_unrelated_hosts_and_games` |
+| Version-check and upstream fetches | `gw_common::net::NetClient` for every request: https only, connect-time address vetting, 3 redirects each re-checked, per-game `allowed_download_hosts`, 5 MiB response cap, query strings never in errors | `catalog_security.rs` `version_check_*`, `redirects_to_internal_targets_are_refused`, `dns_rebinding_gets_no_second_chance`, `the_upstream_refuses_internal_urls` |
+| Steam sync | The games come from a list compiled into the server, never from the network; answers of `api.steamcmd.net` and `store.steampowered.com` are size-capped, matched to the requested app and cleaned, and cannot change which server belongs to which game | `catalog/steam/servers.rs` unit tests, `steam_catalog.rs`, `catalog_security.rs` `steam_responses_are_size_capped_and_redirects_to_internal_hosts_refused` |
+| Bundles and portable documents | Size cap after decompression, strict parsing with unknown fields refused, per-game validation, `extra_args` stripped without `settings.manage`, one transaction | `catalog_security.rs` `bundle_bombs_are_cut_off_at_the_cap`, `hostile_games_in_a_bundle_are_rejected_one_by_one` |
+| Uploads | Server-generated UUID paths, file name kept as cleaned metadata, cap enforced while streaming, one current file | `catalog_security.rs` `upload_filenames_are_metadata_and_never_paths`, `concurrent_set_current_calls_never_leave_two_current_files` |
+| Authorization and CSRF | Every catalog write is `game.manage` (profiles `profile.edit` or a grant); form content types and cross-site requests are refused; multipart only on the upload routes | `catalog_security.rs` `catalog_routes_*`, `catalog_writes_refuse_cross_site_form_posts`, `woven_downloads_are_denied_to_unrelated_hosts_and_games` |
 
 ### Fixed findings
 
@@ -302,9 +302,9 @@ Every finding of the review has a regression test; none is open. The suffix list
 | S4-4 | low | denied environment names cover the loader, locale, allocator, interpreter and shell variables, the `BASH_FUNC_` and `_JAVA_` prefixes and `SYSTEMROOT`, `WINDIR`, `PROMPT`; `LD_LIBRARY_PATH` stays allowed on purpose | `hostile_definitions.rs` `loader_injection_environment_names_are_refused` |
 | S4-5 | low | readiness regexes are compiled with a 1 MiB size limit, so repetition bombs are refused | `hostile_definitions.rs` `regex_repetition_bombs_are_refused` |
 | S4-6 | low | INI, raw, argument and environment contexts reject U+0085, U+2028, U+2029 and Cf format characters in values and literals | `hostile_definitions.rs` `unicode_line_separators_are_rejected_in_line_contexts` |
-| S4-7 | medium | `allowed_download_hosts` wildcards need two labels after `*.` and may not cover a known multi-label public suffix (`*.co.uk`, `*.github.io`) | `catalogue_security.rs` `download_host_wildcards_over_public_suffixes_are_refused` |
-| S4-8 | low | `csv_cell` neutralises a formula after leading blanks and format characters | `catalogue_security.rs` `csv_cells_with_leading_blanks_cannot_start_a_formula` |
-| S4-9 | low | upload file names lose Cf format characters | `catalogue_security.rs` `upload_filenames_lose_bidi_and_format_characters` |
+| S4-7 | medium | `allowed_download_hosts` wildcards need two labels after `*.` and may not cover a known multi-label public suffix (`*.co.uk`, `*.github.io`) | `catalog_security.rs` `download_host_wildcards_over_public_suffixes_are_refused` |
+| S4-8 | low | `csv_cell` neutralizes a formula after leading blanks and format characters | `catalog_security.rs` `csv_cells_with_leading_blanks_cannot_start_a_formula` |
+| S4-9 | low | upload file names lose Cf format characters | `catalog_security.rs` `upload_filenames_lose_bidi_and_format_characters` |
 
 ## Update signing
 

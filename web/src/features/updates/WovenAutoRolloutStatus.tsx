@@ -18,7 +18,7 @@ const STATE_TONE: Record<string, BadgeTone> = {
 	running: "primary",
 	paused: "warning",
 	completed: "success",
-	cancelled: "neutral",
+	canceled: "neutral",
 	queued: "neutral",
 	pushed: "primary",
 	succeeded: "success",
@@ -51,7 +51,7 @@ export function WovenAutoRolloutStatus() {
 	const act = useMutation({
 		mutationFn: (action: "resume" | "cancel") => (action === "resume" ? wovenAutoRolloutApi.resume() : wovenAutoRolloutApi.cancel()),
 		onSuccess: (_, action) => {
-			toast({ title: action === "resume" ? "Rollout resumed" : "Rollout cancelled", tone: "success" });
+			toast({ title: action === "resume" ? "Rollout resumed" : "Rollout canceled", tone: "success" });
 			void client.invalidateQueries({ queryKey: QUERY_KEY });
 		},
 		onError: (failure) => toast({ title: "The rollout did not change", description: describeError(failure).message, tone: "error" }),

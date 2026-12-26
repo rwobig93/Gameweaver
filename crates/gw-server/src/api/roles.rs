@@ -1,4 +1,4 @@
-//! Roles, role assignments and the permission catalogue under `/api/v1`.
+//! Roles, role assignments and the permission catalog under `/api/v1`.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -34,7 +34,7 @@ const ROLE_READERS: &[Verb] = &[Verb::RoleManage, Verb::UserManage];
 ))]
 pub(super) struct Doc;
 
-/// Routes for roles, role assignments and the catalogue.
+/// Routes for roles, role assignments and the catalog.
 pub fn routes() -> Routes {
     Routes::new()
         .get("/v1/permissions/catalog", catalog, Policy::Authenticated)
@@ -68,7 +68,7 @@ pub fn routes() -> Routes {
         )
 }
 
-/// One verb of the catalogue.
+/// One verb of the catalog.
 #[derive(Debug, Serialize, ToSchema)]
 struct CatalogVerb {
     /// The stored form, such as `server.start`.
@@ -92,7 +92,7 @@ struct CatalogLevel {
     profile: Vec<Verb>,
 }
 
-/// The permission catalogue.
+/// The permission catalog.
 #[derive(Debug, Serialize, ToSchema)]
 struct Catalog {
     verbs: Vec<CatalogVerb>,
@@ -106,7 +106,7 @@ struct Catalog {
     operation_id = "roles_catalog",
     tag = "roles",
     security(("session_cookie" = [])),
-    responses((status = 200, description = "The catalogue", body = Catalog), Unauthorized, Forbidden),
+    responses((status = 200, description = "The catalog", body = Catalog), Unauthorized, Forbidden),
 )]
 async fn catalog() -> Json<Catalog> {
     let verbs: Vec<_> = Verb::ALL

@@ -40,7 +40,7 @@ pub const PIPE_CLIENT_ACCESS: u32 = 0x0010_0083;
 static KILL_ON_CLOSE_JOB: OnceLock<OwnedHandle> = OnceLock::new();
 
 /// Creates an unnamed job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and puts the shim in it,
-/// nested inside Woven's per-server job. Processes the shim starts afterwards join it, so
+/// nested inside Woven's per-server job. Processes the shim starts afterward join it, so
 /// when the shim exits or dies the last handle closes and Windows kills the game tree. The
 /// handle is kept for the rest of the process; a second call does nothing.
 pub fn kill_on_close_job_for_self() -> io::Result<()> {
@@ -59,7 +59,7 @@ pub fn kill_on_close_job_for_self() -> io::Result<()> {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
         .map_err(io::Error::other)?;
-    // SAFETY: the job handle is live; `limits` is a correctly sized, initialised struct of the
+    // SAFETY: the job handle is live; `limits` is a correctly sized, initialized struct of the
     // class passed, and outlives the call.
     let ok = unsafe {
         SetInformationJobObject(
@@ -142,7 +142,7 @@ pub fn keep_inherited_job_handle(value: usize) -> io::Result<OwnedHandle> {
 }
 
 /// Clears the inherit flag on this process's standard handles. Child processes started
-/// afterwards inherit every inheritable handle, not only the stdio they are given, so without
+/// afterward inherit every inheritable handle, not only the stdio they are given, so without
 /// this the game would also hold the shim's own stdio (and a process waiting for that pipe to
 /// close would wait for the game). The children's stdio is unaffected: `std::process`
 /// duplicates the handles it passes. Returns the first error; the other handles are still

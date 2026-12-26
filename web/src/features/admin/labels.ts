@@ -13,7 +13,7 @@ const WORDS: Readonly<Record<string, string>> = {
 };
 
 /** Setting groups whose name the section heading or the rest of the key already says. */
-const IMPLIED_GROUPS: readonly string[] = ["auth", "catalogue", "files", "jobs", "net", "security", "ui", "updates"];
+const IMPLIED_GROUPS: readonly string[] = ["auth", "catalog", "files", "jobs", "net", "security", "ui", "updates"];
 
 /** Names for the settings whose key does not read as one. */
 const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
@@ -24,10 +24,10 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 	["auth.stepup.tokens", "Ask for a code: API tokens"],
 	["auth.stepup.updates", "Ask for a code: updates"],
 	["auth.stepup.users_roles", "Ask for a code: accounts and roles"],
-	["catalogue.max_import_bytes", "Largest catalogue import (bytes)"],
-	["catalogue.public_export", "Public catalogue export"],
-	["catalogue.upstream_minisign_pubkey", "Upstream catalogue public key"],
-	["catalogue.upstream_url", "Upstream catalogue URL"],
+	["catalog.max_import_bytes", "Largest catalog import (bytes)"],
+	["catalog.public_export", "Public catalog export"],
+	["catalog.upstream_minisign_pubkey", "Upstream catalog public key"],
+	["catalog.upstream_url", "Upstream catalog URL"],
 	["commands.retention_days", "Finished activity history (days)"],
 	["currency.charge_own_hosts", "Charge on own hosts"],
 	["currency.transfer_moves_cost", "Move the cost on ownership transfer"],
@@ -68,7 +68,7 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 const JOB_NAMES: ReadonlyMap<string, string> = new Map([
 	["audit.retention", "Audit event cleanup"],
 	["backups.schedule", "Scheduled backups"],
-	["catalogue.upstream", "Upstream catalogue import"],
+	["catalog.upstream", "Upstream catalog import"],
 	["commands.lease_expiry", "Requeue expired commands"],
 	["commands.retention", "Finished activity cleanup"],
 	["email.retention", "Email cleanup"],

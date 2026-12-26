@@ -1,7 +1,7 @@
 //! The optional server tokens currency.
 //!
 //! - [`ledger`] records every balance change as a signed ledger row and moves the
-//!   materialised balance in the same transaction.
+//!   materialized balance in the same transaction.
 //! - [`policy`] holds the settings, the price of a server and the create hooks.
 //! - [`Currency`] is the service behind the API and the ownership and deletion hooks.
 //!

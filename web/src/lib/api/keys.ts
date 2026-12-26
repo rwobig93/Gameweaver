@@ -1,6 +1,6 @@
 import type { QueryKey } from "@tanstack/react-query";
 
-/** Query key factories, one entry per feature. Append your own; do not reorder or edit neighbours. */
+/** Query key factories, one entry per feature. Append your own; do not reorder or edit neighbors. */
 export const queryKeys = {
 	session: { all: () => ["session"] as const },
 	notifications: {
@@ -22,18 +22,18 @@ export const queryKeys = {
 		hostDetail: (id: string) => ["dashboard", "host", id] as const,
 		games: () => ["dashboard", "games"] as const,
 	},
-	catalogue: {
-		all: () => ["catalogue"] as const,
-		games: () => ["catalogue", "games"] as const,
-		game: (id: string) => ["catalogue", "game", id] as const,
-		versions: (id: string) => ["catalogue", "game", id, "versions"] as const,
-		files: (id: string) => ["catalogue", "game", id, "files"] as const,
-		versionCheck: (id: string) => ["catalogue", "game", id, "version-check"] as const,
-		discovery: (id: string) => ["catalogue", "game", id, "discovery"] as const,
-		builtins: () => ["catalogue", "builtins"] as const,
-		profiles: () => ["catalogue", "profiles"] as const,
-		profile: (id: string) => ["catalogue", "profile", id] as const,
-		preview: (gameId: string, sharedProfileId: string | null) => ["catalogue", "preview", gameId, sharedProfileId] as const,
+	catalog: {
+		all: () => ["catalog"] as const,
+		games: () => ["catalog", "games"] as const,
+		game: (id: string) => ["catalog", "game", id] as const,
+		versions: (id: string) => ["catalog", "game", id, "versions"] as const,
+		files: (id: string) => ["catalog", "game", id, "files"] as const,
+		versionCheck: (id: string) => ["catalog", "game", id, "version-check"] as const,
+		discovery: (id: string) => ["catalog", "game", id, "discovery"] as const,
+		builtins: () => ["catalog", "builtins"] as const,
+		profiles: () => ["catalog", "profiles"] as const,
+		profile: (id: string) => ["catalog", "profile", id] as const,
+		preview: (gameId: string, sharedProfileId: string | null) => ["catalog", "preview", gameId, sharedProfileId] as const,
 	},
 	wizard: {
 		games: () => ["wizard", "games"] as const,

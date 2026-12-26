@@ -223,8 +223,8 @@ impl ProgressSink for ContextSink<'_> {
         })
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.0.is_cancelled()
+    fn is_canceled(&self) -> bool {
+        self.0.is_canceled()
     }
 }
 
@@ -278,7 +278,7 @@ impl Handler for RollbackManual {
                     "not a rollback command",
                 ));
             };
-            // Not cancellable: a rollback stopped half way would leave a mix of both versions.
+            // Not cancelable: a rollback stopped half way would leave a mix of both versions.
             let rollback = installer.rollback(server_id);
             let mut rollback = std::pin::pin!(rollback);
             loop {

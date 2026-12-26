@@ -19,6 +19,6 @@ describe("outcomeTone", () => {
 		expect(outcomeTone("success")).toBe("success");
 		expect(outcomeTone("running")).toBe("info");
 		expect(outcomeTone("failed")).toBe("error");
-		expect(outcomeTone("cancelled")).toBe("warning");
+		expect(outcomeTone("canceled")).toBe("warning");
 	});
 });

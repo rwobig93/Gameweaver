@@ -108,7 +108,7 @@ impl IpRuleSource {
 struct IpRuleView {
     /// Rule id.
     id: String,
-    /// The normalised address or range, such as `192.0.2.0/24`.
+    /// The normalized address or range, such as `192.0.2.0/24`.
     cidr: String,
     /// `allow` or `deny`.
     action: String,
@@ -389,7 +389,7 @@ async fn create(
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct RemoveQuery {
-    /// Remove the rule even though the caller's own address is refused afterwards.
+    /// Remove the rule even though the caller's own address is refused afterward.
     #[serde(default)]
     confirm_lockout: bool,
 }

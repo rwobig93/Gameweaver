@@ -252,7 +252,7 @@ pub trait UpdateContext: Send + Sync {
     /// Reset the watchdog.
     fn touch(&self);
     /// Whether the command was asked to stop.
-    fn is_cancelled(&self) -> bool;
+    fn is_canceled(&self) -> bool;
     /// Hold new commands and wait for running ones; `None` on timeout. The hold lasts while
     /// the returned guard lives.
     fn drain(&self, timeout: Duration) -> BoxFuture<'_, Option<Box<dyn Send + Sync>>>;
@@ -490,8 +490,8 @@ impl Updater {
                 .await?;
             staged.push(path);
         }
-        if ctx.is_cancelled() {
-            return Err(CommandError::cancelled());
+        if ctx.is_canceled() {
+            return Err(CommandError::canceled());
         }
 
         ctx.progress(
@@ -583,8 +583,8 @@ impl Updater {
     ) -> Result<PathBuf, CommandError> {
         let deadline = Instant::now() + self.timing.download_window;
         loop {
-            if ctx.is_cancelled() {
-                return Err(CommandError::cancelled());
+            if ctx.is_canceled() {
+                return Err(CommandError::canceled());
             }
             match self.fetch_once(ctx, version, key, artifact, spool).await {
                 Ok(path) => return Ok(path),

@@ -1,5 +1,5 @@
-//! The Steam catalogue sync and version check against an in-process mock of the Steam hosts:
-//! the shipped list, games with several servers, catalogues of earlier syncs, failures an admin
+//! The Steam catalog sync and version check against an in-process mock of the Steam hosts:
+//! the shipped list, games with several servers, catalogs of earlier syncs, failures an admin
 //! sees, rate limit backoff, manual games and new builds.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -26,14 +26,14 @@ use gw_db::repo::steam_import_failures::{
 };
 use gw_db::{Db, new_id};
 use gw_gamedef::{Definition, validate_definition};
-use gw_server::catalogue::steam::SteamCatalogue;
-use gw_server::catalogue::steam::client::{
+use gw_server::catalog::steam::SteamCatalog;
+use gw_server::catalog::steam::client::{
     MAX_RETRIES, SteamClient, SteamEndpoints, SteamError, backoff_after,
 };
-use gw_server::catalogue::steam::matcher::Matcher;
-use gw_server::catalogue::steam::servers::ServerList;
-use gw_server::catalogue::steam::sync_job::{MAX_FAILED_IN_A_ROW, SteamSync};
-use gw_server::catalogue::steam::version_job::{CheckOutcome, OwnersFuture, ServerOwners};
+use gw_server::catalog::steam::matcher::Matcher;
+use gw_server::catalog::steam::servers::ServerList;
+use gw_server::catalog::steam::sync_job::{MAX_FAILED_IN_A_ROW, SteamSync};
+use gw_server::catalog::steam::version_job::{CheckOutcome, OwnersFuture, ServerOwners};
 use gw_server::events::EventBus;
 use gw_server::jobs::{JobDeps, JobRegistry, JobScheduler, SchedulerOptions, SystemClock};
 use harness::with_each_backend;
@@ -183,8 +183,8 @@ async fn client(mock: &Mock) -> Arc<SteamClient> {
     Arc::new(client.with_interval(Duration::ZERO))
 }
 
-async fn catalogue(db: &Db, mock: &Mock) -> SteamCatalogue {
-    SteamCatalogue::new(
+async fn catalog(db: &Db, mock: &Mock) -> SteamCatalog {
+    SteamCatalog::new(
         db.clone(),
         None,
         Arc::new(EventBus::default()),
@@ -266,7 +266,7 @@ fn entry(
 async fn the_sync_adds_one_game_per_listed_server() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let cancel = CancellationToken::new();
 
         let first = steam.sync(&cancel).await.unwrap();
@@ -363,7 +363,7 @@ async fn the_sync_adds_one_game_per_listed_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_catalogue_of_an_earlier_sync_stays_and_gets_the_missing_servers() {
+async fn a_catalog_of_an_earlier_sync_stays_and_gets_the_missing_servers() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         // An earlier sync kept one server per game, under the name of the game.
@@ -385,7 +385,7 @@ async fn a_catalogue_of_an_earlier_sync_stays_and_gets_the_missing_servers() {
             add(&db, row).await;
         }
 
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
         assert_eq!((report.existing, report.imported), (2, 6), "{report}");
         assert_eq!((report.completed, report.differing), (1, 1), "{report}");
@@ -430,7 +430,7 @@ async fn the_name_patterns_leave_entries_out() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         let patterns = ["windows".to_owned(), "store page".to_owned()];
-        let steam = catalogue(&db, &mock)
+        let steam = catalog(&db, &mock)
             .await
             .with_matcher(Matcher::new(&patterns));
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
@@ -446,7 +446,7 @@ async fn a_mirror_that_does_not_answer_holds_nothing_up() {
         let mock = Mock::default();
         let ids = SERVERS.iter().map(|(server, ..)| *server);
         mock.broken_info.lock().unwrap().extend(ids);
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
         assert_eq!((report.imported, report.errors), (8, 0), "{report}");
         assert!(report.to_string().contains("api.steamcmd.net"), "{report}");
@@ -470,7 +470,7 @@ async fn a_single_failed_lookup_skips_only_that_game() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         mock.broken_pages.lock().unwrap().push(1250);
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
         // One failure for the game, not one for each of its servers.
         assert_eq!((report.imported, report.errors), (6, 1), "{report}");
@@ -502,7 +502,7 @@ async fn a_run_that_breaks_off_keeps_what_it_has() {
         servers.push((896_660, 892_970, "Valheim", LINUX));
         let broken = (1..=failing).map(|i| i + 2000);
         mock.broken_pages.lock().unwrap().extend(broken);
-        let steam = catalogue(&db, &mock).await.with_servers(list(&servers));
+        let steam = catalog(&db, &mock).await.with_servers(list(&servers));
         let error = steam.sync(&CancellationToken::new()).await.unwrap_err();
         assert!(
             error.to_string().contains("added before that: 1"),
@@ -552,7 +552,7 @@ async fn a_started_sync_that_fails_shows_why_in_the_job_runs() {
         world.app.state = state.with_jobs(Arc::clone(&scheduler));
 
         let cookie = world.session_for(Who::Admin).await.unwrap();
-        let start = Call::post("/api/v1/catalogue/steam/sync")
+        let start = Call::post("/api/v1/catalog/steam/sync")
             .ip(84)
             .cookie(&cookie)
             .build();
@@ -657,7 +657,7 @@ async fn the_version_check_skips_manual_games_and_notifies_on_a_new_build() {
         let (owner, _) = app.user("owner", false).await;
         let mock = Mock::default();
         mock.builds.lock().unwrap().insert(77, "222".into());
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let steam_game = game("steam", Some(77), "111");
         let manual_game = game("manual", None, "");
         add(&db, &steam_game).await;
@@ -712,7 +712,7 @@ async fn the_first_build_is_recorded_without_a_notification() {
         let app = TestApp::new(db.clone());
         let (owner, _) = app.user("owner", false).await;
         let mock = Mock::default();
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let fresh = game("steam", Some(78), "");
         add(&db, &fresh).await;
         let owners: Vec<Arc<dyn ServerOwners>> = vec![Arc::new(Owners(vec![owner.id.clone()]))];
@@ -733,7 +733,7 @@ async fn the_first_build_is_recorded_without_a_notification() {
 async fn every_successful_check_records_its_time() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
-        let steam = catalogue(&db, &mock).await;
+        let steam = catalog(&db, &mock).await;
         let current = game("steam", Some(79), "111");
         add(&db, &current).await;
         let repo = SqlGameRepo::new(db.clone());

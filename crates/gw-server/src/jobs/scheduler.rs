@@ -77,7 +77,7 @@ pub struct RunView {
     /// End time; null while running.
     #[schema(required = true)]
     pub finished_at: Option<String>,
-    /// `running`, `success`, `failed`, `timeout`, `cancelled` or `interrupted`.
+    /// `running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`.
     pub outcome: String,
     /// Result or error summary.
     pub message: String,
@@ -159,7 +159,7 @@ struct Active {
 enum Wait {
     Reached,
     Woken,
-    Cancelled,
+    Canceled,
 }
 
 struct Shared {
@@ -189,7 +189,7 @@ impl std::fmt::Debug for JobScheduler {
 }
 
 impl JobScheduler {
-    /// A scheduler for `jobs` that stops when `shutdown` is cancelled. Override and daily
+    /// A scheduler for `jobs` that stops when `shutdown` is canceled. Override and daily
     /// schedules typed by operators use `tz`.
     pub fn new(
         jobs: Vec<Arc<dyn Job>>,
@@ -401,7 +401,7 @@ impl Shared {
             }
             tokio::select! {
                 biased;
-                () = self.shutdown.cancelled() => return Wait::Cancelled,
+                () = self.shutdown.cancelled() => return Wait::Canceled,
                 () = entry.wake.notified() => return Wait::Woken,
                 () = tokio::time::sleep(remaining.min(MAX_SLEEP)) => {}
             }
@@ -430,7 +430,7 @@ impl Shared {
                 Ok(effective) => effective,
                 Err(error) => {
                     tracing::warn!(job = name, %error, "cannot read job settings");
-                    if matches!(self.pause(&entry).await, Wait::Cancelled) {
+                    if matches!(self.pause(&entry).await, Wait::Canceled) {
                         break;
                     }
                     continue;
@@ -438,7 +438,7 @@ impl Shared {
             };
             if !effective.enabled {
                 entry.live().next_run = None;
-                if matches!(self.pause(&entry).await, Wait::Cancelled) {
+                if matches!(self.pause(&entry).await, Wait::Canceled) {
                     break;
                 }
                 continue;
@@ -447,7 +447,7 @@ impl Shared {
             let Some(base) = effective.schedule.next_after(now) else {
                 tracing::warn!(job = name, "the schedule has no next run");
                 entry.live().next_run = None;
-                if matches!(self.pause(&entry).await, Wait::Cancelled) {
+                if matches!(self.pause(&entry).await, Wait::Canceled) {
                     break;
                 }
                 continue;
@@ -461,7 +461,7 @@ impl Shared {
                 .unwrap_or(base);
             entry.live().next_run = Some(due);
             match self.wait_until(&entry, due).await {
-                Wait::Cancelled => break,
+                Wait::Canceled => break,
                 Wait::Woken => continue,
                 Wait::Reached => {}
             }
@@ -552,13 +552,13 @@ impl Shared {
         let (result, message) = tokio::select! {
             () = self.shutdown.cancelled() => {
                 handle.abort();
-                (outcome::CANCELLED, "stopped by server shutdown".to_owned())
+                (outcome::CANCELED, "stopped by server shutdown".to_owned())
             }
             finished = tokio::time::timeout(entry.job.timeout(), &mut handle) => match finished {
                 Ok(Ok(Ok(report))) => (outcome::SUCCESS, report.message),
                 Ok(Ok(Err(error))) => (outcome::FAILED, format!("{error:#}")),
                 Ok(Err(join)) if join.is_panic() => (outcome::FAILED, "the job panicked".to_owned()),
-                Ok(Err(_)) => (outcome::CANCELLED, "the job was cancelled".to_owned()),
+                Ok(Err(_)) => (outcome::CANCELED, "the job was canceled".to_owned()),
                 Err(_) => {
                     handle.abort();
                     (outcome::TIMEOUT, "exceeded the time limit".to_owned())
@@ -956,7 +956,7 @@ mod tests {
         settle().await;
         shutdown.cancel();
         sched.join().await;
-        assert_eq!(store.runs.lock().unwrap()[0].outcome, outcome::CANCELLED);
+        assert_eq!(store.runs.lock().unwrap()[0].outcome, outcome::CANCELED);
         assert!(store.leases.lock().unwrap().is_empty());
         assert!(matches!(
             sched.trigger("busy").await,

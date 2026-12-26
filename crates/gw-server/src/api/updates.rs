@@ -160,7 +160,7 @@ struct UpdateRollbackBody {
 }
 
 /// Roll back the last confirmed update to the previous version: with the database snapshot
-/// within 7 days of the update, binary only afterwards when the update ran no migrations.
+/// within 7 days of the update, binary only afterward when the update ran no migrations.
 #[utoipa::path(
     post,
     path = "/api/v1/updates/rollback",

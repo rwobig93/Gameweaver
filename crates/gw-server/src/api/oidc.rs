@@ -130,7 +130,7 @@ async fn providers(State(state): State<AppState>) -> Result<Json<ProviderList>, 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct StartQuery {
-    /// Same-origin path to continue at afterwards; anything else becomes `/`.
+    /// Same-origin path to continue at afterward; anything else becomes `/`.
     #[serde(default)]
     return_to: Option<String>,
 }

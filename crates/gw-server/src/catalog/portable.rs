@@ -1,16 +1,16 @@
 //! Portable single items: one profile or one game as a versioned JSON document, the import
-//! of those, of catalogue bundles and of original `GameWeaver` game exports, and the CSV export
+//! of those, of catalog bundles and of original `GameWeaver` game exports, and the CSV export
 //! of the game list.
 //!
 //! Documents:
 //! - `gameweaver-profile` (`schema_version` 1): the game's identity (slug and Steam ids), the
 //!   profile kind and name, and the definition or overlay.
-//! - `gameweaver-game` (`schema_version` 1): one catalogue bundle game with its default profile.
-//! - `gameweaver-catalogue`: a bundle of the catalogue sharing routes.
+//! - `gameweaver-game` (`schema_version` 1): one catalog bundle game with its default profile.
+//! - `gameweaver-catalog`: a bundle of the catalog sharing routes.
 //! - the original export, detected by its property names and converted by
 //!   [`super::legacy_import`].
 //!
-//! Imports are untrusted input. Games and default profiles go through the catalogue
+//! Imports are untrusted input. Games and default profiles go through the catalog
 //! [`Importer`] (per-game validation, extra argument stripping without `settings.manage`, one
 //! transaction); shared profiles go through the same [`ProfileRules`] as the profiles API.
 //! Exports hold placeholders only, never values, and nothing about servers or hosts.
@@ -152,8 +152,8 @@ pub enum PortableDoc {
     Profile(Box<ProfileDocument>),
     /// One game with its default profile, as a raw bundle game.
     Game(Value),
-    /// A catalogue bundle.
-    Catalogue(RawBundle),
+    /// A catalog bundle.
+    Catalog(RawBundle),
     /// An original `GameWeaver` game export.
     Legacy(Value),
 }
@@ -182,7 +182,7 @@ impl PortableDoc {
             |e: serde_json::Error| BundleError::Invalid(format!("not a valid document: {e}"));
         let field = |name: &str| value.get(name).and_then(Value::as_str);
         if field("format") == Some(super::export::FORMAT) {
-            return Ok(Self::Catalogue(RawBundle::parse(text, cap)?));
+            return Ok(Self::Catalog(RawBundle::parse(text, cap)?));
         }
         match field("kind") {
             Some(PROFILE_KIND) => {
@@ -200,6 +200,10 @@ impl PortableDoc {
                 other.chars().take(40).collect::<String>()
             ))),
             None if is_legacy(&value) => Ok(Self::Legacy(value)),
+            None if value.get("format").is_some() => Err(BundleError::Invalid(format!(
+                "format: must be {}",
+                super::export::FORMAT
+            ))),
             None => Err(BundleError::Invalid(
                 "not a Gameweaver export: it has no `kind` or `format` field and is not an \
                  original GameWeaver game export"
@@ -223,7 +227,7 @@ impl PortableDoc {
         match self {
             Self::Profile(_) => "profile",
             Self::Game(_) => "game",
-            Self::Catalogue(_) => "catalogue",
+            Self::Catalog(_) => "catalog",
             Self::Legacy(_) => "legacy",
         }
     }
@@ -268,7 +272,7 @@ pub struct SharedProfileEntry {
 /// What an import did, or with `dry_run` would do.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct PortableReport {
-    /// `profile`, `game`, `catalogue` or `legacy`.
+    /// `profile`, `game`, `catalog` or `legacy`.
     pub kind: &'static str,
     /// Nothing was written.
     pub dry_run: bool,
@@ -317,7 +321,7 @@ fn clean_profile_name(raw: &str) -> Result<String, ApiError> {
     Ok(name.to_owned())
 }
 
-/// Exports, imports and the CSV of the catalogue's portable documents.
+/// Exports, imports and the CSV of the catalog's portable documents.
 pub struct Portable {
     db: Db,
     hosts: Vec<String>,
@@ -513,7 +517,7 @@ impl Portable {
         let kind = doc.name();
         let mut issues = Vec::new();
         let (raw, origin) = match doc {
-            PortableDoc::Catalogue(bundle) => {
+            PortableDoc::Catalog(bundle) => {
                 Self::need_games(caller)?;
                 (bundle, None)
             }
@@ -543,7 +547,7 @@ impl Portable {
                 }
             },
         };
-        let diff = if raw.games.len() == 1 && kind != "catalogue" {
+        let diff = if raw.games.len() == 1 && kind != "catalog" {
             self.diff_for(&raw.games[0]).await?
         } else {
             Vec::new()
@@ -860,7 +864,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn csv_cells_neutralise_formulas_and_quote_specials() {
+    fn csv_cells_neutralize_formulas_and_quote_specials() {
         assert_eq!(csv_cell("Valheim"), "Valheim");
         for formula in ["=1+1", "+1", "-1", "@SUM(A1)", "\tcmd"] {
             assert!(csv_cell(formula).starts_with('\''), "{formula}");
@@ -894,6 +898,9 @@ mod tests {
             Ok(PortableDoc::Legacy(_))
         ));
         assert!(PortableDoc::parse(br#"{"unrelated":1}"#, 1 << 20).is_err());
+        let other = br#"{"format":"other-bundle","schema_version":1,"games":[]}"#;
+        let error = PortableDoc::parse(other, 1 << 20).expect_err("another format is refused");
+        assert!(error.to_string().contains("format: must be"), "{error}");
         assert!(PortableDoc::parse(b"[]", 1 << 20).is_err());
         assert!(matches!(
             PortableDoc::parse(br#"{"FriendlyName":"X"}"#, 5),

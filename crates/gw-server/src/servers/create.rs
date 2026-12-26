@@ -41,7 +41,7 @@ use gw_db::repo::grants::SqlGrantRepo;
 use gw_db::{Db, DbError, Tx};
 
 use crate::app::AppState;
-use crate::catalogue::systems::Systems;
+use crate::catalog::systems::Systems;
 use crate::error::ApiError;
 use crate::rbac::manage::grant_owner_in;
 use crate::rbac::{Authz, Scope};

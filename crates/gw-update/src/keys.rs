@@ -233,7 +233,7 @@ fn base64_value(c: u8) -> Option<u8> {
 /// A signed `keys.json` statement that retires or revokes an embedded key.
 ///
 /// Statements never add trust: both keys they name must already be embedded, so a new key
-/// reaches installs only by shipping in a release. The statement is honoured when the
+/// reaches installs only by shipping in a release. The statement is honored when the
 /// successor outranks the revoked key and the signer is either the revoked key itself (a
 /// planned retirement: the old key hands over to the new one) or the successor (recovery
 /// after a compromise: the offline next key revokes the current one). A stolen current key

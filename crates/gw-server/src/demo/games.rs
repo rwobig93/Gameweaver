@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use super::art::Scene;
 use super::clock::DemoClock;
 use crate::auth::hex;
-use crate::catalogue::builtin::Builtins;
-use crate::catalogue::images::{GameImages, ImageKind};
-use crate::catalogue::profiles::ProfileRules;
+use crate::catalog::builtin::Builtins;
+use crate::catalog::images::{GameImages, ImageKind};
+use crate::catalog::profiles::ProfileRules;
 
 const PROFILE_LIMIT_BYTES: i64 = 1024 * 1024;
 const DAY: i64 = 24 * 60;
@@ -105,7 +105,7 @@ pub(super) struct DemoGame {
     pub slug: &'static str,
     /// The current version.
     pub build: &'static str,
-    /// Set for the games that need a licence accepted per server.
+    /// Set for the games that need a license accepted per server.
     pub eula: bool,
 }
 

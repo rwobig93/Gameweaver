@@ -6,6 +6,7 @@ Audience: anyone writing or reviewing docs.
 
 - Declare the audience in the first lines of every page.
 - Lead with the outcome. Skip history and marketing language.
+- Write US English; `just check-spelling` checks it. See [conventions](conventions.md#language).
 - Write short sentences, active voice, present tense. Address the reader as "you" in instructions.
 - Use task-oriented headings in sentence case, for example "Install the server".
 - Give one command per fenced block and tag every block with a language (`bash`, `powershell`, `text`).

@@ -99,7 +99,7 @@ impl ProfileKind {
 /// A validated document ready to store.
 #[derive(Debug, Clone)]
 pub struct Checked {
-    /// The normalised JSON to store.
+    /// The normalized JSON to store.
     pub json: String,
     /// Schema version of the document.
     pub schema_version: i64,

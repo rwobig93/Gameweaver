@@ -92,7 +92,7 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 			void client.invalidateQueries({ queryKey: queryKeys.servers.detail(serverId) });
 			void client.invalidateQueries({ queryKey: queryKeys.dashboard.all() });
 		},
-		onError: (error) => fail("Could not change the favourite", error),
+		onError: (error) => fail("Could not change the favorite", error),
 	});
 	const remove = useMutation({
 		mutationFn: (deleteBackups: boolean) => serversApi.remove(serverId, deleteBackups),

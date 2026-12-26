@@ -12,7 +12,7 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 | `packaging/windows/uninstall.ps1` | Stops game servers (Woven), removes services and program files, `-Purge` for data |
 | `packaging/windows/nsis/` | NSIS installer sources: `woven.nsi`, `server.nsi`, shared `common.nsh`, and `gw-setup.ps1` (accounts, config and game server steps NSIS cannot do) |
 | `scripts/ci/package-nsis.sh` | Builds `gameweaver-<component>-<version>-<arch>-setup.exe` with `makensis` |
-| `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1`; the zip carries `THIRD_PARTY_LICENSES.md` ([release-builds.md](release-builds.md#third-party-licences)) |
+| `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1`; the zip carries `THIRD_PARTY_LICENSES.md` ([release-builds.md](release-builds.md#third-party-licenses)) |
 | `scripts/ci/test-windows-packaging.ps1` (`just test-windows-packaging`) | Unelevated tests of the script helpers, the pinned client and the packaging |
 | `crates/gw-server/src/service/windows.rs` | SCM entry point and `gw-server service install\|uninstall\|start\|stop\|status` |
 | `crates/gw-woven/src/service/windows.rs` | The same for Woven, plus `service prepare` |
@@ -30,7 +30,7 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 | Update spool | `%ProgramData%\Gameweaver\Server\updates` | SYSTEM and Administrators full, the service modify; the `Server` parent gives the service read and execute only |
 | Woven data | `%ProgramData%\Gameweaver\Woven` | see [woven.md](woven.md) |
 
-Every directory `service install` creates gets a protected DACL and Administrators as owner. A directory that exists already must be owned by SYSTEM, Administrators or `TrustedInstaller` or the install stops (any user can create folders in `%ProgramData%`). The spool is deliberately outside `paths.data_dir`: the helper opens it by path chain without following reparse points ([ADR 0004](adr/0004-privileged-update-helper.md#spool-rules)), so the server's own data directory, which it may reorganise, must not be on that chain. The KEK is generated in an elevated shell, so `service install` re-applies its DACL to add read for the service SID; the default owner-and-administrators DACL would lock the service out.
+Every directory `service install` creates gets a protected DACL and Administrators as owner. A directory that exists already must be owned by SYSTEM, Administrators or `TrustedInstaller` or the install stops (any user can create folders in `%ProgramData%`). The spool is deliberately outside `paths.data_dir`: the helper opens it by path chain without following reparse points ([ADR 0004](adr/0004-privileged-update-helper.md#spool-rules)), so the server's own data directory, which it may reorganize, must not be on that chain. The KEK is generated in an elevated shell, so `service install` re-applies its DACL to add read for the service SID; the default owner-and-administrators DACL would lock the service out.
 
 The install dir ACL is the whole protection of the binaries: the service accounts never get write access, so a compromised service cannot replace itself. `install.ps1` sets it with SDDL before the first file is copied and every file inherits it.
 
@@ -82,7 +82,7 @@ Plugins are the ones NSIS ships (`nsExec`, `System`, `nsDialogs` through MUI2, `
 
 **Uninstaller** (`uninstall.exe`, the same `common.nsh`): refuses a folder other than the registered one (exit 6). Woven lists the game server supervisors below `%ProgramData%\Gameweaver\Woven` (`gw-setup.ps1 -Action ListGames`) and stops them only after a confirmation; silent runs need `/STOPSERVERS=1` (exit 4 otherwise). It stops both services, runs `service uninstall` of the helper and the component, removes the server's firewall rule and the install dir including every helper version folder, and the registry keys. Configuration and data are kept unless the user agrees or `/PURGE=1` is given (the paths `uninstall.ps1 -Purge` deletes, plus the Woven accounts).
 
-**Exit codes**: 0 done, 1 cancelled, 2 downgrade refused, 3 wrong architecture, 4 game servers running, 5 a step failed, 6 another install or folder, 7 service did not start.
+**Exit codes**: 0 done, 1 canceled, 2 downgrade refused, 3 wrong architecture, 4 game servers running, 5 a step failed, 6 another install or folder, 7 service did not start.
 
 **Tests**: `scripts/ci/tests/package-nsis.sh` runs the input checks (no bundle for the server, a bundle for Woven, invalid version, missing listed file, unsigned bundle with `REQUIRE_SIGNED_BUNDLE=1`, pre-release skipped), the preflight with fake `makensis` 3.10 (refused) and 3.11 and 3.13 (accepted), the service SID values, and, with `makensis` 3.11 or newer on `PATH`, real builds of all four setups from stand-in binaries (identical inputs give identical bytes). It runs in `package:nsis-woven` first. Run it locally in the pipeline image if `makensis` is not installed. Installing, upgrading and uninstalling are checked by hand on Windows 11 x64 in an elevated session; the pipeline cannot run them.
 

@@ -621,47 +621,43 @@ pub static EXPECTED: &[Row] = &[
     ),
     route(
         Method::POST,
-        "/api/v1/catalogue/steam/sync",
+        "/api/v1/catalog/steam/sync",
         Need::Global(&["game.manage"]),
     ),
     route(
         Method::POST,
-        "/api/v1/catalogue/steam/check/{game_id}",
+        "/api/v1/catalog/steam/check/{game_id}",
         Need::Global(&["game.manage"]),
     ),
     route(
         Method::GET,
-        "/api/v1/catalogue/steam/failures",
+        "/api/v1/catalog/steam/failures",
         Need::Global(&["game.manage"]),
     ),
     route(
         Method::DELETE,
-        "/api/v1/catalogue/steam/failures/{app_id}",
+        "/api/v1/catalog/steam/failures/{app_id}",
         Need::Global(&["game.manage"]),
     ),
     route(
         Method::GET,
-        "/api/v1/catalogue/changes",
+        "/api/v1/catalog/changes",
         Need::PublicBySetting,
     ),
-    route(
-        Method::GET,
-        "/api/v1/catalogue/export",
-        Need::PublicBySetting,
-    ),
+    route(Method::GET, "/api/v1/catalog/export", Need::PublicBySetting),
     route(
         Method::POST,
-        "/api/v1/catalogue/import",
+        "/api/v1/catalog/import",
         Need::Global(&["game.manage"]),
     ),
     route(
         Method::GET,
-        "/api/v1/catalogue/builtins",
+        "/api/v1/catalog/builtins",
         Need::Global(&["game.view"]),
     ),
     route(
         Method::POST,
-        "/api/v1/catalogue/builtins/{id}",
+        "/api/v1/catalog/builtins/{id}",
         Need::Global(&["game.manage"]),
     ),
     route(

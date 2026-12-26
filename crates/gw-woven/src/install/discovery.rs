@@ -2,7 +2,7 @@
 //! readiness or the configured delay, stop it, and report the files that appeared.
 //!
 //! The launch goes through the [`Runtime`] like any other start, so the server runs isolated
-//! and supervised. The server's configuration is applied afterwards by the server's normal
+//! and supervised. The server's configuration is applied afterward by the server's normal
 //! `config_apply`, on top of the files found here.
 
 use std::collections::BTreeSet;
@@ -88,8 +88,8 @@ impl<'a> Discovery<'a> {
         )
         .await;
         loop {
-            if sink.is_cancelled() {
-                return Err(InstallError::Cancelled);
+            if sink.is_canceled() {
+                return Err(InstallError::Canceled);
             }
             let state = self
                 .runtime

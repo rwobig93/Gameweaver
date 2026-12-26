@@ -61,7 +61,7 @@ impl Handler for ConsoleInput {
             };
             tokio::select! {
                 result = send_input(stdin.as_ref(), target, line.expose()) => result,
-                () = ctx.cancelled() => Err(CommandError::cancelled()),
+                () = ctx.canceled() => Err(CommandError::canceled()),
             }
         })
     }
@@ -134,7 +134,7 @@ impl Handler for RconCommand {
             };
             tokio::select! {
                 result = run_rcon(&rcon, server_id, command.expose()) => result,
-                () = ctx.cancelled() => Err(CommandError::cancelled()),
+                () = ctx.canceled() => Err(CommandError::canceled()),
             }
         })
     }

@@ -1,5 +1,5 @@
 -- IP allow and deny rules of the browser and API listener. One rule per (cidr, action);
--- cidr is the normalised network text (host bits cleared, IPv4-mapped IPv6 stored as IPv4).
+-- cidr is the normalized network text (host bits cleared, IPv4-mapped IPv6 stored as IPv4).
 -- Automatic rules are temporary denies created after repeated failed sign-ins or
 -- registrations; an expired automatic rule is kept for a day so a repeat offender gets a
 -- longer block. created_by is the account that added a manual rule.

@@ -55,7 +55,7 @@ const BOOT_TIME_TOLERANCE_SECS: i64 = 60;
 /// whose clock went back, and is applied.
 const STALE_SYNC_WINDOW_MS: u64 = 10 * 60 * 1000;
 /// Kinds that change a server and therefore exclude the reconciler while they run. They are
-/// the kinds the executor serialises per server.
+/// the kinds the executor serializes per server.
 const EXCLUSIVE_KINDS: [&str; 19] = [
     "server_install",
     "server_update",
@@ -269,7 +269,7 @@ pub struct SyncReport {
 }
 
 /// Where events go: straight into the outbox before the executor runs, through its writer
-/// (which wakes the delivery pump) afterwards.
+/// (which wakes the delivery pump) afterward.
 #[derive(Debug, Clone)]
 enum Sink {
     Store(Outbox),
@@ -388,7 +388,7 @@ impl Reconciler {
         }
     }
 
-    /// Pass after pass until `stop` is cancelled, every interval, whenever woken and whenever
+    /// Pass after pass until `stop` is canceled, every interval, whenever woken and whenever
     /// the runtime reports a change. Runs with or without a server connection.
     pub async fn run(self, stop: CancellationToken) {
         let mut changes = self.inner.runtime.changes();
@@ -1026,7 +1026,7 @@ impl Handler for Gated {
             let _guard = match server.filter(|_| exclusive) {
                 Some(id) => tokio::select! {
                     biased;
-                    () = ctx.cancelled() => return Err(CommandError::cancelled()),
+                    () = ctx.canceled() => return Err(CommandError::canceled()),
                     guard = reconciler.gate().lock(id) => Some(guard),
                 },
                 None => None,

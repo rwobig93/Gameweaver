@@ -125,8 +125,8 @@ test.describe("server detail", () => {
 		}
 		await page.getByRole("button", { name: "More server actions" }).click();
 		const menu = page.getByRole("menu");
-		// The favourite item is open to every viewer, so it shows the menu has rendered its items
-		await expect(menu.getByRole("menuitem", { name: "Remove from favourites" })).toBeVisible();
+		// The favorite item is open to every viewer, so it shows the menu has rendered its items
+		await expect(menu.getByRole("menuitem", { name: "Remove from favorites" })).toBeVisible();
 		for (const name of ["Transfer ownership", "Delete server", "Kill process"]) {
 			await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
 		}

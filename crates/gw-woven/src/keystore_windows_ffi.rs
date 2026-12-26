@@ -103,7 +103,7 @@ pub fn current_user_sid() -> io::Result<String> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: the call succeeded, so the buffer starts with an initialised TOKEN_USER whose SID
+    // SAFETY: the call succeeded, so the buffer starts with an initialized TOKEN_USER whose SID
     // pointer points into the same buffer, which is alive until the end of this function.
     let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     sid_to_string(sid)

@@ -11,6 +11,7 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | `just lint` | `scripts/ci/check-rust.sh` (fmt, clippy with `-D warnings`, cargo-deny) and `scripts/ci/check-web.sh` (typecheck, biome, eslint) |
 | `just test` | `scripts/ci/test-rust.sh` (nextest `ci` profile, doc tests) and `scripts/ci/test-web.sh` (vitest) |
 | `just check-structure` | `scripts/ci/check-structure.sh` (repository layout rules from [conventions](conventions.md)) |
+| `just check-spelling` | `scripts/ci/check-spelling.sh`: US English in every file and file name (see [conventions](conventions.md#language)) |
 | `just gen` | `scripts/ci/gen.sh`: regenerates the OpenAPI document and web types; CI checks for drift (see [api](api.md)) |
 | `just verify` | `just lint` then `just test` |
 | `just ci-ready` | `scripts/ci/ci-ready.sh`: the fast pre-push check of what changed (see below); `--full` is the one-off worst case |
@@ -55,7 +56,7 @@ crates/<crate>/tests/
 
 Defined in `.config/nextest.toml`.
 
-| Profile | Use | Behaviour |
+| Profile | Use | Behavior |
 | --- | --- | --- |
 | `default` | `cargo nextest run` locally | Stops at the first failure |
 | `ci` | `scripts/ci/test-rust.sh` and the pipeline | One retry per test (`test-rust.sh` prints a warning listing every test that passed only on a retry, and the JUnit report marks it flaky), runs every test despite failures, writes JUnit to `target/nextest/ci/junit.xml` |
@@ -79,12 +80,12 @@ just ci-ready --full [--runs N] [--cpus N] [--memory SIZE] [--codegen] [--window
 | Nothing | Nothing |
 | Files of one or more crates | `cargo fmt --check` and `clippy --all-targets --locked -D warnings` for those crates (`-p` each), then one nextest run (`ready` profile: no retries, no stress, SQLite only) and the doc tests of those crates |
 | Root `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` or `.config/` | Clippy for the whole workspace; fmt for the whole workspace only when `rustfmt.toml` or `rust-toolchain.toml` changed; cargo-deny when a manifest, the lockfile or `deny.toml` changed. Tests run only for crates that changed themselves: a whole-workspace test run is far over the budget and the pipeline covers it |
-| Anything | The structure check (`check-structure.sh`), on the host |
+| Anything | The structure check (`check-structure.sh`) and the spelling check (`check-spelling.sh`), on the host |
 | Markdown, `docs/` or `web/` | The docs link check (`check-docs.sh`), on the host |
 | A docs file a `docs_sync` test reads (`docs/dev/protocol.md`, `realtime.md`, `database.md`, `docs/user/configuration.md`, `permissions.md` for `gw-server`; `docs/dev/woven.md` for `gw-woven`) | That crate's `docs_sync` tests alone, unless the crate itself changed (its full test run covers them). Other docs changes build no test binary. The mapping is `docs_sync_files` in `ci-ready.sh`; keep it in step with the tests |
 | `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume); they run in the background while the Rust stages run, so a slow Rust stage cannot hide the web result |
 
-An interrupt (Ctrl+C, `timeout`, SIGTERM, SIGHUP) removes the container, and with `--postgres` the PostgreSQL container and network, before the script exits with 128 plus the signal number. Dependants of a changed crate are not tested; the pipeline does that. The structure and docs checks run on the host because reading every file through the container's bind mount is several times slower.
+An interrupt (Ctrl+C, `timeout`, SIGTERM, SIGHUP) removes the container, and with `--postgres` the PostgreSQL container and network, before the script exits with 128 plus the signal number. Dependents of a changed crate are not tested; the pipeline does that. The structure, spelling and docs checks run on the host because reading every file through the container's bind mount is several times slower.
 
 Every stage prints its duration and the run ends with `ci-ready PASS` or `ci-ready FAIL` (exit code 0 or 1). Measured on a 16 core Docker Desktop host with warm caches while another build ran on the same machine:
 
@@ -102,7 +103,7 @@ Measured on the same host with another build running: a cold cache with a `gw-se
 
 Use `--full` as a one-off to hunt a flaky test or before a release, never as a pre-push routine: a full pass takes about an hour (the Rust tests, three times through nextest stress mode, took 3620 s of 4138 s in the last pass). It starts the container with `--cpus 4 --memory 8g` and the `.rust-test-memory` variables, like the shared linux runner, and runs the CI scripts for the whole workspace:
 
-1. Rust lint: `check-rust.sh` (fmt, clippy `-D warnings`, cargo-deny) and `check-structure.sh`; `--codegen` adds `check-codegen.sh`
+1. Rust lint: `check-rust.sh` (fmt, clippy `-D warnings`, cargo-deny), `check-structure.sh` and `check-spelling.sh`; `--codegen` adds `check-codegen.sh`
 2. Rust tests: `test-rust.sh pipeline`, like the pipeline's `test:rust` job (one build, the doc tests, then the SQLite run), with the `ready` profile (no retries) and nextest `--stress-count N` (default 3), so the whole suite runs N times per backend; doc tests run once when no `--filter` is given
 3. Web tests: `test-web.sh`, once
 
@@ -134,7 +135,7 @@ docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_USER=gw_test -e POSTGRES_D
 
 `with_each_backend` runs every body on SQLite and then on PostgreSQL. `GW_TEST_SKIP_SQLITE=1` skips the SQLite run when `GW_TEST_PG_URL` is set; without a PostgreSQL URL it is ignored, so a body always runs on at least one backend. The PostgreSQL run of `test:rust` (`test-rust.sh pipeline`) sets it because the SQLite run before it, which unsets `GW_TEST_PG_URL`, already covers SQLite; the doc tests run once, before both. Tests that do not use `with_each_backend` run unchanged.
 
-The gw-server and gw-woven integration tests reuse the gw-db harness (`crates/gw-db/tests/support/harness.rs`, declared by path in their `tests/it/main.rs`) and honour `GW_TEST_PG_URL` too.
+The gw-server and gw-woven integration tests reuse the gw-db harness (`crates/gw-db/tests/support/harness.rs`, declared by path in their `tests/it/main.rs`) and honor `GW_TEST_PG_URL` too.
 
 ### PostgreSQL test databases
 
@@ -142,9 +143,9 @@ Every PostgreSQL body of `with_each_backend` gets its own database, copied from 
 
 1. The first test of a run creates the template `gw_tpl_<hash>` in the `GW_TEST_PG_URL` server, under a session advisory lock so concurrent test processes wait for one build. The hash covers the version and checksum of every PostgreSQL migration, so an added or edited migration gets a new template and a stale one is never reused
 2. The template is migrated into the `gw_test` schema (not `gameweaver`, so hard-coded schema names still fail), closed to connections and only then renamed to its final name; a build interrupted by a crash leaves a `gw_tpl_<hash>_build` database that the next build drops
-3. Each body runs on `CREATE DATABASE gw_test_<unix time>_<uuid> TEMPLATE gw_tpl_<hash> STRATEGY FILE_COPY` (FILE_COPY from PostgreSQL 15; about 2.5 times faster than the default WAL_LOG with durability off, measured with 16 concurrent copies) and the database is dropped with `WITH (FORCE)` afterwards, also when the body panics
+3. Each body runs on `CREATE DATABASE gw_test_<unix time>_<uuid> TEMPLATE gw_tpl_<hash> STRATEGY FILE_COPY` (FILE_COPY from PostgreSQL 15; about 2.5 times faster than the default WAL_LOG with durability off, measured with 16 concurrent copies) and the database is dropped with `WITH (FORCE)` afterward, also when the body panics
 
-A copy takes tens of milliseconds, while migrating a schema takes seconds and serialises across tests, because sqlx holds a per-database advisory lock while it migrates.
+A copy takes tens of milliseconds, while migrating a schema takes seconds and serializes across tests, because sqlx holds a per-database advisory lock while it migrates.
 
 The role in `GW_TEST_PG_URL` needs `CREATEDB` (the `POSTGRES_USER` of the official image, used by CI and the commands above, is a superuser). Without it, the harness falls back to migrating a `gw_test_<unix time>_<uuid>` schema in the `GW_TEST_PG_URL` database for every body, which is correct but slow.
 
@@ -311,7 +312,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 
 - Seeds are committed in `fuzz/corpus/<target>/` (small files built from the test fixtures); a run writes new inputs to `fuzz/work/`, which is not committed. Add a seed when a target needs a shape it cannot reach on its own.
 - The run uses the address sanitizer and needs a glibc host with a C++ compiler: libFuzzer crashes on musl, so `fuzz.sh` refuses to run on the default pipeline image or on Alpine. The pipeline job uses `FUZZ_IMAGE`; locally use a Linux or WSL host with `build-essential`, or `docker run --rm -it -v "$PWD":/src -w /src rust:1.100.1-bookworm bash scripts/ci/fuzz.sh run csr_parse`.
-- `fuzz:run` runs every target for 120 s on the scheduled pipeline, fails on the first crash and keeps `fuzz/artifacts/` for a week. Fuzz artifacts can hold hostile input: do not commit them. Minimise a crash with `cargo fuzz tmin`, fix the code and add the minimised input as a regression case in a unit or property test of the owning crate.
+- `fuzz:run` runs every target for 120 s on the scheduled pipeline, fails on the first crash and keeps `fuzz/artifacts/` for a week. Fuzz artifacts can hold hostile input: do not commit them. Minimize a crash with `cargo fuzz tmin`, fix the code and add the minimized input as a regression case in a unit or property test of the owning crate.
 - `gw-update` has a `fuzzing` feature that exposes the unsigned manifest parser to the targets and property tests. It is enabled only through a dev-dependency and the fuzz crate, and `scripts/ci/assert-release-features.sh` fails a dist build that enables it.
 - A new parser of untrusted input needs a property test, and a fuzz target when it can run on arbitrary bytes: add `fuzz/fuzz_targets/<name>.rs`, a `[[bin]]` entry in `fuzz/Cargo.toml` and seeds.
 

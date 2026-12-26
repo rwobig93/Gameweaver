@@ -4,7 +4,7 @@ pub mod api;
 pub mod app;
 pub mod audit;
 pub mod auth;
-pub mod catalogue;
+pub mod catalog;
 pub mod cli;
 pub mod cli_admin;
 pub mod cli_ip_rules;

@@ -86,7 +86,7 @@ impl Credentials {
     }
 }
 
-/// Why dialling the listener failed.
+/// Why dialing the listener failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialError {
     /// TCP or the TLS handshake failed.

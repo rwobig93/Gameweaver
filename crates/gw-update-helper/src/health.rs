@@ -51,7 +51,7 @@ pub enum Wait<T> {
     /// The component stopped during a restore.
     ComponentStopped,
     /// The helper was asked to stop; the attempt stays open for recover mode.
-    Cancelled,
+    Canceled,
 }
 
 /// Polls one component's spool.
@@ -95,7 +95,7 @@ impl Watcher<'_> {
                 return Wait::TimedOut;
             }
             if !self.sleep() {
-                return Wait::Cancelled;
+                return Wait::Canceled;
             }
         }
     }
@@ -125,7 +125,7 @@ impl Watcher<'_> {
                 }
             }
             if !self.sleep() {
-                return Wait::Cancelled;
+                return Wait::Canceled;
             }
         }
     }

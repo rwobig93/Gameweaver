@@ -3,7 +3,7 @@
 //!
 //! Reading needs `profile.view` and changing needs `profile.edit`, globally or granted on the
 //! profile; the creator of a shared profile owns it. A game's default profile is part of the
-//! catalogue, so changing it needs the global `game.manage` instead. Free-form extra
+//! catalog, so changing it needs the global `game.manage` instead. Free-form extra
 //! arguments and new resources in a shared profile need the global `settings.manage`.
 //! `GET` returns the version as an `ETag`; `PATCH` needs it back as `If-Match` or as
 //! `expected_version` and answers 412 `version_conflict` with the current profile otherwise.
@@ -32,7 +32,7 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalogue::profiles::{ProfileKind, ProfileLayers, ProfileRules, ProfileUsages};
+use crate::catalog::profiles::{ProfileKind, ProfileLayers, ProfileRules, ProfileUsages};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::{audit_actor, grant_owner_in};

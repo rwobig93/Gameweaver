@@ -22,7 +22,7 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use super::tokens::created;
 use crate::app::AppState;
 use crate::audit::AuditEvent;
-use crate::auth::accounts::normalise_username;
+use crate::auth::accounts::normalize_username;
 use crate::auth::stepup::{OperationGroup, require_fresh_mfa};
 use crate::auth::tokens::{ApiTokens, CreatedToken, NewToken, TokenView, require_session};
 use crate::auth::{now, timestamp};
@@ -161,7 +161,7 @@ async fn create(
     JsonBody(request): JsonBody<NewServiceAccount>,
 ) -> Result<(StatusCode, Json<ServiceAccountView>), ApiError> {
     require_fresh_mfa(&state, &authz, OperationGroup::UsersRoles).await?;
-    let username = normalise_username(&request.username)?;
+    let username = normalize_username(&request.username)?;
     let display_name = match request.display_name.as_deref().map(str::trim) {
         None | Some("") => username.clone(),
         Some(name)

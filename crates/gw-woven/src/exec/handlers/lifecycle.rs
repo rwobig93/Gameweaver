@@ -4,8 +4,8 @@
 //! succeeds without doing anything. The reconciler wraps them (per-server lock and the
 //! user's intent) and reports the resulting states.
 //!
-//! The runtime call runs in its own task, so a cancelled or aborted command never leaves a
-//! stop half done. A start can be cancelled before it launches; a stop, restart or kill
+//! The runtime call runs in its own task, so a canceled or aborted command never leaves a
+//! stop half done. A start can be canceled before it launches; a stop, restart or kill
 //! that has begun runs to the end. A kill never waits for anything.
 
 use std::sync::Arc;
@@ -87,8 +87,8 @@ impl Handler for Lifecycle {
                 }
             };
             let server = server(&state, server_id).await?;
-            if op == Op::Start && ctx.is_cancelled() {
-                return Err(CommandError::cancelled());
+            if op == Op::Start && ctx.is_canceled() {
+                return Err(CommandError::canceled());
             }
             let graceful = graceful.filter(|secs| *secs > 0).map_or_else(
                 || launch::graceful_timeout(&server),

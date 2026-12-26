@@ -20,7 +20,7 @@ export interface PermissionChecklistProps {
 	readOnly?: boolean;
 }
 
-/** Verbs of the permission catalogue as a checklist grouped by area, each named by what it allows. */
+/** Verbs of the permission catalog as a checklist grouped by area, each named by what it allows. */
 export function PermissionChecklist({ label, selected, onChange, editableVerbs, shownVerbs, showLabel = false, readOnly = false }: PermissionChecklistProps) {
 	const catalog = useQuery({ queryKey: queryKeys.admin.catalog(), queryFn: () => rolesApi.catalog(), retry: false, staleTime: 60_000 });
 	if (catalog.isPending) {

@@ -4,7 +4,7 @@ Audience: developers and coding agents. Who may do what: passwords, sessions, se
 
 ## Authentication and sessions
 
-User-facing behaviour is in [docs/user/security.md](../user/security.md) and [docs/user/accounts.md](../user/accounts.md). This section covers the design and the contracts other features build on.
+User-facing behavior is in [docs/user/security.md](../user/security.md) and [docs/user/accounts.md](../user/accounts.md). This section covers the design and the contracts other features build on.
 
 ### Where the code lives
 
@@ -66,7 +66,7 @@ Call `state.auth.audit(AuditEvent::new(action, actor)...)` from a handler or ser
 - `DbAuditSink` (`audit/sink.rs`) is the server's sink. `record` writes the `gw_audit` log line and pushes onto a bounded queue (4096) that one writer task drains in batches of up to 128 rows per transaction, retrying a failed batch twice. A full queue drops routine events and counts them (`dropped()`); security events (`AuditEvent::is_security`: any non-success outcome and the `auth.`, `user.`, `role.`, `grant.`, `token.`, `mfa.`, `setting.` and `ip_rule.` prefixes) wait up to 2 s on a helper task instead. `shutdown()` flushes and stops the writer and runs before the database closes
 - The recovery CLI runs in its own process and uses a `DbAuditSink` next to the stderr sink, flushed before exit, so its rows land in the same table
 - `LogAuditSink` and `StderrAuditSink` remain for tests and tools without a database; `FanoutAuditSink` combines sinks
-- Field changes go through `audit::diff::diff(entity, &before, &after)`. Secret fields are redacted by name: `ENTITY_SECRETS` lists them per entity type (add a line when an entity gets a secret field), and any field whose name contains `password`, `secret`, `token`, `hash`, `rcon`, `sealed` and similar is redacted regardless. The sink runs `diff::scrub` over `changes` again as a last defence. `diff::secret_changed(field)` builds the changes of a replaced secret when only the fact matters
+- Field changes go through `audit::diff::diff(entity, &before, &after)`. Secret fields are redacted by name: `ENTITY_SECRETS` lists them per entity type (add a line when an entity gets a secret field), and any field whose name contains `password`, `secret`, `token`, `hash`, `rcon`, `sealed` and similar is redacted regardless. The sink runs `diff::scrub` over `changes` again as a last defense. `diff::secret_changed(field)` builds the changes of a replaced secret when only the fact matters
 - The request id is attached from a task-local set by `telemetry::request_context`; events created outside a request carry none
 - Stored text is escaped (`escape_text`) and capped; the table has no CHECK on `actor_type` or `outcome`, schema changes are additive only (nullable columns or tables), and a trigger refuses `UPDATE`. `INSERT ... ON CONFLICT (id) DO NOTHING` lets a restore re-append rows
 - The recovery CLI is stored as actor type `system` with display `local-cli`; unauthenticated callers use type `anonymous`
@@ -100,7 +100,7 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 - Minting and revoking need a browser session, the target-account ceiling and step-up (`tokens` group). Lifetimes are 1 to 365 days (default 90), with at most 50 active tokens per account.
 - Failed bearer attempts are throttled per address (`Scope::Token`); the owner's account is never locked. Disabling an account revokes its tokens in the same transaction.
 - Audit actions `token.create`, `token.revoke` and `token.auth` (denied) carry the token id, never the token.
-- A token that keeps the owner's Admin role (its scopes cover every verb) is admin level: minting returns a `token_full_access` warning, token lists flag `admin_level`, and the `token.create` audit summary notes `admin_level`. Tokens still skip step-up; the UI must show the warning and ask for an acknowledgement.
+- A token that keeps the owner's Admin role (its scopes cover every verb) is admin level: minting returns a `token_full_access` warning, token lists flag `admin_level`, and the `token.create` audit summary notes `admin_level`. Tokens still skip step-up; the UI must show the warning and ask for an acknowledgment.
 
 ### Account emails
 
@@ -112,11 +112,11 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 
 ## Authorization
 
-User-facing behaviour is in [docs/user/permissions.md](../user/permissions.md). Every API route is deny by default: a route without a declared policy is refused, and a principal without a matching grant is refused.
+User-facing behavior is in [docs/user/permissions.md](../user/permissions.md). Every API route is deny by default: a route without a declared policy is refused, and a principal without a matching grant is refused.
 
 ### Where the code lives
 
-- `crates/gw-server/src/rbac/catalog.rs` - the verb catalogue and entity levels; append new verbs here
+- `crates/gw-server/src/rbac/catalog.rs` - the verb catalog and entity levels; append new verbs here
 - `crates/gw-server/src/rbac/routes.rs` - `Routes` builder, the route table and the guard middleware
 - `crates/gw-server/src/rbac/policy.rs` - `Policy` per route and `decide`, the single allow, deny or hide decision
 - `crates/gw-server/src/rbac/principal.rs` - `Principal`, `EffectiveGrants`, the `Authz` and `Authorized<V>` extractors
@@ -166,12 +166,12 @@ Endpoints that change another account (password reset, second-factor reset, sess
 
 ## IP rules
 
-User-facing behaviour, the settings and the recovery commands are in [docs/user/security.md](../user/security.md#limit-which-addresses-can-reach-gameweaver). This section covers where the filter sits and the decisions behind it.
+User-facing behavior, the settings and the recovery commands are in [docs/user/security.md](../user/security.md#limit-which-addresses-can-reach-gameweaver). This section covers where the filter sits and the decisions behind it.
 
 ### Where the code lives
 
 - `crates/gw-server/src/http/ipfilter.rs` - `enforce` middleware, `RuleSet` and `Verdict`, `IpFilter` (rule snapshot, hit counters, failure log, clock), automatic blocks, settings, the refresher task (`start`)
-- `crates/gw-server/src/client_ip.rs` - `ClientIpResolver` and `IpNet` (parsing, normalisation, containment)
+- `crates/gw-server/src/client_ip.rs` - `ClientIpResolver` and `IpNet` (parsing, normalization, containment)
 - `crates/gw-server/src/api/ipfilter.rs` - `GET`, `POST /api/v1/ip-rules` and `DELETE /api/v1/ip-rules/{id}` (`settings.manage`), the lockout guard
 - `crates/gw-server/src/cli_ip_rules.rs` - `gw-server ip-rules list|clear|allow`
 - `crates/gw-db/src/repo/ip_rules.rs` - the `ip_rules` table
@@ -193,8 +193,8 @@ User-facing behaviour, the settings and the recovery commands are in [docs/user/
 | Precedence | Local, then deny (manual or automatic), then allowlist mode; deny wins over allow | Deny by default: a deny can carve a range out of an allowed network, and no allow rule can lift a block |
 | Missing peer address | Refused once any rule exists | Fail closed; production always attaches `ConnectInfo` |
 | Refusal body | `403` with the generic `forbidden` code and message | Says nothing about the rules or the address |
-| Mapped ranges | An IPv4-mapped IPv6 range with a prefix under 96 is rejected at parse time (`IpNet::from_str`, `IpNet::with_prefix`) | Peers are canonicalised to IPv4 before matching, so such a range could neither match its own address nor be read as IPv4 without widening it; rejecting never changes what a rule matches |
-| Rule storage | One row per `(cidr, action)`, `cidr` normalised (host bits cleared, IPv4-mapped IPv6 as IPv4) | Equal ranges compare and deduplicate; matching never depends on how a range was typed |
+| Mapped ranges | An IPv4-mapped IPv6 range with a prefix under 96 is rejected at parse time (`IpNet::from_str`, `IpNet::with_prefix`) | Peers are canonicalized to IPv4 before matching, so such a range could neither match its own address nor be read as IPv4 without widening it; rejecting never changes what a rule matches |
+| Rule storage | One row per `(cidr, action)`, `cidr` normalized (host bits cleared, IPv4-mapped IPv6 as IPv4) | Equal ranges compare and deduplicate; matching never depends on how a range was typed |
 | Rule cache | An `Arc<RuleSet>` snapshot swapped after every API change and every 10 s refresh, which also flushes hit counters and deletes expired manual rules and automatic rules expired more than a day ago | No database read per request; changes from the CLI process apply within one refresh; expiry is checked against the clock on each request, so it is exact |
 | Automatic blocks | Login failures (wrong credentials or throttled) and refused registrations (`400`, `429`) are counted per address, IPv6 per /64, in a sliding window kept in memory (at most 50,000 addresses); the failure past the threshold upserts a deny for the address's `/32` or `/64` | Failures are counted in the API handlers after the sign-in throttle decided, so one place sees both; the per-/64 key matches the throttle's keying |
 | Repeat offenders | The automatic row is kept for a day after it expires; a new block within that day doubles the last block's length, up to `security.autoblock.max_block_secs` | Persistent attackers get longer blocks without a separate history table |
@@ -209,7 +209,7 @@ Creating or removing a rule needs a fresh second factor in the `users_roles` ste
 
 ### Tests
 
-- `crates/gw-server/src/http/ipfilter.rs` and `client_ip.rs` unit tests: precedence, expiry, normalisation, /64 keying, the failure window and doubling
+- `crates/gw-server/src/http/ipfilter.rs` and `client_ip.rs` unit tests: precedence, expiry, normalization, /64 keying, the failure window and doubling
 - `crates/gw-server/tests/it/ip_rules.rs`: deny and allowlist enforcement before routing, spoofed forwarding headers from untrusted peers, trusted-proxy forwarding, the 21st failure creating a block that expires on time on a paused clock, the lockout guard, input validation, the CLI against a running refresher, and the `authz_cases` rows
 - `crates/gw-server/tests/it/ip_rules_local_proxy.rs` (captures the log, nextest only): a forwarded request from loopback in allowlist mode is refused, raises `proxy_misconfigured` and logs the warning
 - `crates/gw-db/tests/it/ip_rules_repo.rs`: `IpRuleRepo` conformance on both backends

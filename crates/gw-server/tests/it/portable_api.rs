@@ -376,7 +376,7 @@ async fn export_then_import_round_trips_to_an_equal_definition() {
 
 fn bundle(games: &[Value]) -> Value {
     json!({
-        "format": "gameweaver-catalogue", "schema_version": 1,
+        "format": "gameweaver-catalog", "schema_version": 1,
         "generated_at": "2026-01-01T00:00:00.000Z", "source_instance": "test", "games": games,
     })
 }
@@ -413,7 +413,7 @@ async fn a_dry_run_changes_nothing() {
             "definition": { "schema_version": 1 },
         });
         for (name, document, who) in [
-            ("catalogue", bundle(&[extra_game("extra-game")]), Who::Admin),
+            ("catalog", bundle(&[extra_game("extra-game")]), Who::Admin),
             ("game", game_doc, Who::Admin),
             ("legacy", legacy, Who::Admin),
             ("shared", shared, Who::Operator),
@@ -539,7 +539,7 @@ async fn imports_accept_gzip_and_enforce_the_size_caps() {
         assert!(body.contains("extra-game"));
 
         // The cap counts decompressed bytes.
-        set(&settings, "catalogue.max_import_bytes", json!(1024)).await;
+        set(&settings, "catalog.max_import_bytes", json!(1024)).await;
         let padded = bundle(&[json!({
             "slug": "padded", "name": "Padded", "source_kind": "manual",
             "metadata": { "description": "a".repeat(3000), "supports_linux": true },
@@ -554,7 +554,7 @@ async fn imports_accept_gzip_and_enforce_the_size_caps() {
         assert!(body.contains("payload_too_large"));
 
         // A profile document over profiles.max_file_bytes is refused.
-        set(&settings, "catalogue.max_import_bytes", json!(1_000_000)).await;
+        set(&settings, "catalog.max_import_bytes", json!(1_000_000)).await;
         set(&settings, "profiles.max_file_bytes", json!(1024)).await;
         let big = json!({
             "kind": "gameweaver-profile", "schema_version": 1,

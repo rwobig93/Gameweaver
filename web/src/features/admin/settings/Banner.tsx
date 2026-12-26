@@ -8,7 +8,7 @@ export interface BannerProps {
 	/** Accessible name of the region. */
 	label: string;
 	level: BannerLevel;
-	/** Markdown from the server; rendered only through the sanitiser's `banner` profile. */
+	/** Markdown from the server; rendered only through the sanitizer's `banner` profile. */
 	markdown?: string;
 	/** Plain content for built-in notices; used instead of `markdown`. */
 	children?: ReactNode;

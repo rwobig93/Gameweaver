@@ -32,7 +32,7 @@ export function ServiceAccountDialog() {
 			onOpenChange={setOpen}
 			trigger={<Button intent="neutral">New service account</Button>}
 			title="New service account"
-			description="A service account signs in with API tokens only. Give it a role afterwards, then issue a token."
+			description="A service account signs in with API tokens only. Give it a role afterward, then issue a token."
 		>
 			<form onSubmit={submit} className={classes.form}>
 				<TextField

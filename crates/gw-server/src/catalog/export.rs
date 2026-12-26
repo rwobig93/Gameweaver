@@ -1,8 +1,8 @@
-//! Sharing the catalogue between instances: the versioned bundle format, the exporter behind
+//! Sharing the catalog between instances: the versioned bundle format, the exporter behind
 //! the `changes` and `export` routes, and the importer that the import route and the upstream
 //! job share.
 //!
-//! A bundle is JSON (`format` `gameweaver-catalogue`, `schema_version` 1) with one entry per
+//! A bundle is JSON (`format` `gameweaver-catalog`, `schema_version` 1) with one entry per
 //! game: identity, Steam ids, metadata and the default profile (a `gw-gamedef` definition).
 //! It holds no secrets: definitions carry placeholder templates, never values, and servers,
 //! hosts, files and version history are not part of it.
@@ -35,7 +35,7 @@ use crate::error::ApiError;
 use crate::settings::{SettingDef, Settings, SettingsRegistry};
 
 /// Value of the `format` field of every bundle.
-pub const FORMAT: &str = "gameweaver-catalogue";
+pub const FORMAT: &str = "gameweaver-catalog";
 /// The only bundle schema version this server reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
 /// How far back `changes` looks without a `since`.
@@ -43,9 +43,9 @@ pub const DEFAULT_WINDOW_HOURS: i64 = 26;
 /// Most games a bundle may hold.
 pub const MAX_BUNDLE_GAMES: usize = 10_000;
 /// Setting that lets anonymous callers read `changes` and `export`.
-pub const PUBLIC_EXPORT_SETTING: &str = "catalogue.public_export";
+pub const PUBLIC_EXPORT_SETTING: &str = "catalog.public_export";
 /// Setting capping the size of an import bundle after decompression.
-pub const MAX_IMPORT_SETTING: &str = "catalogue.max_import_bytes";
+pub const MAX_IMPORT_SETTING: &str = "catalog.max_import_bytes";
 /// Default of [`MAX_IMPORT_SETTING`].
 pub const DEFAULT_MAX_IMPORT_BYTES: i64 = 16 * 1024 * 1024;
 /// Most slugs `export` accepts in one request.
@@ -60,7 +60,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
         SettingDef::boolean(
             PUBLIC_EXPORT_SETTING,
             false,
-            "Let anyone without an account read the catalogue changes and export routes",
+            "Let anyone without an account read the catalog changes and export routes",
         )
         .admin_only(),
     );
@@ -71,14 +71,14 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
             max: 256 * 1024 * 1024,
         },
         serde_json::json!(DEFAULT_MAX_IMPORT_BYTES),
-        "Largest catalogue import bundle in bytes, measured after decompression; also the largest upload body, compressed or not",
+        "Largest catalog import bundle in bytes, measured after decompression; also the largest upload body, compressed or not",
     ));
 }
 
-/// A catalogue bundle.
+/// A catalog bundle.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Bundle {
-    /// Always `gameweaver-catalogue`.
+    /// Always `gameweaver-catalog`.
     pub format: &'static str,
     /// Always 1.
     pub schema_version: u32,
@@ -171,7 +171,7 @@ pub enum BundleError {
     /// The bundle is larger than the cap, compressed or not.
     #[error("the bundle is larger than {0} bytes")]
     TooLarge(u64),
-    /// The bundle is not a readable catalogue bundle.
+    /// The bundle is not a readable catalog bundle.
     #[error("{0}")]
     Invalid(String),
 }
@@ -219,7 +219,7 @@ impl RawBundle {
             return Err(BundleError::TooLarge(cap));
         }
         let head: BundleHead = serde_json::from_slice(&text)
-            .map_err(|e| BundleError::Invalid(format!("not a catalogue bundle: {e}")))?;
+            .map_err(|e| BundleError::Invalid(format!("not a catalog bundle: {e}")))?;
         if head.format != FORMAT {
             return Err(BundleError::Invalid(format!("format: must be {FORMAT}")));
         }
@@ -287,7 +287,7 @@ async fn all_games(db: &Db) -> Result<Vec<GameRow>, ApiError> {
     }
 }
 
-/// Reads games out of the catalogue into bundles.
+/// Reads games out of the catalog into bundles.
 #[derive(Debug, Clone)]
 pub struct Exporter {
     db: Db,
@@ -380,7 +380,7 @@ impl Exporter {
 /// One game the import accepted.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImportEntry {
-    /// The game's slug in this catalogue.
+    /// The game's slug in this catalog.
     pub slug: String,
     /// The game's name.
     pub name: String,
@@ -447,7 +447,7 @@ pub(super) struct GameKeys<'a> {
     pub app_id: Option<i64>,
 }
 
-/// What a document's game is in the catalogue.
+/// What a document's game is in the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Found {
     /// No game here.
@@ -560,7 +560,7 @@ impl Index {
     }
 }
 
-/// Writes bundle games into the catalogue.
+/// Writes bundle games into the catalog.
 pub struct Importer {
     db: Db,
     images: ImagePolicy,
@@ -721,7 +721,7 @@ impl Importer {
             .await
             .map_err(|e| match e {
                 gw_db::DbError::Conflict | gw_db::DbError::VersionConflict => {
-                    ApiError::Conflict("the catalogue changed during the import; try again".into())
+                    ApiError::Conflict("the catalog changed during the import; try again".into())
                 }
                 gw_db::DbError::SystemInUse(system) => system_in_use(system),
                 other => ApiError::internal(other),
@@ -792,7 +792,7 @@ impl Importer {
             Found::None => None,
             Found::One(at) => Some(at),
             Found::Several => {
-                problems.push("matches several games in the catalogue".into());
+                problems.push("matches several games in the catalog".into());
                 None
             }
         };
@@ -801,7 +801,7 @@ impl Importer {
             && Some(existing.source_kind.as_str()) != source.map(GameSource::as_str)
         {
             problems.push(format!(
-                "source_kind: the catalogue's {} game cannot change source",
+                "source_kind: the catalog's {} game cannot change source",
                 existing.slug
             ));
         }
@@ -848,7 +848,7 @@ impl Importer {
             Some(existing) => SqlProfileRepo::new(self.db.clone())
                 .default_for_game(&existing.id)
                 .await
-                .map_err(|e| vec![format!("the catalogue cannot be read: {e}")])?,
+                .map_err(|e| vec![format!("the catalog cannot be read: {e}")])?,
             None => None,
         };
         if let (Some(document), Some(current), false) =

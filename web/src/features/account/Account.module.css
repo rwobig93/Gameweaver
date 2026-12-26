@@ -76,7 +76,7 @@
 		}
 	}
 
-	/* The previewed theme paints its own page: these resolve against the colours set on this element */
+	/* The previewed theme paints its own page: these resolve against the colors set on this element */
 	.preview {
 		display: flex;
 		flex-direction: column;

@@ -14,9 +14,9 @@ use harness::with_each_backend;
 use serde_json::Value;
 use woven_support::rig;
 
-const LIST: &str = "/api/v1/catalogue/builtins";
-const MINECRAFT: &str = "/api/v1/catalogue/builtins/minecraft-java";
-const UNKNOWN: &str = "/api/v1/catalogue/builtins/no-such-game";
+const LIST: &str = "/api/v1/catalog/builtins";
+const MINECRAFT: &str = "/api/v1/catalog/builtins/minecraft-java";
+const UNKNOWN: &str = "/api/v1/catalog/builtins/no-such-game";
 
 async fn send(world: &World, who: Who, method: Method, path: &str) -> (StatusCode, Value) {
     let mut call = Call::new(method, path).ip(95);

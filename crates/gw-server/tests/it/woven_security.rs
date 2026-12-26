@@ -244,7 +244,7 @@ async fn refused_tokens_cost_the_same_time() {
         let by_relative = |a: &&ClassTimes, b: &&ClassTimes| a.relative.total_cmp(&b.relative);
         let quickest = times.iter().min_by(by_relative).unwrap();
         let slowest = times.iter().max_by(by_relative).unwrap();
-        // Load on a shared machine can stretch the spread but favours no class, so a class
+        // Load on a shared machine can stretch the spread but favors no class, so a class
         // that takes another path is both further off and consistently first or last.
         let spread = slowest.relative / quickest.relative - 1.0;
         let consistent =

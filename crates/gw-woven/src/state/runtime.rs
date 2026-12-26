@@ -61,9 +61,9 @@ pub struct RuntimeRecord {
     pub shim_created_at: Option<i64>,
     /// Windows: the per-server job name.
     pub job_name: Option<String>,
-    /// Shim build, once it has dialled.
+    /// Shim build, once it has dialed.
     pub shim_version: Option<String>,
-    /// Shim IPC protocol version, once it has dialled.
+    /// Shim IPC protocol version, once it has dialed.
     pub shim_protocol: Option<i64>,
     /// Name of the sealed IPC secret in `runtime_secrets`; set by the repository.
     pub ipc_secret_name: String,
@@ -485,7 +485,7 @@ impl RuntimeRepo {
     }
 
     /// Store the last console sequence number received on `channel`; it never moves
-    /// backwards.
+    /// backward.
     pub async fn set_console_seq(&self, channel: &str, seq: i64) -> Result<(), StateError> {
         self.exec_both(
             "UPDATE server_runtime SET console_seq = MAX(console_seq, ?2) WHERE server_id = ?1",

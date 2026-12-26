@@ -82,7 +82,7 @@ const FINISHED_BUFFER: usize = 256;
 /// Which verb cancels a command of a kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelRule {
-    /// The kind cannot be cancelled (409).
+    /// The kind cannot be canceled (409).
     No,
     /// This verb on the command's server.
     Server(Verb),
@@ -417,8 +417,8 @@ pub struct ExpiryReport {
     pub requeued: u64,
     /// Commands that expired.
     pub expired: u64,
-    /// Commands cancelled because a cancellation was waiting.
-    pub cancelled: u64,
+    /// Commands canceled because a cancellation was waiting.
+    pub canceled: u64,
     /// The job skipped its work because Woven ingest is closed.
     pub paused: bool,
 }
@@ -719,7 +719,7 @@ impl CommandService {
         }
     }
 
-    /// Cancel the command `id` for `authz`: a queued command is cancelled at once, an active
+    /// Cancel the command `id` for `authz`: a queued command is canceled at once, an active
     /// one gets a `cancel` command for Woven. Asking again is a no-op.
     pub async fn cancel(
         self: &Arc<Self>,
@@ -734,8 +734,8 @@ impl CommandService {
             CancelRule::No => {
                 return Err(coded(
                     axum::http::StatusCode::CONFLICT,
-                    "not_cancellable",
-                    "this activity cannot be cancelled",
+                    "not_cancelable",
+                    "this activity cannot be canceled",
                 ));
             }
             CancelRule::Server(verb) => authz.authorize(verb, Some(&scope_of(&row)))?,
@@ -765,7 +765,7 @@ impl CommandService {
                     &row,
                     &[states::QUEUED],
                     Finish {
-                        state: states::CANCELLED,
+                        state: states::CANCELED,
                         at: at_text(now()),
                         error_code: None,
                         message: None,
@@ -777,7 +777,7 @@ impl CommandService {
                 .await
                 .map_err(ApiError::internal)?;
             if done {
-                audit(&format!("cancelled queued {}", row.kind));
+                audit(&format!("canceled queued {}", row.kind));
                 return self.reload(&row.id).await;
             }
         }
@@ -802,7 +802,7 @@ impl CommandService {
             audit(&format!("asked Woven to cancel {}", row.kind));
         }
         let current = self.reload(&row.id).await?;
-        if states::OPEN.contains(&current.state.as_str()) || current.state == states::CANCELLED {
+        if states::OPEN.contains(&current.state.as_str()) || current.state == states::CANCELED {
             Ok(current)
         } else {
             Err(finished())
@@ -810,7 +810,7 @@ impl CommandService {
     }
 
     /// Cancel the open command `id` on the server's own behalf, for work whose purpose is
-    /// gone (its server was deleted): a queued command is cancelled at once, an active one
+    /// gone (its server was deleted): a queued command is canceled at once, an active one
     /// gets a `cancel` command for Woven. A command that finished is left alone.
     pub async fn cancel_unneeded(
         self: &Arc<Self>,
@@ -830,7 +830,7 @@ impl CommandService {
                     &row,
                     &[states::QUEUED],
                     Finish {
-                        state: states::CANCELLED,
+                        state: states::CANCELED,
                         at: at_text(now()),
                         error_code: None,
                         message: None,
@@ -845,7 +845,7 @@ impl CommandService {
                 self.auth.audit(
                     AuditEvent::new("command.cancel", actor.audit())
                         .target("command", row.id.clone())
-                        .summary(format!("cancelled queued {}", row.kind)),
+                        .summary(format!("canceled queued {}", row.kind)),
                 );
                 return Ok(());
             }
@@ -1212,7 +1212,7 @@ impl CommandService {
                 (states::FAILED, Some(code.clone()), Some(message.clone()))
             }
             Outcome::Succeeded => (states::SUCCEEDED, None, None),
-            Outcome::Cancelled => (states::CANCELLED, None, None),
+            Outcome::Canceled => (states::CANCELED, None, None),
         };
         let stored = result.data.as_ref().filter(|d| {
             matches!(
@@ -1399,14 +1399,14 @@ impl CommandService {
         };
         if row.state != states::QUEUED && !deadline_passed && row.attempt < row.max_attempts {
             if self.repo.cancel_of(&row.id).await?.is_some() {
-                let cancelled = Finish {
-                    state: states::CANCELLED,
+                let canceled = Finish {
+                    state: states::CANCELED,
                     error_code: None,
                     message: None,
                     ..expire
                 };
-                if self.finish(row, from, cancelled, None).await? {
-                    report.cancelled += 1;
+                if self.finish(row, from, canceled, None).await? {
+                    report.canceled += 1;
                 }
                 return Ok(());
             }
@@ -1529,8 +1529,8 @@ impl Job for LeaseExpiry {
                 return Ok(JobReport::new("paused while Woven ingest is closed"));
             }
             Ok(JobReport::new(format!(
-                "{} requeued, {} expired, {} cancelled",
-                report.requeued, report.expired, report.cancelled
+                "{} requeued, {} expired, {} canceled",
+                report.requeued, report.expired, report.canceled
             )))
         })
     }

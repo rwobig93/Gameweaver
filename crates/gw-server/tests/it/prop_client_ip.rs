@@ -52,12 +52,12 @@ proptest! {
     }
 
     #[test]
-    fn display_round_trips_and_normalising_is_stable(net in net()) {
+    fn display_round_trips_and_normalizing_is_stable(net in net()) {
         let printed = net.to_string();
         prop_assert_eq!(printed.parse::<IpNet>().unwrap(), net);
-        let normal = net.normalised();
-        prop_assert_eq!(normal.normalised(), normal);
-        prop_assert_eq!(normal.to_string().parse::<IpNet>().unwrap().normalised(), normal);
+        let normal = net.normalized();
+        prop_assert_eq!(normal.normalized(), normal);
+        prop_assert_eq!(normal.to_string().parse::<IpNet>().unwrap().normalized(), normal);
         prop_assert!(net.contains(net.addr()));
         prop_assert!(normal.contains(normal.addr()));
         prop_assert!(net.covers(&net));

@@ -39,7 +39,7 @@ export function formatDateTime(value: string | null | undefined): string {
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
 
-/** Mirrors the server's check of port ranges; returns the normalised text or an error message. */
+/** Mirrors the server's check of port ranges; returns the normalized text or an error message. */
 export function checkPortRanges(raw: string): { ok: true; value: string } | { ok: false; message: string } {
 	const bad = { ok: false, message: `Use comma-separated ports or ranges between ${MIN_PORT} and ${MAX_PORT}, such as 27015-27050,7777` } as const;
 	const text = raw.replace(/\s+/g, "");

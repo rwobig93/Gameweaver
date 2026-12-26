@@ -2,7 +2,7 @@
 //! operating system generator through `getrandom`.
 //!
 //! aws-lc-rs only runs the cipher here; its own random generator is not used. aws-lc keeps a
-//! per-thread DRBG that is zeroised at process exit, and on Windows a thread that still draws
+//! per-thread DRBG that is zeroized at process exit, and on Windows a thread that still draws
 //! from it while the process exits makes aws-lc abort the whole process
 //! (`STATUS_STACK_BUFFER_OVERRUN`). The OS generator has no such shutdown state.
 

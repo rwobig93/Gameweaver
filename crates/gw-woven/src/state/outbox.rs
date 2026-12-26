@@ -52,7 +52,7 @@ pub struct OutboxRow {
     pub id: i64,
     /// Droppability.
     pub class: OutboxClass,
-    /// The serialised message body (`{"type", "data"}`); the connection wraps it in a fresh
+    /// The serialized message body (`{"type", "data"}`); the connection wraps it in a fresh
     /// envelope each time it is sent.
     pub envelope_json: String,
     /// Unix seconds when queued.

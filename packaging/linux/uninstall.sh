@@ -82,7 +82,7 @@ confirm() {
     case $answer in
     y | Y | yes | YES) return 0 ;;
     esac
-    die "cancelled"
+    die "canceled"
 }
 
 other_installed() {

@@ -302,7 +302,7 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 			{eulaRequired ? (
 				<Stack gap="sm">
 					<Checkbox
-						label={`I accept the end user licence agreement of ${game?.name ?? "this game"}`}
+						label={`I accept the end user license agreement of ${game?.name ?? "this game"}`}
 						checked={values.eulaAccepted}
 						error={errors.eulaAccepted}
 						onCheckedChange={(eulaAccepted) => change({ eulaAccepted })}

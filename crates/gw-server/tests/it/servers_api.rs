@@ -1,5 +1,5 @@
 //! The game servers API: create with its guards and effects, actions and desired state,
-//! settings with optimistic concurrency, write-only passwords, favourites, private servers,
+//! settings with optimistic concurrency, write-only passwords, favorites, private servers,
 //! deletion through Woven, state reports from Woven, and the allow, deny and not-found rows of
 //! every route.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -27,8 +27,8 @@ use gw_protocol::browser::EventPayload;
 use gw_protocol::command::CommandKind;
 use gw_protocol::envelope::Body;
 use gw_protocol::event::{Event, Outcome, ServerRunState};
-use gw_server::catalogue::games::GameUsage;
-use gw_server::catalogue::profiles::ProfileUsage;
+use gw_server::catalog::games::GameUsage;
+use gw_server::catalog::profiles::ProfileUsage;
 use gw_server::error::ApiError;
 use gw_server::events::Topic;
 use gw_server::rbac::Level;
@@ -648,7 +648,7 @@ async fn actions_set_the_desired_state_and_queue_commands() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_queued_kill_cannot_be_cancelled() {
+async fn a_queued_kill_cannot_be_canceled() {
     with_each_backend(|db, _| async move {
         let world = setup(db).await;
         let path = format!("{}/kill", server_path(&world.entities.server_own));
@@ -829,7 +829,7 @@ fn ids(page: &Value) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn favourites_and_private_servers_in_lists() {
+async fn favorites_and_private_servers_in_lists() {
     with_each_backend(|db, _| async move {
         let world = setup(db).await;
         let own = world.entities.server_own.clone();
@@ -856,7 +856,7 @@ async fn favourites_and_private_servers_in_lists() {
         assert_eq!(
             ids(&page),
             std::slice::from_ref(&own),
-            "a favourite the caller does not own"
+            "a favorite the caller does not own"
         );
         assert_eq!(page["items"][0]["favorite"], true);
         let (_, page) = send(
@@ -1626,14 +1626,14 @@ async fn a_game_keeps_the_system_its_servers_run_on() {
         // An import, and so the upstream job, is held to the same rule.
         let bundle = |windows: bool, linux: bool| {
             json!({
-                "format": "gameweaver-catalogue", "schema_version": 1,
+                "format": "gameweaver-catalog", "schema_version": 1,
                 "generated_at": OLD, "source_instance": "test",
                 "games": [{ "slug": "server-game", "name": "Server Game", "source_kind": "manual",
                     "metadata": { "supports_windows": windows, "supports_linux": linux } }],
             })
         };
         for dry in ["?dry_run=true", ""] {
-            let import = format!("/api/v1/catalogue/import{dry}");
+            let import = format!("/api/v1/catalog/import{dry}");
             let (_, report) = send(
                 &world,
                 Who::Admin,

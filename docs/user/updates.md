@@ -4,6 +4,23 @@ Audience: people who run a Gameweaver server or a host with Woven.
 
 This page shows how to update and roll back Gameweaver and Woven, and where updates come from.
 
+## Version 0.1.0 cannot be updated
+
+Later versions need a fresh installation of the server and of every host. They do not read the data of 0.1.0:
+
+- An update from 0.1.0 rolls back by itself, or the server does not start. The log says that a fresh installation is needed. The old database is left unchanged
+- A host with Woven 0.1.0 cannot connect to a newer server. Its log says that the server requires a newer Woven
+- A catalog exported by 0.1.0 cannot be imported
+
+To move to a newer version:
+
+1. Copy the worlds and game server files you want to keep to a place outside the Gameweaver folders. Uninstalling Woven with its data deletes them
+2. Uninstall Woven on every host with its data, see [uninstall Woven](install-woven.md#uninstall)
+3. Uninstall the server with its data, see [Linux](install-server-linux.md#uninstall) or [Windows](install-server-windows.md#uninstall). With Docker, start with an empty `data` folder. With PostgreSQL, use an empty database
+4. Install the new version, then add your hosts, games and servers again
+
+Update normally from every later version.
+
 ## Update the server from the web UI
 
 You need the `system.update` permission. Admins have it.

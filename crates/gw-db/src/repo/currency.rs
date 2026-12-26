@@ -1,4 +1,4 @@
-//! The server tokens ledger: signed transactions, their materialised balances and the cost
+//! The server tokens ledger: signed transactions, their materialized balances and the cost
 //! of one server per game.
 //!
 //! Every method runs in the caller's transaction so a balance change and its ledger row

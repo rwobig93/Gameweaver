@@ -5,7 +5,7 @@ describe("parseAnsi", () => {
 		expect(parseAnsi("hello")).toEqual([{ text: "hello", classes: [] }]);
 	});
 
-	it("maps 16 colours, bold and underline", () => {
+	it("maps 16 colors, bold and underline", () => {
 		expect(parseAnsi("\u001b[1;31mred\u001b[0m plain \u001b[4;92mgreen\u001b[24m!")).toEqual([
 			{ text: "red", classes: ["fg-1", "bold"] },
 			{ text: " plain ", classes: [] },
@@ -14,14 +14,14 @@ describe("parseAnsi", () => {
 		]);
 	});
 
-	it("maps background colours and resets with an empty parameter list", () => {
+	it("maps background colors and resets with an empty parameter list", () => {
 		expect(parseAnsi("\u001b[44mblue\u001b[m x")).toEqual([
 			{ text: "blue", classes: ["bg-4"] },
 			{ text: " x", classes: [] },
 		]);
 	});
 
-	it("folds 256 colours and truecolour onto the base tokens", () => {
+	it("folds 256 colors and truecolor onto the base tokens", () => {
 		expect(parseAnsi("\u001b[38;5;9mA")).toEqual([{ text: "A", classes: ["fg-9"] }]);
 		expect(indexedToBase(196)).toBe(9);
 		expect(indexedToBase(232)).toBe(0);

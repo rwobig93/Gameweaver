@@ -84,7 +84,7 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 		mutationFn: (body: VersionCheckSetup) => gamesApi.saveVersionCheck(gameId, body),
 		onSuccess: (saved) => {
 			setServerError(null);
-			client.setQueryData(queryKeys.catalogue.versionCheck(gameId), saved);
+			client.setQueryData(queryKeys.catalog.versionCheck(gameId), saved);
 			toast({ title: "Version check saved", tone: "success" });
 		},
 		onError: (error) => setServerError(describeError(error).message),
@@ -174,7 +174,7 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 
 /** Loads the version check of a manual game and shows its form with the tester. */
 export function VersionCheckForm({ gameId }: { gameId: string }) {
-	const check = useQuery({ queryKey: queryKeys.catalogue.versionCheck(gameId), queryFn: () => gamesApi.versionCheck(gameId) });
+	const check = useQuery({ queryKey: queryKeys.catalog.versionCheck(gameId), queryFn: () => gamesApi.versionCheck(gameId) });
 	if (check.isPending) {
 		return (
 			<div role="status" aria-label="Loading version check">

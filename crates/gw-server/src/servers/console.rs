@@ -682,7 +682,7 @@ fn rcon_code(code: &str) -> &'static str {
         "rcon_timeout" => "rcon_timeout",
         "rcon_protocol" => "rcon_protocol",
         "unknown_server" => "unknown_server",
-        "cancelled" => "cancelled",
+        "canceled" => "canceled",
         _ => "rcon_failed",
     }
 }

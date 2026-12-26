@@ -100,18 +100,18 @@ describe("DashboardPage", () => {
 		await userEvent.click(within(attention).getByRole("button", { name: "Restart Beta" }));
 		expect(act1).toHaveBeenCalledWith("s2", "restart");
 
-		const favourites = (await screen.findByRole("heading", { name: "Favourites" })).closest("section") as HTMLElement;
-		expect(within(favourites).getByText("Alpha")).toBeInTheDocument();
-		expect(within(favourites).queryByText("Beta")).toBeNull();
-		expect(within(favourites).getByText("Running")).toBeInTheDocument();
-		expect(within(favourites).getByRole("button", { name: "Stop Alpha" })).toBeInTheDocument();
+		const favorites = (await screen.findByRole("heading", { name: "Favorites" })).closest("section") as HTMLElement;
+		expect(within(favorites).getByText("Alpha")).toBeInTheDocument();
+		expect(within(favorites).queryByText("Beta")).toBeNull();
+		expect(within(favorites).getByText("Running")).toBeInTheDocument();
+		expect(within(favorites).getByRole("button", { name: "Stop Alpha" })).toBeInTheDocument();
 		expect(await screen.findByText("CPU 40%")).toBeInTheDocument();
 	});
 
-	it("asks favourites only for favourited servers", async () => {
+	it("asks favorites only for favorited servers", async () => {
 		stub({});
 		render(wrap(<DashboardPage />));
-		await screen.findByText("Mark a server as a favourite to pin it here.");
+		await screen.findByText("Mark a server as a favorite to pin it here.");
 		expect(dashboardApi.servers).toHaveBeenCalledWith("favorites");
 		expect(dashboardApi.servers).toHaveBeenCalledWith("owned");
 	});

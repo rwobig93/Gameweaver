@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe("MetricsPanel", () => {
-	it("names each chart, summarises it and hides network when unavailable", async () => {
+	it("names each chart, summarizes it and hides network when unavailable", async () => {
 		vi.spyOn(metricsApi, "history").mockResolvedValue(history());
 		render(wrap(<MetricsPanel serverId="s1" />));
 		expect(await screen.findByRole("img", { name: "CPU use" })).toBeInTheDocument();

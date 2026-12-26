@@ -115,7 +115,7 @@ pub fn secret_changed(field: &str) -> Value {
     serde_json::json!({ field: { "before": REDACTED, "after": REDACTED } })
 }
 
-/// Redact secret-looking fields anywhere inside free-form `changes`, as a last defence for
+/// Redact secret-looking fields anywhere inside free-form `changes`, as a last defense for
 /// events built without [`diff`].
 pub fn scrub(value: &mut Value) {
     match value {

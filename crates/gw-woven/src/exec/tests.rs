@@ -400,11 +400,11 @@ fn counting(registry: &mut HandlerRegistry, kind: &'static str) -> Arc<AtomicU32
     runs
 }
 
-/// A handler that waits until cancelled, then returns `cancelled`.
+/// A handler that waits until canceled, then returns `canceled`.
 fn waiting(registry: &mut HandlerRegistry, kind: &'static str) {
     registry.register_fn(kind, |ctx, _kind| async move {
-        ctx.cancelled().await;
-        Err(CommandError::cancelled())
+        ctx.canceled().await;
+        Err(CommandError::canceled())
     });
 }
 
@@ -938,18 +938,18 @@ async fn cancel_answers_the_target_then_itself() {
         );
         assert_eq!(
             rig.result(target.command_id).await.outcome,
-            Outcome::Cancelled
+            Outcome::Canceled
         );
         let order = rig.link.all_results();
         let at = |id| order.iter().position(|x| *x == id).unwrap();
         assert!(at(target.command_id) < at(cancel.command_id));
         assert_eq!(
             rig.journal_status(target.command_id).await,
-            Some(JournalStatus::Cancelled)
+            Some(JournalStatus::Canceled)
         );
     }
 
-    // Cancelling a finished or unknown command is ignored and still answered.
+    // Canceling a finished or unknown command is ignored and still answered.
     let stray = command(CommandKind::Cancel {
         command_id: Uuid::new_v4(),
     });

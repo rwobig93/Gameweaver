@@ -94,7 +94,7 @@ sudo /opt/gameweaver/bin/gw-woven enroll --server <server> --token <token> --ca-
 On success it prints `Enrolled as host ... with https://...`. A running service connects within 10 seconds. A stopped one needs to be started.
 
 - A token works once, for 30 minutes by default. Keep it private
-- To keep the token out of the shell history, leave out `--token` and paste it when asked, or use `--token-file <file>` and delete the file afterwards
+- To keep the token out of the shell history, leave out `--token` and paste it when asked, or use `--token-file <file>` and delete the file afterward
 - To enroll a host again, add `--force`, then remove the old host on the server
 
 Scripts can create tokens with `POST /api/v1/hosts/enrollments`, see [using the API](api.md).

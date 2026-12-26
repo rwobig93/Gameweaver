@@ -282,7 +282,7 @@ fn item_only_overlays_do_not_need_admin() {
 #[test]
 fn resolution_round_trips_through_json() {
     let resolved = resolve(&game_default(), Some(&shared()), &server());
-    let json = serde_json::to_string(&resolved).expect("serialises");
-    let back: Resolved = serde_json::from_str(&json).expect("deserialises");
+    let json = serde_json::to_string(&resolved).expect("serializes");
+    let back: Resolved = serde_json::from_str(&json).expect("deserializes");
     assert_eq!(back, resolved);
 }

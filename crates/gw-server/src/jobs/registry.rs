@@ -1,7 +1,7 @@
 //! The jobs this server runs.
 //!
 //! Append-only: a feature adds one `registry.add(...)` line to [`register`] and leaves its
-//! neighbours alone.
+//! neighbors alone.
 
 use std::sync::Arc;
 
@@ -43,7 +43,7 @@ pub struct JobDeps {
     /// The self-update service, when the server runs it; the update check does nothing without it.
     pub updates: Option<Arc<crate::updates::UpdateService>>,
     /// The game image store, when the server runs it; the image refresh does nothing without it.
-    pub images: Option<Arc<crate::catalogue::images::GameImages>>,
+    pub images: Option<Arc<crate::catalog::images::GameImages>>,
 }
 
 impl JobDeps {
@@ -68,10 +68,7 @@ impl JobDeps {
 
     /// The same dependencies with the game image store attached.
     #[must_use]
-    pub fn with_images(
-        mut self,
-        images: Option<Arc<crate::catalogue::images::GameImages>>,
-    ) -> Self {
+    pub fn with_images(mut self, images: Option<Arc<crate::catalog::images::GameImages>>) -> Self {
         self.images = images;
         self
     }
@@ -169,18 +166,22 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(LeaseExpiry::new(deps));
     registry.add(HostMetricsRetention::new(deps));
     registry.add(CommandRetention::new(deps));
-    registry.add(crate::catalogue::profiles::ProfileCleanup::new(deps));
-    registry.add(crate::catalogue::manual::version_check::VersionCheckJob::new(deps));
-    registry.add(crate::catalogue::steam::sync_job::SteamSync::new(deps));
-    registry.add(crate::catalogue::steam::version_job::SteamVersionCheck::new(deps));
-    registry.add(crate::catalogue::upstream_job::UpstreamImport::new(deps));
+    registry.add(crate::catalog::profiles::ProfileCleanup::new(deps));
+    registry.add(crate::catalog::manual::version_check::VersionCheckJob::new(
+        deps,
+    ));
+    registry.add(crate::catalog::steam::sync_job::SteamSync::new(deps));
+    registry.add(crate::catalog::steam::version_job::SteamVersionCheck::new(
+        deps,
+    ));
+    registry.add(crate::catalog::upstream_job::UpstreamImport::new(deps));
     registry.add(crate::servers::backups::ScheduledBackups::new(deps));
     registry.add(crate::servers::metrics::ServerMetricsRetention::new(deps));
     registry.add(crate::mods::update_check::ModUpdateCheck::new(deps));
     registry.add(crate::servers::schedules::ScheduleDispatch::new(deps));
     registry.add(crate::updates::check::UpdateCheckJob::new(deps));
     registry.add(crate::woven::auto_rollout::AutoRolloutJob::new(deps));
-    registry.add(crate::catalogue::images::job::RefreshGameImages::new(deps));
+    registry.add(crate::catalog::images::job::RefreshGameImages::new(deps));
 }
 
 /// The registry of the server's jobs.

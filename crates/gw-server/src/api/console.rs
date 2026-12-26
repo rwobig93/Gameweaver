@@ -53,7 +53,7 @@ struct ReadQuery {
 }
 
 /// One console line. The text is untrusted game output with control characters removed
-/// except colour sequences; render it as text.
+/// except color sequences; render it as text.
 #[derive(Debug, Serialize, ToSchema)]
 struct LineView {
     /// Line number; numbers keep growing across launches and restart with the epoch.

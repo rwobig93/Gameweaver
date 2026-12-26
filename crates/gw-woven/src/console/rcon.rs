@@ -74,7 +74,7 @@ impl Default for RconLimits {
 /// A game's reply to a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RconReply {
-    /// The reply, cleaned of control characters except line feeds and colour sequences.
+    /// The reply, cleaned of control characters except line feeds and color sequences.
     pub text: String,
     /// The reply was longer than [`MAX_RCON_REPLY_BYTES`] and was cut.
     pub truncated: bool,

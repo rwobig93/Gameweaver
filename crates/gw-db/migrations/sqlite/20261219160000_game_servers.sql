@@ -2,7 +2,7 @@
 -- profile, an optional shared profile and its own override profile (kind 'server'), in that
 -- order. The owner also holds the owner grant on the server.
 --
--- desired_state is what the user asked for and what Woven reconciles towards, also after a
+-- desired_state is what the user asked for and what Woven reconciles toward, also after a
 -- host reboot; actual_state is the last state Woven reported, with its reason in state_reason.
 -- Passwords are sealed rows in secrets and never stored here in plaintext.
 -- version is the optimistic concurrency counter of the settings (name, profiles, flags,
@@ -51,7 +51,7 @@ CREATE INDEX game_servers_shared_profile_id ON game_servers (shared_profile_id);
 CREATE INDEX game_servers_delete_command_id ON game_servers (delete_command_id)
     WHERE delete_command_id IS NOT NULL;
 
--- Servers a user marked as favourites.
+-- Servers a user marked as favorites.
 CREATE TABLE favorites (
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     server_id TEXT NOT NULL REFERENCES game_servers (id) ON DELETE CASCADE,

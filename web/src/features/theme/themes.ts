@@ -17,7 +17,7 @@ export interface ThemeDefinition {
 	scheme: ColorScheme;
 }
 
-/** Theme catalogue; the palette values live in `styles/themes.css`. */
+/** Theme catalog; the palette values live in `styles/themes.css`. */
 export const THEMES: readonly ThemeDefinition[] = [
 	{ id: "dark", label: "Dark", description: "Easy on the eyes and awesome, do not forget awesome", scheme: "dark" },
 	{ id: "darker", label: "Darker", description: "For when dark is not dark enough", scheme: "dark" },
@@ -43,7 +43,7 @@ export function isCustomThemeId(id: ThemeId): id is CustomThemeId {
 	return id.startsWith("custom-");
 }
 
-/** User-editable colours of a custom theme; every value is a `#RRGGBB` string. */
+/** User-editable colors of a custom theme; every value is a `#RRGGBB` string. */
 export interface CustomThemeColors {
 	primary: string;
 	secondary: string;
@@ -76,10 +76,10 @@ const CUSTOM_COLOR_KEYS: readonly CustomColorKey[] = [
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
-/** Accent colours that also need a `-rgb` triplet variable for `rgba(var(...), alpha)` usage. */
+/** Accent colors that also need a `-rgb` triplet variable for `rgba(var(...), alpha)` usage. */
 const ACCENT_KEYS = new Set<CustomColorKey>(["primary", "secondary", "tertiary", "info", "success", "warning", "error"]);
 
-/** Palette variables each custom colour drives directly; text and border colours are derived from them. */
+/** Palette variables each custom color drives directly; text and border colors are derived from them. */
 const CUSTOM_COLOR_TARGETS: Record<CustomColorKey, readonly string[]> = {
 	primary: ["primary"],
 	secondary: ["secondary"],
@@ -160,7 +160,7 @@ function inkFor(background: string): string {
 	return contrast(BLACK, background) >= contrast(WHITE, background) ? BLACK : WHITE;
 }
 
-/** The weakest mix of `ink` into `base`, from `share` upwards, that reaches `minimum` on every background; `ink` when none does. */
+/** The weakest mix of `ink` into `base`, from `share` upward, that reaches `minimum` on every background; `ink` when none does. */
 function inkMix(base: string, ink: string, share: number, backgrounds: readonly string[], minimum: number): string {
 	for (let step = share; step < 1; step += 0.05) {
 		const color = mix(base, ink, step);
@@ -171,17 +171,17 @@ function inkMix(base: string, ink: string, share: number, backgrounds: readonly 
 	return ink;
 }
 
-/** Surface, text, border and state values that keep a custom theme readable, whatever colours it holds. */
+/** Surface, text, border and state values that keep a custom theme readable, whatever colors it holds. */
 function derivedProperties(colors: CustomThemeColors): Record<string, string> {
 	const ink = inkFor(colors.surface);
 	const scheme: ColorScheme = ink === BLACK ? "light" : "dark";
 	const away = ink === BLACK ? WHITE : BLACK;
-	// A surface tinted towards the ink, or away from it when the tint would cost the text its contrast
+	// A surface tinted toward the ink, or away from it when the tint would cost the text its contrast
 	const raise = (share: number): string => {
 		const tinted = mix(colors.surface, ink, share);
 		return contrast(ink, tinted) >= TEXT_CONTRAST ? tinted : mix(colors.surface, away, share);
 	};
-	// A page background of the opposite scheme cannot share a text colour with the surfaces
+	// A page background of the opposite scheme cannot share a text color with the surfaces
 	const canvasMatches = contrast(ink, colors.background) >= TEXT_CONTRAST;
 	const surface2 = raise(0.05);
 	const overlay = raise(0.07);
@@ -213,11 +213,11 @@ function derivedProperties(colors: CustomThemeColors): Record<string, string> {
 	};
 }
 
-/** Every property `derivedProperties` writes; the names do not depend on the colours. */
+/** Every property `derivedProperties` writes; the names do not depend on the colors. */
 const DERIVED_PROPERTY_NAMES = Object.keys(derivedProperties(Object.fromEntries(CUSTOM_COLOR_KEYS.map((key) => [key, BLACK])) as unknown as CustomThemeColors));
 
 /**
- * Applies user supplied colours as CSS custom properties. Values are validated as `#RRGGBB` and written with
+ * Applies user supplied colors as CSS custom properties. Values are validated as `#RRGGBB` and written with
  * `style.setProperty`, so nothing is ever parsed as CSS text and no inline `<style>` is needed.
  */
 export class CustomThemeStyle {
@@ -231,7 +231,7 @@ export class CustomThemeStyle {
 		return typeof value === "string" && HEX_COLOR.test(value);
 	}
 
-	/** Returns the colours when every field is a valid hex colour, otherwise `null`. */
+	/** Returns the colors when every field is a valid hex color, otherwise `null`. */
 	public static parse(input: unknown): CustomThemeColors | null {
 		if (typeof input !== "object" || input === null) {
 			return null;

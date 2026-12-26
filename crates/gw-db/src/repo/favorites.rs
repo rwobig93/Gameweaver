@@ -1,12 +1,12 @@
-//! Servers users marked as favourites. Rows go with the user or the server.
+//! Servers users marked as favorites. Rows go with the user or the server.
 
 use std::future::Future;
 
 use crate::{Db, DbError};
 
-/// Storage for favourites.
+/// Storage for favorites.
 pub trait FavoriteRepo: Send + Sync {
-    /// Mark `server_id` as a favourite of `user_id`; marking it again is a no-op.
+    /// Mark `server_id` as a favorite of `user_id`; marking it again is a no-op.
     /// [`DbError::Conflict`] when the user or the server does not exist.
     fn add(
         &self,
@@ -20,7 +20,7 @@ pub trait FavoriteRepo: Send + Sync {
         user_id: &str,
         server_id: &str,
     ) -> impl Future<Output = Result<bool, DbError>> + Send;
-    /// Ids of the favourite servers of `user_id`, oldest mark first.
+    /// Ids of the favorite servers of `user_id`, oldest mark first.
     fn server_ids(
         &self,
         user_id: &str,

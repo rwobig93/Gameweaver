@@ -1,7 +1,7 @@
 //! Who may create servers on a host and how many fit: visibility, server limits and
 //! resource reserves, stored as columns of `hosts`, plus the counts of servers they limit.
 //!
-//! [`HostAllotmentRepo::lock_in`] serialises creates on one host: PostgreSQL locks the host
+//! [`HostAllotmentRepo::lock_in`] serializes creates on one host: PostgreSQL locks the host
 //! row until the transaction ends, SQLite transactions already hold the single writer.
 
 use std::future::Future;

@@ -177,8 +177,8 @@ impl RunEvents for ContextEvents<'_> {
         Box::pin(self.0.steam_guard_code())
     }
 
-    fn cancelled(&self) -> BoxFuture<'_, ()> {
-        Box::pin(self.0.cancelled())
+    fn canceled(&self) -> BoxFuture<'_, ()> {
+        Box::pin(self.0.canceled())
     }
 
     fn touch(&self) {

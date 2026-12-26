@@ -1,7 +1,7 @@
 //! The list of dedicated servers on Steam that this release ships.
 //!
 //! Steam has no public list of its apps any more, so the list is part of the source tree
-//! (`catalogue/steam/servers.json`) and compiled in. Maintainers refresh it with
+//! (`catalog/steam/servers.json`) and compiled in. Maintainers refresh it with
 //! `scripts/update-steam-servers.mjs`; the server never fetches it. An entry is one server app: a
 //! game whose Linux and Windows servers are separate apps has two.
 
@@ -11,9 +11,9 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use super::client::clean_text;
-use crate::catalogue::systems::Systems;
+use crate::catalog::systems::Systems;
 
-const SHIPPED: &str = include_str!("../../../catalogue/steam/servers.json");
+const SHIPPED: &str = include_str!("../../../catalog/steam/servers.json");
 const SCHEMA_VERSION: u32 = 2;
 /// Most entries a list may hold; every entry costs the first sync two requests.
 const MAX_ENTRIES: usize = 5000;
@@ -42,7 +42,7 @@ pub struct KnownServer {
 }
 
 impl KnownServer {
-    /// Name of the catalogue entry.
+    /// Name of the catalog entry.
     pub fn title(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.game_name)
     }

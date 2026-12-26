@@ -108,16 +108,16 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	const [editedName, setEditedName] = useState<string | undefined>(undefined);
 	const [problem, setProblem] = useState<SaveProblem | null>(null);
 
-	const profileQuery = useQuery({ queryKey: queryKeys.catalogue.profile(profileId), queryFn: () => profilesApi.get(profileId) });
+	const profileQuery = useQuery({ queryKey: queryKeys.catalog.profile(profileId), queryFn: () => profilesApi.get(profileId) });
 	const profile = profileQuery.data;
 	const isDefault = profile?.kind === "default";
 	const gameQuery = useQuery({
-		queryKey: queryKeys.catalogue.game(profile?.game_id ?? ""),
+		queryKey: queryKeys.catalog.game(profile?.game_id ?? ""),
 		queryFn: () => gamesApi.get(profile?.game_id ?? ""),
 		enabled: Boolean(profile),
 	});
 	const previewQuery = useQuery({
-		queryKey: queryKeys.catalogue.preview(profile?.game_id ?? "", profileId),
+		queryKey: queryKeys.catalog.preview(profile?.game_id ?? "", profileId),
 		queryFn: () => profilesApi.preview(profile?.game_id ?? "", profileId),
 		enabled: Boolean(profile) && !isDefault,
 	});
@@ -140,9 +140,9 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 				...(changes.reviewed ? { reviewed: true } : {}),
 			}),
 		onSuccess: (updated) => {
-			client.setQueryData(queryKeys.catalogue.profile(profileId), updated);
-			void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() });
-			void client.invalidateQueries({ queryKey: ["catalogue", "preview"] });
+			client.setQueryData(queryKeys.catalog.profile(profileId), updated);
+			void client.invalidateQueries({ queryKey: queryKeys.catalog.profiles() });
+			void client.invalidateQueries({ queryKey: ["catalog", "preview"] });
 			setEdited(undefined);
 			setEditedName(undefined);
 			setProblem(null);
@@ -156,7 +156,7 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 		onSuccess: () => {
 			setEdited(undefined);
 			setEditedName(undefined);
-			void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() });
+			void client.invalidateQueries({ queryKey: queryKeys.catalog.profiles() });
 			onDeleted?.();
 		},
 		onError: (error) => {
@@ -174,7 +174,7 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	const clone = useMutation({
 		mutationFn: () => profilesApi.clone(profileId),
 		onSuccess: (copy) => {
-			void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() });
+			void client.invalidateQueries({ queryKey: queryKeys.catalog.profiles() });
 			toast({ title: "Profile cloned", description: copy.name, tone: "success" });
 			onCloned?.(copy.id);
 		},

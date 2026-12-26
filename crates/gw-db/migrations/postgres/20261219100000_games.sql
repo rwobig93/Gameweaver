@@ -1,4 +1,4 @@
--- The game catalogue. A game is installed from Steam (steam_server_app_id names the dedicated
+-- The game catalog. A game is installed from Steam (steam_server_app_id names the dedicated
 -- server) or from files the owner supplies (manual). default_profile_id names the default
 -- profile; its foreign key is declared with the profiles table. Image columns hold https URLs only; the
 -- API checks the host against ui.allowed_image_hosts.

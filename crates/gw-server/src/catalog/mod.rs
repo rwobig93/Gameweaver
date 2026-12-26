@@ -1,4 +1,4 @@
-//! The game catalogue: games, how their versions are found, and the rules for what they store.
+//! The game catalog: games, how their versions are found, and the rules for what they store.
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
@@ -33,7 +33,7 @@ pub const DEFAULT_IMAGE_HOSTS: &[&str] = &[
     "shared.fastly.steamstatic.com",
 ];
 
-/// Register the catalogue settings.
+/// Register the catalog settings.
 pub fn register_settings(registry: &mut SettingsRegistry) {
     registry.add(SettingDef::new(
         IMAGE_HOSTS_SETTING,

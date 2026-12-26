@@ -55,7 +55,7 @@ Gameweaver cannot copy backups to S3 or a file share
 
 ## Backups of deleted servers
 
-Deleting a server keeps its backups unless you tick the box. Afterwards only the person who owned the server at the time of the backup, and admins, can see them
+Deleting a server keeps its backups unless you tick the box. Afterward only the person who owned the server at the time of the backup, and admins, can see them
 
 ## What a backup holds
 

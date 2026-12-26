@@ -18,7 +18,7 @@ function byteLength(text: string): number {
 	return new TextEncoder().encode(text).length;
 }
 
-/** Edits one banner: shown or not, how prominent, and its markdown with a sanitised preview. */
+/** Edits one banner: shown or not, how prominent, and its markdown with a sanitized preview. */
 export function BannerEditor({ entry, title, draft, error, onChange }: BannerEditorProps) {
 	const banner = readBanner(draft !== undefined ? draft : entry.value);
 	const disabled = entry.read_only;

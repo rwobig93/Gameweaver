@@ -7,11 +7,11 @@ use gw_db::repo::job_runs::{JobRunRepo, JobSettingRow, SqlJobRunRepo};
 use gw_db::repo::settings::{SettingRepo, SettingRow, SqlSettingRepo};
 
 use super::clock::DemoClock;
-use crate::catalogue::steam::settings::IMAGES_ENABLED_SETTING;
+use crate::catalog::steam::settings::IMAGES_ENABLED_SETTING;
 
 /// The jobs that reach out of the server.
 pub(super) const ONLINE_JOBS: [&str; 8] = [
-    "catalogue.upstream",
+    "catalog.upstream",
     "games.images",
     "manual.version_check",
     "mods.update_check",

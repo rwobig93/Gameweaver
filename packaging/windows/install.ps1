@@ -1411,7 +1411,7 @@ function Install-WovenFromServer {
 		[Logger]::Warn("this script is from release $([Stamp]::Version) but the server's bundle is $($manifest.version)")
 	}
 	if (-not (Confirm-Action "Install Woven $($manifest.version) from this server?")) {
-		throw "cancelled"
+		throw "canceled"
 	}
 	$key = "woven-$Kind-$Target"
 	$entry = [Manifest]::Entry($manifest, $key)

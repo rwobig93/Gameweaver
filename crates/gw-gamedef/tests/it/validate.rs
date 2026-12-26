@@ -56,7 +56,7 @@ fn rejects_unsafe_paths() {
 }
 
 #[test]
-fn accepts_and_normalises_relative_paths() {
+fn accepts_and_normalizes_relative_paths() {
     assert_eq!(
         validate_relative_path("Config\\Game.ini").as_deref(),
         Ok("Config/Game.ini")
@@ -395,7 +395,7 @@ fn definitions_round_trip_through_json() {
     }"#;
     let def = Definition::from_json(json).expect("parses");
     let again =
-        Definition::from_json(&serde_json::to_string(&def).expect("serialises")).expect("parses");
+        Definition::from_json(&serde_json::to_string(&def).expect("serializes")).expect("parses");
     assert_eq!(again, def);
     assert!(!def.resources[0].load_existing);
 }
@@ -439,7 +439,7 @@ fn the_java_requirement_is_parsed_range_checked_and_exported() {
     assert!(validate_definition(&def).is_ok());
     assert!(
         serde_json::to_string(&def)
-            .expect("serialises")
+            .expect("serializes")
             .contains(r#""requires":{"java_min_major":21}"#)
     );
 
@@ -464,7 +464,7 @@ fn the_java_requirement_is_parsed_range_checked_and_exported() {
     assert!(none.requires.is_none());
     assert!(
         !serde_json::to_string(&none)
-            .expect("serialises")
+            .expect("serializes")
             .contains("requires")
     );
     assert!(

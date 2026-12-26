@@ -13,7 +13,7 @@ export function useMediaQuery(query: string): boolean {
 	);
 }
 
-/** True while the document is hidden (background tab or minimised window). */
+/** True while the document is hidden (background tab or minimized window). */
 export function useDocumentHidden(): boolean {
 	return useSyncExternalStore(
 		(notify) => {

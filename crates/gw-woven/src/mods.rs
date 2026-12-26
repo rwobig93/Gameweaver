@@ -19,7 +19,7 @@
 //!   place) and then the recorded directories that are empty; anything else stays.
 //!
 //! Files land as Woven's account and are handed to the game account with the server's
-//! ownership rules afterwards.
+//! ownership rules afterward.
 
 use std::collections::{BTreeSet, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -136,9 +136,9 @@ pub enum ModError {
     /// Local I/O failed.
     #[error("local I/O failed: {0}")]
     Io(#[from] std::io::Error),
-    /// The command was cancelled.
-    #[error("the command was cancelled")]
-    Cancelled,
+    /// The command was canceled.
+    #[error("the command was canceled")]
+    Canceled,
     /// A background task ended without an outcome.
     #[error("a mod task ended without an outcome")]
     Task,
@@ -165,7 +165,7 @@ impl ModError {
             Self::State(_) => codes::STATE_ERROR,
             Self::Runtime(_) => codes::RUNTIME_FAILED,
             Self::Io(_) => "io",
-            Self::Cancelled => codes::CANCELLED,
+            Self::Canceled => codes::CANCELED,
             Self::Task => codes::WOVEN_TASK_CRASHED,
         }
     }
@@ -174,9 +174,9 @@ impl ModError {
 impl From<ModError> for CommandError {
     fn from(error: ModError) -> Self {
         match error {
-            ModError::Cancelled
-            | ModError::Steam(SteamError::Cancelled)
-            | ModError::Install(InstallError::Cancelled) => Self::cancelled(),
+            ModError::Canceled
+            | ModError::Steam(SteamError::Canceled)
+            | ModError::Install(InstallError::Canceled) => Self::canceled(),
             other => Self::new(other.code(), other.to_string()),
         }
     }
@@ -392,8 +392,8 @@ impl ProgressSink for EventSink<'_> {
         self.0.progress(phase, percent, message)
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.0.cancelled().now_or_never().is_some()
+    fn is_canceled(&self) -> bool {
+        self.0.canceled().now_or_never().is_some()
     }
 }
 
@@ -579,8 +579,8 @@ impl ModInstaller {
                 version.clone()
             }
         };
-        if events.cancelled().now_or_never().is_some() {
-            return Err(ModError::Cancelled);
+        if events.canceled().now_or_never().is_some() {
+            return Err(ModError::Canceled);
         }
         events
             .progress("placing", None, "placing the mod files")
@@ -691,7 +691,7 @@ impl ModInstaller {
                         .await;
                     tokio::select! {
                         () = tokio::time::sleep(delay) => {}
-                        () = events.cancelled() => return Err(ModError::Cancelled),
+                        () = events.canceled() => return Err(ModError::Canceled),
                     }
                 }
                 Err(error) => return Err(error.into()),
@@ -745,8 +745,8 @@ impl ModInstaller {
         self.downloader
             .fetch(&*source, &staging, &rel, artifact.max_bytes, &sink)
             .await?;
-        if sink.is_cancelled() {
-            return Err(ModError::Cancelled);
+        if sink.is_canceled() {
+            return Err(ModError::Canceled);
         }
         sink.report("verifying", None, "checking the file hash")
             .await;

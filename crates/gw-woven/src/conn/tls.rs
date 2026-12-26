@@ -1,5 +1,5 @@
-//! TLS towards the Woven listener: the CA pin checked on first contact, the trust bundle and
-//! client certificate used afterwards, and the certificate helpers both rely on.
+//! TLS toward the Woven listener: the CA pin checked on first contact, the trust bundle and
+//! client certificate used afterward, and the certificate helpers both rely on.
 //!
 //! Every connection is TLS 1.3 with the aws-lc-rs provider. No system roots are ever loaded:
 //! enrollment trusts only a CA whose key matches the pinned fingerprint, and every later

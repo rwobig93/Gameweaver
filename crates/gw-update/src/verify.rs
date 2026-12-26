@@ -255,7 +255,7 @@ pub fn verify_bundle(
     })
 }
 
-/// Verifies a signed `keys.json` statement. It is honoured when both keys are embedded, the
+/// Verifies a signed `keys.json` statement. It is honored when both keys are embedded, the
 /// successor is not revoked and outranks the revoked key, and the signer is the revoked key
 /// (planned retirement) or the successor (compromise recovery). Apply it with
 /// [`TrustState::revoke`].

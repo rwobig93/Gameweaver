@@ -1,4 +1,4 @@
-//! The game catalogue: games, their metadata and version history.
+//! The game catalog: games, their metadata and version history.
 //!
 //! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. A game and its
 //! metadata row are always written together, so reads join the two tables.
@@ -120,7 +120,7 @@ pub struct GameQuery {
     pub limit: u64,
 }
 
-/// Storage for the catalogue.
+/// Storage for the catalog.
 pub trait GameRepo: Send + Sync {
     /// Insert a game and its metadata; [`DbError::Conflict`] when the id or slug exists.
     fn create_in(

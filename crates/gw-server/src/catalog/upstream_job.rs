@@ -1,11 +1,11 @@
-//! The optional upstream catalogue: a daily job fetches the games that changed on another
-//! instance or in a catalogue repository, checks the signature when a key is configured and
+//! The optional upstream catalog: a daily job fetches the games that changed on another
+//! instance or in a catalog repository, checks the signature when a key is configured and
 //! imports them.
 //!
 //! The upstream URL is the base of the `changes` route (`<url>/changes?since=<time>`). A
 //! detached minisign signature of the exact response body is read from
 //! `<url>/changes.minisig?since=<time>`; legacy Ed25519 and SLH-DSA keys and signatures are
-//! accepted and the trusted comment is verified. Without `catalogue.upstream_minisign_pubkey`
+//! accepted and the trusted comment is verified. Without `catalog.upstream_minisign_pubkey`
 //! nothing is verified, so an unsigned upstream is only as trustworthy as its TLS connection.
 //! Imported definitions never keep free-form extra arguments.
 
@@ -36,10 +36,10 @@ use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
 use crate::notifications::{NewNotification, Notifier};
 use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 
-/// Setting holding the base URL of the upstream catalogue.
-pub const UPSTREAM_URL_SETTING: &str = "catalogue.upstream_url";
+/// Setting holding the base URL of the upstream catalog.
+pub const UPSTREAM_URL_SETTING: &str = "catalog.upstream_url";
 /// Setting holding the minisign public key upstream bundles must be signed with.
-pub const UPSTREAM_KEY_SETTING: &str = "catalogue.upstream_minisign_pubkey";
+pub const UPSTREAM_KEY_SETTING: &str = "catalog.upstream_minisign_pubkey";
 /// Start of the message of every run that reached the upstream; the next run's window
 /// starts at the latest such run.
 const REPORT_PREFIX: &str = "upstream: ";
@@ -60,7 +60,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
                 check: Some(check_url),
             },
             json!(""),
-            "Base URL (https) of an upstream catalogue whose changes are imported once a day; empty turns it off",
+            "Base URL (https) of an upstream catalog whose changes are imported once a day; empty turns it off",
         )
         .admin_only(),
     );
@@ -72,7 +72,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
                 check: Some(check_key),
             },
             json!(""),
-            "Minisign public key (Ed25519 or SLH-DSA) that upstream catalogue bundles must be signed with; empty accepts unsigned bundles",
+            "Minisign public key (Ed25519 or SLH-DSA) that upstream catalog bundles must be signed with; empty accepts unsigned bundles",
         )
         .admin_only(),
     );
@@ -171,7 +171,7 @@ impl From<NetError> for UpstreamError {
     }
 }
 
-/// Fetches and imports the upstream catalogue.
+/// Fetches and imports the upstream catalog.
 #[derive(Debug, Clone)]
 pub struct UpstreamSync {
     db: Db,
@@ -270,8 +270,8 @@ impl UpstreamSync {
         let result = self.fetch_verified(base, key, since).await;
         if matches!(result, Err(UpstreamError::BadSignature(_))) {
             self.alert_admins(
-                "Catalogue upstream refused",
-                "The upstream catalogue failed signature verification and nothing was imported. Check catalogue.upstream_minisign_pubkey and the upstream.",
+                "Catalog upstream refused",
+                "The upstream catalog failed signature verification and nothing was imported. Check catalog.upstream_minisign_pubkey and the upstream.",
             )
             .await;
         }
@@ -351,7 +351,7 @@ impl UpstreamSync {
                     let note =
                         NewNotification::new(user.id, NotificationLevel::Warning, title).body(body);
                     if let Err(error) = notifier.notify(note).await {
-                        tracing::warn!(%error, "cannot notify an Admin about the catalogue upstream");
+                        tracing::warn!(%error, "cannot notify an Admin about the catalog upstream");
                     }
                 }
                 Ok(_) => {}
@@ -361,7 +361,7 @@ impl UpstreamSync {
     }
 }
 
-/// Imports the upstream catalogue once a day when `catalogue.upstream_url` is set.
+/// Imports the upstream catalog once a day when `catalog.upstream_url` is set.
 pub struct UpstreamImport {
     sync: UpstreamSync,
     db: Db,
@@ -400,11 +400,11 @@ impl UpstreamImport {
 
 impl Job for UpstreamImport {
     fn name(&self) -> &'static str {
-        "catalogue.upstream"
+        "catalog.upstream"
     }
 
     fn description(&self) -> &'static str {
-        "Import the games that changed on the upstream catalogue; runs only when catalogue.upstream_url is set"
+        "Import the games that changed on the upstream catalog; runs only when catalog.upstream_url is set"
     }
 
     fn schedule(&self) -> Schedule {
@@ -418,7 +418,7 @@ impl Job for UpstreamImport {
     fn run<'a>(&'a self, _ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             if !self.sync.configured() {
-                return Ok(JobReport::new("no upstream catalogue configured"));
+                return Ok(JobReport::new("no upstream catalog configured"));
             }
             let since = self.since().await;
             match self.sync.sync(&since).await {
@@ -426,13 +426,13 @@ impl Job for UpstreamImport {
                     if !report.new.is_empty() || !report.updated.is_empty() {
                         self.auth.audit(
                             AuditEvent::new(
-                                "catalogue.import",
+                                "catalog.import",
                                 AuditActor::System {
-                                    name: "catalogue upstream",
+                                    name: "catalog upstream",
                                 },
                             )
                             .summary(format!(
-                                "imported the upstream catalogue: {}",
+                                "imported the upstream catalog: {}",
                                 report.summary()
                             )),
                         );
@@ -458,13 +458,13 @@ mod tests {
     #[test]
     fn upstream_urls_must_be_plain_https() {
         assert!(check_url("").is_ok());
-        assert!(check_url("https://catalogue.example.com/gw").is_ok());
+        assert!(check_url("https://catalog.example.com/gw").is_ok());
         for bad in [
-            "http://catalogue.example.com",
-            "https://user@catalogue.example.com",
-            "https://catalogue.example.com/?a=1",
-            "https://catalogue.example.com/#x",
-            "ftp://catalogue.example.com",
+            "http://catalog.example.com",
+            "https://user@catalog.example.com",
+            "https://catalog.example.com/?a=1",
+            "https://catalog.example.com/#x",
+            "ftp://catalog.example.com",
             "not a url",
         ] {
             assert!(check_url(bad).is_err(), "{bad}");

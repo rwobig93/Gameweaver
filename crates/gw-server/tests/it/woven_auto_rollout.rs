@@ -467,7 +467,7 @@ async fn a_rollout_waits_runs_a_canary_then_batches_and_pauses_on_failure() {
             .await;
         assert_eq!(rig.tick().await, Vec::<String>::new());
         let view = rig.view().await;
-        assert_eq!(view["rollout"]["state"], "cancelled");
+        assert_eq!(view["rollout"]["state"], "canceled");
         let open = SqlWovenAutoRolloutRepo::new(db.clone())
             .open()
             .await
@@ -640,7 +640,7 @@ async fn a_server_rollback_or_the_release_source_pushes_nothing() {
         rig.advance(31);
         assert_eq!(rig.tick().await, Vec::<String>::new());
         let view = rig.view().await;
-        assert_eq!(view["rollout"]["state"], "cancelled");
+        assert_eq!(view["rollout"]["state"], "canceled");
         assert!(
             view["rollout"]["pause_reason"]
                 .as_str()
@@ -654,7 +654,7 @@ async fn a_server_rollback_or_the_release_source_pushes_nothing() {
         rig.settings(json!({ "updates.woven_source": "release" }))
             .await;
         assert_eq!(rig.tick().await, Vec::<String>::new());
-        assert_eq!(rig.view().await["rollout"]["state"], "cancelled");
+        assert_eq!(rig.view().await["rollout"]["state"], "canceled");
         rig.settings(json!({ "updates.woven_source": "server" }))
             .await;
 
@@ -665,7 +665,7 @@ async fn a_server_rollback_or_the_release_source_pushes_nothing() {
             .api(Method::POST, "/api/v1/updates/woven-auto-rollout/cancel")
             .await;
         assert_eq!(cancel.status, StatusCode::NO_CONTENT, "{cancel:?}");
-        assert_eq!(rig.view().await["rollout"]["state"], "cancelled");
+        assert_eq!(rig.view().await["rollout"]["state"], "canceled");
         rig.stop().await;
     })
     .await;

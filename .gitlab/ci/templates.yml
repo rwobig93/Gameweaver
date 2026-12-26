@@ -92,7 +92,7 @@
   after_script:
     - bash scripts/ci/ci-cache.sh pnpm-prune
 
-# Defence in depth for windows jobs: never run for a merge request whose source project is
+# Defense in depth for windows jobs: never run for a merge request whose source project is
 # a fork. Fork pipelines in the parent project are also disabled in the project settings.
 # Put it first in a windows job's rules, because the first matching rule wins:
 # `rules: [!reference [.no-fork-mr, rules], !reference [.mr-and-protected, rules]]`.

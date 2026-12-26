@@ -2,7 +2,7 @@
 //! suggestions found in an installed server's directory, and accepting them into the game's
 //! default profile.
 //!
-//! Everything needs the global `game.manage`, because it edits the catalogue; a scan of one
+//! Everything needs the global `game.manage`, because it edits the catalog; a scan of one
 //! server also needs `server.view` on it. A scan is read-only on the host. Nothing is applied
 //! without a person: accepting names the suggestions to take and the default profile's
 //! version, and the new definition passes the same rules as any profile edit. Suggested
@@ -29,11 +29,11 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalogue::discovery::{
-    ApplyError, Choices, ConfigChoice, LaunchChoice, Scanned, analyse, apply, files_of,
+use crate::catalog::discovery::{
+    ApplyError, Choices, ConfigChoice, LaunchChoice, Scanned, analyze, apply, files_of,
     launch_missing_for, os_of,
 };
-use crate::catalogue::profiles::ProfileRules;
+use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::audit_actor;
@@ -195,8 +195,8 @@ fn report_view(game: &GameRow, row: &DiscoveryReportRow) -> ReportView {
     let files = files_of(row);
     let pending = row.state == STATE_PENDING;
     let suggestions = match (pending, os_of(&row.host_os)) {
-        (true, Some(os)) => analyse(&game.name, &files, os),
-        _ => crate::catalogue::discovery::Suggestions::default(),
+        (true, Some(os)) => analyze(&game.name, &files, os),
+        _ => crate::catalog::discovery::Suggestions::default(),
     };
     ReportView {
         id: row.id.clone(),
@@ -566,7 +566,7 @@ fn diff_of(planned: &Planned, before: &Definition) -> DiscoveryDiff {
         .skip(before.launch.len())
         .map(|s| LaunchDiff {
             key: s.key.clone(),
-            os: crate::catalogue::discovery::os_name(planned.os).to_owned(),
+            os: crate::catalog::discovery::os_name(planned.os).to_owned(),
             executable: s.executable.clone(),
             interpreter: s.interpreter.map(interpreter_name),
             args: s.args.iter().map(|a| a.as_str().to_owned()).collect(),

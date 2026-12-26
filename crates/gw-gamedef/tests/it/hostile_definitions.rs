@@ -98,7 +98,7 @@ fn hostile_paths() -> Vec<(&'static str, String)> {
         ("too long", "a".repeat(1025)),
     ];
     // Unicode lookalikes of separators and dots. Windows best-fit mapping and some
-    // normalising layers turn these into the ASCII character they imitate.
+    // normalizing layers turn these into the ASCII character they imitate.
     for (name, ch) in [
         ("fullwidth full stop", '\u{FF0E}'),
         ("fullwidth solidus", '\u{FF0F}'),

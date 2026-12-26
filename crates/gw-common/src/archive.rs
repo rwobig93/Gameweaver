@@ -289,7 +289,7 @@ struct Sink<'a> {
     report: ExtractReport,
 }
 
-/// What an entry turned into after path normalisation.
+/// What an entry turned into after path normalization.
 enum Placed {
     /// Ignored (the archive root itself, or fully stripped).
     Ignore,
@@ -321,7 +321,7 @@ impl<'a> Sink<'a> {
         Ok(())
     }
 
-    /// Normalises an archive path: leading `./` prefixes and trailing `/` are dropped, the
+    /// Normalizes an archive path: leading `./` prefixes and trailing `/` are dropped, the
     /// rest must pass [`validate_relative`], then `strip_components` applies.
     fn place(&self, raw: &str) -> Result<Placed, ArchiveError> {
         let mut path = raw;

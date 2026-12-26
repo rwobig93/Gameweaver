@@ -4,10 +4,10 @@
 //! command is lost silently:
 //!
 //! - the handler returned: `succeeded` with its data, or `failed` with its code;
-//! - the handler returned [`CommandError::cancelled`]: `cancelled`, or `failed`
+//! - the handler returned [`CommandError::canceled`]: `canceled`, or `failed`
 //!   `command_stalled` when the watchdog stopped it;
 //! - the task panicked: `failed` `woven_task_crashed`;
-//! - the task was aborted after the cancel grace: `cancelled` or `command_stalled`, as above.
+//! - the task was aborted after the cancel grace: `canceled` or `command_stalled`, as above.
 //!
 //! The watchdog stops a started command that reported no progress for longer than its lease,
 //! and aborts any stopped command whose handler has not returned within the grace. On
@@ -77,7 +77,7 @@ pub(super) struct Supervisor {
 }
 
 impl Supervisor {
-    /// Start supervising; runs until `stop` is cancelled.
+    /// Start supervising; runs until `stop` is canceled.
     pub(super) fn start(shared: Arc<Shared>, stop: CancellationToken) -> SupervisorHandle {
         let (tx, rx) = mpsc::unbounded_channel();
         let supervisor = Self {
@@ -151,9 +151,9 @@ impl Supervisor {
             |message: &str| CommandError::new(codes::WOVEN_TASK_CRASHED, message).into_outcome();
         let (outcome, data) = match joined {
             Ok(Ok(data)) => (Outcome::Succeeded, data),
-            Ok(Err(error)) if error.is_cancelled() => match end {
+            Ok(Err(error)) if error.is_canceled() => match end {
                 Some(EndReason::Stalled) => (stalled(), None),
-                _ => (Outcome::Cancelled, None),
+                _ => (Outcome::Canceled, None),
             },
             Ok(Err(error)) => (error.into_outcome(), None),
             Err(error) if error.is_panic() => {
@@ -162,7 +162,7 @@ impl Supervisor {
                 (crashed("the command's task panicked"), None)
             }
             Err(_) => match end {
-                Some(EndReason::Cancelled) => (Outcome::Cancelled, None),
+                Some(EndReason::Canceled) => (Outcome::Canceled, None),
                 Some(EndReason::Stalled) => (stalled(), None),
                 None => (crashed("the command's task ended without an outcome"), None),
             },

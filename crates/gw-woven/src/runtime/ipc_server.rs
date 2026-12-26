@@ -484,7 +484,7 @@ impl RuntimeIpc {
         }
     }
 
-    /// Accepts connections until `stop` is cancelled, then closes every session.
+    /// Accepts connections until `stop` is canceled, then closes every session.
     pub async fn serve(self, stop: CancellationToken) {
         let Self {
             mut listener,

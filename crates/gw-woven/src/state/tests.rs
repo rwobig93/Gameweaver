@@ -457,7 +457,7 @@ async fn journal_deduplicates_replays_and_prunes() {
 }
 
 #[tokio::test]
-async fn journal_reopens_restarted_commands_and_forgets_acknowledgements() {
+async fn journal_reopens_restarted_commands_and_forgets_acknowledgments() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path()).await;
     let journal = &store.journal;
@@ -467,16 +467,16 @@ async fn journal_reopens_restarted_commands_and_forgets_acknowledgements() {
         "an open row is left alone"
     );
     journal
-        .finish("c1", JournalStatus::Cancelled, "{}", 2)
+        .finish("c1", JournalStatus::Canceled, "{}", 2)
         .await
         .unwrap();
     assert_eq!(
         journal.get("c1").await.unwrap().unwrap().status,
-        JournalStatus::Cancelled
+        JournalStatus::Canceled
     );
     journal.acknowledge("c1", 3).await.unwrap();
     assert!(journal.unacknowledged_results().await.unwrap().is_empty());
-    assert_eq!(journal.reset_acknowledgements().await.unwrap(), 1);
+    assert_eq!(journal.reset_acknowledgments().await.unwrap(), 1);
     assert_eq!(journal.unacknowledged_results().await.unwrap().len(), 1);
 
     assert!(journal.reopen("c1").await.unwrap());
@@ -701,6 +701,51 @@ async fn a_previous_runtime_schema_with_data_opens_with_the_current_code() {
         store.journal.begin("old", "start", 9).await.unwrap(),
         Received::Repeat(_)
     ));
+}
+
+/// A state directory whose `file` records another checksum for its first migration, as a
+/// release with a replaced schema left it.
+async fn replaced_schema(dir: &Path, file: &str) {
+    open(dir).await.close().await;
+    let mut conn = raw_connection(&dir.join(file)).await;
+    sqlx::query(
+        "UPDATE _sqlx_migrations SET checksum = X'00' \
+         WHERE version = (SELECT MIN(version) FROM _sqlx_migrations)",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    // A later release's migration that is still pending must not run either.
+    sqlx::query(
+        "DELETE FROM _sqlx_migrations \
+         WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn state_of_a_release_with_a_replaced_schema_is_refused_and_left_unchanged() {
+    for file in [WOVEN_DB_FILE, RUNTIME_DB_FILE] {
+        let dir = tempfile::tempdir().unwrap();
+        replaced_schema(dir.path(), file).await;
+        let path = dir.path().join(file);
+        let before = std::fs::read(&path).unwrap();
+
+        let error = StateStore::open(dir.path(), Principal::CurrentUser)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, StateError::Replaced { path: refused } if *refused == path),
+            "{file}: {error}"
+        );
+        let text = error.to_string();
+        assert!(text.contains("a fresh installation is needed"), "{text}");
+        assert!(!text.contains('\n'), "{text}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{file} changed");
+    }
 }
 
 #[cfg(unix)]

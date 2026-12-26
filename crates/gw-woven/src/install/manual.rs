@@ -2,7 +2,7 @@
 //!
 //! Order of work, and what each step guarantees:
 //!
-//! 1. The plan is validated, the licence acceptance and the Java requirement are checked. A
+//! 1. The plan is validated, the license acceptance and the Java requirement are checked. A
 //!    refusal here happens before the server is stopped or a byte is downloaded.
 //! 2. A running server is stopped through the runtime (or the install is refused).
 //! 3. The artifact is downloaded into Woven's own staging directory, which the game account
@@ -343,8 +343,8 @@ impl ManualInstaller {
         self.downloader
             .fetch(&*source, staging, &artifact_rel, artifact.max_bytes, sink)
             .await?;
-        if sink.is_cancelled() {
-            return Err(InstallError::Cancelled);
+        if sink.is_canceled() {
+            return Err(InstallError::Canceled);
         }
 
         sink.report("verifying", None, "checking the file hash")
@@ -404,7 +404,7 @@ impl ManualInstaller {
                     .await
                 {
                     Ok(files) => files,
-                    Err(InstallError::Cancelled) => return Err(InstallError::Cancelled),
+                    Err(InstallError::Canceled) => return Err(InstallError::Canceled),
                     Err(error) => {
                         tracing::warn!(%error, server = %record.server_id, "first-run discovery failed");
                         sink.report(

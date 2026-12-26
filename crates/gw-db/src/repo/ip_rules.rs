@@ -1,6 +1,6 @@
 //! IP allow and deny rules of the browser and API listener.
 //!
-//! One row per `(cidr, action)`. The server validates and normalises `cidr`; this layer stores
+//! One row per `(cidr, action)`. The server validates and normalizes `cidr`; this layer stores
 //! it as given. Timestamps are fixed-width RFC 3339 UTC text supplied by the caller, so they
 //! compare correctly as strings.
 
@@ -22,7 +22,7 @@ pub const SOURCE_AUTO: &str = "auto";
 pub struct IpRuleRow {
     /// Row id.
     pub id: String,
-    /// Normalised network, such as `192.0.2.0/24` or `2001:db8::/64`.
+    /// Normalized network, such as `192.0.2.0/24` or `2001:db8::/64`.
     pub cidr: String,
     /// [`ACTION_ALLOW`] or [`ACTION_DENY`].
     pub action: String,

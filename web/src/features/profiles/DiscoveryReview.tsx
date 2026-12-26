@@ -275,12 +275,12 @@ export function DiscoveryReview({ gameId, disabled = false }: DiscoveryReviewPro
 	const [scanning, setScanning] = useState(false);
 
 	const overview = useQuery({
-		queryKey: queryKeys.catalogue.discovery(gameId),
+		queryKey: queryKeys.catalog.discovery(gameId),
 		queryFn: () => discoveryApi.overview(gameId),
 		refetchInterval: scanning ? 3000 : false,
 	});
 	const servers = useQuery({
-		queryKey: [...queryKeys.catalogue.discovery(gameId), "servers"],
+		queryKey: [...queryKeys.catalog.discovery(gameId), "servers"],
 		queryFn: () => discoveryApi.servers(gameId),
 		enabled: overview.isSuccess,
 	});
@@ -291,11 +291,11 @@ export function DiscoveryReview({ gameId, disabled = false }: DiscoveryReviewPro
 	}
 
 	const refresh = () => {
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.discovery(gameId) });
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.discovery(gameId) });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.profiles() });
 		const profileId = overview.data?.default_profile_id;
 		if (profileId) {
-			void client.invalidateQueries({ queryKey: queryKeys.catalogue.profile(profileId) });
+			void client.invalidateQueries({ queryKey: queryKeys.catalog.profile(profileId) });
 		}
 	};
 
@@ -316,7 +316,7 @@ export function DiscoveryReview({ gameId, disabled = false }: DiscoveryReviewPro
 		);
 	}
 	if (overview.isError) {
-		// Reading the profile does not need the permission to change the catalogue.
+		// Reading the profile does not need the permission to change the catalog.
 		return overview.error instanceof ApiError && overview.error.status === 403 ? null : <Alert tone="error">{describeError(overview.error).message}</Alert>;
 	}
 	const data = overview.data;

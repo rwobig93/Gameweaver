@@ -183,7 +183,7 @@ pub struct GameServerQuery {
     pub actual_state: Option<String>,
     /// Only servers this account owns.
     pub owner_id: Option<String>,
-    /// Only servers this account marked as favourite.
+    /// Only servers this account marked as favorite.
     pub favorite_of: Option<String>,
     /// Sort column.
     pub sort: GameServerSort,

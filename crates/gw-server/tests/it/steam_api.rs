@@ -1,4 +1,4 @@
-//! The Steam catalogue routes: allow, deny and not-found rows, the opt-in refusal and the
+//! The Steam catalog routes: allow, deny and not-found rows, the opt-in refusal and the
 //! failure list.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -14,8 +14,8 @@ use harness::with_each_backend;
 use serde_json::{Value, json};
 use woven_support::rig;
 
-const BASE: &str = "/api/v1/catalogue/steam";
-const UNKNOWN_GAME: &str = "/api/v1/catalogue/steam/check/00000000-0000-7000-8000-00000000dead";
+const BASE: &str = "/api/v1/catalog/steam";
+const UNKNOWN_GAME: &str = "/api/v1/catalog/steam/check/00000000-0000-7000-8000-00000000dead";
 
 async fn get(world: &World, path: &str) -> (StatusCode, Value) {
     let cookie = world.session_for(Who::Admin).await.unwrap();

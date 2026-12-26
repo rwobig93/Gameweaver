@@ -1,6 +1,6 @@
-//! Steam as a source of games: the catalogue sync and the build version check.
+//! Steam as a source of games: the catalog sync and the build version check.
 //!
-//! [`SteamCatalogue`] holds what both jobs and the manual triggers need. The sync takes
+//! [`SteamCatalog`] holds what both jobs and the manual triggers need. The sync takes
 //! the list of dedicated servers compiled into this server ([`servers::ServerList`]), looks new
 //! entries up in a pipeline of [`sync_job::SyncStage`]s and adds them; the version check reads the
 //! public build id of games that have servers. Everything goes through one shared, paced
@@ -44,7 +44,7 @@ pub fn shared_client() -> Result<Arc<SteamClient>, SteamError> {
 
 /// What the Steam jobs work with.
 #[derive(Clone)]
-pub struct SteamCatalogue {
+pub struct SteamCatalog {
     pub(crate) db: Db,
     pub(crate) settings: Option<Arc<Settings>>,
     pub(crate) events: Arc<EventBus>,
@@ -54,14 +54,14 @@ pub struct SteamCatalogue {
     pub(crate) servers: Option<ServerList>,
 }
 
-impl std::fmt::Debug for SteamCatalogue {
+impl std::fmt::Debug for SteamCatalog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SteamCatalogue").finish_non_exhaustive()
+        f.debug_struct("SteamCatalog").finish_non_exhaustive()
     }
 }
 
-impl SteamCatalogue {
-    /// The catalogue over `client` with the default sync stages.
+impl SteamCatalog {
+    /// The catalog over `client` with the default sync stages.
     pub fn new(
         db: Db,
         settings: Option<Arc<Settings>>,
@@ -79,7 +79,7 @@ impl SteamCatalogue {
         }
     }
 
-    /// The catalogue of a running server, over the shared client.
+    /// The catalog of a running server, over the shared client.
     pub fn from_state(state: &AppState) -> Result<Self, ApiError> {
         let client = shared_client().map_err(ApiError::internal)?;
         Ok(Self::new(

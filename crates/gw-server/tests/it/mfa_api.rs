@@ -380,8 +380,8 @@ async fn starting_enrollment_needs_the_current_password_and_counts_wrong_ones() 
         assert!(limited.is_some(), "wrong passwords are throttled");
         let reply = client.begin(&cookie, json!({ "password": alice.1 })).await;
         assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS, "{reply:?}");
-        let serialised = format!("{:?}", world.app.audit.events());
-        assert!(!serialised.contains(&alice.1) && !serialised.contains("not-the-password"));
+        let serialized = format!("{:?}", world.app.audit.events());
+        assert!(!serialized.contains(&alice.1) && !serialized.contains("not-the-password"));
     })
     .await;
 }

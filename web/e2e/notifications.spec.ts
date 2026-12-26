@@ -47,7 +47,7 @@ async function signedIn(page: Page, unread: { count: number }): Promise<void> {
 }
 
 test.describe("notifications", () => {
-	test("the bell shows the unread count and the centre clears it", async ({ page }) => {
+	test("the bell shows the unread count and the center clears it", async ({ page }) => {
 		await signedIn(page, { count: 3 });
 		await page.goto("/");
 		await expect(page.getByRole("button", { name: "Notifications, 3 unread" })).toBeVisible();

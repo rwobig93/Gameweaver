@@ -115,7 +115,7 @@ export function ThemeEditor() {
 					<EmptyState
 						level={3}
 						title="Empty slot"
-						description="Start from the default colours, or import a theme file below."
+						description="Start from the default colors, or import a theme file below."
 						action={<Button onClick={() => change(ThemeFile.blank(`Custom ${slot + 1}`))}>Create theme</Button>}
 					/>
 				)}
@@ -143,12 +143,12 @@ function SlotForm({ theme, onChange, onClear }: { theme: AccountTheme; onChange:
 							<input
 								type="color"
 								className={classes.picker}
-								aria-label={`${label} colour picker`}
+								aria-label={`${label} color picker`}
 								value={ok ? value.toLowerCase() : "#000000"}
 								onChange={(event) => onChange({ ...theme, [key]: event.target.value })}
 							/>
 							<TextField
-								label={`${label} colour`}
+								label={`${label} color`}
 								value={value}
 								maxLength={7}
 								spellCheck={false}
@@ -168,7 +168,7 @@ function SlotForm({ theme, onChange, onClear }: { theme: AccountTheme; onChange:
 					</ul>
 				</Alert>
 			) : null}
-			{valid ? <ThemePreview theme={valid} /> : <Alert tone="error">Fix the highlighted colours to see the preview.</Alert>}
+			{valid ? <ThemePreview theme={valid} /> : <Alert tone="error">Fix the highlighted colors to see the preview.</Alert>}
 			<div>
 				<Button intent="error" onClick={onClear}>
 					Clear slot

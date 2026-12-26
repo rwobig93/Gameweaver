@@ -21,8 +21,8 @@ use super::upload::{MULTIPART_OVERHEAD, read_file};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalogue::images::fetch::{ImageError, MAX_DOWNLOAD_BYTES};
-use crate::catalogue::images::{
+use crate::catalog::images::fetch::{ImageError, MAX_DOWNLOAD_BYTES};
+use crate::catalog::images::{
     self, CustomType, ImageKind, ImageSource, LinkProblem, Shown, StoredImages,
 };
 use crate::client_ip::ClientIp;

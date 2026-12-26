@@ -62,12 +62,12 @@ test.describe("account themes", () => {
 		await second.close();
 	});
 
-	test("a colour that is not #RRGGBB blocks saving", async ({ page }) => {
+	test("a color that is not #RRGGBB blocks saving", async ({ page }) => {
 		await account(page, { ...STORED });
 		await page.goto("/account/themes");
 		await page.getByRole("button", { name: /^Slot 1/ }).click();
 		await page.getByRole("button", { name: "Create theme" }).click();
-		await page.getByLabel("Primary colour", { exact: true }).fill("red;}");
+		await page.getByLabel("Primary color", { exact: true }).fill("red;}");
 		await expect(page.getByText("Use #RRGGBB")).toBeVisible();
 		await expect(page.getByRole("button", { name: "Save themes" })).toBeDisabled();
 	});

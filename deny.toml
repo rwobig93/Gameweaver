@@ -12,7 +12,7 @@ unmaintained = "all"
 unused-ignored-advisory = "deny"
 
 [licenses]
-# 0BSD is a public-domain style permissive licence (quoted_printable, used by lettre to encode
+# 0BSD is a public-domain style permissive license (quoted_printable, used by lettre to encode
 # outgoing mail). MPL-2.0 (file-level copyleft, acceptable for MIT distribution) is not listed
 # while no dependency uses it; add it with a review when one does.
 allow = [

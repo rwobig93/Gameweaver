@@ -47,7 +47,7 @@
 		border-radius: var(--gw-radius-pill);
 	}
 
-	/* Black or white, whichever reads on the theme's error colour */
+	/* Black or white, whichever reads on the theme's error color */
 	@supports (color: oklch(from red l c h)) {
 		.count {
 			color: oklch(from var(--gw-color-error) clamp(0, (0.62 - l) * 1000, 1) 0 0);

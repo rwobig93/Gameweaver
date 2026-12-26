@@ -81,7 +81,7 @@ describe("PasswordField", () => {
 });
 
 describe("Switch", () => {
-	it("is a labelled switch toggled by Space", async () => {
+	it("is a labeled switch toggled by Space", async () => {
 		const user = userEvent.setup();
 		const onCheckedChange = vi.fn();
 		render(<Switch label="Auto start" onCheckedChange={onCheckedChange} />);

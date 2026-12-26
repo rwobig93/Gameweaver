@@ -125,8 +125,8 @@ impl UpdateContext for Context<'_> {
         self.0.touch();
     }
 
-    fn is_cancelled(&self) -> bool {
-        self.0.is_cancelled()
+    fn is_canceled(&self) -> bool {
+        self.0.is_canceled()
     }
 
     fn drain(&self, timeout: Duration) -> BoxFuture<'_, Option<Box<dyn Send + Sync>>> {

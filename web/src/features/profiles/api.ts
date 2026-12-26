@@ -74,7 +74,7 @@ export class ProfilesApi {
 	}
 
 	/**
-	 * Imports a profile, game or catalogue document (JSON or gzip). The bytes go to the server as they are, which
+	 * Imports a profile, game or catalog document (JSON or gzip). The bytes go to the server as they are, which
 	 * decides the kind and checks the size.
 	 */
 	public async importDocument(bytes: ArrayBuffer, dryRun: boolean): Promise<PortableReport> {

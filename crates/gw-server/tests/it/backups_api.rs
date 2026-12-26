@@ -708,7 +708,7 @@ async fn a_refused_update_queues_no_pre_update_backup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pending_backup_of_a_deleted_server_is_cancelled_and_removed() {
+async fn a_pending_backup_of_a_deleted_server_is_canceled_and_removed() {
     use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
     with_each_backend(|db, _| {
         Box::pin(async move {
@@ -759,7 +759,7 @@ async fn a_pending_backup_of_a_deleted_server_is_cancelled_and_removed() {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(row.state, "cancelled");
+            assert_eq!(row.state, "canceled");
         })
     })
     .await;

@@ -6,7 +6,7 @@ export interface SkeletonProps {
 	className?: string;
 }
 
-/** Decorative loading placeholder; pair it with a labelled live region where the wait matters. */
+/** Decorative loading placeholder; pair it with a labeled live region where the wait matters. */
 export function Skeleton({ shape = "text", className }: SkeletonProps) {
 	return <span className={cx(classes.skeleton, classes[shape], className)} aria-hidden="true" />;
 }

@@ -18,6 +18,7 @@ The install scripts download from GitHub, and from GitLab when GitHub gives no u
 | `run as root` or `run this script from an elevated PowerShell` | Missing rights | Use `sudo`, or **Run as administrator** |
 | `polkit is required` | polkit is missing | Install `polkitd` |
 | PowerShell says running scripts is disabled | Windows execution policy | `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Component server` |
+| The log says `a fresh installation is needed` or `a fresh installation with a new database is needed` | The data is from version 0.1.0 | [Install again without the old data](updates.md#version-010-cannot-be-updated) |
 | The server service stops right after it starts | Often a missing or unreadable key file | Linux: `journalctl -u gameweaver-server -n 50`. Windows: the newest file in `%ProgramData%\Gameweaver\logs` |
 
 For Docker, see [Docker troubleshooting](install-server-docker.md#troubleshooting)
@@ -106,7 +107,7 @@ Woven renews its certificate by itself while it can reach the server, so it only
 
 ### Clock skew
 
-TLS checks the certificate's dates against the host's clock. A host whose clock is far off sees the server's or its own certificate as not yet valid or expired, so the connection fails even though `client certificate` shows a valid end date. Compare the host's time with the server's and turn on time synchronisation (`timedatectl set-ntp true` on Linux, **Set time automatically** on Windows), then restart the Woven service.
+TLS checks the certificate's dates against the host's clock. A host whose clock is far off sees the server's or its own certificate as not yet valid or expired, so the connection fails even though `client certificate` shows a valid end date. Compare the host's time with the server's and turn on time synchronization (`timedatectl set-ntp true` on Linux, **Set time automatically** on Windows), then restart the Woven service.
 
 ## A server does not start because a port is taken
 

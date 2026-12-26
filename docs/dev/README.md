@@ -28,7 +28,7 @@ Start with [setup.md](setup.md): `just setup` then `just test` gives a working c
 | Release flow, builds and packages, dry run, keys, first release | [release.md](release.md), [release-builds.md](release-builds.md), [release-dry-run.md](release-dry-run.md), [release-keys.md](release-keys.md), [first-release-checklist.md](first-release-checklist.md) |
 | Windows zip install, services and packaging | [windows-packaging.md](windows-packaging.md) |
 | Linux tarball install, deb and rpm packages, units and packaging | [linux-packaging.md](linux-packaging.md) |
-| Dependency policy, licences, supply-chain settings and review checklist | [dependencies.md](dependencies.md) |
+| Dependency policy, licenses, supply-chain settings and review checklist | [dependencies.md](dependencies.md) |
 | Security, threat model, residual risks and OS hardening | [security.md](security.md), [security-accounts.md](security-accounts.md), [security/threat-model.md](security/threat-model.md), [security/residual-risks.md](security/residual-risks.md), [security/hardening-report.md](security/hardening-report.md) |
 | Decisions: [TLS crypto provider](adr/0001-tls-crypto-provider.md), [game process isolation](adr/0002-game-process-isolation.md), [persistent game processes](adr/0003-persistent-game-processes.md), [privileged update helper](adr/0004-privileged-update-helper.md) | [adr/](adr/) |
 | Testing | [testing.md](testing.md) |

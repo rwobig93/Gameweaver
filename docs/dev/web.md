@@ -41,7 +41,7 @@ Configured in `web/pnpm-workspace.yaml` (pnpm 11+ names; `.npmrc` only carries r
 - `trustPolicy: no-downgrade`: install fails if a package's trust level dropped
 - Frozen lockfile: pnpm defaults `frozenLockfile` to true in CI when a lockfile exists; CI should still run `pnpm install --frozen-lockfile` explicitly
 
-`onlyBuiltDependencies` was removed in pnpm 11 in favour of `allowBuilds`. `VITE_` variables are public and must never carry secrets.
+`onlyBuiltDependencies` was removed in pnpm 11 in favor of `allowBuilds`. `VITE_` variables are public and must never carry secrets.
 
 ## Pinned below latest
 
@@ -60,9 +60,9 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 
 - `tokens.css` defines the Dark palette on `:root` as `--mud-palette-*` (the names the ported effect CSS reads, plus `-rgb` triplets for accents) and the `--gw-*` tokens below. New code uses the `--gw-*` names. Tokens that follow the theme are declared on `:root, [data-theme]`, so a nested element with its own `data-theme` re-resolves them.
 - `themes.css` has one `[data-theme="..."]` block per theme: `dark`, `darker`, `hackerman`, `bright`, `custom-1`, `custom-2`, `custom-3`. Accent values come from the original app; unspecified tokens use the MudBlazor 8.11 palette defaults. `--mud-palette-border-opacity` (0.5) is a chosen value.
-- Custom themes carry default colours in `themes.css` and are overridden at runtime by `CustomThemeStyle` in `features/theme/themes.ts`, which validates each value as `#RRGGBB` and writes it, with the values derived from it, through `style.setProperty`. No `<style>` element and no `style` attribute is used, so the app's own styles need no `unsafe-inline`; only the library-injected `<style>` elements described under "CSP smoke result" need `style-src-elem 'unsafe-inline'`.
+- Custom themes carry default colors in `themes.css` and are overridden at runtime by `CustomThemeStyle` in `features/theme/themes.ts`, which validates each value as `#RRGGBB` and writes it, with the values derived from it, through `style.setProperty`. No `<style>` element and no `style` attribute is used, so the app's own styles need no `unsafe-inline`; only the library-injected `<style>` elements described under "CSP smoke result" need `style-src-elem 'unsafe-inline'`.
 - `ThemeProvider` writes `data-theme`, `data-gamer`, `data-motion` (`system`, `reduced`, `full`) and `data-hidden` on `<html>`. Choices persist in `localStorage` (`gw.theme`, `gw.gamer`, `gw.motion`) until the user preferences API replaces the store.
-- `base.css` holds the element rules in the `base` layer, so any component class wins: link colour (`--gw-link`), one `h1` size, a borderless `fieldset`, `accent-color` for native controls and the focus outline.
+- `base.css` holds the element rules in the `base` layer, so any component class wins: link color (`--gw-link`), one `h1` size, a borderless `fieldset`, `accent-color` for native controls and the focus outline.
 
 | Token | Use |
 | --- | --- |
@@ -82,18 +82,18 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 
 `--gw-ink` (black on light themes, white on dark ones) only feeds other tokens.
 
-Raw colours, shadows, radii and font sizes belong in `web/src/styles/`. `scripts/ci/check-styles.sh` (run by `check-web.sh`) fails on a literal anywhere else in `web/src`, test files apart; percentage radii and `0` pass. The script names the few files that hold colour data or SVG viewBox units, with the reason.
+Raw colors, shadows, radii and font sizes belong in `web/src/styles/`. `scripts/ci/check-styles.sh` (run by `check-web.sh`) fails on a literal anywhere else in `web/src`, test files apart; percentage radii and `0` pass. The script names the few files that hold color data or SVG viewBox units, with the reason.
 
 ### Custom theme derivation
 
-The account stores a name and 11 colours per custom theme. `CustomThemeStyle` derives the rest in the browser:
+The account stores a name and 11 colors per custom theme. `CustomThemeStyle` derives the rest in the browser:
 
-- The scheme (`color-scheme`, shadows, scrim) is light when black reads better on the surface colour than white, else dark
-- Text is the primary colour and muted text the secondary colour when they reach 4.5:1 on every surface; otherwise black or white, and a mix of it for muted text
+- The scheme (`color-scheme`, shadows, scrim) is light when black reads better on the surface color than white, else dark
+- Text is the primary color and muted text the secondary color when they reach 4.5:1 on every surface; otherwise black or white, and a mix of it for muted text
 - Title and navigation bar text is checked against its own bar in the same way
-- Surfaces 2 and overlay are tints of the surface colour; borders are mixes of it with black or white, and input borders are strengthened until they reach 3:1
-- A page background too far from the surface colour to share a text colour is left out of these checks
-- The `custom-1` to `custom-3` blocks in `themes.css` hold the derived values of their default colours
+- Surfaces 2 and overlay are tints of the surface color; borders are mixes of it with black or white, and input borders are strengthened until they reach 3:1
+- A page background too far from the surface color to share a text color is left out of these checks
+- The `custom-1` to `custom-3` blocks in `themes.css` hold the derived values of their default colors
 
 ### Bright theme contrast changes
 
@@ -116,7 +116,7 @@ Hackerman keeps its green and purple with two values changed for contrast:
 | secondary text and secondary | `#800080` (2.2:1 on black) | `#d440d4` |
 | success | `#800080` (purple) | `#00d000` (green, 10:1) |
 
-Dark and Darker use their own opaque surface, text and border colours, with cards lighter than the page.
+Dark and Darker use their own opaque surface, text and border colors, with cards lighter than the page.
 
 ### Effects
 
@@ -129,7 +129,7 @@ Gamer Mode effects (`.rainbow-text`, `.border-rainbow`, `.border-rainbow-glow`) 
 
 ### Add an effect
 
-1. Put the keyframes and class in the matching layer file, reading colours from `--mud-palette-*` or `--gw-*` so every theme recolours it.
+1. Put the keyframes and class in the matching layer file, reading colors from `--mud-palette-*` or `--gw-*` so every theme recolors it.
 2. Animate `transform`, `opacity` or registered custom properties; avoid layout properties.
 3. If it loops forever, make sure the `reduced-motion.css` selectors cover it (they cover every element and pseudo-element) and keep blur-heavy pseudo-elements to hover or status states.
 4. Add a sample to `features/theme/StylePreview.tsx`.
@@ -144,11 +144,11 @@ Roboto 300, 400, 500 and 700 (latin subset, from `@fontsource/roboto` 5.3.1, OFL
 
 ### Brand assets
 
-The icon set is the transparent variant (thin outline, readable on every theme). Masters live in `assets/brand/` (`gameweaver-transparent.svg`, `gameweaver-transparent.ico` for the Windows setups; see its README). The web app has its own copies in `web/`: `public/` holds `favicon.ico`, `favicon.svg` (black rounded square), `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, the two `icon-maskable-*` files and `site.webmanifest`; `index.html` links them. `src/assets/brand/gameweaver-small.svg` is the variant redrawn for 32 px and below, rendered by `components/brand` `BrandMark` in the app bar and on the sign-in pages (decorative next to the visible name, otherwise named "Gameweaver"). The server serves `.webmanifest` as `application/manifest+json` and the CSP carries `manifest-src 'self'` because `default-src 'none'` would otherwise block the manifest. To refresh the icons, take the new set from the design owner, inspect each file you copy (no scripts, event handlers, external references, `<foreignObject>` or editor metadata in SVG; `file` must agree with each extension), replace the files above and update `site.webmanifest` colours if the theme tokens change. The documentation screenshots show the logo and are regenerated with `just screenshots`.
+The icon set is the transparent variant (thin outline, readable on every theme). Masters live in `assets/brand/` (`gameweaver-transparent.svg`, `gameweaver-transparent.ico` for the Windows setups; see its README). The web app has its own copies in `web/`: `public/` holds `favicon.ico`, `favicon.svg` (black rounded square), `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, the two `icon-maskable-*` files and `site.webmanifest`; `index.html` links them. `src/assets/brand/gameweaver-small.svg` is the variant redrawn for 32 px and below, rendered by `components/brand` `BrandMark` in the app bar and on the sign-in pages (decorative next to the visible name, otherwise named "Gameweaver"). The server serves `.webmanifest` as `application/manifest+json` and the CSP carries `manifest-src 'self'` because `default-src 'none'` would otherwise block the manifest. To refresh the icons, take the new set from the design owner, inspect each file you copy (no scripts, event handlers, external references, `<foreignObject>` or editor metadata in SVG; `file` must agree with each extension), replace the files above and update `site.webmanifest` colors if the theme tokens change. The documentation screenshots show the logo and are regenerated with `just screenshots`.
 
 ## Component kit
 
-Shared components live in `web/src/components/`. Import from the barrels (`@/components/layout`, `@/components/data`, `@/components/ui`, `@/components/status`, `@/components/safe`). Each component has a `.module.css` wrapped in `@layer components`, and a test that uses role queries plus an axe check (`src/test/axe.ts`; colour contrast is left to the browser because jsdom has no layout). `KitGallery.tsx` shows every component on `/__style`; add a sample there with each new one.
+Shared components live in `web/src/components/`. Import from the barrels (`@/components/layout`, `@/components/data`, `@/components/ui`, `@/components/status`, `@/components/safe`). Each component has a `.module.css` wrapped in `@layer components`, and a test that uses role queries plus an axe check (`src/test/axe.ts`; color contrast is left to the browser because jsdom has no layout). `KitGallery.tsx` shows every component on `/__style`; add a sample there with each new one.
 
 ### Page layout
 
@@ -156,12 +156,12 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 - The shell owns the gutters (16px, 12px below 768px), the column capped at `--gw-content-wide`, the banners and the 16px between them and the page. `PageLayout` owns the page's own width and the 24px between its blocks. Pages add no outer padding, margin or `max-width`
 - `useBreadcrumbs()` from `features/shell` returns the trail for `PageHeader breadcrumbs` (nothing for fewer than two crumbs); the shell shows the trail itself on pages that do not call it
 - Only the canvas shows the dot background. Every block of text, form, table, list and empty state sits on an opaque surface: `Section` when it has a title, `Card` when it has none
-- Page titles are left aligned with the actions at the end; section titles are centred in their header. Labels are in sentence case
+- Page titles are left aligned with the actions at the end; section titles are centered in their header. Labels are in sentence case
 - One `filled` button per page for the primary action; `intent="neutral"` for everyday actions, `error` only for destructive ones
 
 | Component | Use |
 | --- | --- |
-| `PageLayout` | Centred content column, `width="wide"` or `"form"`, 24px between blocks |
+| `PageLayout` | Centered content column, `width="wide"` or `"form"`, 24px between blocks |
 | `PageHeader` | The `h1` with `meta`, `actions`, `breadcrumbs` and `description` |
 | `SectionNav` | Links between the pages of one area; `wrap` for a long list instead of sideways scrolling |
 | `Section` | Titled surface with `actions`, `tone`, `flush` (tables and lists edge to edge) and `footer` |
@@ -176,15 +176,15 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 
 - `ui/` actions: Button (`outlined` default, `filled` or `text`; intents primary, secondary, tertiary, success, warning, error, info, neutral; `pending` disables and shows a spinner; `asChild` styles a link), IconButton (requires `label`), CopyButton, SegmentedControl
 - Forms: Field, TextField, PasswordField (visibility toggle, 24 character `crypto.getRandomValues` generator, `autocomplete` set for password managers), TextArea, FileInput, Select (Radix; `showLabel` in forms), Combobox (own ARIA 1.2 implementation, no Radix primitive exists), Switch (`hideLabel` where a column header names it), Checkbox, CheckboxGroup, RadioGroup, FormRow
-- Feedback and display: Alert, Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labelled danger button; rejecting `onConfirm` keeps it open), Tooltip, Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, Text, CodeBlock, Tabs
+- Feedback and display: Alert, Dialog, AlertDialog (focus starts on Cancel), ConfirmDestructive (names the target, optional type-to-confirm, verb-labeled danger button; rejecting `onConfirm` keeps it open), Tooltip, Toaster and `useToast`, Skeleton, EmptyState, ErrorState, Spinner, ProgressBar, Badge, Card, Text, CodeBlock, Tabs
 - `Dialog size="lg"` gives wide content such as commands to copy more room
 - `intent="neutral"` also covers Cancel, Close and Watch
-- Accent colours used as text are mixed with `--gw-ink`, so a light custom accent stays readable
+- Accent colors used as text are mixed with `--gw-ink`, so a light custom accent stays readable
 - Tables, empty states and toolbars draw their own frame; inside a `Section`, `Card` or dialog the `--gw-frame-*` properties remove it
 - Toasts: errors persist until dismissed, other tones close after 6 s; Radix pauses the timer on hover and focus
 - Targets are at least 24px and 44px on coarse pointers; the global `:focus-visible` outline lives in `base.css`
 - `status/StatusBadge` is the single status vocabulary: icon, text label and tone for every `ServerStatus` and `HostStatus` (`status.ts`). Failing states reuse the `border-pulse-*` effect classes. An unknown value renders as "Unknown"; extend the lists in `status.ts` when the runtime adds states
-- `safe/SafeRichText` is the only component that renders HTML. It converts markdown with marked, sanitises with DOMPurify against a named profile (`banner` or `store-description`), keeps only `https:` and `mailto:` links and forces `target="_blank"` with `rel="noopener noreferrer"`. Biome's `noDangerouslySetInnerHtml` is an error everywhere else; the one override is in `biome.json`
+- `safe/SafeRichText` is the only component that renders HTML. It converts markdown with marked, sanitizes with DOMPurify against a named profile (`banner` or `store-description`), keeps only `https:` and `mailto:` links and forces `target="_blank"` with `rel="noopener noreferrer"`. Biome's `noDangerouslySetInnerHtml` is an error everywhere else; the one override is in `biome.json`
 - Icons come from `react-icons/md` (Material, tree-shaken per icon)
 - Radix packages are pinned to the newest versions older than `minimumReleaseAge`; a broad Radix release on 2026-12-17 means 1.3.4 for dialog and similar older patch versions for the rest
 
@@ -251,7 +251,7 @@ TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside 
 
 ## Sign-in and setup pages
 
-- `features/auth/`: `api.ts` (`AuthApi` and the error message mappers; later auth calls append sections there), `AuthPage` (centred card; children render below the heading, so provider buttons go between the heading and `LoginForm`), `LoginForm`, `SetupSteps` and `SetupAccountStep`, `passwordStrength.ts` (length only, mirrors the server policy of 12 to 128 characters).
+- `features/auth/`: `api.ts` (`AuthApi` and the error message mappers; later auth calls append sections there), `AuthPage` (centered card; children render below the heading, so provider buttons go between the heading and `LoginForm`), `LoginForm`, `SetupSteps` and `SetupAccountStep`, `passwordStrength.ts` (length only, mirrors the server policy of 12 to 128 characters).
 - `/login` redirects a signed-in user to the validated `return_to` and sends an unset-up server to `/setup`. `/login?local=1` sends `local: true`, which the server needs while password sign-in is limited to that page. After sign-in the form goes to `MFA_CHALLENGE_PATH` when a second factor is outstanding, to `MFA_ENROLL_PATH` when enrollment is required, and otherwise to `return_to`. Failures show one generic message (never the server text); 429 and `sso_only` have their own text.
 - `/setup` throws not-found once `GET /api/v1/setup` reports `required: false`. `SETUP_STEPS` in `SetupSteps.tsx` is the ordered step list; append a `{id, label, Component}` entry and the stepper shows once there is more than one. The final `onDone` goes to `/`. The setup token stays in component state only.
 - Smoke: `just e2e-smoke` (`scripts/e2e-smoke.sh`) builds `web/dist` and a debug `gw-server`, starts it on `127.0.0.1:18080` with an empty data directory under `temp/e2e-smoke/`, runs `web/e2e/smoke-*.spec.ts` through `web/playwright.smoke.config.ts` and stops the server. The spec reads the token from `GW_SMOKE_DATA_DIR/setup-token`, creates the admin (generated password), logs out, checks a wrong password, signs in and checks `GET /api/v1/session`. `GW_SMOKE_SKIP_BUILD=1` reuses the builds, `GW_SMOKE_KEEP=1` keeps the run directory, `GW_SMOKE_HTTP_PORT` and `GW_SMOKE_WOVEN_PORT` change the ports. The default Playwright config ignores `smoke-*` specs because they need the real server.
@@ -263,15 +263,15 @@ TanStack Query 5.108.7 and openapi-fetch 0.17.0 (5.108.8 and 5.108.9 are inside 
 - `listSearchSchema({sorts, defaultSort?, defaultDir?, filters?})` builds the zod schema for `q`, `sort`, `dir`, `page`, `per_page` plus feature filters (zod types by URL key, optional). Every field has a `.catch`, so an invalid value becomes its default and parsing never throws; `schema.parse({})` is the defaults. TanStack's JSON search parsing turns `?q=2024` into a number, so `q` accepts numbers; filter schemas must too if their values can look numeric.
 - `useListSearch(schema)` returns `{search, text, setText, setFilter, toggleSort, setPage, setPerPage, clearFilters, filtered}`. `setText` debounces 300 ms and then replaces the history entry; the other setters push one and return to page 1. Pending text is committed together with the next explicit change. Values equal to the defaults are left out of the URL. It reads the router's current search, so use it on the route that owns the params.
 - `toListQuery(search, filterKeys?)` gives the API query object (`q`, `sort`, `dir`, `page`, `per_page`, `filter[key]`); `listQueryKey(featureKey, search)` appends it to the feature's key from `keys.ts` so each view caches separately. Use `placeholderData: keepPreviousData` so paging keeps the old rows visible.
-- `DataTable` takes column definitions, `rows`, `loading` (first load), `fetching`, `error`, `sort`/`onSort`, `filtered`/`onClearFilters`, an `empty` node and `viewKey` (the serialised search). It renders skeleton rows, `ErrorState`, the empty node, or "No results" with Clear filters. Sort headers are buttons with `aria-sort`. Below 768px it renders a card list (`primary` column is the card title). Sorting is server-side; there is no client-side sort.
+- `DataTable` takes column definitions, `rows`, `loading` (first load), `fetching`, `error`, `sort`/`onSort`, `filtered`/`onClearFilters`, an `empty` node and `viewKey` (the serialized search). It renders skeleton rows, `ErrorState`, the empty node, or "No results" with Clear filters. Sort headers are buttons with `aria-sort`. Below 768px it renders a card list (`primary` column is the card title). Sorting is server-side; there is no client-side sort.
 - While the pointer is over the table or focus is inside it, incoming rows are held and an "N updated - show" pill applies them; a change of `viewKey` (the user sorted, filtered or paged) applies immediately.
 - Density (compact, comfortable) persists in `localStorage` as `gw.table-density`; its switch sits over the end of the header row.
 - `ListToolbar` is the search box plus filter chip groups (`aria-pressed`; pressing the active chip clears it). Other filter controls go in as children and view switches in `end`. Below 768px the filters collapse behind "Filters (n)". `Pagination` shows the range and previous and next, and nothing when there are no items.
-- No inline `style` anywhere, so row virtualisation by absolute positioning (TanStack Virtual) is not used. Server pages are capped at 200 rows; above 200 rows the table class `virtual` sets `content-visibility: auto` on rows as a best effort.
+- No inline `style` anywhere, so row virtualization by absolute positioning (TanStack Virtual) is not used. Server pages are capped at 200 rows; above 200 rows the table class `virtual` sets `content-visibility: auto` on rows as a best effort.
 
 ## Games and profiles pages
 
-`features/games` and `features/profiles` own the `/games` and `/profiles` routes. Lists follow the list pattern (`useListSearch`); the games grid and table choice and the name overlay are `localStorage` preferences, not URL filters, because every URL filter is sent to the API as `filter[...]`. The API rejects keys it does not list with 400, so `GamesApi` and `ProfilesApi` pass their accepted filter keys (`source`, `os`, `has_servers`; `game_id`, `kind`) to `toListQuery`, which drops any other. Profile pages keep the document as a draft over the stored profile (`definition.ts` holds the pure edit helpers), save with `expected_version` and map `location: message` validation text onto the named setting. `UnsavedGuard` blocks leaving the page with `useBlocker`. `PriorityReorder` is the shared reorder list: pointer drag, Arrow keys on the handle and Move up and Move down buttons (WCAG 2.5.7). `RawFileEditor` lazy-loads CodeMirror 6 (pinned `@codemirror/*` packages; INI uses the `properties` legacy mode) and shows a notice instead of an editor for binary files. Syntax colours are classes over the theme tokens (`@lezer/highlight` tags in `RawFileEditorView`), since the CodeMirror palette only suits a white page. Version file uploads use `XMLHttpRequest` because `fetch` cannot report upload progress; they bypass the shared transport, so a session or step-up prompt does not retry them.
+`features/games` and `features/profiles` own the `/games` and `/profiles` routes. Lists follow the list pattern (`useListSearch`); the games grid and table choice and the name overlay are `localStorage` preferences, not URL filters, because every URL filter is sent to the API as `filter[...]`. The API rejects keys it does not list with 400, so `GamesApi` and `ProfilesApi` pass their accepted filter keys (`source`, `os`, `has_servers`; `game_id`, `kind`) to `toListQuery`, which drops any other. Profile pages keep the document as a draft over the stored profile (`definition.ts` holds the pure edit helpers), save with `expected_version` and map `location: message` validation text onto the named setting. `UnsavedGuard` blocks leaving the page with `useBlocker`. `PriorityReorder` is the shared reorder list: pointer drag, Arrow keys on the handle and Move up and Move down buttons (WCAG 2.5.7). `RawFileEditor` lazy-loads CodeMirror 6 (pinned `@codemirror/*` packages; INI uses the `properties` legacy mode) and shows a notice instead of an editor for binary files. Syntax colors are classes over the theme tokens (`@lezer/highlight` tags in `RawFileEditorView`), since the CodeMirror palette only suits a white page. Version file uploads use `XMLHttpRequest` because `fetch` cannot report upload progress; they bypass the shared transport, so a session or step-up prompt does not retry them.
 
 ## Auth pages
 
@@ -290,11 +290,11 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 
 `features/console` and `features/metrics` export reusable components from their `index.ts`; the server detail page mounts them. Their `api.ts` files alias the generated schema types (`toStream` narrows a line's stream string); query keys are `serverConsole` and `serverMetrics` in `lib/api/keys.ts`.
 
-- `ansi.ts` turns a line into `{text, classes}` spans: SGR colours, bold and underline only. 256-colour and truecolour values are folded onto the 16 theme tokens (`--ansi-N` in `Console.module.css`, built from `--gw-color-*`). All other escapes, C0 and C1 controls and bidi overrides are removed, and a line is cut at 4096 characters. Output is React text nodes; the only links are `http:` and `https:` URLs (`segments.ts`) with `rel="noopener noreferrer"`.
+- `ansi.ts` turns a line into `{text, classes}` spans: SGR colors, bold and underline only. 256-color and truecolor values are folded onto the 16 theme tokens (`--ansi-N` in `Console.module.css`, built from `--gw-color-*`). All other escapes, C0 and C1 controls and bidi overrides are removed, and a line is cut at 4096 characters. Output is React text nodes; the only links are `http:` and `https:` URLs (`segments.ts`) with `rel="noopener noreferrer"`.
 - `ConsoleBuffer` keeps at most 10 000 items (lines, gap markers, local notes) and ignores line numbers it already has. `useConsoleStream(serverId, step?)` subscribes through `useTopic` (`console:{id}` for the primary step, `console:{id}:{step}` for others), applies events to the buffer and publishes one snapshot per frame. The REST snapshot seeds the history and is fetched again on `resync_required`; non-primary steps have no snapshot and show only live lines.
-- `LogList` is `role="log"` with `aria-live="off"` and is focusable for keyboard scrolling. It follows the end until the user scrolls up, then shows "Jump to latest (N new)". A separate visually hidden `role="status"` announces only "Following" and "Paused". Rows use `content-visibility: auto` instead of absolute-positioned virtualisation, because inline `style` is blocked by the CSP. Search highlights matches, "Matches only" filters, wrap and timestamp switches, "Download visible" saves the buffer as text.
+- `LogList` is `role="log"` with `aria-live="off"` and is focusable for keyboard scrolling. It follows the end until the user scrolls up, then shows "Jump to latest (N new)". A separate visually hidden `role="status"` announces only "Following" and "Paused". Rows use `content-visibility: auto` instead of absolute-positioned virtualization, because inline `style` is blocked by the CSP. Search highlights matches, "Matches only" filters, wrap and timestamp switches, "Download visible" saves the buffer as text.
 - `CommandInput` (also exported as `ConsoleInput`) is disabled with a visible reason when the server is stopped or `canWrite` is false. Enter sends, Up and Down walk an in-memory history of 100, Escape leaves the field (`onLeave`, default blur). The RCON switch shows when `rconAvailable` and the primary step is selected; replies are added to the console as local lines. `step` is sent with the input only for non-primary steps.
-- `ConsoleView` shows the step selector only when `steps` has more than one entry. `LogViewer` lists the server's logs, shows the last 256 lines of one and links the full download. `XtermView` lazy-loads xterm.js (scrollback 5000, links only for http and https, game output re-encoded to colour codes only).
+- `ConsoleView` shows the step selector only when `steps` has more than one entry. `LogViewer` lists the server's logs, shows the last 256 lines of one and links the full download. `XtermView` lazy-loads xterm.js (scrollback 5000, links only for http and https, game output re-encoded to color codes only).
 - Metrics: `MetricsPanel` has a range selector (5m, 1h, 24h, 7d) and one `MetricChart` per metric (chart, text summary of current, average and maximum, and a "Show as table" switch). Network is hidden when the response says `network_available: false` and no live sample carries network figures. `TimeSeriesChart` is a plain SVG line chart (no chart library, no animation, no inline style) named by its `<title>`; its viewBox follows the rendered width, so axis text keeps its size in narrow columns. Live `server_metrics` events extend the 5m and 1h ranges, bounded to 2000 points.
 - Tests: `ansi.test.ts`, `segments.test.ts`, `buffer.test.ts` (50k lines stay at the cap), `Console.test.tsx`, `Metrics.test.tsx`.
 
@@ -348,8 +348,8 @@ Settings and jobs are shown under the names in `features/admin/labels.ts`; a key
 `routes/_authed/admin.tsx` is the layout of every admin page: it renders `AdminNav` (`features/admin/AdminNav.tsx`, which lists the sections the session may open) above the outlet. Each admin route calls `requireVerb(session, verb)` (`features/admin/guard.ts`) in `beforeLoad`, which throws `notFound()`; a `null` verb means Admin only. List and detail routes sit in folders (`admin/users/index.tsx`, `admin/users/$userId.tsx`, the same for roles) so the detail route is not nested under the list route.
 
 - `features/admin/users`: `UsersPage` (shared list shell with status, type and role filters), `UserDetailPage` (roles, `ResetPasswordDialog`, MFA reset, disable and enable, `ServiceAccountTokens`), `InviteDialog`, `InvitationsPanel`, `ServiceAccountDialog`. `UsersApi.find` lists accounts for pickers. Actions follow the server's `manageable` flag and the actor's Admin status; refusals render through `ActionError` with the request id. `TokenSecret` keeps a new token's text and warnings on screen until the person ticks that they copied it. Emailing a reset link calls the public `POST /api/v1/auth/forgot`, so it carries the usual 30-minute link and answers the same whether or not mail goes out
-- `features/admin/roles`: role list and editor; `PermissionChecklist` renders the catalogue from `GET /api/v1/permissions/catalog` grouped by `group` and is reused for service-account token scopes. `editableVerbs` disables verbs the editor does not hold
+- `features/admin/roles`: role list and editor; `PermissionChecklist` renders the catalog from `GET /api/v1/permissions/catalog` grouped by `group` and is reused for service-account token scopes. `editableVerbs` disables verbs the editor does not hold
 - `features/admin/audit`: `AuditPage` keeps its filters, and the open event, in the URL (`auditSearchSchema`); dates are UTC days and `to` is inclusive. `auditCsv` writes the export: a leading apostrophe on formula starters (`=`, `+`, `-`, `@`, tab, carriage return) and quoting of separators. The export fetches at most 5,000 rows. `TroubleshootPage` looks a request id up in the audit trail
 - `features/admin/jobs`: `JobsPage` polls every 2 seconds while a job runs; `ScheduleDialog` shows the server's validation text. `features/admin/security`: step-up switches over the `auth.stepup.*` settings
 - `features/admin/ip-rules`: `IpRulesPage` (caller's address, rules table with client-side action, source and status filters, active automatic blocks), `AddRuleDialog` and `RemoveRuleButton`. A 409 `ip_rule_locks_out_caller` renders `LockoutWarning` with the server's message and the recovery commands, and only a second, explicit button resends with `confirm_lockout`. Tests: `ip-rules/ip-rules.test.tsx`, `web/e2e/admin-ip-rules.spec.ts`
-- Tests: `features/admin/pages.test.tsx` (account actions and visibility, token acknowledgement, checklist, step-up switches, jobs), `guard.test.ts`, `audit/audit.test.ts`, `jobs/format.test.ts`, `roles/groups.test.ts`
+- Tests: `features/admin/pages.test.tsx` (account actions and visibility, token acknowledgment, checklist, step-up switches, jobs), `guard.test.ts`, `audit/audit.test.ts`, `jobs/format.test.ts`, `roles/groups.test.ts`

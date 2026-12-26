@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { AppInfo, AppList, appId, cleanName, ListBuilder, ListFile, Mirror, NameRules, Overrides, PoliteClient, SOURCES, Valve } from "../../lib/steam-server-list.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
-const DATA = join(ROOT, "crates/gw-server/catalogue/steam");
+const DATA = join(ROOT, "crates/gw-server/catalog/steam");
 const rules = new NameRules();
 
 const [GAME, APPLICATION, TOOL, DEMO, VIDEO] = [1, 2, 4, 8, 2048];

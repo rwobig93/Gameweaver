@@ -7,7 +7,7 @@
 //! starts the helper through the narrow grant; the helper re-verifies everything and applies
 //! it. The helper's published status is the only source of truth for the attempt; the
 //! server's `update-state.json` keeps its own phases up to the hand-over and a mirror of that
-//! status afterwards, and is never authoritative.
+//! status afterward, and is never authoritative.
 //!
 //! - [`check`]: the `updates.check` job and the cached verified manifest.
 //! - [`self_update`]: pre-check, apply, rollback and what a booting server does.

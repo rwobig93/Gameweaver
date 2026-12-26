@@ -25,7 +25,9 @@ use gw_protocol::browser::EventPayload;
 use gw_protocol::envelope::{Body, Hello, Reject, RejectReason};
 use gw_protocol::event::Event;
 use gw_protocol::limits::{Validate, ValidationError};
-use gw_protocol::version::{MIN_PROTOCOL_VERSION, MIN_WOVEN_VERSION, PROTOCOL_VERSION};
+use gw_protocol::version::{
+    MIN_PROTOCOL_RELEASE, MIN_PROTOCOL_VERSION, MIN_WOVEN_VERSION, PROTOCOL_VERSION,
+};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -42,7 +44,7 @@ pub const HEARTBEAT_SECS: u32 = 15;
 pub const MISSED_HEARTBEATS: u32 = 3;
 /// `hosts.last_seen_at` is written at most this often per host.
 pub const LAST_SEEN_INTERVAL: Duration = Duration::from_mins(1);
-/// Frames queued per session towards Woven.
+/// Frames queued per session toward Woven.
 pub const OUTBOUND_QUEUE: usize = 256;
 /// Frames queued per inbound handler.
 pub const INBOUND_QUEUE: usize = 1024;
@@ -79,7 +81,7 @@ pub struct HubConfig {
     pub missed_heartbeats: u32,
     /// Time Woven has to send `hello`.
     pub hello_timeout: Duration,
-    /// Frames queued per session towards Woven.
+    /// Frames queued per session toward Woven.
     pub outbound_queue: usize,
     /// How long a full queue, a blocked write or a blocked handler may last.
     pub stall_limit: Duration,
@@ -133,16 +135,20 @@ impl HubConfig {
         if min == 0 || min > max || min > self.protocol_max {
             return reject(RejectReason::Unsupported);
         }
-        let update = || RejectReason::UpdateRequired {
-            min_version: self.min_woven_version.clone(),
+        let update = |min_version: &str| RejectReason::UpdateRequired {
+            min_version: min_version.to_owned(),
         };
         if max < self.protocol_min {
-            return reject(update());
+            // The floor may be lower than the first release that speaks an accepted protocol.
+            let floor = &self.min_woven_version;
+            let below =
+                semver_cmp(floor, MIN_PROTOCOL_RELEASE).is_none_or(std::cmp::Ordering::is_lt);
+            return reject(update(if below { MIN_PROTOCOL_RELEASE } else { floor }));
         }
         if semver_cmp(&hello.woven_version, &self.min_woven_version)
             .is_none_or(std::cmp::Ordering::is_lt)
         {
-            return reject(update());
+            return reject(update(&self.min_woven_version));
         }
         Ok(max.min(self.protocol_max))
     }
@@ -878,7 +884,7 @@ mod tests {
             running: Vec::new(),
         });
         assert_eq!(InboundKind::of(&heartbeat), Some(InboundKind::Heartbeat));
-        let hello = Body::Hello(hello(1, 1, "0.1.0"));
+        let hello = Body::Hello(hello(PROTOCOL_VERSION, PROTOCOL_VERSION, "0.1.0"));
         assert_eq!(InboundKind::of(&hello), None);
     }
 }

@@ -27,13 +27,13 @@ pub const SUCCEEDED: &str = "succeeded";
 /// Finished with an error.
 pub const FAILED: &str = "failed";
 /// Stopped on request.
-pub const CANCELLED: &str = "cancelled";
+pub const CANCELED: &str = "canceled";
 /// The lease or deadline ran out.
 pub const EXPIRED: &str = "expired";
 
 /// Every state, in life-cycle order.
 pub const STATES: &[&str] = &[
-    QUEUED, DISPATCHED, ACKED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED,
+    QUEUED, DISPATCHED, ACKED, RUNNING, SUCCEEDED, FAILED, CANCELED, EXPIRED,
 ];
 /// States in which Woven holds the command under a lease.
 pub const ACTIVE: &[&str] = &[DISPATCHED, ACKED, RUNNING];
@@ -109,7 +109,7 @@ pub enum ClaimOutcome {
 /// The final state written by [`CommandRepo::finish_in`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finish {
-    /// [`SUCCEEDED`], [`FAILED`], [`CANCELLED`] or [`EXPIRED`].
+    /// [`SUCCEEDED`], [`FAILED`], [`CANCELED`] or [`EXPIRED`].
     pub state: &'static str,
     /// When.
     pub at: String,
@@ -229,7 +229,7 @@ pub trait CommandRepo: Send + Sync {
     ) -> impl Future<Output = Result<Option<CommandRow>, DbError>> + Send;
     /// Queued commands of `host_id` that never wait for a server: non-mutating ones and
     /// mutating ones without a server. Oldest first.
-    fn queued_unserialised(
+    fn queued_unserialized(
         &self,
         host_id: &str,
         limit: u32,
@@ -399,12 +399,12 @@ mod sql {
     pub const DROP_SECRETS: &str = "DELETE FROM command_secrets WHERE command_id = $1";
     pub const GET: &str = "SELECT * FROM commands WHERE id = $1";
     pub const CANCEL_OF: &str = "SELECT * FROM commands WHERE target_id = $1 AND kind = 'cancel'";
-    pub const QUEUED_UNSERIALISED: &str = "SELECT * FROM commands WHERE host_id = $1 AND state = 'queued' AND (NOT mutating OR server_id IS NULL) ORDER BY id LIMIT $2";
+    pub const QUEUED_UNSERIALIZED: &str = "SELECT * FROM commands WHERE host_id = $1 AND state = 'queued' AND (NOT mutating OR server_id IS NULL) ORDER BY id LIMIT $2";
     pub const QUEUED_HEADS: &str = "SELECT c.* FROM commands c WHERE c.host_id = $1 AND c.state = 'queued' AND c.mutating AND c.server_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM commands e WHERE e.server_id = c.server_id AND e.mutating AND e.state = 'queued' AND e.id < c.id) AND NOT EXISTS (SELECT 1 FROM commands a WHERE a.server_id = c.server_id AND a.mutating AND a.state IN ('dispatched', 'acked', 'running')) ORDER BY c.id LIMIT $2";
     pub const CLAIM: &str = "UPDATE commands SET state = 'dispatched', attempt = attempt + 1, lease_until = $1, expires_at = COALESCE($2, expires_at), started_at = COALESCE(started_at, $3), updated_at = $3, phase = NULL, percent = NULL WHERE id = $4 AND state = 'queued' AND attempt < max_attempts";
     pub const RELEASE: &str = "UPDATE commands SET state = 'queued', attempt = attempt - 1, lease_until = NULL, updated_at = $1 WHERE id = $2 AND state = 'dispatched' AND attempt > 0";
     pub const OPEN_OF_KIND: &str = "SELECT * FROM commands WHERE host_id = $1 AND kind = $2 AND state IN ('queued', 'dispatched', 'acked', 'running') ORDER BY id";
-    pub const DELETE_FINISHED: &str = "DELETE FROM commands WHERE state IN ('succeeded', 'failed', 'cancelled', 'expired') AND COALESCE(finished_at, updated_at) < $1 AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.target_id = commands.id AND c.state IN ('queued', 'dispatched', 'acked', 'running'))";
+    pub const DELETE_FINISHED: &str = "DELETE FROM commands WHERE state IN ('succeeded', 'failed', 'canceled', 'expired') AND COALESCE(finished_at, updated_at) < $1 AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.target_id = commands.id AND c.state IN ('queued', 'dispatched', 'acked', 'running'))";
     pub const LAPSED: &str = "SELECT * FROM commands WHERE (state IN ('dispatched', 'acked', 'running') AND lease_until < $1) OR (state IN ('queued', 'dispatched', 'acked', 'running') AND expires_at < $1) ORDER BY id LIMIT $2";
 }
 
@@ -627,13 +627,13 @@ impl CommandRepo for SqlCommandRepo {
             .await?))
     }
 
-    async fn queued_unserialised(
+    async fn queued_unserialized(
         &self,
         host_id: &str,
         limit: u32,
     ) -> Result<Vec<CommandRow>, DbError> {
         Ok(on_reader!(&self.db, |e| sqlx::query_as(
-            sql::QUEUED_UNSERIALISED
+            sql::QUEUED_UNSERIALIZED
         )
         .bind(host_id)
         .bind(i64::from(limit))

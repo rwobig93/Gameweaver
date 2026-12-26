@@ -1,4 +1,4 @@
-//! Messages Woven sends about work and state: acknowledgements, progress, results, events,
+//! Messages Woven sends about work and state: acknowledgments, progress, results, events,
 //! heartbeats, and the server's `busy` and `receipt` answers.
 
 use serde::{Deserialize, Serialize};
@@ -63,8 +63,8 @@ pub enum Outcome {
         /// Human-readable detail.
         message: String,
     },
-    /// The command was cancelled or its lease expired before it finished.
-    Cancelled,
+    /// The command was canceled or its lease expired before it finished.
+    Canceled,
 }
 
 /// Data a finished command returns.

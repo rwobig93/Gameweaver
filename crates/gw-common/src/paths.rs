@@ -41,7 +41,7 @@ pub enum PathError {
     TrailingDotOrSpace,
 }
 
-/// Validates a relative path inside a root and returns it normalised to `/` separators.
+/// Validates a relative path inside a root and returns it normalized to `/` separators.
 ///
 /// The same rules apply on every OS, so a path accepted on a Linux host is also safe on a
 /// Windows host. Rejects empty, absolute, drive, UNC and `\\?\` paths, `..`, `.` and empty
@@ -592,7 +592,7 @@ mod confined {
         /// loses this directory entry only. Returns what was removed, for logging and audit.
         ///
         /// Run it before handing the tree to a tool that writes through links (`SteamCMD`) and
-        /// again afterwards; a link planted between the walk and the tool's writes is not
+        /// again afterward; a link planted between the walk and the tool's writes is not
         /// caught.
         pub fn remove_planted_links(
             &self,

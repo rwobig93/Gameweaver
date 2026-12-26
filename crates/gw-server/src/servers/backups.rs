@@ -22,7 +22,7 @@ use gw_db::repo::backups::{
     BackupRepo, BackupResult, BackupRow, BackupScheduleRow, KIND_MANUAL, KIND_PRE_UPDATE,
     KIND_SCHEDULED, STATUS_DELETING, STATUS_FAILED, STATUS_PENDING, STATUS_READY, SqlBackupRepo,
 };
-use gw_db::repo::commands::{CANCELLED, CommandRepo, EXPIRED, FAILED, SUCCEEDED};
+use gw_db::repo::commands::{CANCELED, CommandRepo, EXPIRED, FAILED, SUCCEEDED};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_db::{Db, DbError};
@@ -736,7 +736,7 @@ impl BackupService {
                         skipped_total: i64::try_from(*skipped_total).unwrap_or(i64::MAX),
                         error: None,
                     },
-                    (SUCCEEDED | FAILED | CANCELLED | EXPIRED, _) => BackupResult {
+                    (SUCCEEDED | FAILED | CANCELED | EXPIRED, _) => BackupResult {
                         status: STATUS_FAILED.to_owned(),
                         size: 0,
                         sha256: String::new(),
@@ -769,7 +769,7 @@ impl BackupService {
             }
             STATUS_DELETING => match state {
                 SUCCEEDED => self.repo.delete(&row.id).await?,
-                FAILED | CANCELLED | EXPIRED => {
+                FAILED | CANCELED | EXPIRED => {
                     self.repo
                         .swap_status(&row.id, STATUS_DELETING, STATUS_READY, &at)
                         .await?;
@@ -816,7 +816,7 @@ impl BackupService {
                 };
                 if !matches!(
                     command.state.as_str(),
-                    SUCCEEDED | FAILED | CANCELLED | EXPIRED
+                    SUCCEEDED | FAILED | CANCELED | EXPIRED
                 ) {
                     continue;
                 }

@@ -185,7 +185,7 @@ const SERVERS: [ServerPlan; 8] = [
     },
 ];
 
-const FAVOURITES: [(&str, &str); 3] = [
+const FAVORITES: [(&str, &str); 3] = [
     ("demo-admin", "Survival World"),
     ("demo-admin", "Stone Keep"),
     ("demo-viewer", "Survival World"),
@@ -397,16 +397,16 @@ impl<'a> Seed<'a> {
         for plan in &SERVERS {
             servers.push(builder.insert(plan).await?);
         }
-        let favourites = SqlFavoriteRepo::new(self.db.clone());
-        for (user, name) in FAVOURITES {
+        let favorites = SqlFavoriteRepo::new(self.db.clone());
+        for (user, name) in FAVORITES {
             let server = servers
                 .iter()
                 .find(|s| s.name == name)
-                .context("a favourite is missing")?;
-            favourites
+                .context("a favorite is missing")?;
+            favorites
                 .add(self.people.id(user), &server.id, &self.clock.ago(3 * DAY))
                 .await
-                .context("cannot store a favourite")?;
+                .context("cannot store a favorite")?;
         }
         self.history(&servers).insert().await?;
         Ok(World {

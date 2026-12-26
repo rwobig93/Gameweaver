@@ -2,7 +2,7 @@
 //!
 //! Append-only registry: a feature that publishes events adds one [`TopicSpec`] line to
 //! [`TOPICS`] (and, when it wants a typed constructor, one function to [`Topic`]) and leaves
-//! its neighbours alone. A topic key is the topic name, followed by `:` and an id for topics
+//! its neighbors alone. A topic key is the topic name, followed by `:` and an id for topics
 //! that have one: `server:{id}`, `host:{id}`, `jobs`, `notifications:{user_id}`, `system`.
 //!
 //! Payloads published on a topic must contain only what every permitted subscriber may see:

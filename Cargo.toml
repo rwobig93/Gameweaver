@@ -33,7 +33,7 @@ rust-embed = { version = "8.14.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
 # Windows service SIDs are derived from a SHA-1 of the service name (Woven ACLs).
 sha1 = { version = "0.11.0", default-features = false }
-# Verifies minisign signatures (legacy Ed25519 and SLH-DSA): catalogue upstream bundles.
+# Verifies minisign signatures (legacy Ed25519 and SLH-DSA): catalog upstream bundles.
 minisign-verify = { version = "0.3.2", default-features = false }
 # Release version ordering for update manifests and the anti-rollback trust state.
 semver = { version = "1.0.28", default-features = false, features = ["std"] }
@@ -165,7 +165,7 @@ lto = "thin"
 codegen-units = 16
 
 # Develop snapshot builds (scripts/ci/build-linux.sh, build-windows.ps1). Third-party crates are
-# fully optimised and cached between develop pipelines; the workspace crates, rebuilt by every
+# fully optimized and cached between develop pipelines; the workspace crates, rebuilt by every
 # pipeline, use opt-level 1 without LTO: gw-server at opt-level 3 alone would take most of the
 # pipeline time budget.
 [profile.snapshot]
@@ -177,7 +177,7 @@ codegen-units = 16
 [profile.snapshot.package."*"]
 opt-level = 3
 
-# Merge request build check (build-linux.sh --smoke): the release build path without optimisation.
+# Merge request build check (build-linux.sh --smoke): the release build path without optimization.
 # Debug assertions stay off as in release, so rust-embed still embeds web/dist.
 [profile.smoke]
 inherits = "release"

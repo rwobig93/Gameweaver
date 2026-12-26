@@ -1,6 +1,6 @@
 //! Roles (named sets of global permission verbs), their verbs and role assignments.
 //!
-//! Verbs are stored as text and interpreted by the server's permission catalogue; unknown
+//! Verbs are stored as text and interpreted by the server's permission catalog; unknown
 //! verbs are kept but grant nothing. The four built-in roles are created by the migration
 //! with fixed ids. SQL uses `$n` placeholders, which both dialects accept.
 
@@ -130,7 +130,7 @@ pub trait RoleRepo: Send + Sync {
         user_id: &str,
         role_id: &str,
     ) -> impl Future<Output = Result<bool, DbError>> + Send;
-    /// Serialise transactions that can reduce the holders of `role_id`.
+    /// Serialize transactions that can reduce the holders of `role_id`.
     ///
     /// PostgreSQL locks the role row until commit; SQLite needs nothing because every write
     /// transaction already holds the single writer.

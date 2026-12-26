@@ -20,7 +20,7 @@ const GAMER_STORE = new PreferenceStore<"on">("gw.gamer", (value): value is "on"
 const CUSTOM_KEY = "gw.custom-themes";
 const CUSTOM_IDS: readonly CustomThemeId[] = ["custom-1", "custom-2", "custom-3"];
 
-/** Reads the cached custom colours, dropping any entry that is not a full set of valid hex colours. */
+/** Reads the cached custom colors, dropping any entry that is not a full set of valid hex colors. */
 function readCustomCache(): CustomColorMap {
 	try {
 		const raw = window.localStorage.getItem(CUSTOM_KEY);
@@ -45,13 +45,13 @@ function writeCustomCache(colors: CustomColorMap): void {
 	try {
 		window.localStorage.setItem(CUSTOM_KEY, JSON.stringify(colors));
 	} catch {
-		// Storage can be unavailable; the colours then last for the session only
+		// Storage can be unavailable; the colors then last for the session only
 	}
 }
 
 export interface ThemeProviderProps {
 	children: ReactNode;
-	/** Colours for the custom themes before the account's own arrive; themes without an entry keep the stylesheet defaults. */
+	/** Colors for the custom themes before the account's own arrive; themes without an entry keep the stylesheet defaults. */
 	customColors?: Partial<Record<CustomThemeId, CustomThemeColors>>;
 	/** Called with changes the user makes on this device so they can be saved to the account. */
 	onPersist?: (patch: ThemePersistPatch) => void;

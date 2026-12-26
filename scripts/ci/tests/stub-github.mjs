@@ -16,7 +16,7 @@
 //     limit     403 with Retry-After, nothing is done
 // __state has, per release, publishedWith: the names of the whole assets when it became public.
 //
-// Behaviour follows GitHub: anyone can list the refs of a public repository, a push without
+// Behavior follows GitHub: anyone can list the refs of a public repository, a push without
 // credentials gets 401 and is repeated with them, list endpoints paginate with per_page and page,
 // uploads go to another base address and a duplicate asset name is refused with 422. A release is
 // public at once unless "draft" is true; publishing makes it the latest unless make_latest is "false" or

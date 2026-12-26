@@ -69,7 +69,7 @@ export function ServerHeader({
 	const overflow: OverflowItem[] = [
 		{
 			id: "favorite",
-			label: server.favorite ? "Remove from favourites" : "Add to favourites",
+			label: server.favorite ? "Remove from favorites" : "Add to favorites",
 			icon: server.favorite ? <MdStar /> : <MdStarBorder />,
 			onSelect: () => onFavorite(!server.favorite),
 		},
@@ -234,7 +234,7 @@ export function ServerHeader({
 				onOpenChange={setConfirmKill}
 				targetName={server.name}
 				verb="Kill"
-				consequences="The game process is ended at once without saving. Once the kill is sent it cannot be cancelled, and unsaved game progress is lost."
+				consequences="The game process is ended at once without saving. Once the kill is sent it cannot be canceled, and unsaved game progress is lost."
 				onConfirm={() => onAct("kill")}
 			/>
 		</>

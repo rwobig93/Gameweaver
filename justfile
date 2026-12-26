@@ -62,6 +62,10 @@ verify: lint test
 check-structure:
     bash scripts/ci/check-structure.sh
 
+# Check that text, names and file names are in US English
+check-spelling:
+    bash scripts/ci/check-spelling.sh
+
 # Visual and accessibility specs in the pinned CI browser image (Docker); --update regenerates the baselines
 test-ui *args:
     bash scripts/ci/test-ui.sh --docker {{ args }}

@@ -33,7 +33,7 @@ use super::commands::stored_kind;
 use super::hosts::WovenPeer;
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent, AuditOutcome};
-use crate::catalogue::manual::files::FileStore;
+use crate::catalog::manual::files::FileStore;
 use crate::error::ApiError;
 
 /// Path of the download route.
@@ -128,7 +128,7 @@ enum RangeRequest {
     Unsatisfiable,
 }
 
-/// Parse a `Range` header for a file of `size` bytes. Only one `bytes=` range is honoured;
+/// Parse a `Range` header for a file of `size` bytes. Only one `bytes=` range is honored;
 /// anything else is served whole, which the standard allows.
 fn parse_range(value: Option<&str>, size: u64) -> RangeRequest {
     let Some(spec) = value.and_then(|v| v.trim().strip_prefix("bytes=")) else {

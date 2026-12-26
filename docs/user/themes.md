@@ -2,7 +2,7 @@
 
 Audience: people who use Gameweaver
 
-Pick colours and how much the interface moves. Your choices follow you to every browser you sign in from
+Pick colors and how much the interface moves. Your choices follow you to every browser you sign in from
 
 ## Choose a theme
 
@@ -17,7 +17,7 @@ You can also pick from the panel behind your avatar, or **Account > Preferences*
 | Darker | Near black, for dim rooms |
 | Hackerman | Green on black |
 | Bright | Light, with blue accents |
-| Custom 1 to 3 | Your colours |
+| Custom 1 to 3 | Your colors |
 
 Until you pick one, Gameweaver follows your system's light or dark setting
 
@@ -29,7 +29,7 @@ Until you pick one, Gameweaver follows your system's light or dark setting
 
 1. Open **Account > Themes**
 2. Under **Custom themes**, pick a **Slot** and choose **Create theme** if it is empty
-3. Set the **Name** and colours. Colours look like `#C9E302`
+3. Set the **Name** and colors. Colors look like `#C9E302`
 4. Check the preview and any contrast warnings
 5. Choose **Save themes**
 

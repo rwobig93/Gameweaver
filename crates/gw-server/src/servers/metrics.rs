@@ -154,7 +154,7 @@ impl Rollups {
     }
 
     /// Rows of every minute that ended before `minute`; those servers have no open minute
-    /// afterwards.
+    /// afterward.
     pub fn drain_before(&mut self, minute: &str) -> Vec<ServerMetricsRow> {
         let ended: Vec<String> = self
             .open

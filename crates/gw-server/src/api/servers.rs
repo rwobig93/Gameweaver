@@ -1,5 +1,5 @@
 //! Game servers under `/api/v1/servers`: create, list, read, change, delete, actions,
-//! write-only passwords, favourites, ownership and the effective configuration.
+//! write-only passwords, favorites, ownership and the effective configuration.
 //!
 //! Every route needs a verb on the server (or its host, or globally): `server.view` to read,
 //! `server.edit` to change settings, passwords, install, update and roll back, `server.start`,
@@ -31,7 +31,7 @@ use super::openapi::{ApiErrorBody, BadRequest, Conflict, Forbidden, NotFound, Un
 use super::permission_summary::PermissionSummary;
 use super::profiles::IssueView;
 use crate::app::AppState;
-use crate::catalogue::profiles::ProfileRules;
+use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::Rbac;
@@ -224,7 +224,7 @@ pub struct ServerView {
     memory_max_mb: Option<i64>,
     /// The server is being deleted.
     deleting: bool,
-    /// The caller marked it as a favourite.
+    /// The caller marked it as a favorite.
     favorite: bool,
     /// Version for `If-Match`; also the `ETag` of the server.
     version: i64,
@@ -337,7 +337,7 @@ pub(super) async fn stale(
 ///
 /// Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),
 /// `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
-/// favourites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
+/// favorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
 /// or `state`. Private servers appear only to callers with a grant on them or their host.
 #[utoipa::path(
     get,
@@ -942,7 +942,7 @@ async fn restart(
     run(&state, &authz, &id, ServerAction::Restart, ip).await
 }
 
-/// Kill the server's processes at once; it should not run. A kill cannot be cancelled once
+/// Kill the server's processes at once; it should not run. A kill cannot be canceled once
 /// queued. Needs `server.stop`.
 #[utoipa::path(
     post,
@@ -1017,7 +1017,7 @@ async fn set_secret(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Mark the server as a favourite of the caller. Needs `server.view`.
+/// Mark the server as a favorite of the caller. Needs `server.view`.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/favorite",
@@ -1043,7 +1043,7 @@ async fn favorite(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Remove the server from the caller's favourites. Needs `server.view`.
+/// Remove the server from the caller's favorites. Needs `server.view`.
 #[utoipa::path(
     delete,
     path = "/api/v1/servers/{id}/favorite",

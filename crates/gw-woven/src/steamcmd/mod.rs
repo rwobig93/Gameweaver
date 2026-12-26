@@ -265,7 +265,7 @@ impl SteamInstaller {
                         .await;
                     tokio::select! {
                         () = tokio::time::sleep(delay) => {}
-                        () = events.cancelled() => return Err(SteamError::Cancelled),
+                        () = events.canceled() => return Err(SteamError::Canceled),
                     }
                 }
                 Err(error) => return Err(error),

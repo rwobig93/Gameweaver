@@ -81,7 +81,7 @@ pub trait StatusSink: Sync {
 pub trait HostedService {
     /// Prepare to serve; runs while [`Phase::StartPending`] is reported.
     fn start(&mut self) -> impl Future<Output = anyhow::Result<()>>;
-    /// Serve until `stop` is cancelled, then wind down.
+    /// Serve until `stop` is canceled, then wind down.
     fn serve(&mut self, stop: CancellationToken) -> impl Future<Output = anyhow::Result<()>>;
 }
 
@@ -95,7 +95,7 @@ pub struct ServiceHost {
 }
 
 impl ServiceHost {
-    /// Host stopped by cancelling `stop`; with `watch_signals`, Ctrl+C and SIGTERM cancel it
+    /// Host stopped by canceling `stop`; with `watch_signals`, Ctrl+C and SIGTERM cancel it
     /// too.
     pub fn new(stop: CancellationToken, watch_signals: bool) -> Self {
         Self {
@@ -106,7 +106,7 @@ impl ServiceHost {
         }
     }
 
-    /// A stop that comes with `host_shutdown` cancelled may take up to
+    /// A stop that comes with `host_shutdown` canceled may take up to
     /// [`HOST_SHUTDOWN_DEADLINE`], with the pending status repeated meanwhile.
     #[must_use]
     pub fn with_host_shutdown(mut self, host_shutdown: CancellationToken) -> Self {
@@ -277,7 +277,7 @@ impl Woven {
         self
     }
 
-    /// Stop every game server when `host_shutdown` is cancelled together with the stop (a
+    /// Stop every game server when `host_shutdown` is canceled together with the stop (a
     /// Windows host shutdown). A plain stop leaves game servers running.
     #[must_use]
     pub fn with_host_shutdown(mut self, host_shutdown: CancellationToken) -> Self {
@@ -469,7 +469,7 @@ impl HostedService for Woven {
 }
 
 impl Woven {
-    /// Keep the server connection and execute its commands until `stop` is cancelled.
+    /// Keep the server connection and execute its commands until `stop` is canceled.
     async fn connect(&self, state: StateStore, stop: &CancellationToken) -> anyhow::Result<()> {
         let session_stop = stop.child_token();
         let mut connection = client::start(

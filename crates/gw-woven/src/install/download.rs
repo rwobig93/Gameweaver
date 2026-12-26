@@ -415,8 +415,8 @@ impl Downloader {
         let mut last_error = String::from("no attempt was made");
         let mut reported_percent = 0u8;
         for attempt in 1..=self.attempts {
-            if sink.is_cancelled() {
-                return Err(InstallError::Cancelled);
+            if sink.is_canceled() {
+                return Err(InstallError::Canceled);
             }
             if attempt > 1 {
                 tokio::time::sleep(self.retry_delay).await;
@@ -463,8 +463,8 @@ impl Downloader {
             }
             let mut body = opened.body;
             let outcome = loop {
-                if sink.is_cancelled() {
-                    return Err(InstallError::Cancelled);
+                if sink.is_canceled() {
+                    return Err(InstallError::Canceled);
                 }
                 match body.next().await {
                     Ok(Some(chunk)) => {

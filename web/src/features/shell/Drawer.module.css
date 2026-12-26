@@ -25,7 +25,7 @@
 		left: 0;
 	}
 
-	/* A panel of settings rather than navigation, so it takes the page's surface colours */
+	/* A panel of settings rather than navigation, so it takes the page's surface colors */
 	.right {
 		right: 0;
 		color: var(--gw-text);

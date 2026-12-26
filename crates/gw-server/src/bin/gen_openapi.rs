@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
             .join("../..")
             .join(DEFAULT_OUTPUT),
     };
-    let text = gw_server::api::openapi::pretty_json().context("cannot serialise the document")?;
+    let text = gw_server::api::openapi::pretty_json().context("cannot serialize the document")?;
     if let Some(dir) = output.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     }

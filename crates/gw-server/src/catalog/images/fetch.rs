@@ -15,7 +15,7 @@ use image::imageops::FilterType;
 
 use super::ImageKind;
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
-use crate::catalogue::games::ImagePolicy;
+use crate::catalog::games::ImagePolicy;
 use crate::media::{self, DecodeError, DecodeLimits};
 use crate::settings::Settings;
 
@@ -293,7 +293,7 @@ pub fn render(bytes: &[u8], kind: ImageKind, crop: bool) -> Result<Vec<u8>, Imag
     Ok(out)
 }
 
-/// The largest centred part of `picture` with the shape `wide` to `high`.
+/// The largest centered part of `picture` with the shape `wide` to `high`.
 fn crop_to(picture: &DynamicImage, wide: u32, high: u32) -> DynamicImage {
     let (width, height) = (picture.width(), picture.height());
     let scaled = |side: u32, by: u32, per: u32| {

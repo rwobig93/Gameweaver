@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use sqlx::SqlitePool;
-use sqlx::migrate::Migrator;
+use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 use super::StateError;
@@ -21,7 +21,10 @@ pub(super) fn woven_migrator() -> Migrator {
 
 /// Open `path` after making sure it exists as a protected file, then apply `migrator`.
 ///
-/// One connection serves reads and writes, so every statement and transaction is serialised.
+/// A file whose recorded migrations differ from the embedded ones is closed again unchanged
+/// and refused with [`StateError::Replaced`]; they are compared before a pending one runs.
+///
+/// One connection serves reads and writes, so every statement and transaction is serialized.
 /// `synchronous=FULL` keeps a committed row across power loss as well as a process abort.
 pub(super) async fn open(
     files: &Keystore,
@@ -40,6 +43,14 @@ pub(super) async fn open(
         .max_connections(1)
         .connect_with(options)
         .await?;
-    migrator.run(&pool).await?;
+    if let Err(error) = migrator.run(&pool).await {
+        pool.close().await;
+        return Err(match error {
+            MigrateError::VersionMismatch(_) => StateError::Replaced {
+                path: path.to_path_buf(),
+            },
+            other => StateError::Migrate(other),
+        });
+    }
     Ok(pool)
 }

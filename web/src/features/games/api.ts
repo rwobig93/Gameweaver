@@ -28,7 +28,7 @@ export interface UploadInput {
 /** The `filter[...]` keys `GET /api/v1/games` accepts. */
 const LIST_FILTERS = ["source", "os", "has_servers"] as const;
 
-/** Calls behind the games catalogue pages. */
+/** Calls behind the games catalog pages. */
 export class GamesApi {
 	/** Only list parameters and the filters the endpoint lists reach the server; it rejects other keys. */
 	public async list(search: ListSearch): Promise<GameList> {
@@ -76,11 +76,11 @@ export class GamesApi {
 	}
 
 	public async checkSteam(id: string): Promise<SteamCheck> {
-		return unwrap(await api.POST("/api/v1/catalogue/steam/check/{game_id}", { params: { path: { game_id: id } } }));
+		return unwrap(await api.POST("/api/v1/catalog/steam/check/{game_id}", { params: { path: { game_id: id } } }));
 	}
 
 	public async syncSteam(): Promise<void> {
-		unwrap(await api.POST("/api/v1/catalogue/steam/sync"));
+		unwrap(await api.POST("/api/v1/catalog/steam/sync"));
 	}
 
 	//#region Version files

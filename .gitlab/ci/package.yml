@@ -58,7 +58,7 @@ variables:
         GW_REGISTRY_PACKAGE: gameweaver-dryrun
         GW_RELEASE_MANIFEST_URL: $GW_DRYRUN_MANIFEST_URL
 
-# Linux packaging on the pinned image, no cache, never cancelled.
+# Linux packaging on the pinned image, no cache, never canceled.
 .package-linux:
   extends: [.linux, .package-rules]
   stage: package
@@ -76,7 +76,7 @@ variables:
 #region licenses
 # THIRD_PARTY_LICENSES.md, generated once per pipeline (scripts/ci/licenses.sh: cargo-about for the
 # Rust crates, pnpm for the production web packages) and shipped by every package job below. The job
-# fails on a licence outside the deny.toml allow list. The cargo-about download is pinned by hash
+# fails on a license outside the deny.toml allow list. The cargo-about download is pinned by hash
 # (ci/tool-versions.env).
 package:licenses:
   extends: [.package-linux]
@@ -649,7 +649,7 @@ dev:sign:
 #endregion
 
 #region package-tests
-# Behavioural tests of the install scripts and the deb and rpm packages, with stand-in binaries.
+# Behavioral tests of the install scripts and the deb and rpm packages, with stand-in binaries.
 # They run on merge requests, main and develop pushes and web runs, and are the only tests of
 # CA pinning before the enrollment token is sent, of the checker hash comparison and of the
 # package scripts. Plain containers on the linux runner, no dind: the test images are pinned
@@ -678,13 +678,14 @@ test:install-scripts:
   script:
     - bash scripts/ci/test-install-scripts.sh
 
-# Fixture tests of CI guard scripts (the production environment scope guard).
+# Fixture tests of CI guard scripts (the production environment scope guard, the spelling check).
 test:ci-script-fixtures:
   extends: [.package-test]
   needs: []
   timeout: 5m
   script:
     - bash scripts/ci/tests/check-environment-scope.sh
+    - bash scripts/ci/tests/check-spelling.sh
     - node --test scripts/ci/tests/steam-server-list.mjs
 
 # The four jobs below form one chain: throwaway rpm signing keys (Fedora has gpg), the packages
@@ -785,6 +786,6 @@ test:docker-build:
       done
     - mkdir -p "$stub/woven-bundle"
     - printf '{}\n' >"$stub/woven-bundle/woven-bundle.json"
-    - printf 'stand-in licence inventory\n' >"$stub/THIRD_PARTY_LICENSES.md"
+    - printf 'stand-in license inventory\n' >"$stub/THIRD_PARTY_LICENSES.md"
     - GW_THIRD_PARTY_LICENSES="$stub/THIRD_PARTY_LICENSES.md" bash scripts/ci/docker-build.sh --no-push --bundle "$stub/woven-bundle" --dist "$stub/dist"
 #endregion

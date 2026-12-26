@@ -18,8 +18,8 @@ use gw_db::repo::commands::{
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_protocol::command::CommandKind;
 use gw_server::auth::hex;
-use gw_server::catalogue::games::{GameUsage, GameUsages, UsageFuture};
-use gw_server::catalogue::manual::version_check::VersionCheckJob;
+use gw_server::catalog::games::{GameUsage, GameUsages, UsageFuture};
+use gw_server::catalog::manual::version_check::VersionCheckJob;
 use gw_server::jobs::registry::JobDeps;
 use gw_server::jobs::{Job, JobContext, SystemClock};
 use gw_server::woven::downloads;

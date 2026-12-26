@@ -4,7 +4,7 @@ Audience: maintainers and developers. How a release goes from a merge into `main
 
 | Looking for | Page |
 | --- | --- |
-| How each artifact is built (image, archives, setups, licences, SBOMs, rpm signing) | [release-builds.md](release-builds.md) |
+| How each artifact is built (image, archives, setups, licenses, SBOMs, rpm signing) | [release-builds.md](release-builds.md) |
 | Rehearsing the release path on `develop` | [release-dry-run.md](release-dry-run.md) |
 | Signing keys, rotation and compromise | [release-keys.md](release-keys.md) |
 | Job by job pipeline layout | [ci.md](ci.md) |
@@ -86,7 +86,7 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 
 `.gitlab/ci/package.yml` turns the build outputs into a release on `develop` and `main` pushes. Job order and the variable policy: [ci.md](ci.md#packaging-and-signing). Every packaging and signing job succeeds without output on a `main` push without `VERSION`
 
-0. `package:licenses` (`scripts/ci/licenses.sh`) writes `THIRD_PARTY_LICENSES.md` once per pipeline (artifact for one day); every package job below needs it and ships it ([Third-party licences](release-builds.md#third-party-licences))
+0. `package:licenses` (`scripts/ci/licenses.sh`) writes `THIRD_PARTY_LICENSES.md` once per pipeline (artifact for one day); every package job below needs it and ships it ([Third-party licenses](release-builds.md#third-party-licenses))
 1. Wave 1, the Woven inputs: Woven tarballs, Woven and update-helper debs and rpms (`scripts/ci/package-linux.sh woven`), Woven zips and Woven setups
 2. `package:woven-bundle` (`scripts/ci/make-woven-bundle.sh`) copies them into `woven-bundle/` with the stamped `install.sh` (from the x86_64 Woven tarball) and `install.ps1` (from the x64 Woven zip), the four checkers as `gameweaver-verify-<version>-<target>[.exe]`, and writes `woven-bundle.json`. It fails when an artifact is missing, when the other-arch archives carry a different install script, or when a stamped checker hash differs from the bundled checker or the copy next to the script. The log prints every file, the manifest SHA-256 and the bundle size
 3. `release:sign-woven-bundle` signs `woven-bundle.json` and verifies it against `keys/release-signing.pub`

@@ -11,11 +11,11 @@ use gw_db::DbError;
 use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, SqlGameRepo};
 use gw_protocol::browser::{EventPayload, NotificationLevel};
 
-use super::SteamCatalogue;
+use super::SteamCatalog;
 use super::client::{SteamClient, SteamError};
 use crate::auth::{now, timestamp};
-use crate::catalogue::games::GameUsages;
-use crate::catalogue::source::{CheckFuture, GameSource, SourceError, VersionInfo, VersionSource};
+use crate::catalog::games::GameUsages;
+use crate::catalog::source::{CheckFuture, GameSource, SourceError, VersionInfo, VersionSource};
 use crate::events::Topic;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
@@ -128,7 +128,7 @@ pub struct CheckReport {
     pub failed: usize,
 }
 
-impl SteamCatalogue {
+impl SteamCatalog {
     /// Check one Steam game and record a new build.
     pub async fn check_game(
         &self,
@@ -283,13 +283,13 @@ impl Job for SteamVersionCheck {
             if with_servers.is_empty() {
                 return Ok(JobReport::new("no game has servers"));
             }
-            let catalogue = SteamCatalogue::new(
+            let catalog = SteamCatalog::new(
                 self.db.clone(),
                 self.settings.clone(),
                 Arc::clone(&self.events),
                 super::shared_client()?,
             );
-            let report = catalogue
+            let report = catalog
                 .check_versions(&with_servers, &ServerOwnerSources::all(), &ctx.cancel)
                 .await?;
             Ok(JobReport::new(format!(

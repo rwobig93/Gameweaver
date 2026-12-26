@@ -200,7 +200,7 @@ try {
 	Set-Content -LiteralPath (Join-Path $verify "gw-verify-x86_64-pc-windows-msvc.exe") -Value "checker x64"
 	Set-Content -LiteralPath (Join-Path $verify "gw-verify-aarch64-pc-windows-msvc.exe") -Value "checker arm64"
 	$licenses = Join-Path $work "THIRD_PARTY_LICENSES.md"
-	Set-Content -LiteralPath $licenses -Value "stand-in third-party licence inventory"
+	Set-Content -LiteralPath $licenses -Value "stand-in third-party license inventory"
 	Set-Content -LiteralPath (Join-Path $bundle "woven.zip") -Value "woven"
 	$listed = @{ artifacts = @{ "woven-zip-x86_64-pc-windows-msvc" = @{ url = "woven.zip"; sha256 = ([Platform]::Sha256((Join-Path $bundle "woven.zip"))); size = (Get-Item (Join-Path $bundle "woven.zip")).Length } }; scope = "woven-bundle" }
 	$listed | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $bundle "woven-bundle.json")
@@ -220,7 +220,7 @@ try {
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc") @{}) -ne 0), "the server zip without a bundle fails")
 	$realLicenses = $licenses
 	$licenses = Join-Path $work "missing.md"
-	[Check]::That(((& $run @("-Component", "woven", "-Target", "x86_64-pc-windows-msvc") @{}) -ne 0), "a zip without the licence inventory fails")
+	[Check]::That(((& $run @("-Component", "woven", "-Target", "x86_64-pc-windows-msvc") @{}) -ne 0), "a zip without the license inventory fails")
 	$licenses = $realLicenses
 	[Check]::That(((& $run @("-Component", "server", "-Target", "x86_64-pc-windows-msvc", "-WovenBundle", $bundle) @{}) -eq 0), "the server zip builds with a bundle")
 	# Relative paths must resolve against the PowerShell location even when the process directory is elsewhere.

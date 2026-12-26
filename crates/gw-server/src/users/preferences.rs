@@ -1,7 +1,7 @@
 //! Interface preferences of an account: validation, defaults and partial updates.
 //!
 //! The stored document is always a complete [`Preferences`]; the browser keeps a local copy
-//! as a cache and the account copy wins after sign-in. Colours are only ever stored as
+//! as a cache and the account copy wins after sign-in. Colors are only ever stored as
 //! `#RRGGBB`, so a value can never carry anything the browser would read as CSS.
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,17 +17,17 @@ const BUILTIN_THEMES: [&str; 4] = ["dark", "darker", "hackerman", "bright"];
 const MOTIONS: [&str; 3] = ["system", "reduced", "full"];
 const DENSITIES: [&str; 2] = ["comfortable", "compact"];
 
-/// One custom theme; every colour is `#RRGGBB`.
+/// One custom theme; every color is `#RRGGBB`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CustomTheme {
     /// Label shown in the theme list, 1 to 40 characters.
     pub name: String,
-    /// Main accent colour.
+    /// Main accent color.
     pub primary: String,
-    /// Second accent colour.
+    /// Second accent color.
     pub secondary: String,
-    /// Third accent colour.
+    /// Third accent color.
     pub tertiary: String,
     /// Card and panel background.
     pub surface: String,
@@ -37,18 +37,18 @@ pub struct CustomTheme {
     pub title_bar: String,
     /// Navigation drawer background.
     pub nav_bar: String,
-    /// Success status colour.
+    /// Success status color.
     pub success: String,
-    /// Error status colour.
+    /// Error status color.
     pub error: String,
-    /// Information status colour.
+    /// Information status color.
     pub info: String,
-    /// Warning status colour.
+    /// Warning status color.
     pub warning: String,
 }
 
 impl CustomTheme {
-    /// Check every field and return the theme with lowercase colours.
+    /// Check every field and return the theme with lowercase colors.
     pub fn validated(mut self) -> Result<Self, ApiError> {
         let name = self.name.trim();
         if name.is_empty()
@@ -73,9 +73,9 @@ impl CustomTheme {
             ("info", &mut self.info),
             ("warning", &mut self.warning),
         ] {
-            if !is_hex_colour(value) {
+            if !is_hex_color(value) {
                 return Err(ApiError::Validation(format!(
-                    "{field} must be a colour like #1a2b3c"
+                    "{field} must be a color like #1a2b3c"
                 )));
             }
             value.make_ascii_lowercase();
@@ -84,7 +84,7 @@ impl CustomTheme {
     }
 }
 
-fn is_hex_colour(value: &str) -> bool {
+fn is_hex_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -265,14 +265,14 @@ mod tests {
     }
 
     #[test]
-    fn colours_are_lowercased_and_names_trimmed() {
+    fn colors_are_lowercased_and_names_trimmed() {
         let theme = theme().validated().unwrap();
         assert_eq!(theme.primary, "#aabbcc");
         assert_eq!(theme.name, "Mine");
     }
 
     #[test]
-    fn css_injection_in_a_colour_is_rejected() {
+    fn css_injection_in_a_color_is_rejected() {
         for bad in [
             "red;}", "#12345", "#12345g", "#1234567", "red", "#fff", "url(x)",
         ] {

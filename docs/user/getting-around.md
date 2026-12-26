@@ -13,7 +13,7 @@ Audience: people who use Gameweaver
 | --- | --- |
 | Dashboard | Status at a glance |
 | Admin | [Server administration](admin.md) |
-| Games | The [game catalogue](games.md) |
+| Games | The [game catalog](games.md) |
 | Profiles | [Profiles](profiles.md) |
 | Hosts | [Hosts](hosts.md) |
 | Servers | [Game servers](game-servers.md) |
@@ -25,7 +25,7 @@ Audience: people who use Gameweaver
 
 - **Status** counts servers, hosts and activities you can see
 - **Needs attention** lists crashed servers, offline hosts, failed activities and Woven updates, with **Restart** or **View**
-- **Favourites** and **Your servers** have **Start**, **Stop** and **Restart**
+- **Favorites** and **Your servers** have **Start**, **Stop** and **Restart**
 - **Your hosts** shows CPU and memory
 
 Cards update live, but do not move while you point at them

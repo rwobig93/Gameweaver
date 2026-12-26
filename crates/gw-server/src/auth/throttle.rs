@@ -114,11 +114,11 @@ impl Bucket {
             self.tokens -= 1.0;
             return Ok(());
         }
-        Err(self.penalise(limit, now))
+        Err(self.penalize(limit, now))
     }
 
     /// Start or extend the backoff after an attempt on an empty bucket and return it.
-    fn penalise(&mut self, limit: Limit, now: Instant) -> Duration {
+    fn penalize(&mut self, limit: Limit, now: Instant) -> Duration {
         self.strikes = self.strikes.saturating_add(1);
         let factor = 1_u32.checked_shl(self.strikes - 1).unwrap_or(u32::MAX);
         let backoff = limit
@@ -220,7 +220,7 @@ impl Throttle {
             let mut backoff = limit.refill;
             for key in empty {
                 if let Some(bucket) = buckets.get_mut(key) {
-                    backoff = backoff.max(bucket.penalise(limit, now));
+                    backoff = backoff.max(bucket.penalize(limit, now));
                 }
             }
             return Err(backoff);
@@ -268,7 +268,7 @@ impl Throttle {
 /// It counts as a failure from the moment it is reserved, so the attempts in flight and the
 /// failures together never exceed the account limit. Settle it with [`Self::succeed`],
 /// [`Self::fail`] or [`Self::release`]; dropping it unsettled, for example when the request
-/// is cancelled, keeps it counted as a failure.
+/// is canceled, keeps it counted as a failure.
 #[derive(Debug)]
 #[must_use = "settle the attempt with `succeed`, `fail` or `release`"]
 pub struct Attempt<'a> {

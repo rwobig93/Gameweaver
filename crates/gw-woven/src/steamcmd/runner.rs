@@ -168,10 +168,10 @@ pub trait RunEvents: Send + Sync {
         percent: Option<u8>,
         message: &'a str,
     ) -> BoxFuture<'a, ()>;
-    /// The next relayed Steam Guard code; `None` once the command is cancelled.
+    /// The next relayed Steam Guard code; `None` once the command is canceled.
     fn guard_code(&self) -> BoxFuture<'_, Option<Sensitive<String>>>;
-    /// Resolves when the command is cancelled.
-    fn cancelled(&self) -> BoxFuture<'_, ()>;
+    /// Resolves when the command is canceled.
+    fn canceled(&self) -> BoxFuture<'_, ()>;
     /// Tells the watchdog the run is alive.
     fn touch(&self);
 }
@@ -298,7 +298,7 @@ impl Runner {
         let result = loop {
             let chunk = tokio::select! {
                 biased;
-                () = events.cancelled() => break Err(SteamError::Cancelled),
+                () = events.canceled() => break Err(SteamError::Canceled),
                 chunk = rx.recv() => chunk,
             };
             let Some((index, bytes)) = chunk else {
@@ -394,7 +394,7 @@ impl Runner {
             let mut tick = tokio::time::interval(TOUCH_EVERY);
             loop {
                 tokio::select! {
-                    code = &mut code => break code.ok_or(SteamError::Cancelled)?,
+                    code = &mut code => break code.ok_or(SteamError::Canceled)?,
                     () = &mut deadline => {
                         return Err(SteamError::GuardTimeout(self.guard_timeout.as_secs()));
                     }

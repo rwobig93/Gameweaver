@@ -1,4 +1,4 @@
-//! Outbound HTTP with an SSRF guard, for every fetch the server or Woven makes towards an
+//! Outbound HTTP with an SSRF guard, for every fetch the server or Woven makes toward an
 //! address that users or admins can influence (identity providers, downloads, images).
 //!
 //! [`NetClient`] wraps `reqwest` and enforces:

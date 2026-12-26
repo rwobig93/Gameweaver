@@ -893,7 +893,7 @@ fn nsis_runs_installers_with_a_private_temp_dir_and_rolls_back_with_allow_downgr
         assert!(*empty && *inside, "{path:?}");
         assert!(
             !path.exists(),
-            "the installer temp dir is deleted afterwards"
+            "the installer temp dir is deleted afterward"
         );
     }
     assert_ne!(temps[0].0, temps[1].0);
@@ -948,7 +948,7 @@ fn recover_resumes_an_applied_attempt_and_confirms() {
         std::thread::sleep(Duration::from_millis(200));
         cancel.store(true, Ordering::SeqCst);
     });
-    assert_eq!(rig.apply_verified("1.3.0", None), RunOutcome::Cancelled);
+    assert_eq!(rig.apply_verified("1.3.0", None), RunOutcome::Canceled);
     stopper.join().unwrap();
     assert_eq!(rig.phase(), Phase::Applied);
     rig.cancel.store(false, Ordering::SeqCst);
@@ -971,7 +971,7 @@ fn recover_rolls_back_an_applied_attempt_that_never_confirms() {
         std::thread::sleep(Duration::from_millis(200));
         cancel.store(true, Ordering::SeqCst);
     });
-    assert_eq!(rig.apply_verified("1.3.0", None), RunOutcome::Cancelled);
+    assert_eq!(rig.apply_verified("1.3.0", None), RunOutcome::Canceled);
     stopper.join().unwrap();
     rig.cancel.store(false, Ordering::SeqCst);
     rig.fake.healthy("1.2.0");

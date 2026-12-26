@@ -5,7 +5,7 @@ import { CustomThemeStyle } from "@/features/theme";
 import classes from "./Account.module.css";
 import { type AccountTheme, ThemeFile } from "./themeFile";
 
-/** A sample of the interface drawn with `theme`; the colours are scoped to this block and do not touch the page. */
+/** A sample of the interface drawn with `theme`; the colors are scoped to this block and do not touch the page. */
 export function ThemePreview({ theme }: { theme: AccountTheme }) {
 	const ref = useRef<HTMLDivElement>(null);
 

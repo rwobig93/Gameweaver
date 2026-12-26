@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Generates THIRD_PARTY_LICENSES.md, the licence inventory every package ships: the Rust crates of
+# Generates THIRD_PARTY_LICENSES.md, the license inventory every package ships: the Rust crates of
 # the release dependency graph (cargo-about, config in packaging/licenses/about.toml) and the
 # production web packages (pnpm licenses list --prod --json), rendered by packaging/licenses/render.mjs.
 #
 # Usage: scripts/ci/licenses.sh [--out <file>]
 #   --out   default dist/THIRD_PARTY_LICENSES.md
 #
-# Fails, writing nothing, when a crate or package has a licence outside the allow list of deny.toml
+# Fails, writing nothing, when a crate or package has a license outside the allow list of deny.toml
 # (plus the web-only extras in packaging/licenses/policy.json) or none, or when the accepted list of
 # about.toml differs from deny.toml. cargo-about comes from PATH when it has the pinned version
 # (ABOUT_VERSION in ci/tool-versions.env); on x86_64 Linux it is otherwise downloaded and checked
@@ -70,16 +70,16 @@ main() {
     log_info "cargo-about $ABOUT_VERSION: Rust crates of the four release targets"
     "$about" about generate --locked --fail --workspace --format json \
         --config "$LICENSES_DIR/about.toml" --output-file "$WORK/rust.json" ||
-        die "cargo-about found a crate whose licence is not on the allow list or could not be read"
+        die "cargo-about found a crate whose license is not on the allow list or could not be read"
 
     log_info "pnpm: production web packages"
     (cd web && pnpm install --frozen-lockfile >&2 && pnpm licenses list --prod --json >"$WORK/web.json") ||
-        die "could not list the web licences"
+        die "could not list the web licenses"
 
     mkdir -p "$(dirname "$out")"
     node "$LICENSES_DIR/render.mjs" --rust "$WORK/rust.json" --web "$WORK/web.json" \
         --about "$LICENSES_DIR/about.toml" --deny "$GW_ROOT/deny.toml" --policy "$LICENSES_DIR/policy.json" \
-        --out "$WORK/THIRD_PARTY_LICENSES.md" || die "rendering the licence inventory failed"
+        --out "$WORK/THIRD_PARTY_LICENSES.md" || die "rendering the license inventory failed"
     install -m 0644 "$WORK/THIRD_PARTY_LICENSES.md" "$out"
     log_ok "$out ($(wc -c <"$out" | tr -d ' ') bytes)"
 }

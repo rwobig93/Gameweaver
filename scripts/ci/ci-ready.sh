@@ -15,7 +15,7 @@
 #     whole-workspace test run costs far more than the budget (the pipeline runs it); the docs_sync
 #     tests of gw-server and gw-woven run alone, and only when a docs file they read changed (see
 #     docs_sync_files) and the crate itself did not change (its full test run covers them)
-#   - structure check when anything changed; docs link check when Markdown, docs/ or web/ changed
+#   - structure and spelling checks when anything changed; docs link check when Markdown, docs/ or web/ changed
 #   - web typecheck, lint and unit tests only when web/ changed; they run in the background while
 #     the Rust stages run, so a slow Rust stage cannot hide the web result
 # Nothing changed: nothing runs. A missing base ref falls back to develop, origin/main, main; with
@@ -25,7 +25,7 @@
 #   --base REF        compare against the merge base with REF (default origin/develop); HEAD checks
 #                     only uncommitted changes
 #   --paths FILE      check the paths listed in FILE (one per line) instead of the git changes
-#   --skip-lint       skip fmt, clippy, cargo-deny and the structure check
+#   --skip-lint       skip fmt, clippy, cargo-deny and the structure and spelling checks
 #   --skip-web        skip the web checks and tests
 #   --filter EXPR     nextest filterset passed as -E (for example "package(gw-protocol)")
 #   --pull            pull the pipeline image before running
@@ -182,6 +182,7 @@ run_inside() {
     if ((skip_lint == 0)); then
         stage "lint:rust" bash scripts/ci/check-rust.sh
         stage "check-structure" sh scripts/ci/check-structure.sh
+        stage "check-spelling" bash scripts/ci/check-spelling.sh
     fi
     if ((codegen == 1)); then
         stage "web deps" bash -c 'cd web && pnpm install --frozen-lockfile'
@@ -435,10 +436,13 @@ if ((full == 0)); then
     scratch_files+=("$changed_list")
     if [[ -n "$paths_file" ]]; then cp "$paths_file" "$changed_list"; else changed_files >"$changed_list"; fi
     log_info "changed files against $base: $(wc -l <"$changed_list")"
-    # The structure and docs link checks read every file of the tree, which is far slower through
+    # The structure, spelling and docs link checks read every file of the tree, which is far slower through
     # the container bind mount than on the host, and need only git, grep and awk.
     if [[ -s "$changed_list" ]]; then
-        ((skip_lint)) || stage "check-structure" sh scripts/ci/check-structure.sh
+        if ((skip_lint == 0)); then
+            stage "check-structure" sh scripts/ci/check-structure.sh
+            stage "check-spelling" bash scripts/ci/check-spelling.sh
+        fi
         if grep -qE '(\.md|^docs/.*|^web/.*)$' "$changed_list"; then
             stage "check-docs" bash scripts/ci/check-docs.sh
         fi
@@ -510,7 +514,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# Waits until PostgreSQL accepts TCP connections. The image's first-start initialisation runs a
+# Waits until PostgreSQL accepts TCP connections. The image's first-start initialization runs a
 # temporary server on the unix socket only, so a TCP probe does not pass early.
 wait_for_postgres() {
     local deadline=$((SECONDS + 60))

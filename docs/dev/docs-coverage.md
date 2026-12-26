@@ -41,7 +41,7 @@ Cells that say `none` point at a numbered gap below. Command-line installs have 
 | Host sharing, visibility and limits | [Sharing and limits](../user/hosts.md#sharing-and-limits) | none (gap 1) |
 | Woven install and update | [Install Woven from the server](../user/install-woven.md#install-woven-from-the-server), [Woven updates for hosts](../user/updates.md#woven-updates-for-hosts) | none (gap 1) |
 | Activities and Steam Guard codes | [States](../user/activity.md#states), [Enter a Steam Guard code](../user/steam.md#enter-a-steam-guard-code) | none (gap 1) |
-| Game catalogue and Steam sync | [Find a game](../user/games.md#find-a-game), [Steam sync](../user/games.md#steam-sync) | ![Games grid](../images/screenshots/games-grid.png) |
+| Game catalog and Steam sync | [Find a game](../user/games.md#find-a-game), [Steam sync](../user/games.md#steam-sync) | ![Games grid](../images/screenshots/games-grid.png) |
 | Game detail and versions | [Manage versions](../user/manual-games.md#manage-versions) | ![Version files dialog](../images/screenshots/game-version-files.png) |
 | Manual games and URL version checks | [Check a URL for new versions](../user/manual-games.md#check-a-url-for-new-versions) | ![Game detail](../images/screenshots/game-detail.png) |
 | Profiles and effective configuration | [Change settings](../user/profiles.md#change-settings) | ![Profile editor](../images/screenshots/profile-editor.png) |

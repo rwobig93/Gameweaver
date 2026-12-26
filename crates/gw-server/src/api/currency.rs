@@ -267,7 +267,7 @@ struct GameCostBody {
 }
 
 /// Set what one server of a game costs. Needs `game.manage`; audited. Applies to servers
-/// created afterwards; a refund returns what was charged.
+/// created afterward; a refund returns what was charged.
 #[utoipa::path(
     put,
     path = "/api/v1/games/{id}/currency-cost",

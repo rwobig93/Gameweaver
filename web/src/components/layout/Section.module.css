@@ -24,7 +24,7 @@
 		border-top: 3px solid var(--gw-color-error);
 	}
 
-	/* Equal outer columns keep the title centred however wide the actions are */
+	/* Equal outer columns keep the title centered however wide the actions are */
 	.head {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

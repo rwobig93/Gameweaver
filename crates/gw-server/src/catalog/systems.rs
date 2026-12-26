@@ -1,4 +1,4 @@
-//! The operating systems a catalogue entry supports, and the rule that a server only goes on a
+//! The operating systems a catalog entry supports, and the rule that a server only goes on a
 //! host whose system its entry supports.
 
 use axum::http::StatusCode;

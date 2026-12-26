@@ -113,7 +113,7 @@ export function KitGallery() {
 						<Button variant="filled" startIcon={<MdPlayArrow aria-hidden="true" />}>
 							Start server
 						</Button>
-						<OverflowMenu label="More actions" items={[{ id: "favourite", label: "Favourite", icon: <MdStar />, onSelect: () => undefined }]} />
+						<OverflowMenu label="More actions" items={[{ id: "favorite", label: "Favorite", icon: <MdStar />, onSelect: () => undefined }]} />
 					</>
 				}
 			/>

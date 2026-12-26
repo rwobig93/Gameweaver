@@ -1,5 +1,5 @@
 //! Best-effort conversion of the original `GameWeaver` game export (`GameExport` with its
-//! `GameProfileExport`, `LocalResourceExport` and `ConfigurationItemExport`) into a catalogue
+//! `GameProfileExport`, `LocalResourceExport` and `ConfigurationItemExport`) into a catalog
 //! bundle game.
 //!
 //! The original export is untrusted input of an unverified shape: keys are read without regard
@@ -26,9 +26,9 @@ use serde_json::Value;
 use super::export::{BundleGame, BundleMetadata};
 use super::games::{ImagePolicy, Slug, clean_description, clean_name, store_url};
 
-/// Deepest JSON nesting the key normalisation follows.
+/// Deepest JSON nesting the key normalization follows.
 const MAX_DEPTH: usize = 16;
-/// Most notes returned; the rest are summarised.
+/// Most notes returned; the rest are summarized.
 const MAX_NOTES: usize = 200;
 /// Most validation issues quoted per dropped piece.
 const ISSUES_PER_PIECE: usize = 3;
@@ -40,7 +40,7 @@ const MAX_DESCRIPTION_CHARS: usize = 4000;
 /// A converted game and what was lost or changed on the way.
 #[derive(Debug)]
 pub struct Converted {
-    /// The game in catalogue bundle form, ready for the importer.
+    /// The game in catalog bundle form, ready for the importer.
     pub game: BundleGame,
     /// Everything dropped, mapped lossy or needing a look.
     pub notes: Vec<String>,
@@ -681,7 +681,7 @@ mod tests {
     fn keys_are_read_without_regard_to_case() {
         assert!(is_legacy(&json!({ "FriendlyName": "x" })));
         assert!(is_legacy(&json!({ "friendlyName": "x" })));
-        assert!(!is_legacy(&json!({ "format": "gameweaver-catalogue" })));
+        assert!(!is_legacy(&json!({ "format": "gameweaver-catalog" })));
         assert!(!is_legacy(&json!([])));
     }
 

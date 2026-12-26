@@ -18,7 +18,7 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1700000000}"
 WORK="$(mktemp -d)"
 readonly WORK
 trap 'rm -rf "$WORK"' EXIT
-printf 'stand-in third-party licence inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
+printf 'stand-in third-party license inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
 export GW_THIRD_PARTY_LICENSES="$WORK/THIRD_PARTY_LICENSES.md"
 
 PASSED=0
@@ -104,7 +104,7 @@ OUT="$WORK/out"
 
 expect_fails "server without a bundle" "needs --woven-bundle" bash "$PACKAGE" server 1.2.3 --dist-dir "$WORK/dist" --out-dir "$OUT"
 expect_fails "woven with a bundle" "server setup only" bash "$PACKAGE" woven 1.2.3 --woven-bundle "$WORK/bundle" --dist-dir "$WORK/dist" --out-dir "$OUT"
-expect_fails "a missing licence inventory" "scripts/ci/licenses.sh" \
+expect_fails "a missing license inventory" "scripts/ci/licenses.sh" \
     env GW_THIRD_PARTY_LICENSES="$WORK/none.md" bash "$PACKAGE" woven 1.2.3 --dist-dir "$WORK/dist" --out-dir "$OUT"
 expect_fails "invalid version" "invalid version" bash "$PACKAGE" woven 1.2 --dist-dir "$WORK/dist" --out-dir "$OUT"
 expect_fails "unknown component" "usage" bash "$PACKAGE" updater 1.2.3
@@ -137,11 +137,11 @@ else
     done
     # NSIS compresses its files, so inclusion shows in the size: 16 KiB of random bytes do not compress.
     head -c 16384 /dev/urandom >"$WORK/big-licenses.md"
-    expect_ok "a setup with a large licence inventory builds" \
+    expect_ok "a setup with a large license inventory builds" \
         env GW_THIRD_PARTY_LICENSES="$WORK/big-licenses.md" bash "$PACKAGE" woven 1.2.3 --arch x86_64 --dist-dir "$WORK/dist" --out-dir "$WORK/big"
     small="$(wc -c <"$OUT/gameweaver-woven-1.2.3-x86_64-setup.exe" | tr -d ' ')"
     large="$(wc -c <"$WORK/big/gameweaver-woven-1.2.3-x86_64-setup.exe" | tr -d ' ')"
-    if ((large - small >= 16000)); then pass; else fail "the setup does not carry the licence inventory (sizes $small and $large)"; fi
+    if ((large - small >= 16000)); then pass; else fail "the setup does not carry the license inventory (sizes $small and $large)"; fi
     expect_ok "server setups build" bash "$PACKAGE" server 1.2.3 --woven-bundle "$WORK/bundle" --dist-dir "$WORK/dist" --out-dir "$OUT"
     for arch in x86_64 aarch64; do
         file="$OUT/gameweaver-server-1.2.3-$arch-setup.exe"

@@ -2,7 +2,7 @@
 //!
 //! The pieces, in the order a manual install uses them:
 //!
-//! - [`requirements`] checks what the host must provide (an accepted licence, a new enough
+//! - [`requirements`] checks what the host must provide (an accepted license, a new enough
 //!   Java) before anything is downloaded
 //! - [`download`] streams the artifact into a staging directory only Woven can write, with
 //!   resume and a size cap, from the server's file store or an allowlisted vendor host
@@ -66,7 +66,7 @@ pub struct ManualPlan {
     pub artifact: Artifact,
     /// How to place it.
     pub layout: Layout,
-    /// The game has a licence the user must accept (an EULA) before the install.
+    /// The game has a license the user must accept (an EULA) before the install.
     #[serde(default)]
     pub requires_acceptance: bool,
     /// The recorded acceptance, when there is one.
@@ -153,8 +153,8 @@ pub enum InstallError {
     /// The plan breaks a rule.
     #[error("invalid install plan: {0}")]
     InvalidPlan(String),
-    /// The game's licence terms were not accepted.
-    #[error("the game requires its licence terms to be accepted before it is installed")]
+    /// The game's license terms were not accepted.
+    #[error("the game requires its license terms to be accepted before it is installed")]
     AcceptanceRequired,
     /// The game needs Java and none is configured.
     #[error("the game needs Java {required} or newer but no Java is configured ({detail})")]
@@ -220,9 +220,9 @@ pub enum InstallError {
     /// Local I/O outside the confined tree failed.
     #[error("local I/O failed: {0}")]
     Io(#[from] std::io::Error),
-    /// The command was cancelled.
-    #[error("the command was cancelled")]
-    Cancelled,
+    /// The command was canceled.
+    #[error("the command was canceled")]
+    Canceled,
     /// A background task ended without an outcome.
     #[error("an install task ended without an outcome")]
     Task,
@@ -252,7 +252,7 @@ impl InstallError {
             Self::State(_) => crate::exec::codes::STATE_ERROR,
             Self::Isolation(_) => "isolation_failed",
             Self::Io(_) => "io",
-            Self::Cancelled => crate::exec::codes::CANCELLED,
+            Self::Canceled => crate::exec::codes::CANCELED,
             Self::Task => crate::exec::codes::WOVEN_TASK_CRASHED,
         }
     }
@@ -260,14 +260,14 @@ impl InstallError {
 
 impl From<InstallError> for CommandError {
     fn from(error: InstallError) -> Self {
-        if matches!(error, InstallError::Cancelled) {
-            return Self::cancelled();
+        if matches!(error, InstallError::Canceled) {
+            return Self::canceled();
         }
         Self::new(error.code(), error.to_string())
     }
 }
 
-/// Where progress goes and whether the command was cancelled.
+/// Where progress goes and whether the command was canceled.
 pub trait ProgressSink: Send + Sync {
     /// Report a phase (`downloading`, `verifying`, `extracting`, `discovery`).
     fn report<'a>(
@@ -278,7 +278,7 @@ pub trait ProgressSink: Send + Sync {
     ) -> BoxFuture<'a, ()>;
 
     /// Whether the command was asked to stop.
-    fn is_cancelled(&self) -> bool;
+    fn is_canceled(&self) -> bool;
 }
 
 /// A sink that drops everything.
@@ -290,7 +290,7 @@ impl ProgressSink for NoProgress {
         Box::pin(std::future::ready(()))
     }
 
-    fn is_cancelled(&self) -> bool {
+    fn is_canceled(&self) -> bool {
         false
     }
 }

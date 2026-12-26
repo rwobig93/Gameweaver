@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use gw_db::repo::commands::{
-    ACTIVE, CANCELLED, CommandRepo, CommandRow, EXPIRED, FAILED, SUCCEEDED, SqlCommandRepo,
+    ACTIVE, CANCELED, CommandRepo, CommandRow, EXPIRED, FAILED, SUCCEEDED, SqlCommandRepo,
 };
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::game_servers::{GameServerRow, STATE_NOT_INSTALLED};
@@ -706,7 +706,7 @@ fn failure_of(command: &CommandRow) -> String {
 
 async fn settle(db: &Db, command: &CommandRow) -> Result<bool, DbError> {
     let state = command.state.as_str();
-    if ![SUCCEEDED, FAILED, CANCELLED, EXPIRED].contains(&state) {
+    if ![SUCCEEDED, FAILED, CANCELED, EXPIRED].contains(&state) {
         return Ok(false);
     }
     let repo = SqlModRepo::new(db.clone());

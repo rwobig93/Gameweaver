@@ -120,7 +120,7 @@ fn check(ok: i32) -> io::Result<()> {
 
 fn set_info<T>(job: &OwnedHandle, class: JOBOBJECTINFOCLASS, info: &T) -> io::Result<()> {
     let size = u32::try_from(size_of::<T>()).map_err(io::Error::other)?;
-    // SAFETY: the job handle is live; `info` is a correctly sized, initialised struct of the
+    // SAFETY: the job handle is live; `info` is a correctly sized, initialized struct of the
     // class's type (the callers pair them) and outlives the call.
     check(unsafe {
         SetInformationJobObject(
@@ -502,7 +502,7 @@ impl AttributeList {
 
 impl Drop for AttributeList {
     fn drop(&mut self) {
-        // SAFETY: the list was initialised in `new` and is deleted exactly once.
+        // SAFETY: the list was initialized in `new` and is deleted exactly once.
         unsafe { DeleteProcThreadAttributeList(self.buffer.as_mut_ptr().cast()) };
     }
 }
@@ -525,7 +525,7 @@ pub fn spawn(request: &SpawnRequest<'_>) -> io::Result<Spawned> {
     let handles: Vec<HANDLE> = request.inherit.to_vec();
     let mut attributes = AttributeList::new(1)?;
     if !handles.is_empty() {
-        // SAFETY: the list is initialised; `handles` is a live array of inheritable handles
+        // SAFETY: the list is initialized; `handles` is a live array of inheritable handles
         // that outlives the CreateProcess call below (the list keeps only a pointer to it).
         check(unsafe {
             UpdateProcThreadAttribute(
@@ -545,7 +545,7 @@ pub fn spawn(request: &SpawnRequest<'_>) -> io::Result<Spawned> {
     startup.lpAttributeList = attributes.as_ptr();
     // With a token for another account, an empty desktop name makes the child connect to the
     // window station of its own logon session (created on first use) instead of Woven's,
-    // which the other account cannot open: user32 would fail to initialise with 0xC0000142.
+    // which the other account cannot open: user32 would fail to initialize with 0xC0000142.
     // Only the handles in the list are inherited, so no window station handle is either.
     let mut no_desktop = [0_u16];
     if request.token.is_some() {
@@ -563,7 +563,7 @@ pub fn spawn(request: &SpawnRequest<'_>) -> io::Result<Spawned> {
     let ok = match request.token {
         // SAFETY: the token is a live primary token; every string (including the empty
         // desktop name) is NUL-terminated and outlives the call (`command_line` is a mutable copy, as the call may write to it);
-        // `startup` and the attribute list it points to are initialised and live; `info` is a
+        // `startup` and the attribute list it points to are initialized and live; `info` is a
         // live out-parameter whose handles are owned below.
         Some(token) => unsafe {
             CreateProcessAsUserW(
@@ -691,7 +691,7 @@ fn sid_string(sid: PSID) -> io::Result<String> {
     while unsafe { *text.add(len) } != 0 {
         len += 1;
     }
-    // SAFETY: `text` points to `len` initialised u16 values.
+    // SAFETY: `text` points to `len` initialized u16 values.
     let value = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
     // SAFETY: frees the LocalAlloc buffer from ConvertSidToStringSidW exactly once.
     unsafe { LocalFree(text.cast()) };

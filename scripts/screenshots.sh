@@ -4,7 +4,7 @@
 # Builds the web app and a debug gw-server with the `demo` feature, starts the server on a throwaway
 # SQLite database under temp/screenshots/, seeds it with `gw-server demo seed` (accounts, games,
 # servers, history and three fake hosts that stay connected) and runs the Playwright
-# `docs-screenshots` project against it. Everything is stopped and removed afterwards.
+# `docs-screenshots` project against it. Everything is stopped and removed afterward.
 #
 # Run it on Linux for fonts that match the committed images (the CI image is the reference).
 #

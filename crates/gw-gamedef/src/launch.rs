@@ -15,7 +15,7 @@ use crate::validate::{ValidationErrors, arg_escape, validate_definition, validat
 /// The program a launch command runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Program {
-    /// A file inside the install dir: a normalised relative path with `/` separators.
+    /// A file inside the install dir: a normalized relative path with `/` separators.
     ///
     /// Join it to the install dir through the confined path helpers; never pass it to the
     /// process spawner as is, which would search `PATH`.
@@ -183,7 +183,7 @@ fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCom
         Ok::<(), LaunchError>(())
     };
 
-    // Validation already normalised this path; re-check so this function is safe on its own.
+    // Validation already normalized this path; re-check so this function is safe on its own.
     let executable = validate_relative_path(&step.executable).map_err(|e| {
         LaunchError::Invalid(ValidationErrors {
             issues: vec![crate::validate::Issue {

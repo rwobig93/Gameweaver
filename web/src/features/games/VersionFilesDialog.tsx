@@ -94,12 +94,12 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 	const [uploaded, setUploaded] = useState<GameFile | null>(null);
 	const [uploadError, setUploadError] = useState<string | null>(null);
 
-	const files = useQuery({ queryKey: queryKeys.catalogue.files(gameId), queryFn: () => gamesApi.files(gameId), enabled: open });
+	const files = useQuery({ queryKey: queryKeys.catalog.files(gameId), queryFn: () => gamesApi.files(gameId), enabled: open });
 
 	const refresh = () => {
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.files(gameId) });
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.versions(gameId) });
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.game(gameId) });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.files(gameId) });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.versions(gameId) });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.game(gameId) });
 	};
 	const failed = (title: string) => (error: unknown) => {
 		const described = describeError(error);
@@ -229,7 +229,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 												<ConfirmDestructive
 													targetName={entry.version}
 													verb="Delete"
-													consequences={`Version ${entry.version} (${entry.filename}) is removed from the catalogue and from disk.`}
+													consequences={`Version ${entry.version} (${entry.filename}) is removed from the catalog and from disk.`}
 													onConfirm={() => remove.mutateAsync(entry)}
 													trigger={
 														<IconButton label={`Delete ${entry.version}`} intent="error">

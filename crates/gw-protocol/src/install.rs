@@ -2,7 +2,7 @@
 //!
 //! The server builds a [`ManualInstallPlan`] when it queues a `server_install` or
 //! `server_update` of a manual game and sends it inside the command: the file to download and
-//! its hash, how to place it, the recorded licence acceptance, first-run discovery and the
+//! its hash, how to place it, the recorded license acceptance, first-run discovery and the
 //! resolved game definition. Steam games carry no plan; Woven fetches their source separately.
 //!
 //! Both ends check the plan with [`Validate`]: hashes are hex digests of the stated algorithm,
@@ -108,7 +108,7 @@ pub enum Layout {
     },
 }
 
-/// A recorded acceptance of a game's licence terms.
+/// A recorded acceptance of a game's license terms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Acceptance {
@@ -150,7 +150,7 @@ pub struct ManualInstallPlan {
     pub artifact: Artifact,
     /// How to place it.
     pub layout: Layout,
-    /// The game has a licence the user must accept (an EULA) before the install.
+    /// The game has a license the user must accept (an EULA) before the install.
     #[serde(default)]
     pub requires_acceptance: bool,
     /// The recorded acceptance, when there is one.

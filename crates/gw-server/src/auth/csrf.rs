@@ -2,7 +2,7 @@
 //!
 //! Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api/` must carry `X-GW-CSRF: 1`. A
 //! cross-site page cannot add that header without a CORS preflight, which the server never
-//! answers. Defence in depth on top of `SameSite=Lax`: a request body must be JSON (multipart
+//! answers. Defense in depth on top of `SameSite=Lax`: a request body must be JSON (multipart
 //! only on upload routes), an `Origin` header must match the server, and browsers' `Sec-Fetch-Site:
 //! cross-site` is refused. Requests that authenticate with an API token (`Authorization:
 //! Bearer`) and carry no session cookie skip only the header; sending both is refused.

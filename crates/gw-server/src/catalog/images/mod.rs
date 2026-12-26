@@ -34,8 +34,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::auth::hex;
-use crate::catalogue::steam;
-use crate::catalogue::steam::client::{SteamClient, SteamError};
+use crate::catalog::steam;
+use crate::catalog::steam::client::{SteamClient, SteamError};
 use crate::jobs::clock::stamp;
 use crate::jobs::{JobError, JobScheduler};
 use crate::settings::Settings;

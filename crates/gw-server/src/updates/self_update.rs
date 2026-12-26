@@ -2,7 +2,7 @@
 //! privileged helper, and what a booting server does for an open attempt.
 //!
 //! Apply: pre-check (install kind, failed versions, disk space, the PostgreSQL client tools
-//! or the admin's acknowledgement) before anything is downloaded, stopped or snapshotted;
+//! or the admin's acknowledgment) before anything is downloaded, stopped or snapshotted;
 //! then download and verify into the spool, enter maintenance, snapshot the database, write
 //! `update-request.json` and start the helper. From the hand-over on, the helper's published
 //! status decides; the server mirrors it, stays in maintenance until it shows a terminal
@@ -96,7 +96,7 @@ pub mod codes {
     pub const BUSY: &str = "update_in_progress";
     /// Nothing can be rolled back.
     pub const NO_ROLLBACK: &str = "rollback_unavailable";
-    /// A binary-only rollback needs the acknowledgement.
+    /// A binary-only rollback needs the acknowledgment.
     pub const ACK_REQUIRED: &str = "ack_no_db_rollback_required";
 }
 
@@ -1080,7 +1080,7 @@ impl UpdateService {
                 return Err(conflict(
                     code,
                     format!(
-                        "{}: {}; automatic rollback could not restore the database. Accept the acknowledgement to update anyway.",
+                        "{}: {}; automatic rollback could not restore the database. Accept the acknowledgment to update anyway.",
                         problem.tool, problem.reason
                     ),
                 ));
@@ -1421,7 +1421,7 @@ impl UpdateService {
             UpdateRollbackMode::BinaryOnly if !ack_no_db_rollback => {
                 return Err(conflict(
                     codes::ACK_REQUIRED,
-                    "this rollback restores the binary only; accept the acknowledgement that the database is not restored",
+                    "this rollback restores the binary only; accept the acknowledgment that the database is not restored",
                 ));
             }
             UpdateRollbackMode::BinaryOnly => None,
@@ -1792,7 +1792,7 @@ pub struct UpdateCheckView {
 pub struct UpdatePrecheckView {
     /// `sqlite` or `postgres`.
     pub db_kind: String,
-    /// Whether Apply needs the no-database-rollback acknowledgement (PostgreSQL only).
+    /// Whether Apply needs the no-database-rollback acknowledgment (PostgreSQL only).
     pub ack_required: bool,
     /// `pg_tools_missing` or `pg_restore_not_permitted`.
     #[schema(required = true)]
@@ -1833,7 +1833,7 @@ pub struct UpdateAttemptView {
     /// Whether a rollback restored the database: false when it went back without one.
     #[schema(required = true)]
     pub db_restored: Option<bool>,
-    /// The acknowledgement that the database is not restored, if given.
+    /// The acknowledgment that the database is not restored, if given.
     #[schema(required = true)]
     pub ack_no_db_rollback: Option<UpdateAck>,
     /// Log lines, oldest first.

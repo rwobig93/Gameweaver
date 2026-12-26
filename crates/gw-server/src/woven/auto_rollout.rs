@@ -15,7 +15,7 @@
 //! reason and looked at again on every run, since a host that just connected may not have
 //! reported its install kind yet. Hosts that come online later are queued while the rollout
 //! is open. It stays open until the server runs another version (then it completes or is
-//! cancelled), the setting is turned off or the source is `release` (cancelled; running
+//! canceled), the setting is turned off or the source is `release` (canceled; running
 //! updates finish), or an admin cancels it. Nothing happens in maintenance, while a server
 //! update is open, or after a server rollback.
 
@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_db::Db;
-use gw_db::repo::commands::{CANCELLED, EXPIRED, FAILED, SUCCEEDED};
+use gw_db::repo::commands::{CANCELED, EXPIRED, FAILED, SUCCEEDED};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::woven_auto_rollouts::{
     self as repo, RolloutHostRow, RolloutRow, SqlWovenAutoRolloutRepo, WovenAutoRolloutRepo, host,
@@ -85,7 +85,7 @@ enum ServerState {
     Confirmed(OffsetDateTime),
     /// Nothing may move now (maintenance, an open server update).
     Hold(&'static str),
-    /// The server was rolled back: nothing is pushed and an open rollout is cancelled.
+    /// The server was rolled back: nothing is pushed and an open rollout is canceled.
     RolledBack,
 }
 
@@ -268,7 +268,7 @@ impl AutoRollout {
             let (state, reason) = if all_done {
                 (repo::COMPLETED, None)
             } else {
-                (repo::CANCELLED, Some("the server runs another version"))
+                (repo::CANCELED, Some("the server runs another version"))
             };
             self.end(&rollout, state, reason, now).await?;
         }
@@ -276,7 +276,7 @@ impl AutoRollout {
             if let Some(rollout) = &open {
                 self.end(
                     rollout,
-                    repo::CANCELLED,
+                    repo::CANCELED,
                     Some("automatic Woven updates were turned off"),
                     now,
                 )
@@ -288,7 +288,7 @@ impl AutoRollout {
             if let Some(rollout) = &open {
                 self.end(
                     rollout,
-                    repo::CANCELLED,
+                    repo::CANCELED,
                     Some("the Woven update source is the latest release"),
                     now,
                 )
@@ -305,7 +305,7 @@ impl AutoRollout {
                 if let Some(rollout) = &open {
                     self.end(
                         rollout,
-                        repo::CANCELLED,
+                        repo::CANCELED,
                         Some("the server was rolled back"),
                         now,
                     )
@@ -547,9 +547,9 @@ impl AutoRollout {
                     row.reason = Some(why.clone());
                     failure.get_or_insert(why);
                 }
-                CANCELLED => {
+                CANCELED => {
                     host::SKIPPED.clone_into(&mut row.state);
-                    row.reason = Some("the update was cancelled".into());
+                    row.reason = Some("the update was canceled".into());
                 }
                 _ => continue,
             }
@@ -676,8 +676,8 @@ impl AutoRollout {
         };
         self.end(
             &rollout,
-            repo::CANCELLED,
-            Some("cancelled by an admin"),
+            repo::CANCELED,
+            Some("canceled by an admin"),
             self.now(),
         )
         .await?;
@@ -685,7 +685,7 @@ impl AutoRollout {
             AuditEvent::new("update.woven_auto_rollout_cancel", actor)
                 .target("woven_auto_rollout", rollout.id.clone())
                 .summary(format!(
-                    "cancelled the automatic Woven {} rollout",
+                    "canceled the automatic Woven {} rollout",
                     rollout.version
                 ))
                 .changes(json!({ "version": rollout.version })),

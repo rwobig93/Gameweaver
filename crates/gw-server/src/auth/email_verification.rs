@@ -19,7 +19,7 @@ use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo};
 use secrecy::SecretString;
 
-use super::accounts::{actor, normalise_email};
+use super::accounts::{actor, normalize_email};
 use super::email_tokens::{
     VERIFY_TTL, email_handle, limit_key, mail_error, require_ready, token_matches,
 };
@@ -58,7 +58,7 @@ impl<'a> EmailVerification<'a> {
         auth.throttle
             .hit_ip(Scope::Mail, ip)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
-        let email = normalise_email(raw_email)?;
+        let email = normalize_email(raw_email)?;
         if auth.mail_limits.verify.hit(&limit_key(&email)).is_err() {
             return Ok(());
         }
@@ -162,7 +162,7 @@ impl<'a> EmailVerification<'a> {
     ) -> Result<(), ApiError> {
         let state = self.state;
         require_ready(state).await?;
-        let new = normalise_email(raw_new)?;
+        let new = normalize_email(raw_new)?;
         let user = &current.user;
         if user.email.as_deref() == Some(new.as_str()) {
             return Err(ApiError::Validation("that is already your address".into()));

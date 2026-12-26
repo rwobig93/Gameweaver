@@ -12,7 +12,7 @@ pub fn ping_interval(timeout: Duration) -> Duration {
 }
 
 /// Tells systemd the server is ready, keeps the watchdog fed while the runtime is responsive and
-/// reports `STOPPING=1` when `shutdown` is cancelled.
+/// reports `STOPPING=1` when `shutdown` is canceled.
 #[cfg(target_os = "linux")]
 pub fn start(shutdown: &CancellationToken) {
     use sd_notify::NotifyState;

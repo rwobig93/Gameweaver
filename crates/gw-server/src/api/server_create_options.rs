@@ -17,7 +17,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::openapi::{BadRequest, NotFound, Unauthorized};
 use crate::app::AppState;
-use crate::catalogue::systems::Systems;
+use crate::catalog::systems::Systems;
 use crate::currency::Currency;
 use crate::error::ApiError;
 use crate::hosts::availability::{Free, Need, Reason, Standing, open_to};

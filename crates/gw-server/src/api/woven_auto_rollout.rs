@@ -73,18 +73,18 @@ pub struct WovenAutoRolloutRunView {
     id: String,
     /// The Woven version pushed: the server's.
     version: String,
-    /// `waiting`, `running`, `paused`, `completed` or `cancelled`.
+    /// `waiting`, `running`, `paused`, `completed` or `canceled`.
     state: String,
     /// Nothing is pushed before this time.
     settle_until: String,
-    /// Why it paused or was cancelled.
+    /// Why it paused or was canceled.
     #[schema(required = true)]
     pause_reason: Option<String>,
     /// Creation time.
     created_at: String,
     /// Last change.
     updated_at: String,
-    /// When it completed or was cancelled.
+    /// When it completed or was canceled.
     #[schema(required = true)]
     ended_at: Option<String>,
     /// Its hosts in queue order.
@@ -234,7 +234,7 @@ async fn resume(
     operation_id = "updates_woven_auto_rollout_cancel",
     tag = "updates",
     security(("session_cookie" = [])),
-    responses((status = 204, description = "Cancelled"), Unauthorized, Forbidden, Conflict),
+    responses((status = 204, description = "Canceled"), Unauthorized, Forbidden, Conflict),
 )]
 async fn cancel(
     State(state): State<AppState>,

@@ -1,4 +1,4 @@
-//! Steam catalogue operations under `/api/v1/catalogue/steam`: start a sync, check one game's
+//! Steam catalog operations under `/api/v1/catalog/steam`: start a sync, check one game's
 //! build and manage the apps the sync gave up on. All of them need `game.manage`.
 
 use axum::Json;
@@ -16,10 +16,10 @@ use super::list::{ListDoc, ListPage, ListQuery, ListSpec, SortDir};
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
-use crate::catalogue::source::GameSource;
-use crate::catalogue::steam::SteamCatalogue;
-use crate::catalogue::steam::sync_job::JOB_NAME;
-use crate::catalogue::steam::version_job::{CheckOutcome, ServerOwnerSources};
+use crate::catalog::source::GameSource;
+use crate::catalog::steam::SteamCatalog;
+use crate::catalog::steam::sync_job::JOB_NAME;
+use crate::catalog::steam::version_job::{CheckOutcome, ServerOwnerSources};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::jobs::JobError;
@@ -32,26 +32,26 @@ use crate::rbac::{Authorized, Policy, Routes, verb};
 #[openapi(paths(start_sync, check, failures, clear_failure))]
 pub(super) struct Doc;
 
-/// Routes of the Steam catalogue operations.
+/// Routes of the Steam catalog operations.
 pub fn routes() -> Routes {
     Routes::new()
         .post(
-            "/v1/catalogue/steam/sync",
+            "/v1/catalog/steam/sync",
             start_sync,
             Policy::Global(Verb::GameManage),
         )
         .post(
-            "/v1/catalogue/steam/check/{game_id}",
+            "/v1/catalog/steam/check/{game_id}",
             check,
             Policy::Global(Verb::GameManage),
         )
         .get(
-            "/v1/catalogue/steam/failures",
+            "/v1/catalog/steam/failures",
             failures,
             Policy::Global(Verb::GameManage),
         )
         .delete(
-            "/v1/catalogue/steam/failures/{app_id}",
+            "/v1/catalog/steam/failures/{app_id}",
             clear_failure,
             Policy::Global(Verb::GameManage),
         )
@@ -68,7 +68,7 @@ pub struct SyncStarted {
 /// opt in to contacting Steam. Needs `game.manage`.
 #[utoipa::path(
     post,
-    path = "/api/v1/catalogue/steam/sync",
+    path = "/api/v1/catalog/steam/sync",
     operation_id = "steam_sync_start",
     tag = "games",
     security(("session_cookie" = [])),
@@ -84,8 +84,8 @@ async fn start_sync(
     ip: ClientIp,
     Authorized(authz, _): Authorized<verb::GameManage>,
 ) -> Result<(StatusCode, Json<SyncStarted>), ApiError> {
-    let catalogue = SteamCatalogue::from_state(&state)?;
-    if !catalogue.sync_enabled() {
+    let catalog = SteamCatalog::from_state(&state)?;
+    if !catalog.sync_enabled() {
         return Err(ApiError::Coded {
             status: StatusCode::CONFLICT,
             code: "steam_sync_disabled",
@@ -123,7 +123,7 @@ pub struct SteamCheckView {
 /// Check the public build of one Steam game now and record a new one. Needs `game.manage`.
 #[utoipa::path(
     post,
-    path = "/api/v1/catalogue/steam/check/{game_id}",
+    path = "/api/v1/catalog/steam/check/{game_id}",
     operation_id = "steam_check",
     tag = "games",
     security(("session_cookie" = [])),
@@ -152,8 +152,8 @@ async fn check(
             "the game does not come from Steam".into(),
         ));
     }
-    let catalogue = SteamCatalogue::from_state(&state)?;
-    let outcome = catalogue
+    let catalog = SteamCatalog::from_state(&state)?;
+    let outcome = catalog
         .check_game(&game, &ServerOwnerSources::all())
         .await
         .map_err(|error| {
@@ -225,7 +225,7 @@ impl From<SteamImportFailureRow> for FailureView {
 /// `app_id` or `failure_count`. Needs `game.manage`.
 #[utoipa::path(
     get,
-    path = "/api/v1/catalogue/steam/failures",
+    path = "/api/v1/catalog/steam/failures",
     operation_id = "steam_failures_list",
     tag = "games",
     security(("session_cookie" = [])),
@@ -278,7 +278,7 @@ async fn failures(
 /// Forget a failed app, so the next sync looks at it again. Needs `game.manage`.
 #[utoipa::path(
     delete,
-    path = "/api/v1/catalogue/steam/failures/{app_id}",
+    path = "/api/v1/catalog/steam/failures/{app_id}",
     operation_id = "steam_failures_clear",
     tag = "games",
     security(("session_cookie" = [])),

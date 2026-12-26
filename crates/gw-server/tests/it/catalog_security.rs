@@ -1,6 +1,6 @@
-//! Negative tests of the catalogue's untrusted-input surfaces: the SSRF guard behind version
-//! checks, the upstream catalogue and Steam, hostile bundles and imports, upload handling,
-//! authorization sweeps, Woven downloads, CSRF on catalogue writes and secret leakage.
+//! Negative tests of the catalog's untrusted-input surfaces: the SSRF guard behind version
+//! checks, the upstream catalog and Steam, hostile bundles and imports, upload handling,
+//! authorization sweeps, Woven downloads, CSRF on catalog writes and secret leakage.
 //!
 //! Definition, overlay and placeholder attacks live in
 //! `crates/gw-gamedef/tests/hostile_definitions.rs`.
@@ -31,15 +31,13 @@ use gw_common::net::{
 };
 use gw_db::repo::commands::{CommandRepo, CommandRow, SqlCommandRepo};
 use gw_protocol::command::CommandKind;
-use gw_server::catalogue::builtin::Builtins;
-use gw_server::catalogue::export::RawBundle;
-use gw_server::catalogue::games::ImagePolicy;
-use gw_server::catalogue::legacy_import::LegacyConverter;
-use gw_server::catalogue::manual::version_check::{
-    CheckSetup, Fetcher, Follow, VersionCheckConfig,
-};
-use gw_server::catalogue::portable::{PortableDoc, csv_cell};
-use gw_server::catalogue::upstream_job::{UpstreamError, UpstreamSync, check_url};
+use gw_server::catalog::builtin::Builtins;
+use gw_server::catalog::export::RawBundle;
+use gw_server::catalog::games::ImagePolicy;
+use gw_server::catalog::legacy_import::LegacyConverter;
+use gw_server::catalog::manual::version_check::{CheckSetup, Fetcher, Follow, VersionCheckConfig};
+use gw_server::catalog::portable::{PortableDoc, csv_cell};
+use gw_server::catalog::upstream_job::{UpstreamError, UpstreamSync, check_url};
 use gw_server::woven::downloads;
 use gw_server::woven::hosts::WovenPeer;
 use harness::with_each_backend;
@@ -284,7 +282,7 @@ fn setup(url: &str, hosts: &[&str]) -> CheckSetup {
             version_selector: ".".to_owned(),
             download_url_selector: None,
             hash_selector: None,
-            hash_algo: gw_server::catalogue::manual::files::HashAlgo::Sha256,
+            hash_algo: gw_server::catalog::manual::files::HashAlgo::Sha256,
             follow: None,
         },
     }
@@ -708,7 +706,7 @@ fn version_check_setups_refuse_credentials_and_other_schemes() {
 }
 
 // ---------------------------------------------------------------------------------------
-// SSRF: upstream catalogue
+// SSRF: upstream catalog
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_upstream_refuses_internal_urls() {
@@ -749,7 +747,7 @@ async fn the_upstream_refuses_internal_urls() {
         );
         let result = sync
             .fetch_and_import(
-                "https://catalogue.example.test/gw",
+                "https://catalog.example.test/gw",
                 None,
                 "1970-01-01T00:00:00.000Z",
             )
@@ -813,7 +811,7 @@ fn upstream_url_setting_accepts_only_plain_https() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn steam_responses_are_size_capped_and_redirects_to_internal_hosts_refused() {
-    use gw_server::catalogue::steam::client::{SteamClient, SteamEndpoints};
+    use gw_server::catalog::steam::client::{SteamClient, SteamEndpoints};
     let (port, _) = serve(|_, path| {
         if path.starts_with("/api/appdetails") {
             ok_reply(vec![b'x'; 8 * MIB])
@@ -881,7 +879,7 @@ fn bundle_bombs_are_cut_off_at_the_cap() {
 fn bundle_documents_with_hostile_shapes_are_refused_not_crashed() {
     let cap = 16 * MIB as u64;
     let deep = format!(
-        r#"{{"format":"gameweaver-catalogue","schema_version":1,"games":[{}1{}]}}"#,
+        r#"{{"format":"gameweaver-catalog","schema_version":1,"games":[{}1{}]}}"#,
         "[".repeat(100_000),
         "]".repeat(100_000)
     );
@@ -891,11 +889,11 @@ fn bundle_documents_with_hostile_shapes_are_refused_not_crashed() {
         "null",
         "[]",
         "{}",
-        r#"{"format":"gameweaver-catalogue","schema_version":2,"games":[]}"#,
+        r#"{"format":"gameweaver-catalog","schema_version":2,"games":[]}"#,
         r#"{"format":"other","schema_version":1,"games":[]}"#,
-        r#"{"format":"gameweaver-catalogue","schema_version":1,"games":[],"extra":1}"#,
-        r#"{"format":"gameweaver-catalogue","schema_version":1,"games":"x"}"#,
-        "\u{feff}{\"format\":\"gameweaver-catalogue\"}",
+        r#"{"format":"gameweaver-catalog","schema_version":1,"games":[],"extra":1}"#,
+        r#"{"format":"gameweaver-catalog","schema_version":1,"games":"x"}"#,
+        "\u{feff}{\"format\":\"gameweaver-catalog\"}",
         "\u{0}",
     ] {
         assert!(
@@ -905,7 +903,7 @@ fn bundle_documents_with_hostile_shapes_are_refused_not_crashed() {
         );
     }
     // A truncated gzip stream and gzip with trailing garbage are refused or readable, never a panic.
-    let good = gzip(br#"{"format":"gameweaver-catalogue","schema_version":1,"games":[]}"#);
+    let good = gzip(br#"{"format":"gameweaver-catalog","schema_version":1,"games":[]}"#);
     let _ = RawBundle::parse(&good[..good.len() / 2], cap);
     let mut tail = good.clone();
     tail.extend_from_slice(b"garbage");
@@ -965,14 +963,14 @@ async fn hostile_games_in_a_bundle_are_rejected_one_by_one() {
         ];
         let count = hostile.len();
         let bundle = json!({
-            "format": "gameweaver-catalogue", "schema_version": 1,
+            "format": "gameweaver-catalog", "schema_version": 1,
             "generated_at": "", "source_instance": "", "games": hostile,
         });
         let (status, report) = send(
             &world,
             Who::Admin,
             Method::POST,
-            "/api/v1/catalogue/import",
+            "/api/v1/catalog/import",
             Some(bundle),
         )
         .await;
@@ -1008,14 +1006,13 @@ async fn imports_without_settings_manage_cannot_carry_extra_args_in_any_spot() {
             }],
         });
         let bundle = json!({
-            "format": "gameweaver-catalogue", "schema_version": 1, "games": [
+            "format": "gameweaver-catalog", "schema_version": 1, "games": [
                 hostile_game("with-extra", json!({ "default_profile": definition })),
             ],
         });
         // The operator holds game.manage only through a custom role in the real world; the
         // importer rule is the same: without settings.manage the arguments are removed.
-        let importer =
-            gw_server::catalogue::export::Importer::from_settings(db.clone(), None, false);
+        let importer = gw_server::catalog::export::Importer::from_settings(db.clone(), None, false);
         let raw = RawBundle::parse(bundle.to_string().as_bytes(), 16 * MIB as u64).unwrap();
         let report = importer.import(raw, false).await.unwrap();
         assert_eq!(report.new.len(), 1, "{report:?}");
@@ -1399,22 +1396,22 @@ async fn concurrent_set_current_calls_never_leave_two_current_files() {
 // ---------------------------------------------------------------------------------------
 // Authorization and CSRF sweeps
 
-const CATALOGUE_PREFIXES: [&str; 5] = [
+const CATALOG_PREFIXES: [&str; 5] = [
     "/api/v1/games",
     "/api/v1/profiles",
     "/api/v1/steam",
-    "/api/v1/catalogue",
+    "/api/v1/catalog",
     "/api/v1/portable",
 ];
 const UNKNOWN_ID: &str = "00000000-0000-7000-8000-00000000dead";
 
-fn catalogue_routes() -> Vec<gw_server::rbac::routes::RouteSpec> {
+fn catalog_routes() -> Vec<gw_server::rbac::routes::RouteSpec> {
     let table = gw_server::api::router().table();
     let routes: Vec<_> = table
         .specs()
         .iter()
         .filter(|s| {
-            CATALOGUE_PREFIXES
+            CATALOG_PREFIXES
                 .iter()
                 .any(|p| s.path == *p || s.path.starts_with(&format!("{p}/")))
         })
@@ -1422,7 +1419,7 @@ fn catalogue_routes() -> Vec<gw_server::rbac::routes::RouteSpec> {
         .collect();
     assert!(
         routes.len() > 20,
-        "the sweep must cover the catalogue routes: {}",
+        "the sweep must cover the catalog routes: {}",
         routes.len()
     );
     routes
@@ -1445,13 +1442,13 @@ fn is_write(method: &Method) -> bool {
 }
 
 #[test]
-fn catalogue_routes_have_the_expected_policies() {
+fn catalog_routes_have_the_expected_policies() {
     use gw_server::rbac::Policy;
-    for spec in catalogue_routes() {
-        let public = spec.path.starts_with("/api/v1/catalogue/")
+    for spec in catalog_routes() {
+        let public = spec.path.starts_with("/api/v1/catalog/")
             && matches!(
                 spec.path.as_str(),
-                "/api/v1/catalogue/changes" | "/api/v1/catalogue/export"
+                "/api/v1/catalog/changes" | "/api/v1/catalog/export"
             );
         if spec.policy == Policy::Public {
             assert!(
@@ -1479,14 +1476,14 @@ fn catalogue_routes_have_the_expected_policies() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn catalogue_routes_refuse_callers_without_the_verb() {
+async fn catalog_routes_refuse_callers_without_the_verb() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        for spec in catalogue_routes() {
+        for spec in catalog_routes() {
             let path = concrete(&spec.path);
             let public_read = matches!(
                 spec.path.as_str(),
-                "/api/v1/catalogue/changes" | "/api/v1/catalogue/export"
+                "/api/v1/catalog/changes" | "/api/v1/catalog/export"
             );
             let body = is_write(&spec.method).then(|| json!({}));
 
@@ -1545,13 +1542,10 @@ async fn catalogue_routes_refuse_callers_without_the_verb() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn catalogue_writes_refuse_cross_site_form_posts() {
+async fn catalog_writes_refuse_cross_site_form_posts() {
     with_each_backend(|db, _| async move {
         let (world, _) = rig(db).await;
-        for spec in catalogue_routes()
-            .into_iter()
-            .filter(|s| is_write(&s.method))
-        {
+        for spec in catalog_routes().into_iter().filter(|s| is_write(&s.method)) {
             let path = concrete(&spec.path);
             let cookie = world.session_for(Who::Admin).await.unwrap();
             for (csrf, content_type, extra) in [
@@ -1611,7 +1605,7 @@ async fn only_the_upload_route_takes_multipart() {
         let body = multipart(&[("name", "x")], None);
         for path in [
             GAMES.to_owned(),
-            "/api/v1/catalogue/import".to_owned(),
+            "/api/v1/catalog/import".to_owned(),
             "/api/v1/portable/import".to_owned(),
         ] {
             let (mut parts, _) = Call::post(&path)
@@ -1956,7 +1950,7 @@ fn builtin_games_use_https_and_exact_download_hosts() {
             let _ = eula;
             assert!(
                 !game.definition().to_string().contains("eula=true"),
-                "{}: the licence must never be pre-accepted",
+                "{}: the license must never be pre-accepted",
                 game.id()
             );
         }

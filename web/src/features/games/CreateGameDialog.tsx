@@ -51,7 +51,7 @@ export function CreateGameDialog({ onCreated }: CreateGameDialogProps) {
 			return gamesApi.create(body);
 		},
 		onSuccess: (game) => {
-			void client.invalidateQueries({ queryKey: queryKeys.catalogue.games() });
+			void client.invalidateQueries({ queryKey: queryKeys.catalog.games() });
 			setOpen(false);
 			onCreated(game);
 		},

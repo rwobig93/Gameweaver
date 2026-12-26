@@ -15,7 +15,7 @@ Gamer Mode is off in these runs. Axe cannot measure text over the animated backg
 
 ## Contrast token changes
 
-Brand colours changed to reach 4.5:1 for text on badges, outlined buttons and tinted surfaces. The owner reviews these because the palette is part of the brand. Values are `--mud-palette-*` in `web/src/styles/themes.css`.
+Brand colors changed to reach 4.5:1 for text on badges, outlined buttons and tinted surfaces. The owner reviews these because the palette is part of the brand. Values are `--mud-palette-*` in `web/src/styles/themes.css`.
 
 | Theme | Token | Before | After | Measured failure |
 | --- | --- | --- | --- | --- |
@@ -31,12 +31,12 @@ Brand colours changed to reach 4.5:1 for text on badges, outlined buttons and ti
 | Bright | warning | `#9d6700` | `#8a5a00` | 3.83 to 4.00 on badges |
 | Bright | error | `#c73f4f` | `#b8303f` | 4.04 on the error badge |
 
-The matching `-rgb` tokens changed with them. Custom themes keep the colours the user picked.
+The matching `-rgb` tokens changed with them. Custom themes keep the colors the user picked.
 
 ## Fixes in feature files
 
 - `AppBar` account button: the accessible name was an `aria-label` that did not contain the visible initials (WCAG 2.5.3). The name now comes from visually hidden text and the initials are `aria-hidden` (`UserAvatar`).
-- Jobs page and server schedules: `Run now` buttons are labelled `Run now for <name>` so the label contains the visible text.
+- Jobs page and server schedules: `Run now` buttons are labeled `Run now for <name>` so the label contains the visible text.
 - Metrics range selector: the visible `5m` is `aria-hidden` and a visually hidden `5 minutes` carries the name.
 - Audit event table: the `Open` button label starts with `Open details of ...`.
 

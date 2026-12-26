@@ -46,7 +46,7 @@ pub fn register(registry: &mut HandlerRegistry, installer: &Arc<ModInstaller>) {
 /// Registers the mod installer of this host: files from the server over this host's client
 /// certificate or from allowlisted vendor hosts, workshop items through `SteamCMD` as its
 /// account when the isolation launcher can start it, servers stopped through `runtime`.
-/// Without an enrolment it registers nothing and mod commands fail as unsupported.
+/// Without an enrollment it registers nothing and mod commands fail as unsupported.
 pub fn register_for_host(
     registry: &mut HandlerRegistry,
     paths: &crate::paths::WovenPaths,
@@ -156,7 +156,7 @@ impl Handler for UninstallMod {
                     "not a mod uninstall",
                 ));
             };
-            // Not cancellable: a half-removed mod is worse than either state.
+            // Not cancelable: a half-removed mod is worse than either state.
             let uninstall = installer.uninstall(server_id, mod_id, stop_first);
             let mut uninstall = std::pin::pin!(uninstall);
             let done = loop {

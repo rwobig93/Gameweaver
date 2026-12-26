@@ -1,4 +1,4 @@
-//! Roles, role assignments, grants and the catalogue: allow, deny and not-found rows, the
+//! Roles, role assignments, grants and the catalog: allow, deny and not-found rows, the
 //! grant ceiling, last-admin protection, and changes applying live to existing sessions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -57,7 +57,7 @@ fn route_cases() -> Vec<Case> {
         StatusCode::CONFLICT,
     );
     vec![
-        // Catalogue: any signed-in principal.
+        // Catalog: any signed-in principal.
         case(
             Method::GET,
             "/api/v1/permissions/catalog",

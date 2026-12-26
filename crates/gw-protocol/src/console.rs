@@ -2,13 +2,13 @@
 //! browser.
 //!
 //! Game output and RCON replies are untrusted. [`clean_line`] keeps printable text, tabs and
-//! ANSI colour sequences (`ESC [ <digits and ;> m`) and drops everything a terminal or a
+//! ANSI color sequences (`ESC [ <digits and ;> m`) and drops everything a terminal or a
 //! browser could act on: NUL and every other C0 control, DEL, C1 controls (including the
 //! 8-bit CSI), every other escape sequence (cursor movement, OSC titles, hyperlinks and
 //! clipboard writes, device queries) and the Unicode bidirectional embedding, override and
 //! isolate characters that can make text read differently from how it is stored.
 
-/// Longest ANSI colour sequence kept, parameters included; longer ones are dropped.
+/// Longest ANSI color sequence kept, parameters included; longer ones are dropped.
 const MAX_SGR_PARAMS: usize = 32;
 
 /// Whether `c` is a bidirectional embedding, override or isolate control (U+202A to U+202E,
@@ -17,7 +17,7 @@ pub const fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-/// `text` without control characters, escape sequences other than colours, and bidi
+/// `text` without control characters, escape sequences other than colors, and bidi
 /// controls, cut to at most `max_bytes` on a character boundary. With `keep_newlines` line
 /// feeds stay (multi-line RCON replies); carriage returns are always dropped.
 pub fn clean_text(text: &str, max_bytes: usize, keep_newlines: bool) -> String {
@@ -68,7 +68,7 @@ fn push_bounded(out: &mut String, piece: &str, max_bytes: usize) -> bool {
     true
 }
 
-/// Consumes the escape sequence after an `ESC` and returns it when it is a colour sequence
+/// Consumes the escape sequence after an `ESC` and returns it when it is a color sequence
 /// worth keeping. Every other sequence is consumed and dropped, so its parameters never show
 /// up as text either.
 fn escape_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
@@ -85,10 +85,10 @@ fn escape_sequence(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Opti
                     }
                     '\u{40}'..='\u{7E}' => {
                         chars.next();
-                        let colour = c == 'm'
+                        let color = c == 'm'
                             && params.len() <= MAX_SGR_PARAMS
                             && params.bytes().all(|b| b.is_ascii_digit() || b == b';');
-                        return colour.then(|| format!("\u{1B}[{params}m"));
+                        return color.then(|| format!("\u{1B}[{params}m"));
                     }
                     // A broken sequence ends here; the character is handled as text.
                     _ => return None,
@@ -147,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn colours_stay_and_other_sequences_go() {
+    fn colors_stay_and_other_sequences_go() {
         assert_eq!(
             clean_line("\u{1B}[1;31mred\u{1B}[0m", 100),
             "\u{1B}[1;31mred\u{1B}[0m"
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_lines_are_recognised() {
+    fn clean_lines_are_recognized() {
         assert!(is_clean_line("plain \u{1B}[32mgreen"));
         assert!(!is_clean_line("bell\u{7}"));
         assert!(!is_clean_line("bidi\u{202E}"));

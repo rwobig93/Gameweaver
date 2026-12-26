@@ -52,7 +52,7 @@ export function useServerLive(serverId: string, onRemoved?: () => void): ServerL
 			} else if (payload.type === "activity") {
 				void client.invalidateQueries({ queryKey: queryKeys.servers.activity(serverId) });
 				// The files tab starts a lookup itself: refreshing after one would start the next
-				if (!isLookup(payload.activity.kind) && ["succeeded", "failed", "cancelled", "expired"].includes(payload.activity.state)) {
+				if (!isLookup(payload.activity.kind) && ["succeeded", "failed", "canceled", "expired"].includes(payload.activity.state)) {
 					refresh();
 				}
 			} else if (payload.type === "server_metrics") {

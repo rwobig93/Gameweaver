@@ -54,7 +54,7 @@ function ServerSection({ scope, title, games }: { scope: ServerScope; title: str
 						}
 					/>
 				) : (
-					<Text tone="muted">Mark a server as a favourite to pin it here.</Text>
+					<Text tone="muted">Mark a server as a favorite to pin it here.</Text>
 				)
 			) : (
 				<CardGrid {...holdProps}>
@@ -123,7 +123,7 @@ export function DashboardPage() {
 					</>
 				)}
 			</Section>
-			<ServerSection scope="favorites" title="Favourites" games={games} />
+			<ServerSection scope="favorites" title="Favorites" games={games} />
 			<ServerSection scope="owned" title="Your servers" games={games} />
 			<HostSection />
 		</PageLayout>

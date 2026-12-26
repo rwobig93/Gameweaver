@@ -78,7 +78,7 @@ test.describe("app shell", () => {
 		expect(overflow).toBeLessThanOrEqual(0);
 	});
 
-	test("an anonymous deep link goes to sign-in and returns afterwards", async ({ page }) => {
+	test("an anonymous deep link goes to sign-in and returns afterward", async ({ page }) => {
 		let authenticated = false;
 		await page.route("**/api/v1/session", (route) =>
 			authenticated

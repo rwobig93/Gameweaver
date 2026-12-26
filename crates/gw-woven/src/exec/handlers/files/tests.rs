@@ -322,7 +322,7 @@ async fn stale_mismatched_or_refused_writes_leave_the_file_alone() {
 }
 
 #[tokio::test]
-async fn without_a_link_transfers_are_unavailable_and_cancel_is_honoured() {
+async fn without_a_link_transfers_are_unavailable_and_cancel_is_honored() {
     let fx = Fixture::new();
     fs::write(fx.dir.path().join("a"), b"x").unwrap();
     let handlers = FileHandlers::new(TrustedOwners::default());
@@ -339,5 +339,5 @@ async fn without_a_link_transfers_are_unavailable_and_cancel_is_honoured() {
         .send(&stub, fx.root(), "a".into(), Uuid::new_v4(), 10)
         .await
         .unwrap_err();
-    assert!(error.is_cancelled());
+    assert!(error.is_canceled());
 }

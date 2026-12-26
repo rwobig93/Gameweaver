@@ -2,9 +2,9 @@
 //!
 //! The plan names the game's current file (id, SHA-256, size), how Woven places it (a binary
 //! at the path the launch step runs, or an archive extracted into the server directory), the
-//! resolved definition Woven stores with the server, and the recorded licence acceptance.
+//! resolved definition Woven stores with the server, and the recorded license acceptance.
 //!
-//! A game whose definition renders `{{gw.eula_accepted}}` has a licence the user must accept
+//! A game whose definition renders `{{gw.eula_accepted}}` has a license the user must accept
 //! (the Minecraft EULA). Such a server is never installed without an acceptance recorded on it
 //! (who and when): queueing refuses with `acceptance_required`, and Woven checks again.
 //!
@@ -25,11 +25,11 @@ use gw_protocol::install::{
 use gw_protocol::limits::Validate;
 use uuid::Uuid;
 
-use crate::catalogue::profiles::EffectiveConfig;
-use crate::catalogue::source::GameSource;
+use crate::catalog::profiles::EffectiveConfig;
+use crate::catalog::source::GameSource;
 use crate::error::ApiError;
 
-/// Error code: the game's licence was not accepted for the server.
+/// Error code: the game's license was not accepted for the server.
 pub const ACCEPTANCE_REQUIRED: &str = "acceptance_required";
 /// Error code: the manual game has no current file to install.
 pub const NO_GAME_FILE: &str = "no_game_file";
@@ -70,7 +70,7 @@ pub(crate) fn templates(definition: &Definition) -> impl Iterator<Item = &Templa
     items.chain(launch)
 }
 
-/// Whether the game has a licence the user must accept: its definition renders the acceptance.
+/// Whether the game has a license the user must accept: its definition renders the acceptance.
 pub fn requires_acceptance(definition: &Definition) -> bool {
     templates(definition).any(|t| t.placeholders().any(|p| p == Placeholder::EulaAccepted))
 }
@@ -126,7 +126,7 @@ async fn current_file(db: &Db, game_id: &str) -> Result<GameFileRow, ApiError> {
 
 /// The plan for installing `game` on `row`'s host (`os`) with the effective configuration
 /// `effective`; `None` for a game that is not manual. Refuses before anything is queued when
-/// the licence is not accepted, the game has no file or the definition cannot be used.
+/// the license is not accepted, the game has no file or the definition cannot be used.
 pub async fn manual_plan(
     db: &Db,
     game: &GameRow,
@@ -152,7 +152,7 @@ pub async fn manual_plan(
     if requires && acceptance.is_none() {
         return Err(coded(
             ACCEPTANCE_REQUIRED,
-            "the game has a licence that must be accepted for this server first (eula_accepted)",
+            "the game has a license that must be accepted for this server first (eula_accepted)",
         ));
     }
     let file = current_file(db, &game.id).await?;

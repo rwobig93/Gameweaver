@@ -276,7 +276,7 @@ fn connected_session(state: &ConnState) -> Option<u64> {
 }
 
 /// Report the inventory when a session starts, and the averaged host metrics every
-/// 15 seconds while one is up, until `stop` is cancelled. Nothing is sampled or queued
+/// 15 seconds while one is up, until `stop` is canceled. Nothing is sampled or queued
 /// while the server is unreachable, so the outbox never fills with stale readings.
 pub async fn run(
     outbox: OutboxWriter,

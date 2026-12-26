@@ -21,13 +21,13 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalogue::games::GameUsages;
-use crate::catalogue::manual::MAX_UPLOAD_SETTING;
-use crate::catalogue::manual::files::{
+use crate::catalog::games::GameUsages;
+use crate::catalog::manual::MAX_UPLOAD_SETTING;
+use crate::catalog::manual::files::{
     DEFAULT_MAX_UPLOAD_BYTES, FileFormat, FileStore, StoreError, clean_filename, clean_notes,
     clean_version,
 };
-use crate::catalogue::manual::version_check::{CheckReport, CheckSetup, Fetcher};
+use crate::catalog::manual::version_check::{CheckReport, CheckSetup, Fetcher};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -657,7 +657,7 @@ pub struct CheckView {
     /// Hosts every request must stay within.
     allowed_download_hosts: Vec<String>,
     /// What to fetch and select.
-    config: crate::catalogue::manual::version_check::VersionCheckConfig,
+    config: crate::catalog::manual::version_check::VersionCheckConfig,
     /// When the last check ran.
     #[schema(required = true)]
     last_checked_at: Option<String>,

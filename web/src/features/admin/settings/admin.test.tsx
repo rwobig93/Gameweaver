@@ -65,7 +65,7 @@ describe("buildSections", () => {
 });
 
 describe("Banner", () => {
-	it("renders hostile markup as inert text and exposes a labelled region", () => {
+	it("renders hostile markup as inert text and exposes a labeled region", () => {
 		render(<Banner label="Announcement" level="warning" markdown={'hello <img src=x onerror="alert(1)"> **bold**'} />);
 		const region = screen.getByRole("region", { name: "Announcement" });
 		expect(region.querySelector("img")).toBeNull();

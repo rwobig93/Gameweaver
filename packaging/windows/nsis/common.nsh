@@ -12,7 +12,7 @@
 ;   OUTFILE      the setup executable to write
 ;
 ; Exit codes of the setup and the uninstaller:
-;   0 done      1 cancelled      2 downgrade refused (/ALLOWDOWNGRADE=1 lifts it)
+;   0 done      1 canceled      2 downgrade refused (/ALLOWDOWNGRADE=1 lifts it)
 ;   3 wrong Windows architecture         4 running game servers, /STOPSERVERS=1 missing
 ;   5 a step failed                      6 another install of this component exists
 ;   7 the service did not start
@@ -379,7 +379,7 @@ Section "Uninstall"
 				!insertmacro GwFail 4 "Game servers are running; run uninstall.exe /S /STOPSERVERS=1 to stop them and uninstall."
 			${EndIf}
 			MessageBox MB_YESNO|MB_ICONEXCLAMATION "These game server processes are running:$\r$\n$\r$\n$R2$\r$\n$\r$\nStop them and uninstall Woven?" IDYES stop_games
-			!insertmacro GwFail 1 "Cancelled; the game servers keep running and nothing was removed."
+			!insertmacro GwFail 1 "Canceled; the game servers keep running and nothing was removed."
 			stop_games:
 		${EndIf}
 	${EndIf}

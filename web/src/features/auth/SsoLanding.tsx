@@ -25,13 +25,13 @@ export function SsoLanding({ result, reason, flow, returnTo }: SsoLandingProps) 
 		if (result !== "ok") {
 			return;
 		}
-		let cancelled = false;
+		let canceled = false;
 		const finish = async (): Promise<void> => {
 			sessionClient.invalidate();
 			const search = `?return_to=${encodeURIComponent(returnTo)}`;
 			try {
 				const session = await sessionClient.load();
-				if (cancelled) {
+				if (canceled) {
 					return;
 				}
 				if (!session) {
@@ -42,7 +42,7 @@ export function SsoLanding({ result, reason, flow, returnTo }: SsoLandingProps) 
 					router.history.replace(returnTo);
 				}
 			} catch (error) {
-				if (cancelled) {
+				if (canceled) {
 					return;
 				}
 				if (error instanceof ApiError && error.code === ErrorCodes.mfaRequired) {
@@ -54,7 +54,7 @@ export function SsoLanding({ result, reason, flow, returnTo }: SsoLandingProps) 
 		};
 		void finish();
 		return () => {
-			cancelled = true;
+			canceled = true;
 		};
 	}, [result, returnTo, router]);
 

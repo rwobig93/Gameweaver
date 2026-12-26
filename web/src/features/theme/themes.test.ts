@@ -74,7 +74,7 @@ function expectReadable(get: (name: string) => string, label: string): void {
 	}
 }
 
-/** Flattens an rgba text colour over an opaque background. */
+/** Flattens an rgba text color over an opaque background. */
 function flatten(value: string, background: string): string {
 	const match = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/.exec(value);
 	if (!match) {
@@ -114,7 +114,7 @@ describe("theme stylesheet", () => {
 		expectReadable(themeValues(id), id);
 	});
 
-	it("draws the Hackerman success colour in green", () => {
+	it("draws the Hackerman success color in green", () => {
 		const [r = 0, g = 0, b = 0] = channels(themeBlock("hackerman").get("success") ?? "#000000");
 		expect(g).toBeGreaterThan(r * 2);
 		expect(g).toBeGreaterThan(b * 2);
@@ -160,7 +160,7 @@ describe("CustomThemeStyle", () => {
 		}
 	});
 
-	it("rejects a colour set containing any invalid field", () => {
+	it("rejects a color set containing any invalid field", () => {
 		expect(CustomThemeStyle.parse(valid)).not.toBeNull();
 		expect(CustomThemeStyle.parse({ ...valid, error: "red; background: url(//x)" })).toBeNull();
 		expect(CustomThemeStyle.parse({ ...valid, info: undefined })).toBeNull();
@@ -231,7 +231,7 @@ describe("derived custom theme", () => {
 		}
 	});
 
-	it("keeps readable accent colours as text and replaces unreadable ones", () => {
+	it("keeps readable accent colors as text and replaces unreadable ones", () => {
 		expect(applied(light)("--mud-palette-text-primary")).toBe("#1565ae");
 		expect(applied(dark)("--mud-palette-text-primary")).toBe("#ffffff");
 		expect(applied(dark)("--mud-palette-primary")).toBe("#7e6fff");
@@ -245,7 +245,7 @@ describe("derived custom theme", () => {
 		}
 	});
 
-	it("loads a saved theme without changing its colours", () => {
+	it("loads a saved theme without changing its colors", () => {
 		const stored = {
 			name: "Saved",
 			primary: "#c9e302",

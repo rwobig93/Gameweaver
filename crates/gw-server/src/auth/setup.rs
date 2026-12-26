@@ -13,7 +13,7 @@ use gw_db::{Db, DbError};
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
-use super::accounts::{normalise_email, normalise_username};
+use super::accounts::{normalize_email, normalize_username};
 use super::password::check_policy;
 use super::session::{ClientInfo, IssuedSession, Sessions};
 use super::throttle::Scope;
@@ -171,8 +171,8 @@ impl<'a> Setup<'a> {
             .throttle
             .hit_ip(Scope::Setup, client.ip)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
-        let username = normalise_username(&request.username)?;
-        let email = normalise_email(&request.email)?;
+        let username = normalize_username(&request.username)?;
+        let email = normalize_email(&request.email)?;
         check_policy(&request.password)?;
         if !self.required().await? {
             return Err(AuthError::Conflict("setup is already complete"));

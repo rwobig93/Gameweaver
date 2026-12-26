@@ -133,7 +133,7 @@ pub enum EnrollError {
     Fingerprint(&'static str),
     /// The host already has an identity.
     #[error(
-        "this host is already enrolled with {0}; pass --force to replace its identity (remove the old host on the server afterwards)"
+        "this host is already enrolled with {0}; pass --force to replace its identity (remove the old host on the server afterward)"
     )]
     AlreadyEnrolled(String),
     /// The identity could not be checked or stored.

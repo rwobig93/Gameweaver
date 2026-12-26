@@ -55,14 +55,14 @@ pub mod codes {
     pub const TARGET_NOT_RUNNING: &str = "target_not_running";
     /// Woven's local state could not be read or written.
     pub const STATE_ERROR: &str = "woven_state_error";
-    /// Marks a handler that stopped because it was cancelled; reported as `cancelled`.
-    pub const CANCELLED: &str = "cancelled";
+    /// Marks a handler that stopped because it was canceled; reported as `canceled`.
+    pub const CANCELED: &str = "canceled";
     /// The game server runtime could not start, stop or kill the server.
     pub const RUNTIME_FAILED: &str = "runtime_failed";
 }
 
 /// Why a handler did not finish its work. Every error becomes a `failed` result with a stable
-/// code and a human message, except [`CommandError::cancelled`], which becomes `cancelled`.
+/// code and a human message, except [`CommandError::canceled`], which becomes `canceled`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code}: {message}")]
 pub struct CommandError {
@@ -81,14 +81,14 @@ impl CommandError {
         }
     }
 
-    /// The handler stopped because its command was cancelled.
-    pub fn cancelled() -> Self {
-        Self::new(codes::CANCELLED, "the command was cancelled")
+    /// The handler stopped because its command was canceled.
+    pub fn canceled() -> Self {
+        Self::new(codes::CANCELED, "the command was canceled")
     }
 
-    /// Whether this is [`CommandError::cancelled`].
-    pub fn is_cancelled(&self) -> bool {
-        self.code == codes::CANCELLED
+    /// Whether this is [`CommandError::canceled`].
+    pub fn is_canceled(&self) -> bool {
+        self.code == codes::CANCELED
     }
 
     /// Local state failed while the command ran.
@@ -166,7 +166,7 @@ impl Link for FrameSender {
 pub struct ExecConfig {
     /// Commands that may hold an execution slot at once; bypass kinds need none.
     pub max_parallel_commands: usize,
-    /// How long a cancelled or stalled handler may take to return before its task is
+    /// How long a canceled or stalled handler may take to return before its task is
     /// aborted.
     pub cancel_grace: Duration,
     /// How often the watchdog checks running commands.
@@ -235,7 +235,7 @@ impl std::fmt::Debug for Exec {
 impl Exec {
     /// Recover from the last run (answer commands that were running with `woven_restarted`,
     /// requeue results missing from the outbox, prune the journal), then start the executor
-    /// and the outbox pump. They run until `stop` is cancelled or [`Exec::shutdown`].
+    /// and the outbox pump. They run until `stop` is canceled or [`Exec::shutdown`].
     pub async fn start(
         state: StateStore,
         registry: HandlerRegistry,
@@ -279,7 +279,7 @@ impl Exec {
         }
     }
 
-    /// Feed `events` until `stop` is cancelled or the connection ends, then shut down.
+    /// Feed `events` until `stop` is canceled or the connection ends, then shut down.
     pub async fn run(self, events: &mut mpsc::Receiver<SessionEvent>, stop: &CancellationToken) {
         loop {
             tokio::select! {

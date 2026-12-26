@@ -60,7 +60,7 @@ pub enum RunOutcome {
     /// The attempt reached this terminal phase.
     Ended(Phase),
     /// The helper was asked to stop; the attempt stays open for recover mode.
-    Cancelled,
+    Canceled,
 }
 
 impl RunOutcome {
@@ -72,7 +72,7 @@ impl RunOutcome {
             }
             Self::Refused(_) => 2,
             Self::Ended(_) => 3,
-            Self::Cancelled => 4,
+            Self::Canceled => 4,
         }
     }
 }
@@ -436,7 +436,7 @@ impl Helper {
                 self.log(Some(ctx.store), &format!("{to} confirmed"));
                 Ok(RunOutcome::Ended(Phase::Confirmed))
             }
-            Wait::Cancelled => Ok(RunOutcome::Cancelled),
+            Wait::Canceled => Ok(RunOutcome::Canceled),
             Wait::TimedOut | Wait::ComponentStopped => self.roll_back(
                 ctx,
                 state,

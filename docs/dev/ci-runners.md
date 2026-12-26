@@ -12,7 +12,7 @@ Jobs in `.gitlab/ci/windows.yml` run on the `windows` runner (PowerShell shell e
 | `test:rust-windows` | MR, `main` and `develop` pushes, web | Required. `cargo nextest run --locked --profile ci --target x86_64-pc-windows-msvc`; JUnit published to the MR widget |
 | `build:windows-smoke` | MR, web | `cargo build --locked -p gw-woven -p gw-server --target x86_64-pc-windows-msvc`. Not on `develop` pushes, where `build:windows` builds the same binaries |
 | `build:windows-arm64-smoke` | Manual on MR | Same build for `aarch64-pc-windows-msvc`; best effort (build only, the binary is not run or validated) |
-| `build:windows` | `develop` and `main` pushes, release dry run | Release build, matrix over both MSVC targets (`scripts/ci/build-windows.ps1 -BuildProfile`: `snapshot` on `develop`, `dist` on `main` and in the dry run); `needs: [web:build]`; `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"`; artifact `dist/<target>/` for 1 week; on `main` `GIT_CLEAN_FLAGS: -ffdx`; not cancelled by new commits. Details: [release-builds.md](release-builds.md#windows-release-builds) |
+| `build:windows` | `develop` and `main` pushes, release dry run | Release build, matrix over both MSVC targets (`scripts/ci/build-windows.ps1 -BuildProfile`: `snapshot` on `develop`, `dist` on `main` and in the dry run); `needs: [web:build]`; `PREFLIGHT_TOOLS: "rust msvc-x64 msvc-arm64 cargo-auditable aws-lc-rs"`; artifact `dist/<target>/` for 1 week; on `main` `GIT_CLEAN_FLAGS: -ffdx`; not canceled by new commits. Details: [release-builds.md](release-builds.md#windows-release-builds) |
 | `package:woven-windows-zip` | `develop` and `main` pushes | `scripts/ci/package-zip.ps1 -Component woven -VerifierDir dist` per target; `needs` both `build:windows` jobs; artifact `dist/packages/*.zip` for 1 week |
 | `maintenance:windows-sweep` | Schedule only | `cargo sweep` when installed, `target/` subtrees older than 14 days, unreferenced cached tool versions |
 
@@ -33,7 +33,7 @@ All jobs use `GIT_CLEAN_FLAGS: -ffdx -e .cache/ -e target/` (from `.windows`) an
 | `llvm`, `nasm` | Portable archives, installed for the `aws-lc-rs` feature (`-Require aws-lc-rs`): clang-cl for `aarch64-pc-windows-msvc`, NASM for x64 | `windows-tools.psd1` |
 | `cmake` | Portable archive, requested by name; only a FIPS build of aws-lc-rs needs it | `windows-tools.psd1` |
 
-Behaviour:
+Behavior:
 
 - Fast path: the stamp in `GW_TOOLS_DIR` (the SHA256 of the manifest and every pin file) matches and each requested tool is present. Nothing is downloaded or spawned; about 1 s including PowerShell start-up.
 - Slow path: each missing tool is downloaded to a temporary directory, its SHA256 is compared with the hash pinned in `windows-tools.psd1`, and only then extracted to `GW_TOOLS_DIR\<tool>\<version>`. A mismatch aborts before extraction. A version with no pinned hash fails before any download.
@@ -109,6 +109,6 @@ Findings from pipelines 1415 to 1418:
 - Merge request pipelines started by a Maintainer or Owner read the `-protected` cache entries that `develop` writes (the project keeps protected and unprotected caches separate); pipelines started by a Developer read `-non_protected` entries, which nothing writes.
 - Real reuse needs a cache shared across slots and hosts: a distributed cache for the runners (`[runners.cache]` with an S3-compatible store such as MinIO and `Shared = true`). With it, the `test` cache that `test:rust` writes on `develop` reaches every merge request, and its compile drops to the workspace crates.
 
-To see why cargo rebuilt, run a pipeline with the variable `CI_CARGO_FINGERPRINT_LOG=1` (Build > Pipelines > Run pipeline). `test-rust.sh` then sets `CARGO_LOG` for cargo's fingerprint module during the build and afterwards prints the number of rebuilt units and their first 40 reasons instead of the whole log. Units "without a usable fingerprint" were not in the restored target (a cache miss or a changed profile, toolchain or flags); "dirty" units name the changed input. Workspace crates are always dirty in CI: a fresh checkout gives every source file a newer mtime than the cached outputs.
+To see why cargo rebuilt, run a pipeline with the variable `CI_CARGO_FINGERPRINT_LOG=1` (Build > Pipelines > Run pipeline). `test-rust.sh` then sets `CARGO_LOG` for cargo's fingerprint module during the build and afterward prints the number of rebuilt units and their first 40 reasons instead of the whole log. Units "without a usable fingerprint" were not in the restored target (a cache miss or a changed profile, toolchain or flags); "dirty" units name the changed input. Workspace crates are always dirty in CI: a fresh checkout gives every source file a newer mtime than the cached outputs.
 
 Back to the [developer guide](README.md).

@@ -95,8 +95,8 @@ describe("GamesPage", () => {
 
 	it("shows the server error with a retry", async () => {
 		const { ApiError } = await import("@/lib/api/errors");
-		vi.mocked(gamesApi.list).mockRejectedValue(new ApiError(500, "internal", "the catalogue is unavailable", "r9"));
+		vi.mocked(gamesApi.list).mockRejectedValue(new ApiError(500, "internal", "the catalog is unavailable", "r9"));
 		await renderWithApp(<GamesPage />);
-		expect(await screen.findByRole("alert")).toHaveTextContent("the catalogue is unavailable");
+		expect(await screen.findByRole("alert")).toHaveTextContent("the catalog is unavailable");
 	});
 });

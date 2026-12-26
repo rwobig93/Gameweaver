@@ -86,7 +86,7 @@ mod tests {
         stop.cancel();
         tokio::time::timeout(std::time::Duration::from_secs(5), shutdown.cancelled())
             .await
-            .expect("the shutdown token is cancelled");
+            .expect("the shutdown token is canceled");
     }
 
     #[test]

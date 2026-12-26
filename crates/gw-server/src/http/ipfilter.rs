@@ -229,14 +229,14 @@ impl RuleAction {
     }
 }
 
-/// Validate and normalise a rule's address or range: an IPv4 or IPv6 address, optionally
+/// Validate and normalize a rule's address or range: an IPv4 or IPv6 address, optionally
 /// with a prefix length. Host bits are cleared and IPv4-mapped IPv6 becomes IPv4.
 pub fn parse_cidr(text: &str) -> Result<IpNet, String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 64 {
         return Err("enter an IP address or a CIDR range such as 192.0.2.0/24".into());
     }
-    text.parse::<IpNet>().map(IpNet::normalised)
+    text.parse::<IpNet>().map(IpNet::normalized)
 }
 
 /// The range an automatic block covers: the address, or its /64 for IPv6.
@@ -896,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn cidr_input_is_validated_and_normalised() {
+    fn cidr_input_is_validated_and_normalized() {
         assert_eq!(
             parse_cidr(" 192.0.2.7/24 ").unwrap().to_string(),
             "192.0.2.0/24"

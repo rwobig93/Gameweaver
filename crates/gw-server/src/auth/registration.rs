@@ -2,7 +2,7 @@
 //!
 //! `POST /api/v1/auth/register` answers 202 before it looks anything up, so neither the
 //! response nor its timing depends on whether the username or the address is taken. The
-//! account is created afterwards in the background, only while SMTP is verified and only when
+//! account is created afterward in the background, only while SMTP is verified and only when
 //! both are free. It starts without roles and cannot sign in until its address is confirmed
 //! through the link in the email, which the existing `POST /api/v1/auth/verify-email` redeems.
 //! An unconfirmed account is removed after [`PENDING_TTL`] by the `sessions.cleanup` job.
@@ -17,7 +17,7 @@ use gw_db::repo::email_tokens::{EmailTokenRepo, EmailTokenRow, SqlEmailTokenRepo
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use secrecy::{ExposeSecret, SecretString};
 
-use super::accounts::{normalise_email, normalise_username};
+use super::accounts::{normalize_email, normalize_username};
 use super::email_tokens::{VERIFY_TTL, email_handle, limit_key, mail_error};
 use super::password::check_policy;
 use super::throttle::Scope;
@@ -79,8 +79,8 @@ impl<'a> Registrations<'a> {
         auth.throttle
             .hit_ip(Scope::Mail, ip)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
-        let username = normalise_username(raw_username)?;
-        let email = normalise_email(raw_email)?;
+        let username = normalize_username(raw_username)?;
+        let email = normalize_email(raw_email)?;
         check_policy(password)?;
         if auth.mail_limits.register.hit(&limit_key(&email)).is_err() {
             return Ok(());

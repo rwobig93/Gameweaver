@@ -218,7 +218,7 @@ mod tests {
     use super::normalize_timestamp;
 
     #[test]
-    fn timestamps_are_normalised_to_milliseconds() {
+    fn timestamps_are_normalized_to_milliseconds() {
         assert_eq!(
             normalize_timestamp("2026-12-18T10:00:00Z").as_deref(),
             Some("2026-12-18T10:00:00.000Z")

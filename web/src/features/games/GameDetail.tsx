@@ -26,12 +26,12 @@ export interface GameDetailProps {
 export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 	const client = useQueryClient();
 	const { toast } = useToast();
-	const game = useQuery({ queryKey: queryKeys.catalogue.game(gameId), queryFn: () => gamesApi.get(gameId) });
-	const versions = useQuery({ queryKey: queryKeys.catalogue.versions(gameId), queryFn: () => gamesApi.versions(gameId), enabled: game.isSuccess });
+	const game = useQuery({ queryKey: queryKeys.catalog.game(gameId), queryFn: () => gamesApi.get(gameId) });
+	const versions = useQuery({ queryKey: queryKeys.catalog.versions(gameId), queryFn: () => gamesApi.versions(gameId), enabled: game.isSuccess });
 
 	const refresh = () => {
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.game(gameId) });
-		void client.invalidateQueries({ queryKey: queryKeys.catalogue.versions(gameId) });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.game(gameId) });
+		void client.invalidateQueries({ queryKey: queryKeys.catalog.versions(gameId) });
 	};
 	const failed = (title: string) => (error: unknown) => {
 		const described = describeError(error);
@@ -54,7 +54,7 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 	const remove = useMutation({
 		mutationFn: () => gamesApi.remove(gameId),
 		onSuccess: () => {
-			void client.invalidateQueries({ queryKey: queryKeys.catalogue.games() });
+			void client.invalidateQueries({ queryKey: queryKeys.catalog.games() });
 			onDeleted?.();
 		},
 		onError: (error) => {
@@ -146,7 +146,7 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 								Check now
 							</Button>
 							<Button intent="neutral" pending={sync.isPending} onClick={() => sync.mutate()}>
-								Sync Steam catalogue
+								Sync Steam catalog
 							</Button>
 						</>
 					) : (

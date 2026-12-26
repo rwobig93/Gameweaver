@@ -109,7 +109,7 @@ describe("CreateWizard", () => {
 		await userEvent.type(await screen.findByLabelText("Server name"), "  Survival ");
 		await userEvent.type(screen.getByLabelText("Join password"), PASSWORD);
 		await next();
-		await userEvent.click(await screen.findByLabelText(/I accept the end user licence agreement/));
+		await userEvent.click(await screen.findByLabelText(/I accept the end user license agreement/));
 		await userEvent.click(screen.getByRole("button", { name: "Create and start" }));
 		await waitFor(() => expect(push).toHaveBeenCalledWith("/servers/s1?tab=activity"));
 		expect(create).toHaveBeenCalledTimes(1);
@@ -120,14 +120,14 @@ describe("CreateWizard", () => {
 		expect(sessionStorage.length).toBe(0);
 	});
 
-	it("does not create a Minecraft-style server without the licence acceptance", async () => {
+	it("does not create a Minecraft-style server without the license acceptance", async () => {
 		const create = vi.spyOn(wizardApi, "create").mockResolvedValue(CREATED);
 		renderWizard();
 		await toAccess();
 		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
 		await next();
 		await userEvent.click(await screen.findByRole("button", { name: "Create" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("Accept the end user licence agreement");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Accept the end user license agreement");
 		expect(create).not.toHaveBeenCalled();
 	});
 
@@ -138,7 +138,7 @@ describe("CreateWizard", () => {
 		await toAccess();
 		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
 		await next();
-		await userEvent.click(await screen.findByLabelText(/I accept the end user licence agreement/));
+		await userEvent.click(await screen.findByLabelText(/I accept the end user license agreement/));
 		const button = screen.getByRole("button", { name: "Create" });
 		await userEvent.dblClick(button);
 		expect(create).toHaveBeenCalledTimes(1);
@@ -167,7 +167,7 @@ describe("CreateWizard", () => {
 		await toAccess();
 		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
 		await next();
-		await userEvent.click(await screen.findByLabelText(/I accept the end user licence agreement/));
+		await userEvent.click(await screen.findByLabelText(/I accept the end user license agreement/));
 		await userEvent.click(screen.getByRole("button", { name: "Create" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no free ports are left");
 		expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();

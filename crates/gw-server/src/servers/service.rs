@@ -1,5 +1,5 @@
-//! Game servers on the server: create, actions, settings, passwords, favourites, deletion,
-//! and the sources the catalogue, the command queue and Woven read server data from.
+//! Game servers on the server: create, actions, settings, passwords, favorites, deletion,
+//! and the sources the catalog, the command queue and Woven read server data from.
 //!
 //! Every action that reaches a host is a command in the durable queue (`woven::commands`)
 //! and answers with its activity id. Start, restart, stop and kill also set the desired state
@@ -42,17 +42,17 @@ use super::limits::{ServerLimits, host_memory_bytes};
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
-use crate::catalogue::games::{GameUsage, GameUsages, UsageFuture as GameUsageFuture};
-use crate::catalogue::manual::version_check::{Fetcher, ManualUrlSource};
-use crate::catalogue::profiles::{
+use crate::catalog::games::{GameUsage, GameUsages, UsageFuture as GameUsageFuture};
+use crate::catalog::manual::version_check::{Fetcher, ManualUrlSource};
+use crate::catalog::profiles::{
     DEFAULT_MAX_FILE_BYTES, EffectiveConfig, ProfileLayers, ProfileRules, ProfileUsage,
     ProfileUsages, UsageFuture as ProfileUsageFuture,
 };
-use crate::catalogue::source::{GameSource, VersionSources};
-use crate::catalogue::steam::version_job::{
+use crate::catalog::source::{GameSource, VersionSources};
+use crate::catalog::steam::version_job::{
     OwnersFuture, ServerOwnerSources, ServerOwners, SteamVersionSource,
 };
-use crate::catalogue::systems::Systems;
+use crate::catalog::systems::Systems;
 use crate::crypto::{SecretBinding, SecretStore};
 use crate::error::ApiError;
 use crate::events::EventBus;
@@ -95,7 +95,7 @@ pub enum ServerAction {
     Restart,
     /// Put back the files the last manual install or update replaced.
     Rollback,
-    /// Kill at once; the server should not run. Cannot be cancelled.
+    /// Kill at once; the server should not run. Cannot be canceled.
     Kill,
 }
 
@@ -424,7 +424,7 @@ impl ServerService {
         let mut hooks = CreateHooks::new();
         register(&mut hooks, state)?;
         let mut versions = VersionSources::new();
-        if let Ok(client) = crate::catalogue::steam::shared_client() {
+        if let Ok(client) = crate::catalog::steam::shared_client() {
             versions.register(GameSource::Steam, Arc::new(SteamVersionSource::new(client)));
         }
         versions.register(
@@ -531,7 +531,7 @@ impl ServerService {
             .collect())
     }
 
-    /// The favourite server ids of the caller.
+    /// The favorite server ids of the caller.
     pub async fn favorites_of(&self, authz: &Authz) -> Result<BTreeSet<String>, ApiError> {
         let Some(user) = authz.account_id() else {
             return Ok(BTreeSet::new());
@@ -544,7 +544,7 @@ impl ServerService {
             .collect())
     }
 
-    /// Mark or unmark `row` as a favourite of the caller.
+    /// Mark or unmark `row` as a favorite of the caller.
     pub async fn set_favorite(
         &self,
         authz: &Authz,
@@ -552,7 +552,7 @@ impl ServerService {
         on: bool,
     ) -> Result<(), ApiError> {
         let Some(user) = authz.account_id() else {
-            return Err(ApiError::Forbidden("only accounts have favourites".into()));
+            return Err(ApiError::Forbidden("only accounts have favorites".into()));
         };
         let repo = SqlFavoriteRepo::new(self.db.clone());
         if on {
@@ -1624,7 +1624,7 @@ fn closed(db: &Db) -> bool {
     }
 }
 
-/// Server data for the catalogue, the command queue, authorization and Woven.
+/// Server data for the catalog, the command queue, authorization and Woven.
 #[derive(Debug, Clone)]
 pub struct ServerSources {
     db: Db,
@@ -1749,7 +1749,7 @@ impl EntityLookup for ServerSources {
     }
 }
 
-/// Start the servers feature: register its sources with authorization, the catalogue, the
+/// Start the servers feature: register its sources with authorization, the catalog, the
 /// command queue, file downloads and desired-state delivery, start the event handler, and
 /// attach the service to `state`. Call after the Woven state and the settings are attached
 /// and before the Woven listener starts.

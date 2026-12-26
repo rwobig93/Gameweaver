@@ -11,7 +11,7 @@ import classes from "../Admin.module.css";
 import { PermissionChecklist } from "../roles/PermissionChecklist";
 import { type CreatedToken, usersApi } from "./api";
 
-/** The token text, its warnings and an acknowledgement that must be ticked before the text goes away. */
+/** The token text, its warnings and an acknowledgment that must be ticked before the text goes away. */
 export function TokenSecret({ created, onDone }: { created: CreatedToken; onDone: () => void }) {
 	const [acknowledged, setAcknowledged] = useState(false);
 	return (

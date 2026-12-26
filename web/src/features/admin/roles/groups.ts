@@ -5,7 +5,7 @@ export interface VerbGroup {
 	verbs: CatalogVerb[];
 }
 
-/** Groups the catalogue by its `group` field in first-seen order, so the checklist follows the server's ordering. */
+/** Groups the catalog by its `group` field in first-seen order, so the checklist follows the server's ordering. */
 export function groupVerbs(verbs: readonly CatalogVerb[]): VerbGroup[] {
 	const groups = new Map<string, CatalogVerb[]>();
 	for (const verb of verbs) {

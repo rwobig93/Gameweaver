@@ -114,7 +114,7 @@ const fn needs_known_server(kind: &CommandKind) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EndReason {
     /// A `cancel` command asked for it.
-    Cancelled,
+    Canceled,
     /// The watchdog saw no progress for longer than the lease.
     Stalled,
 }
@@ -161,7 +161,7 @@ pub(crate) struct Shared {
     table: Mutex<Table>,
     /// While set, commands that need an execution slot wait before they start.
     draining: watch::Sender<bool>,
-    /// Signalled whenever a command is retired.
+    /// Signaled whenever a command is retired.
     retired: Notify,
 }
 
@@ -314,7 +314,7 @@ impl Shared {
         let status = match result.outcome {
             Outcome::Succeeded => JournalStatus::Succeeded,
             Outcome::Failed { .. } => JournalStatus::Failed,
-            Outcome::Cancelled => JournalStatus::Cancelled,
+            Outcome::Canceled => JournalStatus::Canceled,
         };
         let id = result.command_id.to_string();
         let json = match serde_json::to_string(&result) {
@@ -369,7 +369,7 @@ pub struct Executor {
 }
 
 impl Executor {
-    /// Start the executor and its supervisor; they run until `stop` is cancelled.
+    /// Start the executor and its supervisor; they run until `stop` is canceled.
     pub fn start(
         state: StateStore,
         registry: HandlerRegistry,
@@ -658,14 +658,14 @@ impl Executor {
             if let Some(previous) = previous {
                 tokio::select! {
                     biased;
-                    () = cancel.cancelled() => return Err(CommandError::cancelled()),
+                    () = cancel.cancelled() => return Err(CommandError::canceled()),
                     () = previous.cancelled() => {}
                 }
             }
             let _permit = match slot {
                 Some(permits) => tokio::select! {
                     biased;
-                    () = cancel.cancelled() => return Err(CommandError::cancelled()),
+                    () = cancel.cancelled() => return Err(CommandError::canceled()),
                     permit = permits.acquire_owned() => permit.ok(),
                 },
                 None => None,
@@ -673,12 +673,12 @@ impl Executor {
             if slot_held {
                 tokio::select! {
                     biased;
-                    () = cancel.cancelled() => return Err(CommandError::cancelled()),
+                    () = cancel.cancelled() => return Err(CommandError::canceled()),
                     () = shared.wait_for_drain() => {}
                 }
             }
             if cancel.is_cancelled() {
-                return Err(CommandError::cancelled());
+                return Err(CommandError::canceled());
             }
             shared.mark_started(id);
             if let Err(error) = shared.state.journal.start_attempt(&id.to_string()).await {
@@ -727,10 +727,10 @@ enum Work {
 /// Stop `target` and wait until it has finished; a target that is unknown or already finished
 /// is ignored.
 async fn cancel_target(shared: &Shared, target: Uuid) -> HandlerResult {
-    if let Some(done) = shared.stop_command(target, EndReason::Cancelled) {
+    if let Some(done) = shared.stop_command(target, EndReason::Canceled) {
         let wait = shared.config.cancel_grace + CANCEL_WAIT_SLACK;
         if tokio::time::timeout(wait, done.cancelled()).await.is_err() {
-            tracing::warn!(command = %target, "a cancelled command did not end in time");
+            tracing::warn!(command = %target, "a canceled command did not end in time");
         }
     }
     Ok(None)

@@ -97,7 +97,7 @@ pub enum SettingKind {
         check: Option<StringCheck>,
     },
     /// A structured JSON value of at most `max_len` bytes when written out, checked and
-    /// normalised by `check`.
+    /// normalized by `check`.
     Json {
         /// Longest value in bytes of its JSON text.
         max_len: usize,

@@ -36,13 +36,13 @@ export interface ThemeFileDocument {
 
 export type ThemeParseResult = { ok: true; theme: AccountTheme } | { ok: false; error: string };
 
-/** Reading, checking and writing the theme interchange file. Colours are only accepted as `#RRGGBB`. */
+/** Reading, checking and writing the theme interchange file. Colors are only accepted as `#RRGGBB`. */
 class ThemeFileCodec {
 	public isHex(value: unknown): value is string {
 		return typeof value === "string" && HEX.test(value);
 	}
 
-	/** A theme with every field checked, lowercase colours and a trimmed name; `null` for anything else. */
+	/** A theme with every field checked, lowercase colors and a trimmed name; `null` for anything else. */
 	public clean(input: unknown): AccountTheme | null {
 		if (typeof input !== "object" || input === null) {
 			return null;
@@ -67,7 +67,7 @@ class ThemeFileCodec {
 		return { kind: THEME_FILE_KIND, schema_version: THEME_FILE_VERSION, theme };
 	}
 
-	/** Checks the kind, the version, the name and every colour; unknown fields are ignored, never kept. */
+	/** Checks the kind, the version, the name and every color; unknown fields are ignored, never kept. */
 	public parse(text: string): ThemeParseResult {
 		if (text.length > MAX_THEME_FILE_BYTES) {
 			return { ok: false, error: "The file is too large to be a theme." };
@@ -85,10 +85,10 @@ class ThemeFileCodec {
 			return { ok: false, error: "This theme file version is not supported." };
 		}
 		const theme = this.clean((value as Record<string, unknown>).theme);
-		return theme ? { ok: true, theme } : { ok: false, error: "The theme needs a name of 1 to 40 characters and every colour as #RRGGBB." };
+		return theme ? { ok: true, theme } : { ok: false, error: "The theme needs a name of 1 to 40 characters and every color as #RRGGBB." };
 	}
 
-	/** The colours the shell applies for a custom theme. */
+	/** The colors the shell applies for a custom theme. */
 	public toColors(theme: AccountTheme): CustomThemeColors {
 		return {
 			primary: theme.primary,
@@ -126,7 +126,7 @@ class ThemeFileCodec {
 
 export const ThemeFile = new ThemeFileCodec();
 
-/** WCAG contrast between two `#RRGGBB` colours. */
+/** WCAG contrast between two `#RRGGBB` colors. */
 class ContrastChecker {
 	public readonly MINIMUM = 4.5;
 

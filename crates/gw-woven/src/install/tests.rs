@@ -219,7 +219,7 @@ impl ProgressSink for Recording {
         Box::pin(std::future::ready(()))
     }
 
-    fn is_cancelled(&self) -> bool {
+    fn is_canceled(&self) -> bool {
         false
     }
 }
@@ -846,7 +846,7 @@ fn record_for(dir: &Path, id: Uuid) -> ServerRecord {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_discovery_delay_honours_the_profile_value() {
+async fn the_discovery_delay_honors_the_profile_value() {
     for delay in [7u32, 30] {
         let dir = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4();

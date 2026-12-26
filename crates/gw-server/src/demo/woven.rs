@@ -16,7 +16,7 @@ use gw_protocol::files::{DirEntry, FileKind};
 use gw_protocol::inventory::{InstallKind, InstalledServer, Inventory, Nic, OsInfo, WovenBuild};
 use gw_protocol::listener::{ENROLL_PATH, EnrollRequest, EnrollResponse};
 use gw_protocol::metrics::{DiskUsage, HostMetrics, ServerMetrics};
-use gw_protocol::version::PROTOCOL_VERSION;
+use gw_protocol::version::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 use gw_testkit::fake_woven::{Credentials, FakeWoven, Handshake, Received};
 use gw_testkit::pki::Leaf;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
@@ -275,7 +275,7 @@ async fn wait_for_listener(port: u16) -> anyhow::Result<()> {
 fn hello(spec: &HostSpec) -> Hello {
     Hello {
         woven_version: spec.woven.to_owned(),
-        protocol_min: 1,
+        protocol_min: MIN_PROTOCOL_VERSION,
         protocol_max: PROTOCOL_VERSION,
         os: "linux".into(),
         arch: "x86_64".into(),
@@ -385,7 +385,7 @@ const MINECRAFT_LOG: [&str; 34] = [
     "[Server thread/INFO]: <noor> the bridge is finished",
     "[Server thread/INFO]: jamie has made the advancement [Acquire Hardware]",
     "[Server thread/INFO]: sam joined the game",
-    "[Server thread/INFO]: <sam> nice work on the harbour",
+    "[Server thread/INFO]: <sam> nice work on the harbor",
     "[Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2014ms behind",
     "[Server thread/INFO]: Saving the game (this may take a moment!)",
     "[Server thread/INFO]: Saved the game",
@@ -457,7 +457,7 @@ fn listing(server: &DemoServer, path: &str) -> &'static [(&'static str, Option<u
             ("logs", None, 4),
             ("saves", None, 6),
             ("content", None, 2900),
-            ("licence.txt", Some(3_204), 8640),
+            ("license.txt", Some(3_204), 8640),
             ("server.cfg", Some(742), 310),
         ],
         (_, "logs") => &[

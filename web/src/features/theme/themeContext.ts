@@ -21,16 +21,16 @@ export interface ThemePersistPatch {
 
 export interface ThemeContextValue {
 	themeId: ThemeId;
-	/** True once the user picked a theme; false while the OS colour scheme decides. */
+	/** True once the user picked a theme; false while the OS color scheme decides. */
 	themeChosen: boolean;
-	/** Passing `null` returns to following the OS colour scheme. */
+	/** Passing `null` returns to following the OS color scheme. */
 	setTheme: (id: ThemeId | null) => void;
 	gamerMode: boolean;
 	setGamerMode: (enabled: boolean) => void;
 	motion: MotionState;
-	/** Colours of the custom themes in use; slots without an entry keep the stylesheet defaults. */
+	/** Colors of the custom themes in use; slots without an entry keep the stylesheet defaults. */
 	customColors: CustomColorMap;
-	/** Replaces the custom colours, for example after saving or previewing them; cached in this browser. */
+	/** Replaces the custom colors, for example after saving or previewing them; cached in this browser. */
 	setCustomColors: (colors: CustomColorMap) => void;
 	/** Applies the account's stored look; the browser keeps a copy so the next load starts right. */
 	hydrate: (snapshot: ThemeSnapshot) => void;

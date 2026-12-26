@@ -1,10 +1,10 @@
 //! Re-attach after a Woven restart: each runtime record is checked against the live process
-//! or unit before anything is signalled.
+//! or unit before anything is signaled.
 //!
 //! - Alive with the same identity: wait up to [`ATTACH_WAIT`] for its shim to dial back.
 //! - Gone: the shim's `last-exit.json` of the same launch says how it ended; without one the
 //!   end is unknown and counts as a crash.
-//! - Something else holds the identity (pid reuse, another invocation): never signalled; the
+//! - Something else holds the identity (pid reuse, another invocation): never signaled; the
 //!   record is cleared and a host warning is logged.
 
 use std::io::Read;
@@ -32,7 +32,7 @@ pub enum Identity {
     Gone,
     /// Something else holds the identity; never signal it.
     Different(String),
-    /// The check itself failed; treated as alive and never signalled.
+    /// The check itself failed; treated as alive and never signaled.
     Unknown(String),
 }
 

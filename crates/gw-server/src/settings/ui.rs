@@ -1,6 +1,6 @@
 //! Interface settings: the banners shown above and below every signed-in page.
 //!
-//! A banner holds markdown that the client sanitises before it renders; the server only
+//! A banner holds markdown that the client sanitizes before it renders; the server only
 //! bounds and shapes it.
 
 use serde::Serialize;
@@ -26,7 +26,7 @@ pub struct Banner {
     pub enabled: bool,
     /// How prominent it is: `info`, `warning` or `error`.
     pub level: String,
-    /// Markdown for the client to sanitise and render.
+    /// Markdown for the client to sanitize and render.
     pub markdown: String,
 }
 

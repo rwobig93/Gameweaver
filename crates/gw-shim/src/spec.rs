@@ -231,7 +231,7 @@ impl LaunchSpec {
         Ok(spec)
     }
 
-    /// Serialises the spec for Woven to write.
+    /// Serializes the spec for Woven to write.
     pub fn to_json(&self) -> Result<Vec<u8>, SpecError> {
         self.validate()?;
         serde_json::to_vec_pretty(self).map_err(|e| SpecError::Parse(e.to_string()))

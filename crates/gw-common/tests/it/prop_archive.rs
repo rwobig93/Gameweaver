@@ -119,7 +119,7 @@ fn names() -> impl Strategy<Value = Vec<String>> {
 
 /// The documented entry path rule: leading `./` and trailing `/` are dropped, an empty rest is
 /// ignored when the name ended in a slash, and anything else must pass `validate_relative`.
-fn normalised(raw: &str) -> Result<Option<String>, ()> {
+fn normalized(raw: &str) -> Result<Option<String>, ()> {
     let mut path = raw;
     while let Some(rest) = path.strip_prefix("./") {
         path = rest;
@@ -156,7 +156,7 @@ fn check_named(
         let mut allowed = BTreeSet::new();
         let mut required = BTreeSet::new();
         for name in names {
-            let Ok(path) = normalised(name) else {
+            let Ok(path) = normalized(name) else {
                 return Err(TestCaseError::fail(format!(
                     "extracted the invalid name {name:?}"
                 )));

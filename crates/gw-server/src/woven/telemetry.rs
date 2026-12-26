@@ -155,7 +155,7 @@ impl Rollups {
     }
 
     /// Rows of every minute that ended before `minute`; those hosts have no open minute
-    /// afterwards.
+    /// afterward.
     pub fn drain_before(&mut self, minute: &str) -> Vec<HostMetricsRow> {
         let ended: Vec<String> = self
             .open

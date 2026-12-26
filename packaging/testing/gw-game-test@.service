@@ -3,7 +3,7 @@
 #
 # The test installs the shim and the test game to /usr/local/libexec/gw-shim-test, writes the
 # launch spec and the per-launch secret under /run/gw-shim-test/<server>, and removes all of it
-# afterwards. KillMode=mixed matches docs/dev/adr/0003: on stop, SIGTERM goes only to the shim,
+# afterward. KillMode=mixed matches docs/dev/adr/0003: on stop, SIGTERM goes only to the shim,
 # which runs the stop spec; if the shim dies, systemd kills the rest of the cgroup.
 
 [Unit]

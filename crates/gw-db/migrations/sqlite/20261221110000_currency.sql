@@ -1,5 +1,5 @@
 -- The optional server tokens currency. The ledger is the record of truth; currency_balances
--- is its materialised sum, updated in the same transaction as every ledger row. A balance is
+-- is its materialized sum, updated in the same transaction as every ledger row. A balance is
 -- never negative and each charge can be refunded or moved once (unique refund_of).
 -- Amounts are signed: a debit is negative. Games carry the cost of one server.
 ALTER TABLE games ADD COLUMN currency_cost BIGINT NOT NULL DEFAULT 1

@@ -136,7 +136,7 @@ pub struct OutboxPump {
 }
 
 impl OutboxPump {
-    /// Start delivering `outbox` over `link`; runs until `stop` is cancelled.
+    /// Start delivering `outbox` over `link`; runs until `stop` is canceled.
     pub fn start(
         state: StateStore,
         outbox: OutboxWriter,
@@ -343,7 +343,7 @@ impl Pump {
     }
 
     async fn replay_after_restore(&self) {
-        let replayed = match self.state.journal.reset_acknowledgements().await {
+        let replayed = match self.state.journal.reset_acknowledgments().await {
             Ok(_) => requeue_unacknowledged(&self.state, &self.outbox).await,
             Err(error) => Err(error),
         };

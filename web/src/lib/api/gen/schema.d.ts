@@ -70,8 +70,8 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Cancel an activity. A queued one is cancelled at once; a running one is asked to stop and
-		 *     ends as `cancelled` when the host confirms. Asking again changes nothing.
+		 * Cancel an activity. A queued one is canceled at once; a running one is asked to stop and
+		 *     ends as `canceled` when the host confirms. Asking again changes nothing.
 		 */
 		post: operations["activity_cancel"];
 		delete?: never;
@@ -568,7 +568,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/builtins": {
+	"/api/v1/catalog/builtins": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -576,7 +576,7 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * The games compiled into the server, with whether each is in the catalogue already. Needs
+		 * The games compiled into the server, with whether each is in the catalog already. Needs
 		 *     `game.view`.
 		 */
 		get: operations["builtins_list"];
@@ -588,7 +588,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/builtins/{id}": {
+	"/api/v1/catalog/builtins/{id}": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -599,7 +599,7 @@ export interface paths {
 		put?: never;
 		/**
 		 * Add a built-in game: the game, its default profile and its version check. 409 when the slug
-		 *     is taken, 404 for an unknown id. The licence the game names is never accepted here. Needs
+		 *     is taken, 404 for an unknown id. The license the game names is never accepted here. Needs
 		 *     `game.manage`.
 		 */
 		post: operations["builtins_add"];
@@ -609,7 +609,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/changes": {
+	"/api/v1/catalog/changes": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -617,12 +617,12 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * Games created or changed since a time, as a catalogue bundle.
+		 * Games created or changed since a time, as a catalog bundle.
 		 * @description `since` is an RFC 3339 timestamp and defaults to 26 hours ago. A game counts as changed
 		 *     when its record or its default profile changed. Needs `game.view`, or no sign-in while
-		 *     `catalogue.public_export` is on.
+		 *     `catalog.public_export` is on.
 		 */
-		get: operations["catalogue_changes"];
+		get: operations["catalog_changes"];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -631,7 +631,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/export": {
+	"/api/v1/catalog/export": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -639,11 +639,11 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * The whole catalogue, or the games named in `games`, as a catalogue bundle.
+		 * The whole catalog, or the games named in `games`, as a catalog bundle.
 		 * @description `games` is a comma-separated list of slugs (at most 200); slugs that do not exist are
-		 *     skipped. Needs `game.view`, or no sign-in while `catalogue.public_export` is on.
+		 *     skipped. Needs `game.view`, or no sign-in while `catalog.public_export` is on.
 		 */
-		get: operations["catalogue_export"];
+		get: operations["catalog_export"];
 		put?: never;
 		post?: never;
 		delete?: never;
@@ -652,7 +652,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/import": {
+	"/api/v1/catalog/import": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -662,22 +662,22 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Import a catalogue bundle, JSON or gzip.
+		 * Import a catalog bundle, JSON or gzip.
 		 * @description Every game is checked on its own with the rules of the games and profiles APIs; invalid
 		 *     games are rejected with their reasons and the others are imported. Games match an existing
 		 *     one by slug or Steam ids. With `dry_run=true` nothing is written and the report shows what
 		 *     would happen. Free-form launch arguments are removed from imported definitions unless the
-		 *     caller holds `settings.manage`. The upload is limited by `catalogue.max_import_bytes`, also after
+		 *     caller holds `settings.manage`. The upload is limited by `catalog.max_import_bytes`, also after
 		 *     decompression. Needs `game.manage`.
 		 */
-		post: operations["catalogue_import"];
+		post: operations["catalog_import"];
 		delete?: never;
 		options?: never;
 		head?: never;
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/steam/check/{game_id}": {
+	"/api/v1/catalog/steam/check/{game_id}": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -694,7 +694,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/steam/failures": {
+	"/api/v1/catalog/steam/failures": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -715,7 +715,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/steam/failures/{app_id}": {
+	"/api/v1/catalog/steam/failures/{app_id}": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -732,7 +732,7 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/api/v1/catalogue/steam/sync": {
+	"/api/v1/catalog/steam/sync": {
 		parameters: {
 			query?: never;
 			header?: never;
@@ -781,7 +781,7 @@ export interface paths {
 			cookie?: never;
 		};
 		/**
-		 * Games in the catalogue.
+		 * Games in the catalog.
 		 * @description Filters: `filter[source]` (`steam` or `manual`), `filter[os]` (`windows` or `linux`) and
 		 *     `filter[has_servers]` (`true` or `false`). `q` matches the name or slug. Sort by `name`
 		 *     (default), `created_at`, `updated_at` or `source`.
@@ -857,7 +857,7 @@ export interface paths {
 		get: operations["games_currency_cost"];
 		/**
 		 * Set what one server of a game costs. Needs `game.manage`; audited. Applies to servers
-		 *     created afterwards; a refund returns what was charged.
+		 *     created afterward; a refund returns what was charged.
 		 */
 		put: operations["games_set_currency_cost"];
 		post?: never;
@@ -1951,7 +1951,7 @@ export interface paths {
 		delete?: never;
 		options?: never;
 		head?: never;
-		/** Change the fields that are present; colours must be `#RRGGBB`. */
+		/** Change the fields that are present; colors must be `#RRGGBB`. */
 		patch: operations["me_preferences_patch"];
 		trace?: never;
 	};
@@ -2126,16 +2126,16 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Import a profile, a game, a catalogue bundle or an original `GameWeaver` game export.
+		 * Import a profile, a game, a catalog bundle or an original `GameWeaver` game export.
 		 * @description The document is JSON or gzip, told apart by its `kind` (`gameweaver-profile`,
-		 *     `gameweaver-game`), its `format` (`gameweaver-catalogue`) or the property names of the
+		 *     `gameweaver-game`), its `format` (`gameweaver-catalog`) or the property names of the
 		 *     original export. Everything is validated with the rules of the games and profiles APIs;
 		 *     the report lists what is new, changed, unchanged or turned down (with the reasons), the
 		 *     diff of the default profile and, for an original export, what the conversion dropped.
 		 *     Original exports are marked `origin: legacy` and need a review. With `dry_run=true`
 		 *     nothing is written. Games and default profiles need `game.manage`, shared profiles
 		 *     `profile.edit`; free-form launch arguments and new resources are removed or refused unless
-		 *     the caller holds `settings.manage`. The size cap is `catalogue.max_import_bytes` after
+		 *     the caller holds `settings.manage`. The size cap is `catalog.max_import_bytes` after
 		 *     decompression, and `profiles.max_file_bytes` applies to every profile document.
 		 */
 		post: operations["portable_import"];
@@ -2310,7 +2310,7 @@ export interface paths {
 		 * Game servers the caller can see.
 		 * @description Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),
 		 *     `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
-		 *     favourites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
+		 *     favorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
 		 *     or `state`. Private servers appear only to callers with a grant on them or their host.
 		 */
 		get: operations["servers_list"];
@@ -2472,9 +2472,9 @@ export interface paths {
 		};
 		get?: never;
 		put?: never;
-		/** Mark the server as a favourite of the caller. Needs `server.view`. */
+		/** Mark the server as a favorite of the caller. Needs `server.view`. */
 		post: operations["servers_favorite"];
-		/** Remove the server from the caller's favourites. Needs `server.view`. */
+		/** Remove the server from the caller's favorites. Needs `server.view`. */
 		delete: operations["servers_unfavorite"];
 		options?: never;
 		head?: never;
@@ -2684,7 +2684,7 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Kill the server's processes at once; it should not run. A kill cannot be cancelled once
+		 * Kill the server's processes at once; it should not run. A kill cannot be canceled once
 		 *     queued. Needs `server.stop`.
 		 */
 		post: operations["servers_kill"];
@@ -3443,7 +3443,7 @@ export interface paths {
 		put?: never;
 		/**
 		 * Roll back the last confirmed update to the previous version: with the database snapshot
-		 *     within 7 days of the update, binary only afterwards when the update ran no migrations.
+		 *     within 7 days of the update, binary only afterward when the update ran no migrations.
 		 */
 		post: operations["updates_rollback"];
 		delete?: never;
@@ -3870,8 +3870,8 @@ export interface components {
 			 * @description Deliveries to the host so far.
 			 */
 			attempt: number;
-			/** @description Whether the kind can be cancelled at all; the caller still needs the kind's verb. */
-			cancellable: boolean;
+			/** @description Whether the kind can be canceled at all; the caller still needs the kind's verb. */
+			cancelable: boolean;
 			/** @description A result arrived after the activity had expired; it is recorded anyway. */
 			completed_after_expiry: boolean;
 			/** @description When it was queued. */
@@ -3905,7 +3905,7 @@ export interface components {
 			/** @description First delivery to the host. */
 			started_at: string | null;
 			/**
-			 * @description `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+			 * @description `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or
 			 *     `expired`.
 			 */
 			state: string;
@@ -4046,7 +4046,7 @@ export interface components {
 			enabled: boolean;
 			/** @description How prominent it is: `info`, `warning` or `error`. */
 			level: string;
-			/** @description Markdown for the client to sanitise and render. */
+			/** @description Markdown for the client to sanitize and render. */
 			markdown: string;
 		};
 		/** @description Both banners as shown to a signed-in account; a banner that is off or empty is absent. */
@@ -4063,13 +4063,13 @@ export interface components {
 			 */
 			password?: string | null;
 		};
-		/** @description A built-in game and whether the catalogue has it already. */
+		/** @description A built-in game and whether the catalog has it already. */
 		BuiltinView: {
-			/** @description Whether a game with this slug is in the catalogue. */
+			/** @description Whether a game with this slug is in the catalog. */
 			added: boolean;
 			/** @description Free text. */
 			description: string;
-			/** @description Where the licence agreement the user must accept is published. */
+			/** @description Where the license agreement the user must accept is published. */
 			eula_url: string | null;
 			/** @description Stable id of the built-in; send it to the add operation. */
 			id: string;
@@ -4080,12 +4080,12 @@ export interface components {
 			java_min_major: number | null;
 			/** @description Name shown in the UI. */
 			name: string;
-			/** @description Slug the game gets in the catalogue. */
+			/** @description Slug the game gets in the catalog. */
 			slug: string;
 		};
-		/** @description A catalogue bundle. */
+		/** @description A catalog bundle. */
 		Bundle: {
-			/** @description Always `gameweaver-catalogue`. */
+			/** @description Always `gameweaver-catalog`. */
 			format: string;
 			/** @description The games. */
 			games: components["schemas"]["BundleGame"][];
@@ -4148,7 +4148,7 @@ export interface components {
 			/** @description Servers can be created on Windows hosts; at least one system must be supported. */
 			supports_windows?: boolean;
 		};
-		/** @description The permission catalogue. */
+		/** @description The permission catalog. */
 		Catalog: {
 			levels: components["schemas"]["CatalogLevel"][];
 			verbs: components["schemas"]["CatalogVerb"][];
@@ -4160,7 +4160,7 @@ export interface components {
 			profile: string[];
 			server: string[];
 		};
-		/** @description One verb of the catalogue. */
+		/** @description One verb of the catalog. */
 		CatalogVerb: {
 			description: string;
 			group: string;
@@ -4530,31 +4530,31 @@ export interface components {
 			 */
 			total: number;
 		};
-		/** @description One custom theme; every colour is `#RRGGBB`. */
+		/** @description One custom theme; every color is `#RRGGBB`. */
 		CustomTheme: {
 			/** @description Page background. */
 			background: string;
-			/** @description Error status colour. */
+			/** @description Error status color. */
 			error: string;
-			/** @description Information status colour. */
+			/** @description Information status color. */
 			info: string;
 			/** @description Label shown in the theme list, 1 to 40 characters. */
 			name: string;
 			/** @description Navigation drawer background. */
 			nav_bar: string;
-			/** @description Main accent colour. */
+			/** @description Main accent color. */
 			primary: string;
-			/** @description Second accent colour. */
+			/** @description Second accent color. */
 			secondary: string;
-			/** @description Success status colour. */
+			/** @description Success status color. */
 			success: string;
 			/** @description Card and panel background. */
 			surface: string;
-			/** @description Third accent colour. */
+			/** @description Third accent color. */
 			tertiary: string;
 			/** @description Top bar background. */
 			title_bar: string;
-			/** @description Warning status colour. */
+			/** @description Warning status color. */
 			warning: string;
 		};
 		/**
@@ -4982,7 +4982,7 @@ export interface components {
 		};
 		/**
 		 * @description Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no
-		 *     defence against a malicious mirror.
+		 *     defense against a malicious mirror.
 		 * @enum {string}
 		 */
 		HashAlgo: "sha1" | "sha256";
@@ -5200,7 +5200,7 @@ export interface components {
 			changed: string[];
 			/** @description The game's name. */
 			name: string;
-			/** @description The game's slug in this catalogue. */
+			/** @description The game's slug in this catalog. */
 			slug: string;
 			/** @description Things the importer adjusted, such as stripped extra arguments. */
 			warnings: string[];
@@ -5312,7 +5312,7 @@ export interface components {
 			action: string;
 			/** @description Whether the rule applies now; false once it expired. */
 			active: boolean;
-			/** @description The normalised address or range, such as `192.0.2.0/24`. */
+			/** @description The normalized address or range, such as `192.0.2.0/24`. */
 			cidr: string;
 			/** @description When the rule was added; for an automatic rule, when its current block started. */
 			created_at: string;
@@ -5493,7 +5493,7 @@ export interface components {
 		Level: "admin" | "edit" | "configure" | "start" | "stop" | "view" | "permission";
 		/**
 		 * @description One console line. The text is untrusted game output with control characters removed
-		 *     except colour sequences; render it as text.
+		 *     except color sequences; render it as text.
 		 */
 		LineView: {
 			/**
@@ -5522,8 +5522,8 @@ export interface components {
 				 * @description Deliveries to the host so far.
 				 */
 				attempt: number;
-				/** @description Whether the kind can be cancelled at all; the caller still needs the kind's verb. */
-				cancellable: boolean;
+				/** @description Whether the kind can be canceled at all; the caller still needs the kind's verb. */
+				cancelable: boolean;
 				/** @description A result arrived after the activity had expired; it is recorded anyway. */
 				completed_after_expiry: boolean;
 				/** @description When it was queued. */
@@ -5557,7 +5557,7 @@ export interface components {
 				/** @description First delivery to the host. */
 				started_at: string | null;
 				/**
-				 * @description `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+				 * @description `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or
 				 *     `expired`.
 				 */
 				state: string;
@@ -5846,7 +5846,7 @@ export interface components {
 				eula_accepted_at: string | null;
 				/** @description Who accepted it. */
 				eula_accepted_by: string | null;
-				/** @description The caller marked it as a favourite. */
+				/** @description The caller marked it as a favorite. */
 				favorite: boolean;
 				/** @description The game it runs. */
 				game_id: string;
@@ -6620,8 +6620,8 @@ export interface components {
 		/** @description The body of an import: any of the documents `import` accepts. */
 		PortableDocumentSchema: {
 			/**
-			 * @description `gameweaver-profile` or `gameweaver-game`; a catalogue bundle uses `format`
-			 *     `gameweaver-catalogue` instead and an original export has neither.
+			 * @description `gameweaver-profile` or `gameweaver-game`; a catalog bundle uses `format`
+			 *     `gameweaver-catalog` instead and an original export has neither.
 			 */
 			kind: string;
 		};
@@ -6633,7 +6633,7 @@ export interface components {
 			dry_run: boolean;
 			/** @description What the conversion of an original export dropped or changed. */
 			issues: string[];
-			/** @description `profile`, `game`, `catalogue` or `legacy`. */
+			/** @description `profile`, `game`, `catalog` or `legacy`. */
 			kind: string;
 			/**
 			 * @description `legacy` for a converted original export: its profiles are best-effort and need a
@@ -7318,7 +7318,7 @@ export interface components {
 			id: string;
 			/** @description Result or error summary. */
 			message: string;
-			/** @description `running`, `success`, `failed`, `timeout`, `cancelled` or `interrupted`. */
+			/** @description `running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`. */
 			outcome: string;
 			/** @description Start time. */
 			started_at: string;
@@ -7613,7 +7613,7 @@ export interface components {
 			eula_accepted_at: string | null;
 			/** @description Who accepted it. */
 			eula_accepted_by: string | null;
-			/** @description The caller marked it as a favourite. */
+			/** @description The caller marked it as a favorite. */
 			favorite: boolean;
 			/** @description The game it runs. */
 			game_id: string;
@@ -7972,7 +7972,7 @@ export interface components {
 		};
 		/**
 		 * @description One line of a log tail. The text is untrusted game output with control characters
-		 *     removed except colour sequences; render it as text.
+		 *     removed except color sequences; render it as text.
 		 */
 		TailLine: {
 			/**
@@ -8104,7 +8104,7 @@ export interface components {
 			/** @description One activity per mod with a newer version; empty when every mod is current. */
 			activity_ids: string[];
 		};
-		/** @description An admin's acknowledgement that the attempt has no automatic database rollback. */
+		/** @description An admin's acknowledgment that the attempt has no automatic database rollback. */
 		UpdateAck: {
 			/** @description When, RFC 3339 UTC. */
 			at: string;
@@ -8189,7 +8189,7 @@ export interface components {
 		};
 		/** @description The pre-check shown before Apply. */
 		UpdatePrecheckView: {
-			/** @description Whether Apply needs the no-database-rollback acknowledgement (PostgreSQL only). */
+			/** @description Whether Apply needs the no-database-rollback acknowledgment (PostgreSQL only). */
 			ack_required: boolean;
 			/** @description `pg_tools_missing` or `pg_restore_not_permitted`. */
 			code: string | null;
@@ -8481,17 +8481,17 @@ export interface components {
 		WovenAutoRolloutRunView: {
 			/** @description Creation time. */
 			created_at: string;
-			/** @description When it completed or was cancelled. */
+			/** @description When it completed or was canceled. */
 			ended_at: string | null;
 			/** @description Its hosts in queue order. */
 			hosts: components["schemas"]["WovenAutoRolloutHostView"][];
 			/** @description Row id. */
 			id: string;
-			/** @description Why it paused or was cancelled. */
+			/** @description Why it paused or was canceled. */
 			pause_reason: string | null;
 			/** @description Nothing is pushed before this time. */
 			settle_until: string;
-			/** @description `waiting`, `running`, `paused`, `completed` or `cancelled`. */
+			/** @description `waiting`, `running`, `paused`, `completed` or `canceled`. */
 			state: string;
 			/** @description Last change. */
 			updated_at: string;
@@ -8819,7 +8819,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description The activity, cancelled or asked to stop */
+			/** @description The activity, canceled or asked to stop */
 			202: {
 				headers: {
 					[name: string]: unknown;
@@ -8855,7 +8855,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The kind cannot be cancelled (`not_cancellable`) or the activity has finished (`already_finished`) */
+			/** @description The kind cannot be canceled (`not_cancelable`) or the activity has finished (`already_finished`) */
 			409: {
 				headers: {
 					[name: string]: unknown;
@@ -9718,7 +9718,7 @@ export interface operations {
 	oidc_reauth: {
 		parameters: {
 			query?: {
-				/** @description Same-origin path to continue at afterwards; anything else becomes `/`. */
+				/** @description Same-origin path to continue at afterward; anything else becomes `/`. */
 				return_to?: string;
 			};
 			header?: never;
@@ -9780,7 +9780,7 @@ export interface operations {
 	oidc_start: {
 		parameters: {
 			query?: {
-				/** @description Same-origin path to continue at afterwards; anything else becomes `/`. */
+				/** @description Same-origin path to continue at afterward; anything else becomes `/`. */
 				return_to?: string;
 			};
 			header?: never;
@@ -10360,7 +10360,7 @@ export interface operations {
 			};
 		};
 	};
-	catalogue_changes: {
+	catalog_changes: {
 		parameters: {
 			query?: {
 				/** @description RFC 3339 timestamp; default 26 hours ago */
@@ -10410,7 +10410,7 @@ export interface operations {
 			};
 		};
 	};
-	catalogue_export: {
+	catalog_export: {
 		parameters: {
 			query?: {
 				/** @description Comma-separated slugs; all games when absent */
@@ -10460,7 +10460,7 @@ export interface operations {
 			};
 		};
 	};
-	catalogue_import: {
+	catalog_import: {
 		parameters: {
 			query?: {
 				/** @description Report only; write nothing */
@@ -10470,7 +10470,7 @@ export interface operations {
 			path?: never;
 			cookie?: never;
 		};
-		/** @description A catalogue bundle; gzip data is detected by its header */
+		/** @description A catalog bundle; gzip data is detected by its header */
 		requestBody: {
 			content: {
 				"application/json": components["schemas"]["Bundle"];
@@ -14002,7 +14002,7 @@ export interface operations {
 	ip_rules_delete: {
 		parameters: {
 			query?: {
-				/** @description Remove the rule even though the caller's own address is refused afterwards. */
+				/** @description Remove the rule even though the caller's own address is refused afterward. */
 				confirm_lockout?: boolean;
 			};
 			header?: never;
@@ -14498,7 +14498,7 @@ export interface operations {
 	oidc_link: {
 		parameters: {
 			query?: {
-				/** @description Same-origin path to continue at afterwards; anything else becomes `/`. */
+				/** @description Same-origin path to continue at afterward; anything else becomes `/`. */
 				return_to?: string;
 			};
 			header?: never;
@@ -15690,7 +15690,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description The catalogue */
+			/** @description The catalog */
 			200: {
 				headers: {
 					[name: string]: unknown;
@@ -15729,7 +15729,7 @@ export interface operations {
 			path?: never;
 			cookie?: never;
 		};
-		/** @description A profile, game or catalogue document, or an original GameWeaver game export; gzip data is detected by its header */
+		/** @description A profile, game or catalog document, or an original GameWeaver game export; gzip data is detected by its header */
 		requestBody: {
 			content: {
 				"application/json": components["schemas"]["PortableDocumentSchema"];
@@ -21593,7 +21593,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description Cancelled */
+			/** @description Canceled */
 			204: {
 				headers: {
 					[name: string]: unknown;

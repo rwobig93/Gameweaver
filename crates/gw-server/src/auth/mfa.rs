@@ -313,7 +313,7 @@ fn new_recovery_code() -> Result<(Zeroizing<String>, [u8; 32]), ApiError> {
         }
         text.push(char::from(RECOVERY_ALPHABET[usize::from(byte & 0x1f)]));
     }
-    let hash = normalise_recovery_code(&text)
+    let hash = normalize_recovery_code(&text)
         .map(|clean| recovery_hash(&clean))
         .ok_or_else(|| ApiError::internal(anyhow::anyhow!("generated an invalid recovery code")))?;
     Ok((text, hash))
@@ -321,7 +321,7 @@ fn new_recovery_code() -> Result<(Zeroizing<String>, [u8; 32]), ApiError> {
 
 /// Lowercase without separators, reading the look-alikes `o`, `i` and `l` as digits;
 /// `None` when it cannot be a recovery code.
-fn normalise_recovery_code(input: &str) -> Option<Zeroizing<String>> {
+fn normalize_recovery_code(input: &str) -> Option<Zeroizing<String>> {
     if input.len() > MAX_CODE_INPUT {
         return None;
     }
@@ -341,10 +341,10 @@ fn normalise_recovery_code(input: &str) -> Option<Zeroizing<String>> {
     (out.len() == RECOVERY_CHARS).then_some(out)
 }
 
-fn recovery_hash(normalised: &str) -> [u8; 32] {
-    let mut input = Zeroizing::new(Vec::with_capacity(RECOVERY_DOMAIN.len() + normalised.len()));
+fn recovery_hash(normalized: &str) -> [u8; 32] {
+    let mut input = Zeroizing::new(Vec::with_capacity(RECOVERY_DOMAIN.len() + normalized.len()));
     input.extend_from_slice(RECOVERY_DOMAIN);
-    input.extend_from_slice(normalised.as_bytes());
+    input.extend_from_slice(normalized.as_bytes());
     sha256(&input)
 }
 
@@ -743,7 +743,7 @@ impl<'a> Mfa<'a> {
                 Ok(accepted.then_some("code"))
             }
             Proof::RecoveryCode(text) => {
-                let Some(clean) = normalise_recovery_code(text) else {
+                let Some(clean) = normalize_recovery_code(text) else {
                     return Ok(None);
                 };
                 let hash = recovery_hash(&clean);
@@ -1089,24 +1089,24 @@ mod tests {
     }
 
     #[test]
-    fn recovery_codes_are_random_normalised_and_hashed() {
+    fn recovery_codes_are_random_normalized_and_hashed() {
         let (code, hash) = new_recovery_code().unwrap();
         assert_eq!(code.len(), RECOVERY_CHARS + 1);
         assert_eq!(code.as_bytes()[RECOVERY_CHARS / 2], b'-');
         let upper = code.to_ascii_uppercase().replace('-', " ");
         assert_eq!(
-            recovery_hash(&normalise_recovery_code(&upper).unwrap()),
+            recovery_hash(&normalize_recovery_code(&upper).unwrap()),
             hash
         );
         let (other, other_hash) = new_recovery_code().unwrap();
         assert_ne!(code, other);
         assert_ne!(hash, other_hash);
         assert_eq!(
-            normalise_recovery_code("O1L2I-abcde").unwrap().as_str(),
+            normalize_recovery_code("O1L2I-abcde").unwrap().as_str(),
             "01121abcde"
         );
         for bad in ["short", "0123456789a", "01234-5678u", &"0".repeat(80)] {
-            assert!(normalise_recovery_code(bad).is_none(), "{bad}");
+            assert!(normalize_recovery_code(bad).is_none(), "{bad}");
         }
     }
 

@@ -1,4 +1,4 @@
-//! Steam apps the catalogue sync could not import, and which of them it skips.
+//! Steam apps the catalog sync could not import, and which of them it skips.
 //!
 //! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. SQL uses `$n`
 //! placeholders, which both dialects accept.

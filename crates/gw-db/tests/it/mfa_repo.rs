@@ -96,7 +96,7 @@ repo_suite!(mfa_repo_suite, |db: Db| async move {
     let again = enroll_twice(&db, &alice).await;
     assert!(matches!(again, Err(DbError::Conflict)), "{again:?}");
 
-    // Confirming records the step; only newer steps are accepted afterwards.
+    // Confirming records the step; only newer steps are accepted afterward.
     let tx_repo = repo.clone();
     let id = alice.clone();
     db.tx(move |tx| Box::pin(async move { tx_repo.enable_in(tx, &id, T1, 100).await }))

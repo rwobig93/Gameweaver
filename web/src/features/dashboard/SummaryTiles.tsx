@@ -25,7 +25,7 @@ function tiles(summary: DashboardSummary): StatTileProps[] {
 	];
 }
 
-/** Aggregate counts; every tile carries a text label and detail, so colour is never the only signal. */
+/** Aggregate counts; every tile carries a text label and detail, so color is never the only signal. */
 export function SummaryTiles({ summary }: { summary: DashboardSummary }) {
 	return (
 		<CardGrid size="tile" columns={4} aria-label="Summary">

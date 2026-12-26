@@ -155,8 +155,8 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 
 	const apply = (answer: Game) => {
 		setBase(answer);
-		client.setQueryData(queryKeys.catalogue.game(game.id), answer);
-		for (const queryKey of [queryKeys.catalogue.games(), queryKeys.dashboard.games(), queryKeys.wizard.games(), queryKeys.servers.game(game.id)]) {
+		client.setQueryData(queryKeys.catalog.game(game.id), answer);
+		for (const queryKey of [queryKeys.catalog.games(), queryKeys.dashboard.games(), queryKeys.wizard.games(), queryKeys.servers.game(game.id)]) {
 			void client.invalidateQueries({ queryKey });
 		}
 	};
@@ -244,7 +244,7 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 				}}
 				trigger={trigger}
 				title="Edit game"
-				description="Changes apply to the catalogue entry; servers keep running."
+				description="Changes apply to the catalog entry; servers keep running."
 				size="lg"
 			>
 				<form

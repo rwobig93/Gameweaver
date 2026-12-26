@@ -811,7 +811,7 @@ async fn progress_reaches_subscribed_browsers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelling_queued_and_running_activities() {
+async fn canceling_queued_and_running_activities() {
     with_each_backend(|db, _| async move {
         let rig = Rig::new(db).await;
         let (identity, mut woven) = rig.woven(22).await;
@@ -830,12 +830,12 @@ async fn cancelling_queued_and_running_activities() {
             }
         };
 
-        // Queued on a host that is offline: cancelled at once.
+        // Queued on a host that is offline: canceled at once.
         let offline_host = rig.world.entities.host_own.clone();
         let queued = rig.enqueue(&offline_host, start(Uuid::new_v4())).await;
         let reply = cancel(&queued.id).await;
         assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
-        assert_eq!(reply.body["state"], "cancelled");
+        assert_eq!(reply.body["state"], "canceled");
 
         // Running: Woven is asked to stop it and confirms.
         let install = rig
@@ -864,9 +864,9 @@ async fn cancelling_queued_and_running_activities() {
             woven.command_within(QUIET).await.is_none(),
             "asking twice sends one cancel"
         );
-        woven.result(uuid(&install.id), Outcome::Cancelled).await;
+        woven.result(uuid(&install.id), Outcome::Canceled).await;
         woven.result(request.command_id, Outcome::Succeeded).await;
-        rig.state(&install.id, states::CANCELLED).await;
+        rig.state(&install.id, states::CANCELED).await;
         rig.state(&request.command_id.to_string(), states::SUCCEEDED)
             .await;
         let again = cancel(&install.id).await;
@@ -884,7 +884,7 @@ async fn cancelling_queued_and_running_activities() {
             .await;
         let refused = cancel(&listing.id).await;
         assert_eq!(refused.status, StatusCode::CONFLICT);
-        assert_eq!(refused.body["code"], "not_cancellable");
+        assert_eq!(refused.body["code"], "not_cancelable");
 
         let kill = rig
             .enqueue(
@@ -896,7 +896,7 @@ async fn cancelling_queued_and_running_activities() {
             .await;
         let refused = cancel(&kill.id).await;
         assert_eq!(refused.status, StatusCode::CONFLICT);
-        assert_eq!(refused.body["code"], "not_cancellable");
+        assert_eq!(refused.body["code"], "not_cancelable");
         assert_eq!(rig.row(&kill.id).await.state, states::QUEUED);
 
         woven.close().await;
@@ -1173,7 +1173,7 @@ async fn activity_routes_follow_authorization() {
             .send(Call::get(one(&on_server.id)).cookie(&cookie).build())
             .await;
         assert!(details.body.get("payload_json").is_none());
-        assert_eq!(details.body["cancellable"], true);
+        assert_eq!(details.body["cancelable"], true);
 
         rig.stop().await;
     })

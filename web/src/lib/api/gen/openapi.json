@@ -207,7 +207,7 @@
 		"/api/v1/activity/{id}/cancel": {
 			"post": {
 				"tags": ["activity"],
-				"summary": "Cancel an activity. A queued one is cancelled at once; a running one is asked to stop and\nends as `cancelled` when the host confirms. Asking again changes nothing.",
+				"summary": "Cancel an activity. A queued one is canceled at once; a running one is asked to stop and\nends as `canceled` when the host confirms. Asking again changes nothing.",
 				"operationId": "activity_cancel",
 				"parameters": [
 					{
@@ -222,7 +222,7 @@
 				],
 				"responses": {
 					"202": {
-						"description": "The activity, cancelled or asked to stop",
+						"description": "The activity, canceled or asked to stop",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -262,7 +262,7 @@
 						}
 					},
 					"409": {
-						"description": "The kind cannot be cancelled (`not_cancellable`) or the activity has finished (`already_finished`)",
+						"description": "The kind cannot be canceled (`not_cancelable`) or the activity has finished (`already_finished`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -1463,7 +1463,7 @@
 					{
 						"name": "return_to",
 						"in": "query",
-						"description": "Same-origin path to continue at afterwards; anything else becomes `/`.",
+						"description": "Same-origin path to continue at afterward; anything else becomes `/`.",
 						"required": false,
 						"schema": {
 							"type": "string"
@@ -1547,7 +1547,7 @@
 					{
 						"name": "return_to",
 						"in": "query",
-						"description": "Same-origin path to continue at afterwards; anything else becomes `/`.",
+						"description": "Same-origin path to continue at afterward; anything else becomes `/`.",
 						"required": false,
 						"schema": {
 							"type": "string"
@@ -2137,10 +2137,10 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/builtins": {
+		"/api/v1/catalog/builtins": {
 			"get": {
 				"tags": ["games"],
-				"summary": "The games compiled into the server, with whether each is in the catalogue already. Needs\n`game.view`.",
+				"summary": "The games compiled into the server, with whether each is in the catalog already. Needs\n`game.view`.",
 				"operationId": "builtins_list",
 				"responses": {
 					"200": {
@@ -2187,10 +2187,10 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/builtins/{id}": {
+		"/api/v1/catalog/builtins/{id}": {
 			"post": {
 				"tags": ["games"],
-				"summary": "Add a built-in game: the game, its default profile and its version check. 409 when the slug\nis taken, 404 for an unknown id. The licence the game names is never accepted here. Needs\n`game.manage`.",
+				"summary": "Add a built-in game: the game, its default profile and its version check. 409 when the slug\nis taken, 404 for an unknown id. The license the game names is never accepted here. Needs\n`game.manage`.",
 				"operationId": "builtins_add",
 				"parameters": [
 					{
@@ -2265,12 +2265,12 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/changes": {
+		"/api/v1/catalog/changes": {
 			"get": {
 				"tags": ["games"],
-				"summary": "Games created or changed since a time, as a catalogue bundle.",
-				"description": "`since` is an RFC 3339 timestamp and defaults to 26 hours ago. A game counts as changed\nwhen its record or its default profile changed. Needs `game.view`, or no sign-in while\n`catalogue.public_export` is on.",
-				"operationId": "catalogue_changes",
+				"summary": "Games created or changed since a time, as a catalog bundle.",
+				"description": "`since` is an RFC 3339 timestamp and defaults to 26 hours ago. A game counts as changed\nwhen its record or its default profile changed. Needs `game.view`, or no sign-in while\n`catalog.public_export` is on.",
+				"operationId": "catalog_changes",
 				"parameters": [
 					{
 						"name": "since",
@@ -2335,12 +2335,12 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/export": {
+		"/api/v1/catalog/export": {
 			"get": {
 				"tags": ["games"],
-				"summary": "The whole catalogue, or the games named in `games`, as a catalogue bundle.",
-				"description": "`games` is a comma-separated list of slugs (at most 200); slugs that do not exist are\nskipped. Needs `game.view`, or no sign-in while `catalogue.public_export` is on.",
-				"operationId": "catalogue_export",
+				"summary": "The whole catalog, or the games named in `games`, as a catalog bundle.",
+				"description": "`games` is a comma-separated list of slugs (at most 200); slugs that do not exist are\nskipped. Needs `game.view`, or no sign-in while `catalog.public_export` is on.",
+				"operationId": "catalog_export",
 				"parameters": [
 					{
 						"name": "games",
@@ -2405,12 +2405,12 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/import": {
+		"/api/v1/catalog/import": {
 			"post": {
 				"tags": ["games"],
-				"summary": "Import a catalogue bundle, JSON or gzip.",
-				"description": "Every game is checked on its own with the rules of the games and profiles APIs; invalid\ngames are rejected with their reasons and the others are imported. Games match an existing\none by slug or Steam ids. With `dry_run=true` nothing is written and the report shows what\nwould happen. Free-form launch arguments are removed from imported definitions unless the\ncaller holds `settings.manage`. The upload is limited by `catalogue.max_import_bytes`, also after\ndecompression. Needs `game.manage`.",
-				"operationId": "catalogue_import",
+				"summary": "Import a catalog bundle, JSON or gzip.",
+				"description": "Every game is checked on its own with the rules of the games and profiles APIs; invalid\ngames are rejected with their reasons and the others are imported. Games match an existing\none by slug or Steam ids. With `dry_run=true` nothing is written and the report shows what\nwould happen. Free-form launch arguments are removed from imported definitions unless the\ncaller holds `settings.manage`. The upload is limited by `catalog.max_import_bytes`, also after\ndecompression. Needs `game.manage`.",
+				"operationId": "catalog_import",
 				"parameters": [
 					{
 						"name": "dry_run",
@@ -2423,7 +2423,7 @@
 					}
 				],
 				"requestBody": {
-					"description": "A catalogue bundle; gzip data is detected by its header",
+					"description": "A catalog bundle; gzip data is detected by its header",
 					"content": {
 						"application/json": {
 							"schema": {
@@ -2495,7 +2495,7 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/steam/check/{game_id}": {
+		"/api/v1/catalog/steam/check/{game_id}": {
 			"post": {
 				"tags": ["games"],
 				"summary": "Check the public build of one Steam game now and record a new one. Needs `game.manage`.",
@@ -2573,7 +2573,7 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/steam/failures": {
+		"/api/v1/catalog/steam/failures": {
 			"get": {
 				"tags": ["games"],
 				"summary": "Steam apps the sync gave up on or is skipping.",
@@ -2682,7 +2682,7 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/steam/failures/{app_id}": {
+		"/api/v1/catalog/steam/failures/{app_id}": {
 			"delete": {
 				"tags": ["games"],
 				"summary": "Forget a failed app, so the next sync looks at it again. Needs `game.manage`.",
@@ -2744,7 +2744,7 @@
 				]
 			}
 		},
-		"/api/v1/catalogue/steam/sync": {
+		"/api/v1/catalog/steam/sync": {
 			"post": {
 				"tags": ["games"],
 				"summary": "Start a run of the job `steam.sync`. The operator must have turned `steam.sync_enabled` on to\nopt in to contacting Steam. Needs `game.manage`.",
@@ -2841,7 +2841,7 @@
 		"/api/v1/games": {
 			"get": {
 				"tags": ["games"],
-				"summary": "Games in the catalogue.",
+				"summary": "Games in the catalog.",
 				"description": "Filters: `filter[source]` (`steam` or `manual`), `filter[os]` (`windows` or `linux`) and\n`filter[has_servers]` (`true` or `false`). `q` matches the name or slug. Sort by `name`\n(default), `created_at`, `updated_at` or `source`.",
 				"operationId": "games_list",
 				"parameters": [
@@ -3373,7 +3373,7 @@
 			},
 			"put": {
 				"tags": ["currency"],
-				"summary": "Set what one server of a game costs. Needs `game.manage`; audited. Applies to servers\ncreated afterwards; a refund returns what was charged.",
+				"summary": "Set what one server of a game costs. Needs `game.manage`; audited. Applies to servers\ncreated afterward; a refund returns what was charged.",
 				"operationId": "games_set_currency_cost",
 				"parameters": [
 					{
@@ -7281,7 +7281,7 @@
 					{
 						"name": "confirm_lockout",
 						"in": "query",
-						"description": "Remove the rule even though the caller's own address is refused afterwards.",
+						"description": "Remove the rule even though the caller's own address is refused afterward.",
 						"required": false,
 						"schema": {
 							"type": "boolean"
@@ -7931,7 +7931,7 @@
 					{
 						"name": "return_to",
 						"in": "query",
-						"description": "Same-origin path to continue at afterwards; anything else becomes `/`.",
+						"description": "Same-origin path to continue at afterward; anything else becomes `/`.",
 						"required": false,
 						"schema": {
 							"type": "string"
@@ -8884,7 +8884,7 @@
 			},
 			"patch": {
 				"tags": ["me"],
-				"summary": "Change the fields that are present; colours must be `#RRGGBB`.",
+				"summary": "Change the fields that are present; colors must be `#RRGGBB`.",
 				"operationId": "me_preferences_patch",
 				"requestBody": {
 					"content": {
@@ -9449,7 +9449,7 @@
 				"operationId": "roles_catalog",
 				"responses": {
 					"200": {
-						"description": "The catalogue",
+						"description": "The catalog",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -9492,8 +9492,8 @@
 		"/api/v1/portable/import": {
 			"post": {
 				"tags": ["games"],
-				"summary": "Import a profile, a game, a catalogue bundle or an original `GameWeaver` game export.",
-				"description": "The document is JSON or gzip, told apart by its `kind` (`gameweaver-profile`,\n`gameweaver-game`), its `format` (`gameweaver-catalogue`) or the property names of the\noriginal export. Everything is validated with the rules of the games and profiles APIs;\nthe report lists what is new, changed, unchanged or turned down (with the reasons), the\ndiff of the default profile and, for an original export, what the conversion dropped.\nOriginal exports are marked `origin: legacy` and need a review. With `dry_run=true`\nnothing is written. Games and default profiles need `game.manage`, shared profiles\n`profile.edit`; free-form launch arguments and new resources are removed or refused unless\nthe caller holds `settings.manage`. The size cap is `catalogue.max_import_bytes` after\ndecompression, and `profiles.max_file_bytes` applies to every profile document.",
+				"summary": "Import a profile, a game, a catalog bundle or an original `GameWeaver` game export.",
+				"description": "The document is JSON or gzip, told apart by its `kind` (`gameweaver-profile`,\n`gameweaver-game`), its `format` (`gameweaver-catalog`) or the property names of the\noriginal export. Everything is validated with the rules of the games and profiles APIs;\nthe report lists what is new, changed, unchanged or turned down (with the reasons), the\ndiff of the default profile and, for an original export, what the conversion dropped.\nOriginal exports are marked `origin: legacy` and need a review. With `dry_run=true`\nnothing is written. Games and default profiles need `game.manage`, shared profiles\n`profile.edit`; free-form launch arguments and new resources are removed or refused unless\nthe caller holds `settings.manage`. The size cap is `catalog.max_import_bytes` after\ndecompression, and `profiles.max_file_bytes` applies to every profile document.",
 				"operationId": "portable_import",
 				"parameters": [
 					{
@@ -9507,7 +9507,7 @@
 					}
 				],
 				"requestBody": {
-					"description": "A profile, game or catalogue document, or an original GameWeaver game export; gzip data is detected by its header",
+					"description": "A profile, game or catalog document, or an original GameWeaver game export; gzip data is detected by its header",
 					"content": {
 						"application/json": {
 							"schema": {
@@ -10682,7 +10682,7 @@
 			"get": {
 				"tags": ["servers"],
 				"summary": "Game servers the caller can see.",
-				"description": "Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),\n`filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's\nfavourites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`\nor `state`. Private servers appear only to callers with a grant on them or their host.",
+				"description": "Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),\n`filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's\nfavorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`\nor `state`. Private servers appear only to callers with a grant on them or their host.",
 				"operationId": "servers_list",
 				"parameters": [
 					{
@@ -11765,7 +11765,7 @@
 		"/api/v1/servers/{id}/favorite": {
 			"post": {
 				"tags": ["servers"],
-				"summary": "Mark the server as a favourite of the caller. Needs `server.view`.",
+				"summary": "Mark the server as a favorite of the caller. Needs `server.view`.",
 				"operationId": "servers_favorite",
 				"parameters": [
 					{
@@ -11824,7 +11824,7 @@
 			},
 			"delete": {
 				"tags": ["servers"],
-				"summary": "Remove the server from the caller's favourites. Needs `server.view`.",
+				"summary": "Remove the server from the caller's favorites. Needs `server.view`.",
 				"operationId": "servers_unfavorite",
 				"parameters": [
 					{
@@ -13261,7 +13261,7 @@
 		"/api/v1/servers/{id}/kill": {
 			"post": {
 				"tags": ["servers"],
-				"summary": "Kill the server's processes at once; it should not run. A kill cannot be cancelled once\nqueued. Needs `server.stop`.",
+				"summary": "Kill the server's processes at once; it should not run. A kill cannot be canceled once\nqueued. Needs `server.stop`.",
 				"operationId": "servers_kill",
 				"parameters": [
 					{
@@ -17176,7 +17176,7 @@
 		"/api/v1/updates/rollback": {
 			"post": {
 				"tags": ["updates"],
-				"summary": "Roll back the last confirmed update to the previous version: with the database snapshot\nwithin 7 days of the update, binary only afterwards when the update ran no migrations.",
+				"summary": "Roll back the last confirmed update to the previous version: with the database snapshot\nwithin 7 days of the update, binary only afterward when the update ran no migrations.",
 				"operationId": "updates_rollback",
 				"requestBody": {
 					"content": {
@@ -17354,7 +17354,7 @@
 				"operationId": "updates_woven_auto_rollout_cancel",
 				"responses": {
 					"204": {
-						"description": "Cancelled"
+						"description": "Canceled"
 					},
 					"401": {
 						"description": "Authentication is required (`unauthorized`)",
@@ -18582,7 +18582,7 @@
 					"error_code",
 					"actor_id",
 					"target_id",
-					"cancellable",
+					"cancelable",
 					"completed_after_expiry",
 					"created_at",
 					"started_at",
@@ -18599,9 +18599,9 @@
 						"format": "int64",
 						"description": "Deliveries to the host so far."
 					},
-					"cancellable": {
+					"cancelable": {
 						"type": "boolean",
-						"description": "Whether the kind can be cancelled at all; the caller still needs the kind's verb."
+						"description": "Whether the kind can be canceled at all; the caller still needs the kind's verb."
 					},
 					"completed_after_expiry": {
 						"type": "boolean",
@@ -18659,7 +18659,7 @@
 					},
 					"state": {
 						"type": "string",
-						"description": "`queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or\n`expired`."
+						"description": "`queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or\n`expired`."
 					},
 					"target_id": {
 						"type": ["string", "null"],
@@ -18913,7 +18913,7 @@
 					},
 					"markdown": {
 						"type": "string",
-						"description": "Markdown for the client to sanitise and render."
+						"description": "Markdown for the client to sanitize and render."
 					}
 				}
 			},
@@ -18959,12 +18959,12 @@
 			},
 			"BuiltinView": {
 				"type": "object",
-				"description": "A built-in game and whether the catalogue has it already.",
+				"description": "A built-in game and whether the catalog has it already.",
 				"required": ["id", "slug", "name", "description", "added", "java_min_major", "eula_url"],
 				"properties": {
 					"added": {
 						"type": "boolean",
-						"description": "Whether a game with this slug is in the catalogue."
+						"description": "Whether a game with this slug is in the catalog."
 					},
 					"description": {
 						"type": "string",
@@ -18972,7 +18972,7 @@
 					},
 					"eula_url": {
 						"type": ["string", "null"],
-						"description": "Where the licence agreement the user must accept is published."
+						"description": "Where the license agreement the user must accept is published."
 					},
 					"id": {
 						"type": "string",
@@ -18990,18 +18990,18 @@
 					},
 					"slug": {
 						"type": "string",
-						"description": "Slug the game gets in the catalogue."
+						"description": "Slug the game gets in the catalog."
 					}
 				}
 			},
 			"Bundle": {
 				"type": "object",
-				"description": "A catalogue bundle.",
+				"description": "A catalog bundle.",
 				"required": ["format", "schema_version", "generated_at", "source_instance", "games"],
 				"properties": {
 					"format": {
 						"type": "string",
-						"description": "Always `gameweaver-catalogue`."
+						"description": "Always `gameweaver-catalog`."
 					},
 					"games": {
 						"type": "array",
@@ -19122,7 +19122,7 @@
 			},
 			"Catalog": {
 				"type": "object",
-				"description": "The permission catalogue.",
+				"description": "The permission catalog.",
 				"required": ["verbs", "levels"],
 				"properties": {
 					"levels": {
@@ -19169,7 +19169,7 @@
 			},
 			"CatalogVerb": {
 				"type": "object",
-				"description": "One verb of the catalogue.",
+				"description": "One verb of the catalog.",
 				"required": ["verb", "group", "description", "scopes"],
 				"properties": {
 					"description": {
@@ -19918,7 +19918,7 @@
 			},
 			"CustomTheme": {
 				"type": "object",
-				"description": "One custom theme; every colour is `#RRGGBB`.",
+				"description": "One custom theme; every color is `#RRGGBB`.",
 				"required": [
 					"name",
 					"primary",
@@ -19940,11 +19940,11 @@
 					},
 					"error": {
 						"type": "string",
-						"description": "Error status colour."
+						"description": "Error status color."
 					},
 					"info": {
 						"type": "string",
-						"description": "Information status colour."
+						"description": "Information status color."
 					},
 					"name": {
 						"type": "string",
@@ -19956,15 +19956,15 @@
 					},
 					"primary": {
 						"type": "string",
-						"description": "Main accent colour."
+						"description": "Main accent color."
 					},
 					"secondary": {
 						"type": "string",
-						"description": "Second accent colour."
+						"description": "Second accent color."
 					},
 					"success": {
 						"type": "string",
-						"description": "Success status colour."
+						"description": "Success status color."
 					},
 					"surface": {
 						"type": "string",
@@ -19972,7 +19972,7 @@
 					},
 					"tertiary": {
 						"type": "string",
-						"description": "Third accent colour."
+						"description": "Third accent color."
 					},
 					"title_bar": {
 						"type": "string",
@@ -19980,7 +19980,7 @@
 					},
 					"warning": {
 						"type": "string",
-						"description": "Warning status colour."
+						"description": "Warning status color."
 					}
 				},
 				"additionalProperties": false
@@ -20843,7 +20843,7 @@
 			},
 			"HashAlgo": {
 				"type": "string",
-				"description": "Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no\ndefence against a malicious mirror.",
+				"description": "Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no\ndefense against a malicious mirror.",
 				"enum": ["sha1", "sha256"]
 			},
 			"HostCounts": {
@@ -21257,7 +21257,7 @@
 					},
 					"slug": {
 						"type": "string",
-						"description": "The game's slug in this catalogue."
+						"description": "The game's slug in this catalog."
 					},
 					"warnings": {
 						"type": "array",
@@ -21500,7 +21500,7 @@
 					},
 					"cidr": {
 						"type": "string",
-						"description": "The normalised address or range, such as `192.0.2.0/24`."
+						"description": "The normalized address or range, such as `192.0.2.0/24`."
 					},
 					"created_at": {
 						"type": "string",
@@ -21867,7 +21867,7 @@
 			},
 			"LineView": {
 				"type": "object",
-				"description": "One console line. The text is untrusted game output with control characters removed\nexcept colour sequences; render it as text.",
+				"description": "One console line. The text is untrusted game output with control characters removed\nexcept color sequences; render it as text.",
 				"required": ["seq", "at", "stream", "text"],
 				"properties": {
 					"at": {
@@ -21915,7 +21915,7 @@
 								"error_code",
 								"actor_id",
 								"target_id",
-								"cancellable",
+								"cancelable",
 								"completed_after_expiry",
 								"created_at",
 								"started_at",
@@ -21932,9 +21932,9 @@
 									"format": "int64",
 									"description": "Deliveries to the host so far."
 								},
-								"cancellable": {
+								"cancelable": {
 									"type": "boolean",
-									"description": "Whether the kind can be cancelled at all; the caller still needs the kind's verb."
+									"description": "Whether the kind can be canceled at all; the caller still needs the kind's verb."
 								},
 								"completed_after_expiry": {
 									"type": "boolean",
@@ -21992,7 +21992,7 @@
 								},
 								"state": {
 									"type": "string",
-									"description": "`queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or\n`expired`."
+									"description": "`queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or\n`expired`."
 								},
 								"target_id": {
 									"type": ["string", "null"],
@@ -22555,7 +22555,7 @@
 								},
 								"favorite": {
 									"type": "boolean",
-									"description": "The caller marked it as a favourite."
+									"description": "The caller marked it as a favorite."
 								},
 								"game_id": {
 									"type": "string",
@@ -24028,7 +24028,7 @@
 				"properties": {
 					"kind": {
 						"type": "string",
-						"description": "`gameweaver-profile` or `gameweaver-game`; a catalogue bundle uses `format`\n`gameweaver-catalogue` instead and an original export has neither."
+						"description": "`gameweaver-profile` or `gameweaver-game`; a catalog bundle uses `format`\n`gameweaver-catalog` instead and an original export has neither."
 					}
 				}
 			},
@@ -24057,7 +24057,7 @@
 					},
 					"kind": {
 						"type": "string",
-						"description": "`profile`, `game`, `catalogue` or `legacy`."
+						"description": "`profile`, `game`, `catalog` or `legacy`."
 					},
 					"origin": {
 						"type": ["string", "null"],
@@ -25416,7 +25416,7 @@
 					},
 					"outcome": {
 						"type": "string",
-						"description": "`running`, `success`, `failed`, `timeout`, `cancelled` or `interrupted`."
+						"description": "`running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`."
 					},
 					"started_at": {
 						"type": "string",
@@ -25959,7 +25959,7 @@
 					},
 					"favorite": {
 						"type": "boolean",
-						"description": "The caller marked it as a favourite."
+						"description": "The caller marked it as a favorite."
 					},
 					"game_id": {
 						"type": "string",
@@ -26611,7 +26611,7 @@
 			},
 			"TailLine": {
 				"type": "object",
-				"description": "One line of a log tail. The text is untrusted game output with control characters\nremoved except colour sequences; render it as text.",
+				"description": "One line of a log tail. The text is untrusted game output with control characters\nremoved except color sequences; render it as text.",
 				"required": ["at", "stream", "text"],
 				"properties": {
 					"at": {
@@ -26877,7 +26877,7 @@
 			},
 			"UpdateAck": {
 				"type": "object",
-				"description": "An admin's acknowledgement that the attempt has no automatic database rollback.",
+				"description": "An admin's acknowledgment that the attempt has no automatic database rollback.",
 				"required": ["by", "at"],
 				"properties": {
 					"at": {
@@ -26934,7 +26934,7 @@
 						"oneOf": [
 							{
 								"$ref": "#/components/schemas/UpdateAck",
-								"description": "The acknowledgement that the database is not restored, if given."
+								"description": "The acknowledgment that the database is not restored, if given."
 							},
 							{
 								"type": "null"
@@ -27089,7 +27089,7 @@
 				"properties": {
 					"ack_required": {
 						"type": "boolean",
-						"description": "Whether Apply needs the no-database-rollback acknowledgement (PostgreSQL only)."
+						"description": "Whether Apply needs the no-database-rollback acknowledgment (PostgreSQL only)."
 					},
 					"code": {
 						"type": ["string", "null"],
@@ -27717,7 +27717,7 @@
 					},
 					"ended_at": {
 						"type": ["string", "null"],
-						"description": "When it completed or was cancelled."
+						"description": "When it completed or was canceled."
 					},
 					"hosts": {
 						"type": "array",
@@ -27732,7 +27732,7 @@
 					},
 					"pause_reason": {
 						"type": ["string", "null"],
-						"description": "Why it paused or was cancelled."
+						"description": "Why it paused or was canceled."
 					},
 					"settle_until": {
 						"type": "string",
@@ -27740,7 +27740,7 @@
 					},
 					"state": {
 						"type": "string",
-						"description": "`waiting`, `running`, `paused`, `completed` or `cancelled`."
+						"description": "`waiting`, `running`, `paused`, `completed` or `canceled`."
 					},
 					"updated_at": {
 						"type": "string",

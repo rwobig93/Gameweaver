@@ -10,9 +10,9 @@ An activity is one job on a host, such as an install, a start or a backup. Activ
 2. Open the **Activity** tab. **Recent activity** shows the progress
 3. Choose **Cancel** to stop one
 
-A queued activity is cancelled at once. A running one shows `cancelled` when the host confirms. Kills, console commands and file listings cannot be cancelled
+A queued activity is canceled at once. A running one shows `canceled` when the host confirms. Kills, console commands and file listings cannot be canceled
 
-Cancelling needs the same permission as starting the action
+Canceling needs the same permission as starting the action
 
 The [dashboard](getting-around.md#dashboard) shows running activities and recent failures
 
@@ -30,7 +30,7 @@ The [dashboard](getting-around.md#dashboard) shows running activities and recent
 | `running` | In progress |
 | `succeeded` | Done |
 | `failed` | The error code and message say why |
-| `cancelled` | Stopped on request |
+| `canceled` | Stopped on request |
 | `expired` | The host stopped reporting, or it took too long |
 
 When a host goes quiet, safe activities such as a start are tried again. Installs, restarts and restores are not: they expire and you get a notification. Check the server before you start them again

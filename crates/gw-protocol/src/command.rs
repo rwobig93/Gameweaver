@@ -60,7 +60,7 @@ impl<T> fmt::Debug for Sensitive<T> {
 /// A unit of work leased to Woven.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Command {
-    /// Id the acknowledgement, progress and result refer to.
+    /// Id the acknowledgment, progress and result refer to.
     pub command_id: Uuid,
     /// Seconds Woven may hold the command before the server may hand it out again.
     pub lease_secs: u32,
@@ -300,7 +300,7 @@ pub enum CommandKind {
         #[serde(default)]
         generation: u64,
     },
-    /// Stop working on another command. Woven answers that command with a `cancelled`
+    /// Stop working on another command. Woven answers that command with a `canceled`
     /// result, and ignores the request when the command already finished.
     Cancel {
         /// The command to stop.

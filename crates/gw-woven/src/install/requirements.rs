@@ -1,4 +1,4 @@
-//! What the host must provide before a game is installed: an accepted licence and, for games
+//! What the host must provide before a game is installed: an accepted license and, for games
 //! that need it, a new enough Java.
 //!
 //! The Java binary is the one the operator configured under `[runtime.interpreters]`; it is
@@ -69,7 +69,7 @@ pub fn parse_java_major(output: &str) -> Option<u16> {
     }
 }
 
-/// Refuses an install whose licence terms were not accepted.
+/// Refuses an install whose license terms were not accepted.
 pub fn check_acceptance(plan: &ManualPlan) -> Result<(), InstallError> {
     if !plan.requires_acceptance {
         return Ok(());
@@ -80,7 +80,7 @@ pub fn check_acceptance(plan: &ManualPlan) -> Result<(), InstallError> {
                 server = %plan.server_id,
                 accepted_by = %acceptance.by,
                 accepted_at = %acceptance.at,
-                "installing a game whose licence terms were accepted"
+                "installing a game whose license terms were accepted"
             );
             Ok(())
         }

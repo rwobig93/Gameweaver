@@ -1094,14 +1094,14 @@ fn every_kind() -> Vec<CommandKind> {
 }
 
 #[test]
-fn exclusive_kinds_are_the_kinds_serialised_per_server() {
-    let mut serialised: Vec<&str> = every_kind()
+fn exclusive_kinds_are_the_kinds_serialized_per_server() {
+    let mut serialized: Vec<&str> = every_kind()
         .iter()
         .filter(|k| Schedule::of(k) == Schedule::Mutating && k.server_id().is_some())
         .map(CommandKind::name)
         .collect();
-    serialised.sort_unstable();
+    serialized.sort_unstable();
     let mut exclusive = EXCLUSIVE_KINDS.to_vec();
     exclusive.sort_unstable();
-    assert_eq!(serialised, exclusive);
+    assert_eq!(serialized, exclusive);
 }

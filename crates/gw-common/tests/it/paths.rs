@@ -191,7 +191,7 @@ fn rejects_unsafe_paths_on_every_os() {
 }
 
 #[test]
-fn accepts_and_normalises_relative_paths() {
+fn accepts_and_normalizes_relative_paths() {
     assert_eq!(
         validate_relative("Config\\Game.ini").as_deref(),
         Ok("Config/Game.ini")

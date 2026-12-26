@@ -105,7 +105,7 @@ impl LastExit {
 
     /// JSON for the file.
     pub fn to_json(&self) -> Vec<u8> {
-        // A struct of plain fields always serialises.
+        // A struct of plain fields always serializes.
         serde_json::to_vec(self).unwrap_or_default()
     }
 }

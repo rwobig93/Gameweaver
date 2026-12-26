@@ -1,19 +1,21 @@
 //! Protocol version constants and negotiation.
 //!
-//! The server accepts Woven instances that speak the current protocol or the one before it
-//! (N-1), so a fleet can be updated server first. The server always replies with the highest
-//! version both sides support; a Woven that supports none is rejected.
+//! The server accepts Woven instances that speak a protocol from [`MIN_PROTOCOL_VERSION`] to
+//! [`PROTOCOL_VERSION`]. From 1.0.0 that is the current protocol and the one before it (N-1),
+//! so a fleet can be updated server first; before 1.0.0 a breaking change raises both. The
+//! server always replies with the highest version both sides support; a Woven that supports
+//! none is rejected.
 
 use crate::envelope::{Reject, RejectReason};
 
 /// Protocol version this build speaks.
-pub const PROTOCOL_VERSION: u16 = 1;
-/// Oldest protocol version this build still accepts (N-1).
-pub const MIN_PROTOCOL_VERSION: u16 = if PROTOCOL_VERSION > 1 {
-    PROTOCOL_VERSION - 1
-} else {
-    1
-};
+pub const PROTOCOL_VERSION: u16 = 2;
+/// Oldest protocol version this build still accepts.
+pub const MIN_PROTOCOL_VERSION: u16 = 2;
+/// First Woven release that speaks [`MIN_PROTOCOL_VERSION`], named in the `UpdateRequired`
+/// rejection of an older protocol. A build between releases may carry a lower version, so the
+/// protocol decides and not the release.
+pub const MIN_PROTOCOL_RELEASE: &str = "0.2.0";
 /// Oldest Woven release the server accepts, reported in `UpdateRequired` rejections.
 pub const MIN_WOVEN_VERSION: &str = "0.0.0";
 
@@ -30,7 +32,7 @@ pub fn negotiate(woven_min: u16, woven_max: u16) -> Result<u16, Reject> {
     if woven_max < MIN_PROTOCOL_VERSION {
         return Err(Reject {
             reason: RejectReason::UpdateRequired {
-                min_version: MIN_WOVEN_VERSION.to_owned(),
+                min_version: MIN_PROTOCOL_RELEASE.to_owned(),
             },
         });
     }
@@ -97,8 +99,17 @@ mod tests {
 
     #[test]
     fn negotiation() {
-        assert_eq!(negotiate(1, 1), Ok(1));
+        assert_eq!(
+            negotiate(PROTOCOL_VERSION, PROTOCOL_VERSION),
+            Ok(PROTOCOL_VERSION)
+        );
         assert_eq!(negotiate(1, 5), Ok(PROTOCOL_VERSION));
+        assert_eq!(
+            negotiate(1, MIN_PROTOCOL_VERSION - 1).map_err(|r| r.reason),
+            Err(RejectReason::UpdateRequired {
+                min_version: MIN_PROTOCOL_RELEASE.to_owned()
+            })
+        );
         assert_eq!(
             negotiate(PROTOCOL_VERSION + 1, PROTOCOL_VERSION + 2).map_err(|r| r.reason),
             Err(RejectReason::Unsupported)

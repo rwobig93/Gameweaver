@@ -667,7 +667,7 @@ fn command_result() -> impl Strategy<Value = CommandResult> {
         uuid(),
         prop_oneof![
             Just(Outcome::Succeeded),
-            Just(Outcome::Cancelled),
+            Just(Outcome::Canceled),
             (word(), text()).prop_map(|(code, message)| Outcome::Failed { code, message }),
         ],
         opt(result_data()),

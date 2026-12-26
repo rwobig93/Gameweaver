@@ -243,7 +243,7 @@ pub enum EventPayload {
         at: String,
     },
     /// New console output of the topic's game server (`console:{id}`). The text is untrusted
-    /// game output with control characters removed except colour sequences: render it as
+    /// game output with control characters removed except color sequences: render it as
     /// text, never as HTML.
     ConsoleLines {
         /// Number of the first line; later lines follow consecutively. Numbers keep growing
@@ -307,7 +307,7 @@ pub struct ActivityEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub server_id: Option<String>,
-    /// `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+    /// `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or
     /// `expired`.
     pub state: String,
     /// Machine-readable phase while running, such as `downloading`.

@@ -12,7 +12,7 @@ CREATE TABLE commands (
     payload_json TEXT NOT NULL CHECK (length(payload_json) <= 1048576),
     actor_id TEXT REFERENCES users (id) ON DELETE SET NULL,
     target_id TEXT REFERENCES commands (id) ON DELETE CASCADE,
-    state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'acked', 'running', 'succeeded', 'failed', 'cancelled', 'expired')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'acked', 'running', 'succeeded', 'failed', 'canceled', 'expired')),
     attempt BIGINT NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     max_attempts BIGINT NOT NULL CHECK (max_attempts >= 1),
     lease_until TEXT,

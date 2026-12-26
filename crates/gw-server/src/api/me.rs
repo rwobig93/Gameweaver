@@ -113,7 +113,7 @@ async fn get_preferences(
     Ok(Json(view(&state, caller(&authz)?).await?))
 }
 
-/// Change the fields that are present; colours must be `#RRGGBB`.
+/// Change the fields that are present; colors must be `#RRGGBB`.
 #[utoipa::path(
     patch,
     path = "/api/v1/me/preferences",

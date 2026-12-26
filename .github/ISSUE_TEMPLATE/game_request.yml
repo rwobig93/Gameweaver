@@ -41,7 +41,7 @@ body:
       label: Settings files
       description: Which files hold the server settings, and where they are.
   - type: textarea
-    id: licence
+    id: license
     attributes:
-      label: Licence or EULA
+      label: License or EULA
       description: Link to the server's terms, and say if you must accept them before it starts.

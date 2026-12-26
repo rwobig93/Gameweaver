@@ -57,7 +57,13 @@ temp/                                         local scratch, plans and throwaway
 - Packaging goes under `packaging/<target>/`; release public keys go under `keys/` and the update version floor in `release/min-version`.
 - `temp/` is local-only and ignored by git. `.agents/` is committed and holds the project map and non-sensitive memories only.
 - New files at the repository root need an entry in the allowlist in [scripts/ci/check-structure.sh](../../scripts/ci/check-structure.sh).
-- Shared append-only registries (router, repository modules, permission catalog, job registry, event topics, settings registry, protocol modules, Woven handlers, navigation and query keys) take one line per feature. Add your line; do not reorder or rewrite neighbours, so parallel branches merge cleanly.
+- Shared append-only registries (router, repository modules, permission catalog, job registry, event topics, settings registry, protocol modules, Woven handlers, navigation and query keys) take one line per feature. Add your line; do not reorder or rewrite neighbors, so parallel branches merge cleanly.
+
+## Language
+
+Use US English for code, text and names: identifiers, API paths, setting keys, stored values, file names, comments, tests, docs and user interface text. Write "catalog", "canceled", "license" and "color".
+
+`just check-spelling` finds British spellings, also inside identifiers and file names. `lint:structure` and `just ci-ready` run it. The word list and the exceptions are in [scripts/ci/check-spelling.sh](../../scripts/ci/check-spelling.sh). An exception is for names we do not own, such as a method of a library, and gives its reason.
 
 ## Code conventions
 
@@ -75,12 +81,12 @@ Unsafe code is denied workspace-wide. Only FFI modules in `gw-woven`, `gw-shim` 
 ### TypeScript and React
 
 - Strict TypeScript on the 6.0.x line, formatted and linted by Biome; the reasons and exact versions are in [web.md](web.md).
-- Organise by feature folder under `web/src/features/`; shared UI goes in `components/`, helpers in `lib/`.
+- Organize by feature folder under `web/src/features/`; shared UI goes in `components/`, helpers in `lib/`.
 - Exported symbols carry TSDoc, checked in review: [web.md](web.md#tsdoc-convention).
 
 ### PowerShell
 
-Follow the `code-powershell` skill structure: a comment-based help block at the top, `#region` sections, and classes with methods for reusable behaviour. Match [scripts/setup-dev.ps1](../../scripts/setup-dev.ps1).
+Follow the `code-powershell` skill structure: a comment-based help block at the top, `#region` sections, and classes with methods for reusable behavior. Match [scripts/setup-dev.ps1](../../scripts/setup-dev.ps1).
 
 ### Shell
 
@@ -110,7 +116,7 @@ Comments explain ambiguity or a decision. They never reference plans, phases, to
 - Branch flow is feature branch, then `develop`, then `main`; merges are fast-forward only with no squash.
 - Commits follow conventional commits and every commit is linted; see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 - Use `just` recipes as the entry point (`just --list`); pipeline jobs call the same scripts.
-- Update docs in every merge request that changes behaviour, paths or commands, and update the project map when paths change.
+- Update docs in every merge request that changes behavior, paths or commands, and update the project map when paths change.
 - Documentation style is in [style.md](style.md).
 
 ## Check the structure

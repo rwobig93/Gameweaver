@@ -205,7 +205,7 @@ pub enum SendError {
 /// How the connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionEnd {
-    /// The stop token was cancelled.
+    /// The stop token was canceled.
     Stopped,
     /// The server revoked the host; Woven does not reconnect until it is enrolled again.
     Revoked,
@@ -347,7 +347,7 @@ pub struct ConnectionHandle {
     pub sender: FrameSender,
     /// The current state.
     pub state: watch::Receiver<ConnState>,
-    /// The supervisor; ends after the stop token is cancelled or the host was revoked.
+    /// The supervisor; ends after the stop token is canceled or the host was revoked.
     pub task: JoinHandle<ConnectionEnd>,
 }
 
@@ -358,7 +358,7 @@ struct Outgoing {
     reply: oneshot::Sender<Result<Delivery, SendError>>,
 }
 
-/// Start the connection for the identity in `keystore`; it runs until `stop` is cancelled or
+/// Start the connection for the identity in `keystore`; it runs until `stop` is canceled or
 /// the host is revoked.
 pub fn start(
     keystore: Arc<Keystore>,

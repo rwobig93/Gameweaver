@@ -53,7 +53,17 @@ pub enum StateError {
     Database(#[from] sqlx::Error),
     /// A migration failed, or the file records a migration this build does not embed.
     #[error("database migration failed: {0}")]
-    Migrate(#[from] sqlx::migrate::MigrateError),
+    Migrate(sqlx::migrate::MigrateError),
+    /// The file was written by a release whose schema this build cannot upgrade: a migration
+    /// it records differs from the embedded one. Nothing was changed.
+    #[error(
+        "{} was written by an earlier version of Woven that cannot be upgraded; a fresh installation is needed (remove Woven with its data, install it and enroll the host again), and the file was left unchanged",
+        path.display()
+    )]
+    Replaced {
+        /// The refused database file.
+        path: PathBuf,
+    },
     /// A stored value is malformed; the file was changed outside Woven or is corrupt.
     #[error("stored {what} is invalid: {reason}")]
     Invalid {
@@ -129,7 +139,7 @@ impl StateStore {
     /// Open (creating and migrating when missing) both databases in `state_dir`.
     ///
     /// Fails when a database file or the local key can be read by anyone other than Woven's
-    /// account, or when a database holds a schema this build does not know.
+    /// account, or when a database holds a schema this build does not know or cannot upgrade.
     pub async fn open(state_dir: &Path, principal: Principal) -> Result<Self, StateError> {
         let files = Keystore::new(state_dir.to_path_buf(), principal)?;
         let woven_pool =

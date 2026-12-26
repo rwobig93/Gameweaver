@@ -18,7 +18,8 @@ pub fn db_config(config: &ServerConfig) -> DbConfig {
 /// Connect and apply pending migrations; the pools are closed again when migration fails.
 ///
 /// Errors never contain the URL. [`DbError::SchemaNewer`] means the database was migrated by
-/// a newer server and this one must not run against it.
+/// a newer server and this one must not run against it; [`DbError::SchemaReplaced`] that a
+/// fresh installation is needed.
 pub async fn open(config: &ServerConfig) -> Result<Db, DbError> {
     let db = Db::connect(&db_config(config)).await?;
     if let Err(error) = db.migrate().await {

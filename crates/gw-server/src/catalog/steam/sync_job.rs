@@ -1,4 +1,4 @@
-//! The `steam.sync` job: add the entries of the shipped list that the catalogue lacks.
+//! The `steam.sync` job: add the entries of the shipped list that the catalog lacks.
 //!
 //! The list is the authority: it says which servers exist, what the entries are called and which
 //! systems they support. The stages only look up details of new entries, so an app without a store
@@ -19,15 +19,15 @@ use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRep
 use gw_gamedef::{Definition, SCHEMA_VERSION};
 use tokio_util::sync::CancellationToken;
 
-use super::SteamCatalogue;
+use super::SteamCatalog;
 use super::client::{AppInfo, SteamClient, SteamError, StoreDetails, StoreLookup, clean_text};
 use super::failures::FailureLog;
 use super::servers::{KnownServer, ServerList};
 use crate::auth::{now, timestamp};
-use crate::catalogue::games::{MAX_NAME, Slug, list_json};
-use crate::catalogue::images::GameImages;
-use crate::catalogue::source::GameSource;
-use crate::catalogue::systems::Systems;
+use crate::catalog::games::{MAX_NAME, Slug, list_json};
+use crate::catalog::images::GameImages;
+use crate::catalog::source::GameSource;
+use crate::catalog::systems::Systems;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
 
@@ -230,7 +230,7 @@ impl SyncStage for StoreDetailsStage {
 pub struct SyncReport {
     /// Entries of the shipped list.
     pub listed: usize,
-    /// Entries whose server app is in the catalogue already.
+    /// Entries whose server app is in the catalog already.
     pub existing: usize,
     /// Existing games without any system that got those of the list.
     pub completed: usize,
@@ -240,7 +240,7 @@ pub struct SyncReport {
     pub filtered: usize,
     /// Entries skipped because one of their apps failed earlier.
     pub skipped: usize,
-    /// Games added to the catalogue.
+    /// Games added to the catalog.
     pub imported: usize,
     /// Apps that could not be read or added.
     pub errors: usize,
@@ -252,7 +252,7 @@ impl fmt::Display for SyncReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} added; {} servers on the list, {} already in the catalogue, {} left out by name, {} skipped after earlier failures, {} errors",
+            "{} added; {} servers on the list, {} already in the catalog, {} left out by name, {} skipped after earlier failures, {} errors",
             self.imported, self.listed, self.existing, self.filtered, self.skipped, self.errors,
         )?;
         if self.completed > 0 {
@@ -272,7 +272,7 @@ impl fmt::Display for SyncReport {
     }
 }
 
-impl SteamCatalogue {
+impl SteamCatalog {
     /// Run the sync once, whether or not the operator enabled the daily run. The job scheduler
     /// keeps two runs from overlapping.
     pub async fn sync(&self, cancel: &CancellationToken) -> anyhow::Result<SyncReport> {
@@ -517,7 +517,7 @@ impl Job for SteamSync {
     }
 
     fn description(&self) -> &'static str {
-        "Add the dedicated servers on Steam that this release knows to the catalogue; runs only when steam.sync_enabled is on"
+        "Add the dedicated servers on Steam that this release knows to the catalog; runs only when steam.sync_enabled is on"
     }
 
     fn schedule(&self) -> Schedule {
@@ -530,7 +530,7 @@ impl Job for SteamSync {
 
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
-            let catalogue = SteamCatalogue::new(
+            let catalog = SteamCatalog::new(
                 self.db.clone(),
                 self.settings.clone(),
                 Arc::clone(&self.events),
@@ -539,10 +539,10 @@ impl Job for SteamSync {
                     None => super::shared_client()?,
                 },
             );
-            if !catalogue.sync_enabled() {
+            if !catalog.sync_enabled() {
                 return Ok(JobReport::new("steam.sync_enabled is off"));
             }
-            let report = catalogue.sync(&ctx.cancel).await?;
+            let report = catalog.sync(&ctx.cancel).await?;
             if let Some(images) = self.images.as_ref().filter(|_| report.imported > 0) {
                 images.request_run();
             }

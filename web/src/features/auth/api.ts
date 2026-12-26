@@ -57,7 +57,7 @@ export class AuthApi {
 		});
 	}
 
-	/** Where to send the browser to confirm the signed-in account at its provider; `returnTo` is where the landing page goes afterwards. */
+	/** Where to send the browser to confirm the signed-in account at its provider; `returnTo` is where the landing page goes afterward. */
 	public async reauthRedirect(provider: string, returnTo: string): Promise<string> {
 		const result = unwrap(await api.POST("/api/v1/auth/oidc/{provider}/reauth", { params: { path: { provider }, query: { return_to: returnTo } } }));
 		return result.redirect_url;
@@ -140,7 +140,7 @@ const SSO_FAILURES: Record<string, string> = {
 	not_linked: "This account is not linked to a Gameweaver user. Sign in with your username and password, then link it from your account settings.",
 	identity_in_use: "This provider account is already linked to another Gameweaver user.",
 	account_disabled: "This account is disabled. Ask an administrator.",
-	provider_denied: "The provider did not complete the sign-in. It was cancelled or refused.",
+	provider_denied: "The provider did not complete the sign-in. It was canceled or refused.",
 	provider_unavailable: "The provider could not be reached. Try again in a moment.",
 	token_rejected: "The provider's answer was not accepted. Try again, and ask an administrator if it keeps failing.",
 	reauth_unsupported: "This provider cannot confirm a sign-in again. Sign out and sign in with it instead.",

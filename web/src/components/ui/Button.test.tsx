@@ -53,7 +53,7 @@ describe("IconButton", () => {
 });
 
 describe("Spinner", () => {
-	it("is a status only when labelled", () => {
+	it("is a status only when labeled", () => {
 		const { rerender } = render(<Spinner />);
 		expect(screen.queryByRole("status")).toBeNull();
 		rerender(<Spinner label="Loading servers" />);

@@ -5,7 +5,7 @@
 //! its console feed; the shim's sequence numbers start at 1 for every launch. Capture:
 //!
 //! - cleans every line ([`clean_line`]: control characters, escape sequences other than
-//!   colours and bidi controls go; the 4 KiB line cap is applied again);
+//!   colors and bidi controls go; the 4 KiB line cap is applied again);
 //! - drops lines it already forwarded (a replay repeats them) and, per server, sends a
 //!   `console_mark` naming the launch before the first lines after a launch change or a Woven
 //!   start, so the server can tell a new launch from a replay;

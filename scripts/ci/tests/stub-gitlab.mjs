@@ -9,7 +9,7 @@
 // Control endpoints (no token): GET /__state, POST /__config {"duplicates": bool, "delete": bool},
 //   POST /__seed {"packages": [{"name", "version", "created_at", "files": [{"file_name", "content"}]}]}
 //
-// Behaviour follows the GitLab docs: generic uploads add files to the package of that name and
+// Behavior follows the GitLab docs: generic uploads add files to the package of that name and
 // version, a duplicate file name is refused with 403 when duplicates are not allowed, downloads
 // return the newest file of a name, list endpoints paginate with per_page and page, link names and
 // URLs are unique per release.

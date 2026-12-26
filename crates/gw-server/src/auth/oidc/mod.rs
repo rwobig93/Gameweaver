@@ -112,7 +112,7 @@ pub enum OidcError {
     /// `http.public_url` is needed for the redirect URI.
     #[error("set http.public_url before using sign-in providers")]
     PublicUrlMissing,
-    /// The provider reported an error or the user cancelled.
+    /// The provider reported an error or the user canceled.
     #[error("the provider did not complete the sign-in")]
     ProviderDenied,
     /// The provider could not be reached or answered something unusable.

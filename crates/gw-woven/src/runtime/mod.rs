@@ -117,7 +117,7 @@ pub enum AttachOutcome {
         exited_at: Option<i64>,
     },
     /// The recorded identity belongs to something else now (a reused process id or another
-    /// unit invocation). Nothing was signalled and the record is cleared.
+    /// unit invocation). Nothing was signaled and the record is cleared.
     Mismatch {
         /// The server.
         server_id: Uuid,

@@ -37,7 +37,7 @@ pub fn install_provider() {
 /// Build the rustls server config (TLS 1.2 and 1.3, HTTP/1.1 ALPN) from `tls`.
 ///
 /// Without configured files, a self-signed certificate valid for `localhost`, the loopback
-/// addresses and `extra_names` is created under `data_dir` on first use and reused afterwards.
+/// addresses and `extra_names` is created under `data_dir` on first use and reused afterward.
 pub fn server_config(
     tls: &TlsConfig,
     data_dir: &Path,

@@ -13,7 +13,7 @@ export type ChannelTestResult = components["schemas"]["ChannelTestResult"];
 
 export const PAGE_SIZE = 25;
 
-/** Calls behind the notification centre, the preferences and the channel administration. */
+/** Calls behind the notification center, the preferences and the channel administration. */
 export class NotificationsApi {
 	// #region Notifications
 	public async list(options: { unread: boolean; limit: number; before?: string }): Promise<NotificationPage> {

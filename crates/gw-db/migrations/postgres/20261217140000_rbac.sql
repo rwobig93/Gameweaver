@@ -1,5 +1,5 @@
 -- Roles are named sets of global permission verbs. Built-in roles cannot be deleted; their
--- verbs are editable except Admin, whose verbs are every verb in the catalogue and are not
+-- verbs are editable except Admin, whose verbs are every verb in the catalog and are not
 -- stored. require_mfa starts false for every role, Admin included.
 CREATE TABLE roles (
     id TEXT PRIMARY KEY NOT NULL,

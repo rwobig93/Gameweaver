@@ -110,7 +110,7 @@ Gameweaver programs are not code signed.
 
 - SmartScreen shows "Windows protected your PC". Check the file as above, then choose **More info** and **Run anyway**
 - Smart App Control blocks unsigned programs, including the signature checker. Turning it off cannot be undone. Gameweaver has not been tested with it
-- AppLocker or WDAC policies of an organisation apply too. Allow `%ProgramFiles%\Gameweaver`. The installer runs the checker from a temporary folder, so a policy that blocks `%TEMP%` blocks the check
+- AppLocker or WDAC policies of an organization apply too. Allow `%ProgramFiles%\Gameweaver`. The installer runs the checker from a temporary folder, so a policy that blocks `%TEMP%` blocks the check
 
 ## Next steps
 

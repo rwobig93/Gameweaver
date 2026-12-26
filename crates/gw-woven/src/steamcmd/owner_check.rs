@@ -65,7 +65,7 @@ impl RunEvents for Console {
         })
     }
 
-    fn cancelled(&self) -> BoxFuture<'_, ()> {
+    fn canceled(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.cancel.cancelled())
     }
 

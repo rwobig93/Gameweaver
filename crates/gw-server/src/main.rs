@@ -29,7 +29,7 @@ fn main() -> anyhow::Result<()> {
     block_on_runtime(execute(command))
 }
 
-/// Runs `future` on a fresh multi-threaded runtime and stops the runtime afterwards.
+/// Runs `future` on a fresh multi-threaded runtime and stops the runtime afterward.
 fn block_on_runtime<T>(
     future: impl std::future::Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
@@ -153,7 +153,7 @@ async fn run(
             ));
         }
     };
-    gw_server::catalogue::profiles::register_lookup(&state, db.clone());
+    gw_server::catalog::profiles::register_lookup(&state, db.clone());
     let (state, settings_refresher) = match gw_server::settings::start(state).await {
         Ok(started) => started,
         Err(e) => {
@@ -179,7 +179,7 @@ async fn run(
         db.close().await;
         return Err(fatal("cannot start server mods", &format!("{e:#}")));
     }
-    if let Err(e) = gw_server::catalogue::discovery::start(&state) {
+    if let Err(e) = gw_server::catalog::discovery::start(&state) {
         db.close().await;
         return Err(fatal("cannot start install discovery", &format!("{e:#}")));
     }

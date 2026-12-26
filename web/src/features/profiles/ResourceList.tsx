@@ -34,7 +34,7 @@ function ResourceForm({ initial, isNew, taken, onSave }: ResourceFormProps) {
 	const key = draft.key.trim();
 	const keyError = key === "" ? "Enter a key" : isNew && taken.has(key) ? "A resource with this key exists" : undefined;
 	const set = (patch: Partial<Resource>) => setDraft((previous) => ({ ...previous, ...patch }));
-	const normalised = (): Resource => ({
+	const normalized = (): Resource => ({
 		...draft,
 		key,
 		path_windows: draft.path_windows?.trim() || null,
@@ -46,7 +46,7 @@ function ResourceForm({ initial, isNew, taken, onSave }: ResourceFormProps) {
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!keyError) {
-					onSave(normalised());
+					onSave(normalized());
 				}
 			}}
 		>

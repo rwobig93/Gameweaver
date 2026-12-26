@@ -35,7 +35,7 @@
 		box-shadow: var(--gw-elevation-4);
 	}
 
-	/* Accent colours do not read on the bar, so its controls take the bar's own text colour */
+	/* Accent colors do not read on the bar, so its controls take the bar's own text color */
 	.appBar button:not(.avatar) {
 		color: var(--gw-appbar-text);
 	}

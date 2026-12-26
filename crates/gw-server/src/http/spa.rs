@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn accept_encoding_honours_quality() {
+    fn accept_encoding_honors_quality() {
         let mut h = HeaderMap::new();
         h.insert(
             header::ACCEPT_ENCODING,

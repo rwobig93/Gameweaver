@@ -229,7 +229,7 @@ impl Keystore {
 
     /// Make sure `path` exists as a protected file and verify its protection on the opened
     /// handle; the parent directory is created when missing. For files another library opens
-    /// afterwards (the databases), so they never exist with default permissions.
+    /// afterward (the databases), so they never exist with default permissions.
     pub fn prepare_file(&self, path: &Path) -> Result<(), KeystoreError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(io_at(parent))?;

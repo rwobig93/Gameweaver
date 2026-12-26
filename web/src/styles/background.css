@@ -1,5 +1,5 @@
 @layer background {
-	/* Fixed dot-matrix field behind all content; recolours with the active theme */
+	/* Fixed dot-matrix field behind all content; recolors with the active theme */
 	.background-perlin-noise {
 		position: fixed;
 		inset: 0;

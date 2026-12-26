@@ -20,7 +20,7 @@ The Linux tarball install is `packaging/linux/install.sh` and `uninstall.sh`, th
 
 ## Tarball
 
-One top directory `gameweaver-<component>-<version>-<target>/` with normalised owners, modes and mtimes (`SOURCE_DATE_EPOCH`), so the build is reproducible:
+One top directory `gameweaver-<component>-<version>-<target>/` with normalized owners, modes and mtimes (`SOURCE_DATE_EPOCH`), so the build is reproducible:
 
 | Entry | Component |
 | --- | --- |
@@ -28,7 +28,7 @@ One top directory `gameweaver-<component>-<version>-<target>/` with normalised o
 | `libexec/gw-shim`, `systemd/gw-game@.service`, `gw-steam.socket`, `gw-steam@.service`, `polkit/50-gameweaver-woven.rules`, `tmpfiles.d/gameweaver-steam.conf` | Woven |
 | `share/woven-bundle/` (the bundle dir, required) | server |
 | `systemd/gameweaver-<component>.service`, `systemd/gameweaver-update@.service`, `polkit/60-gameweaver-update-<component>.rules`, `config/<component>.example.toml` | both |
-| `install.sh` (stamped), `uninstall.sh`, `gw-verify` (this target's checker, used only while installing and never installed), `LICENSE`, `THIRD_PARTY_LICENSES.md` (generated licence inventory, [release-builds.md](release-builds.md#third-party-licences)), `README.txt` | both |
+| `install.sh` (stamped), `uninstall.sh`, `gw-verify` (this target's checker, used only while installing and never installed), `LICENSE`, `THIRD_PARTY_LICENSES.md` (generated license inventory, [release-builds.md](release-builds.md#third-party-licenses)), `README.txt` | both |
 
 `package-tarball.sh` refuses a server tarball without `--woven-bundle`, a bundle whose manifest lists a missing file and, with `REQUIRE_SIGNED_BUNDLE=1`, one without `woven-bundle.json.minisig2`. The pipeline passes `GW_REGISTRY_PACKAGE` (`gameweaver`, `gameweaver-dev` or `gameweaver-dryrun`) and gets the registry base from `CI_API_V4_URL` and `CI_PROJECT_ID` (or `GW_REGISTRY_BASE`), so no host name lives in the repository. Tests substitute the keys with `GW_KEY_CURRENT_FILE` and `GW_KEY_NEXT_FILE`.
 
@@ -131,7 +131,7 @@ The helper installs the helper package together with the component package only 
 
 ### Rpm signatures
 
-With `GW_RPM_SIGNING_KEY` set (base64 of the ASCII-armoured secret key) `package-nfpm.sh` decodes it into a temporary directory (0700, file 0600, deleted on exit, never echoed), adds `rpm.signature.key_file` to the rendered nfpm config and passes `GW_RPM_SIGNING_PASSPHRASE` as `NFPM_RPM_PASSPHRASE`. `REQUIRE_SIGNED_RPM=1` fails without a key; the release rpm jobs set it ([release-builds.md](release-builds.md#rpm-signing)). nfpm writes OpenPGP V4 RSA/SHA256 header signatures, which rpm 4 and rpm 6 check
+With `GW_RPM_SIGNING_KEY` set (base64 of the ASCII-armored secret key) `package-nfpm.sh` decodes it into a temporary directory (0700, file 0600, deleted on exit, never echoed), adds `rpm.signature.key_file` to the rendered nfpm config and passes `GW_RPM_SIGNING_PASSPHRASE` as `NFPM_RPM_PASSPHRASE`. `REQUIRE_SIGNED_RPM=1` fails without a key; the release rpm jobs set it ([release-builds.md](release-builds.md#rpm-signing)). nfpm writes OpenPGP V4 RSA/SHA256 header signatures, which rpm 4 and rpm 6 check
 
 Every rpm ships the public key from `keys/rpm-signing.asc` (`GW_RPM_PUBLIC_KEY_FILE` overrides it for tests) as `/usr/share/gameweaver/rpm-gpg/gameweaver-<component>.asc`, and its `%post` imports it on a first install so the helper's later `rpm -U` runs can check the next release. rpm holds its keyring lock for the whole transaction (rpm 6 refuses an import from `%post` and `%posttrans`), so the script starts one detached `rpmkeys --import` per transaction (marker `/run/gameweaver-rpm-key-import`) that retries every second for up to ten minutes and stops at the first success. While it imports it holds the keyring lock for a moment, so an rpm command started in the same second can fail with "can't create keyring lock"; run it again. Upgrades import nothing: before a release signed with a new rpm key, admins must import that key (`rpm --import`), so announce it in the upgrade notes of the release before. A first install from a file therefore needs no key, and `dnf` installs it with a warning that it skipped the OpenPGP check. Users who want the check on the first install import `RPM-GPG-KEY-gameweaver` from the release first ([install-server-linux.md](../user/install-server-linux.md#install-from-a-deb-or-rpm-package))
 
@@ -151,7 +151,7 @@ Without an entry for the installed version the helper refuses a package update b
 
 ## Server unit and readiness
 
-`gameweaver-server.service` is `Type=notify` with `NotifyAccess=main`. `service::systemd::start` runs after the Woven listener is bound: it sends `READY=1`, pings the watchdog at half of `WATCHDOG_USEC` from a task on the Tokio runtime (so a hung runtime is restarted) and sends `STOPPING=1` when the shutdown token is cancelled. Outside systemd and on other platforms it does nothing. `TimeoutStartSec=30min` covers boot work such as restoring a database after a rolled back update; the update helper (ADR 0004) stops and starts the unit, never an exit code. The unit leaves out `ProtectProc=` and `PrivateUsers=` for the same reasons as the Woven unit: the self-update pre-checks and the helper start use the system D-Bus.
+`gameweaver-server.service` is `Type=notify` with `NotifyAccess=main`. `service::systemd::start` runs after the Woven listener is bound: it sends `READY=1`, pings the watchdog at half of `WATCHDOG_USEC` from a task on the Tokio runtime (so a hung runtime is restarted) and sends `STOPPING=1` when the shutdown token is canceled. Outside systemd and on other platforms it does nothing. `TimeoutStartSec=30min` covers boot work such as restoring a database after a rolled back update; the update helper (ADR 0004) stops and starts the unit, never an exit code. The unit leaves out `ProtectProc=` and `PrivateUsers=` for the same reasons as the Woven unit: the self-update pre-checks and the helper start use the system D-Bus.
 
 ## Tests
 

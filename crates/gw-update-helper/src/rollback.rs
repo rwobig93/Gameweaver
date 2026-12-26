@@ -155,7 +155,7 @@ impl Helper {
                         "the component stopped before the database restore finished".to_owned(),
                     );
                 }
-                Wait::Cancelled => return Ok(RunOutcome::Cancelled),
+                Wait::Canceled => return Ok(RunOutcome::Canceled),
                 Wait::TimedOut => {
                     return self.fail_touched(ctx, state, "the restore wait ended".to_owned());
                 }
@@ -176,7 +176,7 @@ impl Helper {
                 self.log(Some(ctx.store), &format!("rolled back to {previous}"));
                 Ok(RunOutcome::Ended(Phase::RolledBack))
             }
-            Wait::Cancelled => Ok(RunOutcome::Cancelled),
+            Wait::Canceled => Ok(RunOutcome::Canceled),
             Wait::TimedOut | Wait::ComponentStopped => self.fail_touched(
                 ctx,
                 state,

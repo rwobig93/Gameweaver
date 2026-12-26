@@ -66,6 +66,7 @@ lint:structure:
   rules: !reference [.mr-and-protected, rules]
   script:
     - sh scripts/ci/check-structure.sh
+    - bash scripts/ci/check-spelling.sh
 
 # Regenerates the OpenAPI document and the web types and fails when they differ from the
 # committed files. Builds gw-server, so it uses the Rust toolchain template and a target cache

@@ -120,7 +120,7 @@ fn an_overlay_moves_the_primary_flag_per_step_key() {
     .unwrap();
     let resolved = resolve(&def, None, &overlay).to_definition();
     assert_eq!(primary_step(&resolved, Os::Linux).unwrap().key, "helper");
-    // The flag does not leak into a single-step definition's serialised form.
+    // The flag does not leak into a single-step definition's serialized form.
     let plain = serde_json::to_value(&def).unwrap();
     assert!(plain["launch"][0].get("primary").is_none());
 }

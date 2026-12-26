@@ -21,7 +21,7 @@ purifier.addHook("afterSanitizeAttributes", (node) => {
 	}
 });
 
-/** Sanitises untrusted markdown or HTML against a named profile and returns an HTML string. */
+/** Sanitizes untrusted markdown or HTML against a named profile and returns an HTML string. */
 export function sanitizeRichText(source: string, profile: SafeRichTextProfile, format: "markdown" | "html"): string {
 	const html = format === "markdown" ? (marked.parse(source, { async: false, gfm: true }) as string) : source;
 	return purifier.sanitize(html, {

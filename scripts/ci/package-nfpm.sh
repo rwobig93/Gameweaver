@@ -26,10 +26,10 @@
 #   GW_MAINTAINER   package maintainer; default a placeholder address
 #   GW_HOMEPAGE     project URL (CI_PROJECT_URL in the pipeline); omitted when unset
 #   REQUIRE_SIGNED_BUNDLE   1 refuses a bundle dir without woven-bundle.json.minisig2
-#   GW_THIRD_PARTY_LICENSES licence inventory installed as /usr/share/doc/<package>/THIRD_PARTY_LICENSES.md;
+#   GW_THIRD_PARTY_LICENSES license inventory installed as /usr/share/doc/<package>/THIRD_PARTY_LICENSES.md;
 #                           default dist/THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh)
 #   SOURCE_DATE_EPOCH       timestamp of every file; default the HEAD commit time
-#   GW_RPM_SIGNING_KEY      base64 of the ASCII-armoured private GPG key that signs the rpm; unset
+#   GW_RPM_SIGNING_KEY      base64 of the ASCII-armored private GPG key that signs the rpm; unset
 #                           builds unsigned rpm packages (develop snapshots)
 #   GW_RPM_SIGNING_PASSPHRASE   passphrase of that key, handed to nfpm through its environment only
 #   REQUIRE_SIGNED_RPM      1 refuses to build an rpm without GW_RPM_SIGNING_KEY
@@ -114,7 +114,7 @@ trap 'rm -rf "$WORK" ${KEY_DIR:+"$KEY_DIR"}' EXIT
 
 RPM_PUBLIC_KEY="${GW_RPM_PUBLIC_KEY_FILE:-keys/rpm-signing.asc}"
 [[ -f "$RPM_PUBLIC_KEY" ]] || die "missing rpm public key $RPM_PUBLIC_KEY"
-grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$RPM_PUBLIC_KEY" || die "$RPM_PUBLIC_KEY is not an ASCII-armoured public key"
+grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----' "$RPM_PUBLIC_KEY" || die "$RPM_PUBLIC_KEY is not an ASCII-armored public key"
 
 # Decodes GW_RPM_SIGNING_KEY into a private directory once and drops the variable, so no child
 # process (nfpm included) sees the encoded key; nfpm reads the file and the passphrase only.
@@ -134,7 +134,7 @@ prepare_rpm_signing() {
     unset GW_RPM_SIGNING_KEY
     local dashes="-----" header="PGP PRIVATE"
     grep -q "^${dashes}BEGIN ${header} KEY BLOCK${dashes}" "$RPM_KEY_FILE" ||
-        die "GW_RPM_SIGNING_KEY does not decode to an ASCII-armoured private key"
+        die "GW_RPM_SIGNING_KEY does not decode to an ASCII-armored private key"
 }
 
 # The units are shared with the tarball, whose ExecStart lines name /opt/gameweaver; only those

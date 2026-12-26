@@ -140,7 +140,7 @@ export function stepSchema(step: StepId, context: StepContext): z.ZodType<Wizard
 		case "review":
 			return base.superRefine((values, ctx) => {
 				if (context.eulaRequired && !values.eulaAccepted) {
-					ctx.addIssue({ code: "custom", path: ["eulaAccepted"], message: "Accept the end user licence agreement to create this server" });
+					ctx.addIssue({ code: "custom", path: ["eulaAccepted"], message: "Accept the end user license agreement to create this server" });
 				}
 			});
 	}

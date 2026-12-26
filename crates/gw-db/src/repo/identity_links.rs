@@ -329,7 +329,7 @@ impl IdentityLinkRepo for SqlIdentityLinkRepo {
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    // PostgreSQL serialises unlinks of one account on its row; SQLite
+                    // PostgreSQL serializes unlinks of one account on its row; SQLite
                     // transactions already hold the single writer.
                     if let TxConn::Postgres(c) = tx.conn() {
                         sqlx::query(sql::LOCK_USER_PG)

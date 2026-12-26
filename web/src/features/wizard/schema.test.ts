@@ -52,7 +52,7 @@ describe("validateStep", () => {
 		expect(clash["ports.query"]).toBeDefined();
 	});
 
-	it("requires the licence acceptance only when the game has one", () => {
+	it("requires the license acceptance only when the game has one", () => {
 		expect(validateStep("review", values(), context())).toEqual({});
 		expect(validateStep("review", values(), context({ eulaRequired: true }))).toHaveProperty("eulaAccepted");
 		expect(validateStep("review", values({ eulaAccepted: true }), context({ eulaRequired: true }))).toEqual({});

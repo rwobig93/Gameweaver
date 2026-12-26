@@ -17,7 +17,7 @@ kind: string,
  */
 server_id?: string, 
 /**
- * `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `cancelled` or
+ * `queued`, `dispatched`, `acked`, `running`, `succeeded`, `failed`, `canceled` or
  * `expired`.
  */
 state: string, 

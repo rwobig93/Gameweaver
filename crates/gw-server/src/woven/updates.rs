@@ -524,7 +524,7 @@ pub fn artifact_keys(key: &ArtifactKey) -> Vec<ArtifactKey> {
     keys
 }
 
-/// The `update-helper-<kind>-<target>` package travelling with a deb or rpm Woven.
+/// The `update-helper-<kind>-<target>` package traveling with a deb or rpm Woven.
 pub fn helper_key(key: &ArtifactKey) -> Option<ArtifactKey> {
     match *key {
         ArtifactKey::Package {

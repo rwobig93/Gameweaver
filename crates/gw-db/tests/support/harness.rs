@@ -6,7 +6,7 @@
 //! [`with_each_backend`] gives each body its own database copied from a template that is
 //! migrated once per migration set, and [`with_each_backend_from_empty`] migrates a fresh
 //! schema in the `GW_TEST_PG_URL` database for tests that cover the migrations themselves.
-//! Both are dropped afterwards. `GW_TEST_SKIP_SQLITE=1` skips the SQLite run, but only when
+//! Both are dropped afterward. `GW_TEST_SKIP_SQLITE=1` skips the SQLite run, but only when
 //! PostgreSQL is configured, so a body always runs on one backend.
 //!
 //! Names carry their creation time (`gw_test_<unix seconds>_<uuid>`), so leftovers of killed
@@ -35,7 +35,7 @@ pub const TEMPLATE_SCHEMA: &str = "gw_test";
 /// Bump when the template build changes in a way the migration checksums do not show.
 const TEMPLATE_LAYOUT: u32 = 1;
 
-/// Session advisory lock serialising template builds across test processes ("gwtemplt").
+/// Session advisory lock serializing template builds across test processes ("gwtemplt").
 pub const TEMPLATE_LOCK: i64 = 0x6777_7465_6d70_6c74;
 
 const DROP_TIMEOUT: Duration = Duration::from_secs(30);

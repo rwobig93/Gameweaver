@@ -14,7 +14,8 @@ CREATE TABLE servers (
 );
 
 -- Messages waiting for the server connection, drained in id order. class is result, event
--- or metric; metrics are dropped first when the cap is reached, results never.
+-- or metric; metrics are dropped first when the cap is reached, results never. A result in
+-- envelope_json has the outcome succeeded, failed or canceled.
 CREATE TABLE outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     class TEXT NOT NULL,

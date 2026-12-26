@@ -73,7 +73,7 @@ Changes apply at once without signing anyone out. API tokens follow their accoun
 | `system.update` | Apply server and Woven updates | Everywhere only |
 | `host.view`, `host.manage`, `host.permissions` | See a host; change its settings or remove it; share it | Everywhere or on a host |
 | `host.enroll` | Enroll new hosts | Everywhere only |
-| `game.view`, `game.manage` | See the catalogue; add, edit and remove games | Everywhere only |
+| `game.view`, `game.manage` | See the catalog; add, edit and remove games | Everywhere only |
 | `profile.view`, `profile.edit`, `profile.permissions` | See a profile; edit it; share it | Everywhere or on a profile |
 | `server.view`, `server.edit`, `server.start`, `server.stop`, `server.delete`, `server.permissions` | See a server; change its settings; start; stop; delete; share it | Everywhere, on a host or on a server |
 | `server.create` | Create servers | Everywhere or on a host |

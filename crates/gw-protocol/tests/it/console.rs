@@ -119,7 +119,7 @@ fn browser_console_payloads_are_tagged() {
 }
 
 #[test]
-fn the_cleaner_strips_controls_and_bidi_and_keeps_colours() {
+fn the_cleaner_strips_controls_and_bidi_and_keeps_colors() {
     assert_eq!(
         clean_line("\u{1B}[32mok\u{1B}[0m\u{0}\u{202E}\u{2067}!", 4096),
         "\u{1B}[32mok\u{1B}[0m!"

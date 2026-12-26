@@ -31,7 +31,7 @@ pub struct RuntimeStack {
     pub runtime: Arc<NativeRuntime>,
     /// The shim event sink; console output is read from its feed.
     pub supervisor: Arc<Supervisor>,
-    /// The runtime endpoint; ends when the token given to [`start`] is cancelled, after the
+    /// The runtime endpoint; ends when the token given to [`start`] is canceled, after the
     /// console capture wrote what the endpoint delivered.
     pub ipc: JoinHandle<()>,
     /// Console input, RCON and the capture's outbox.

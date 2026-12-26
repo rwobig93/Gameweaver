@@ -1,5 +1,5 @@
 //! Every setting the server knows. Append-only: a feature that adds settings defines them in
-//! its own module and adds one line to [`register`]; neighbouring lines stay as they are.
+//! its own module and adds one line to [`register`]; neighboring lines stay as they are.
 //!
 //! A key that is not registered here is not a runtime setting. Values needed before the
 //! database is open, such as addresses and key locations, belong to the boot config in
@@ -15,9 +15,9 @@ pub fn register(registry: &mut SettingsRegistry) {
     crate::auth::oidc::register_settings(registry);
     crate::woven::telemetry::register_settings(registry);
     crate::woven::commands::register_settings(registry);
-    crate::catalogue::register_settings(registry);
-    crate::catalogue::profiles::register_settings(registry);
-    crate::catalogue::steam::register_settings(registry);
+    crate::catalog::register_settings(registry);
+    crate::catalog::profiles::register_settings(registry);
+    crate::catalog::steam::register_settings(registry);
     crate::servers::ports::register_settings(registry);
     crate::servers::metrics::register_settings(registry);
     crate::currency::register_settings(registry);

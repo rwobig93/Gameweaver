@@ -36,8 +36,8 @@ pub fn is_unicode_line_break(ch: char) -> bool {
     matches!(ch, '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
-/// Characters that look like `.`, `/`, `\` or `:` and that some normalising layers (Windows
-/// best-fit mapping, unicode normalisation in other tools) turn into the ASCII character.
+/// Characters that look like `.`, `/`, `\` or `:` and that some normalizing layers (Windows
+/// best-fit mapping, unicode normalization in other tools) turn into the ASCII character.
 pub fn is_path_lookalike(ch: char) -> bool {
     matches!(
         ch,

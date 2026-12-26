@@ -35,7 +35,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use super::auth::JsonBody;
 use super::openapi::{ApiErrorBody, BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
-use crate::catalogue::manual::MAX_UPLOAD_SETTING;
+use crate::catalog::manual::MAX_UPLOAD_SETTING;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::{Authz, Policy, Routes, Verb};

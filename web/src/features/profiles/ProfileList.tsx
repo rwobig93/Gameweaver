@@ -31,7 +31,7 @@ function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void })
 	const [gameId, setGameId] = useState<string | null>(null);
 	const { toast } = useToast();
 	const games = useQuery({
-		queryKey: [...queryKeys.catalogue.games(), "lookup"],
+		queryKey: [...queryKeys.catalog.games(), "lookup"],
 		queryFn: allGames,
 		enabled: open,
 	});
@@ -102,12 +102,12 @@ export function ProfileList() {
 	const client = useQueryClient();
 
 	const query = useQuery({
-		queryKey: listQueryKey(queryKeys.catalogue.profiles(), search),
+		queryKey: listQueryKey(queryKeys.catalog.profiles(), search),
 		queryFn: () => profilesApi.list(search),
 		placeholderData: keepPreviousData,
 	});
 	const games = useQuery({
-		queryKey: [...queryKeys.catalogue.games(), "lookup"],
+		queryKey: [...queryKeys.catalog.games(), "lookup"],
 		queryFn: allGames,
 	});
 	const gameById = new Map((games.data ?? []).map((game) => [game.id, game]));
@@ -159,7 +159,7 @@ export function ProfileList() {
 						<ImportExportDialog
 							subject="profile"
 							trigger={<Button intent="neutral">Import</Button>}
-							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalogue.profiles() })}
+							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalog.profiles() })}
 						/>
 						<CreateProfileDialog onCreated={(profileId) => void navigate({ to: "/profiles/$profileId", params: { profileId } })} />
 					</>

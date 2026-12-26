@@ -41,7 +41,7 @@ The reference implementation is [`crates/gw-testkit/src/bin/tls_smoke.rs`](../..
 | Windows x64 build | MSVC `cl` plus NASM, or the NASM objects shipped in the crate | MSVC plus the objects shipped in the crate |
 | Windows arm64 build | clang-cl required | clang required |
 | Build cost | Larger C code base; the cold debug build of `tls_smoke` took about 4 minutes on a developer machine | Smaller |
-| Licence | ISC, Apache-2.0, MIT, BSD-3-Clause combinations; all on the `deny.toml` allow list | Apache-2.0 AND ISC |
+| License | ISC, Apache-2.0, MIT, BSD-3-Clause combinations; all on the `deny.toml` allow list | Apache-2.0 AND ISC |
 
 Build complexity no longer separates the two: both need only a C compiler for musl, and both need clang for Windows arm64. The research note that aws-lc-sys needs CMake under cargo-zigbuild applied to older releases; the current non-FIPS build uses the `cc` builder and never needs CMake on Linux or Windows. aws-lc-rs wins on post-quantum key exchange, a FIPS path and active maintenance, at the cost of longer cold builds.
 

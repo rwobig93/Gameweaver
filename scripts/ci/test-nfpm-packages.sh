@@ -26,8 +26,8 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
 readonly OLD=1.2.0 NEW=1.3.0 RC=1.4.0-rc.1
-# The stand-in licence inventory every package must carry unchanged.
-readonly LICENSES_TEXT="stand-in third-party licence inventory"
+# The stand-in license inventory every package must carry unchanged.
+readonly LICENSES_TEXT="stand-in third-party license inventory"
 PASSED=0
 FAILED=0
 pass() { PASSED=$((PASSED + 1)); }
@@ -154,8 +154,8 @@ check_installed() { # kind version
     check "gw-steam.socket is installed" test -f /usr/lib/systemd/system/gw-steam.socket
     local package
     for package in server woven update-helper; do
-        expect_eq "$package licence inventory mode" "$(mode_of "/usr/share/doc/gameweaver-$package/THIRD_PARTY_LICENSES.md")" "644 root:root"
-        expect_eq "$package licence inventory" "$(cat "/usr/share/doc/gameweaver-$package/THIRD_PARTY_LICENSES.md")" "$LICENSES_TEXT"
+        expect_eq "$package license inventory mode" "$(mode_of "/usr/share/doc/gameweaver-$package/THIRD_PARTY_LICENSES.md")" "644 root:root"
+        expect_eq "$package license inventory" "$(cat "/usr/share/doc/gameweaver-$package/THIRD_PARTY_LICENSES.md")" "$LICENSES_TEXT"
     done
     check "server unit names /usr/bin" grep -qx 'ExecStart=/usr/bin/gw-server run --config /etc/gameweaver/server.toml' /usr/lib/systemd/system/gameweaver-server.service
     check "woven unit names /usr/bin" grep -qx 'ExecStart=/usr/bin/gw-woven run' /usr/lib/systemd/system/gameweaver-woven.service
@@ -184,7 +184,7 @@ run_deb() {
     pkg() { printf '%s/gameweaver-%s-%s-amd64.deb' "$dir" "$1" "$2"; }
     export DEBIAN_FRONTEND=noninteractive
     # The Ubuntu container image excludes /usr/share/doc from every install; drop that so the
-    # licence inventory under /usr/share/doc is unpacked as it is on a normal system.
+    # license inventory under /usr/share/doc is unpacked as it is on a normal system.
     rm -f /etc/dpkg/dpkg.cfg.d/excludes
     apt-get update -qq >/dev/null
     log_info "install $OLD with apt"
@@ -231,7 +231,7 @@ run_deb() {
     log_info "remove and purge"
     dpkg -r gameweaver-server gameweaver-woven gameweaver-update-helper >/dev/null || fail "dpkg -r"
     check_not "binaries are gone" test -e /usr/bin/gw-server
-    check_not "the licence inventory is gone" test -e /usr/share/doc/gameweaver-server/THIRD_PARTY_LICENSES.md
+    check_not "the license inventory is gone" test -e /usr/share/doc/gameweaver-server/THIRD_PARTY_LICENSES.md
     check_not "units are gone" test -e /usr/lib/systemd/system/gameweaver-server.service
     check_not "the bundle is gone" test -e /usr/share/gameweaver/woven-bundle
     check "config stays after remove" test -f /etc/gameweaver/server.toml

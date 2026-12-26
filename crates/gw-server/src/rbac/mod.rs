@@ -51,7 +51,7 @@ pub fn last_admin_error() -> ApiError {
     }
 }
 
-/// Inside `tx`: serialise with other changes that can reduce the Admins, then tell whether
+/// Inside `tx`: serialize with other changes that can reduce the Admins, then tell whether
 /// `user_id` is the only enabled account holding the Admin role.
 ///
 /// Every change that can remove an enabled Admin (taking the role, disabling or deleting the

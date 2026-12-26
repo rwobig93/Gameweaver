@@ -6,7 +6,7 @@ function memoryStorage(): Pick<Storage, "getItem" | "setItem"> {
 }
 
 describe("ChunkReloadGuard", () => {
-	it("recognises chunk load failures", () => {
+	it("recognizes chunk load failures", () => {
 		expect(ChunkReloadGuard.isChunkError(new TypeError("Failed to fetch dynamically imported module: /assets/a.js"))).toBe(true);
 		expect(ChunkReloadGuard.isChunkError(new Error("Importing a module script failed."))).toBe(true);
 		expect(ChunkReloadGuard.isChunkError(new Error("Session expired"))).toBe(false);

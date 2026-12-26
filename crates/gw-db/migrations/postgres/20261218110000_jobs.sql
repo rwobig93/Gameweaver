@@ -5,7 +5,7 @@ CREATE TABLE job_runs (
     job TEXT NOT NULL,
     started_at TEXT NOT NULL,
     finished_at TEXT,
-    outcome TEXT NOT NULL CHECK (outcome IN ('running', 'success', 'failed', 'timeout', 'cancelled', 'interrupted')),
+    outcome TEXT NOT NULL CHECK (outcome IN ('running', 'success', 'failed', 'timeout', 'canceled', 'interrupted')),
     message TEXT NOT NULL DEFAULT '',
     trigger_kind TEXT NOT NULL DEFAULT 'schedule' CHECK (trigger_kind IN ('schedule', 'manual'))
 );

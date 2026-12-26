@@ -16,7 +16,7 @@ use gw_protocol::browser::EventPayload;
 use gw_protocol::command::{Command, CommandKind};
 use gw_protocol::envelope::{Body, Envelope, Hello, RejectReason};
 use gw_protocol::event::{CommandResult, Event, Heartbeat, LogLevel, Outcome};
-use gw_protocol::version::PROTOCOL_VERSION;
+use gw_protocol::version::{MIN_PROTOCOL_RELEASE, PROTOCOL_VERSION};
 use gw_server::auth::{now, timestamp};
 use gw_server::events::Topic;
 use gw_server::http::tls;
@@ -510,6 +510,13 @@ async fn a_protocol_mismatch_gets_update_required() {
             }
         );
         hub.set_config(HubConfig::default());
+        // Woven 0.1.0 speaks protocol 1 only.
+        assert_eq!(
+            rejected(port, &host, hello(1, 1, "0.1.0")).await,
+            RejectReason::UpdateRequired {
+                min_version: MIN_PROTOCOL_RELEASE.into()
+            }
+        );
         assert_eq!(
             rejected(
                 port,

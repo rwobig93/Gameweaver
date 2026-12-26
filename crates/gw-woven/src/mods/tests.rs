@@ -246,7 +246,7 @@ impl RunEvents for Events {
         Box::pin(async { None })
     }
 
-    fn cancelled(&self) -> BoxFuture<'_, ()> {
+    fn canceled(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.cancel.cancelled())
     }
 

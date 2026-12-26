@@ -44,7 +44,7 @@ pub enum ServicePhase {
     Failed,
 }
 
-/// An admin's acknowledgement that the attempt has no automatic database rollback.
+/// An admin's acknowledgment that the attempt has no automatic database rollback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UpdateAck {
     /// Username of the admin.
@@ -88,7 +88,7 @@ pub struct UpdateState {
     /// The pre-update snapshot.
     #[serde(default)]
     pub db_snapshot: Option<DbSnapshot>,
-    /// Acknowledgement of an update without database rollback.
+    /// Acknowledgment of an update without database rollback.
     #[serde(default)]
     pub ack: Option<UpdateAck>,
     /// Applied migration level before the update.

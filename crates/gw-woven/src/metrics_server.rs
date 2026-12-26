@@ -427,7 +427,7 @@ fn is_connected(state: &ConnState) -> bool {
 }
 
 /// Queue the metrics of every running server each `interval` while a session is up, until
-/// `stop` is cancelled. Nothing is read or queued while the server is unreachable.
+/// `stop` is canceled. Nothing is read or queued while the server is unreachable.
 pub async fn run(
     outbox: OutboxWriter,
     state: StateStore,

@@ -40,7 +40,7 @@ function activity(over: Partial<Activity> = {}): Activity {
 		error_code: null,
 		actor_id: null,
 		target_id: null,
-		cancellable: false,
+		cancelable: false,
 		completed_after_expiry: false,
 		created_at: "2026-12-20T10:00:00Z",
 		started_at: null,

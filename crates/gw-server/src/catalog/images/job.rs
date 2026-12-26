@@ -12,7 +12,7 @@ use crate::settings::Settings;
 /// Name of the job.
 pub const NAME: &str = "games.images";
 const TIMEOUT: Duration = Duration::from_mins(35);
-/// The run ends by itself before [`TIMEOUT`], so a large catalogue is no failure.
+/// The run ends by itself before [`TIMEOUT`], so a large catalog is no failure.
 const WORK_TIME: Duration = Duration::from_mins(30);
 
 /// Keeps the server's copies of the game images up to date.

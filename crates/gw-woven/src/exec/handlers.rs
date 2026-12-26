@@ -1,8 +1,8 @@
 //! The handler registry: which code runs each command kind.
 //!
 //! A handler gets the typed [`CommandKind`] and a [`CommandContext`] and returns
-//! `Ok(data)` or a [`CommandError`]. It must watch [`CommandContext::cancelled`] and return
-//! [`CommandError::cancelled`] promptly when asked to stop, and report progress (or call
+//! `Ok(data)` or a [`CommandError`]. It must watch [`CommandContext::canceled`] and return
+//! [`CommandError::canceled`] promptly when asked to stop, and report progress (or call
 //! [`CommandContext::touch`]) at least once per command lease, or the watchdog fails it.
 //!
 //! `cancel` and `steam_guard_code` are handled by the executor itself. A kind without a
@@ -169,13 +169,13 @@ impl CommandContext {
         self.attempt
     }
 
-    /// Resolves when the command is cancelled, stalled or Woven stops.
-    pub fn cancelled(&self) -> WaitForCancellationFuture<'_> {
+    /// Resolves when the command is canceled, stalled or Woven stops.
+    pub fn canceled(&self) -> WaitForCancellationFuture<'_> {
         self.cancel.cancelled()
     }
 
     /// Whether the command was asked to stop.
-    pub fn is_cancelled(&self) -> bool {
+    pub fn is_canceled(&self) -> bool {
         self.cancel.is_cancelled()
     }
 
@@ -239,7 +239,7 @@ impl CommandContext {
     }
 
     /// The next Steam Guard code relayed for this command; `None` once the command is
-    /// cancelled.
+    /// canceled.
     pub async fn steam_guard_code(&self) -> Option<Sensitive<String>> {
         let mut codes = self.steam_guard.lock().await;
         tokio::select! {

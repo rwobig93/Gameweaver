@@ -9,7 +9,7 @@ describe("ThemeFile", () => {
 		expect(ThemeFile.parse(text)).toEqual({ ok: true, theme });
 	});
 
-	it("rejects a colour that is not #RRGGBB", () => {
+	it("rejects a color that is not #RRGGBB", () => {
 		for (const bad of ["red;}", "#12345", "#12345g", "url(x)", "#fff", ""]) {
 			const text = JSON.stringify({ ...ThemeFile.export(theme), theme: { ...theme, primary: bad } });
 			expect(ThemeFile.parse(text).ok, bad).toBe(false);
@@ -25,7 +25,7 @@ describe("ThemeFile", () => {
 		expect(ThemeFile.parse(" ".repeat(20_000)).ok).toBe(false);
 	});
 
-	it("keeps only known fields and lowercases colours", () => {
+	it("keeps only known fields and lowercases colors", () => {
 		const text = JSON.stringify({ ...ThemeFile.export(theme), theme: { ...theme, primary: "#AABBCC", extra: "<script>" } });
 		const result = ThemeFile.parse(text);
 		expect(result).toMatchObject({ ok: true, theme: { primary: "#aabbcc" } });

@@ -1,4 +1,4 @@
-//! Catalogue sharing: the changes window, partial export, import with per-game rejection and
+//! Catalog sharing: the changes window, partial export, import with per-game rejection and
 //! dry run, extra-argument stripping, the upstream job's signature handling and the allow and
 //! deny rows of every route.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -21,15 +21,15 @@ use gw_db::Db;
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_server::auth::{now, timestamp};
-use gw_server::catalogue::export::{Importer, RawBundle};
-use gw_server::catalogue::upstream_job::{MinisignKey, UpstreamError, UpstreamSync};
+use gw_server::catalog::export::{Importer, RawBundle};
+use gw_server::catalog::upstream_job::{MinisignKey, UpstreamError, UpstreamSync};
 use gw_server::notifications::Notifier;
 use gw_server::settings::Settings;
 use harness::with_each_backend;
 use serde_json::{Value, json};
 use woven_support::rig;
 
-const BASE: &str = "/api/v1/catalogue";
+const BASE: &str = "/api/v1/catalog";
 const OLD: &str = "2020-01-01T00:00:00.000Z";
 
 fn definition() -> Value {
@@ -77,7 +77,7 @@ fn steam(slug: &str, name: &str, server_app_id: i64) -> Value {
 
 fn bundle(games: &[Value]) -> Value {
     json!({
-        "format": "gameweaver-catalogue", "schema_version": 1,
+        "format": "gameweaver-catalog", "schema_version": 1,
         "generated_at": "2026-01-01T00:00:00.000Z", "source_instance": "test", "games": games,
     })
 }
@@ -183,7 +183,7 @@ async fn changes_default_to_the_last_26_hours() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(body["format"], "gameweaver-catalogue");
+        assert_eq!(body["format"], "gameweaver-catalog");
         assert_eq!(body["schema_version"], 1);
         assert_eq!(slugs(&body), ["recent"]);
         let (_, wide) = call(
@@ -386,11 +386,11 @@ async fn routes_allow_deny_and_enforce_the_public_switch() {
             case(m, p, who, Relation::Own, expect)
         };
         let (changes, export, bad_export, import, dry) = (
-            "/api/v1/catalogue/changes",
-            "/api/v1/catalogue/export",
-            "/api/v1/catalogue/export?games=Not%20A%20Slug",
-            "/api/v1/catalogue/import",
-            "/api/v1/catalogue/import?dry_run=true",
+            "/api/v1/catalog/changes",
+            "/api/v1/catalog/export",
+            "/api/v1/catalog/export?games=Not%20A%20Slug",
+            "/api/v1/catalog/import",
+            "/api/v1/catalog/import?dry_run=true",
         );
         let mut cases: Vec<Case> = Vec::new();
         for path in [changes, export] {
@@ -444,7 +444,7 @@ async fn routes_allow_deny_and_enforce_the_public_switch() {
 }
 
 async fn set_public(settings: &Settings, on: bool) {
-    let change = BTreeMap::from([("catalogue.public_export".to_owned(), json!(on))]);
+    let change = BTreeMap::from([("catalog.public_export".to_owned(), json!(on))]);
     let prepared = settings.prepare(&change).map_err(|_| ()).unwrap();
     settings.apply(prepared, None).await.unwrap();
 }
@@ -573,7 +573,7 @@ async fn the_upstream_imports_signed_bundles_and_refuses_bad_signatures() {
             .await
             .unwrap();
         assert_eq!(notes.items.len(), 2, "one notification per refusal");
-        assert_eq!(notes.items[0].title, "Catalogue upstream refused");
+        assert_eq!(notes.items[0].title, "Catalog upstream refused");
 
         mock.0.lock().unwrap().1 = signer.sign(&body);
         let report = sync.fetch_and_import(&base, Some(&key), OLD).await.unwrap();
@@ -657,7 +657,7 @@ async fn imports_accept_bodies_up_to_the_import_limit_only() {
             StatusCode::OK
         );
 
-        let change = BTreeMap::from([("catalogue.max_import_bytes".to_owned(), json!(4 * MIB))]);
+        let change = BTreeMap::from([("catalog.max_import_bytes".to_owned(), json!(4 * MIB))]);
         let prepared = settings.prepare(&change).map_err(|_| ()).unwrap();
         settings.apply(prepared, None).await.unwrap();
         assert_eq!(

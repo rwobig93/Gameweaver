@@ -27,7 +27,7 @@ pub enum JournalStatus {
     /// Finished with an error.
     Failed,
     /// Stopped by a cancel request before it finished.
-    Cancelled,
+    Canceled,
 }
 
 impl JournalStatus {
@@ -37,7 +37,7 @@ impl JournalStatus {
             Self::Running => "running",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
+            Self::Canceled => "canceled",
         }
     }
 
@@ -47,7 +47,7 @@ impl JournalStatus {
             "running" => Ok(Self::Running),
             "succeeded" => Ok(Self::Succeeded),
             "failed" => Ok(Self::Failed),
-            "cancelled" => Ok(Self::Cancelled),
+            "canceled" => Ok(Self::Canceled),
             other => Err(StateError::invalid(
                 "command status",
                 format!("unknown status `{other}`"),
@@ -57,7 +57,7 @@ impl JournalStatus {
 
     /// Whether the command has finished.
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Failed | Self::Cancelled)
+        matches!(self, Self::Succeeded | Self::Failed | Self::Canceled)
     }
 }
 
@@ -234,10 +234,10 @@ impl CommandJournal {
         Ok(changed > 0)
     }
 
-    /// Forget every acknowledgement, so all retained results count as unacknowledged again;
+    /// Forget every acknowledgment, so all retained results count as unacknowledged again;
     /// used after the server restored its database and may have lost any of them. Returns
     /// how many rows changed.
-    pub async fn reset_acknowledgements(&self) -> Result<u64, StateError> {
+    pub async fn reset_acknowledgments(&self) -> Result<u64, StateError> {
         let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
             "UPDATE command_journal SET acked_at = NULL \

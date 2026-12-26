@@ -24,7 +24,7 @@ use super::files::{FileFormat, FileStore, HashAlgo, StoreError, clean_filename, 
 use super::selectors::{Body, Selector};
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
 use crate::auth::{now, timestamp};
-use crate::catalogue::source::{CheckFuture, SourceError, VersionInfo, VersionSource};
+use crate::catalog::source::{CheckFuture, SourceError, VersionInfo, VersionSource};
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
@@ -192,7 +192,7 @@ fn host_entry(text: &str) -> Result<String, String> {
 }
 
 impl CheckSetup {
-    /// Validate and normalise: lower-case hosts, parsable selectors, an acceptable URL on an
+    /// Validate and normalize: lower-case hosts, parsable selectors, an acceptable URL on an
     /// allowed host, and what `auto_fetch` needs.
     pub fn validated(mut self) -> Result<Self, String> {
         if self.allowed_download_hosts.is_empty() || self.allowed_download_hosts.len() > MAX_HOSTS {

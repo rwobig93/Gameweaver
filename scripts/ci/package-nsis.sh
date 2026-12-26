@@ -20,7 +20,7 @@
 #
 # Env:
 #   REQUIRE_SIGNED_BUNDLE   1 refuses a bundle dir without woven-bundle.json.minisig2
-#   GW_THIRD_PARTY_LICENSES licence inventory installed next to the binaries as THIRD_PARTY_LICENSES.md;
+#   GW_THIRD_PARTY_LICENSES license inventory installed next to the binaries as THIRD_PARTY_LICENSES.md;
 #                           default dist/THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh)
 #   SOURCE_DATE_EPOCH       timestamp of every packaged file; default the HEAD commit time
 #

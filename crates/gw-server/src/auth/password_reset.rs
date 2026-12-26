@@ -2,7 +2,7 @@
 //!
 //! `POST /api/v1/auth/forgot` answers before it looks anything up, so neither the response
 //! nor its timing depends on whether the address belongs to an account. The lookup, the
-//! token and the email run afterwards in the background and happen only for an existing,
+//! token and the email run afterward in the background and happen only for an existing,
 //! enabled account with a confirmed address while SMTP is verified. The link redeems through
 //! the existing `POST /api/v1/auth/reset`, which sets the password and ends every session.
 
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gw_db::repo::users::{ResetTokenRow, SqlUserRepo, UserKind, UserRepo};
 
-use super::accounts::normalise_email;
+use super::accounts::normalize_email;
 use super::email_tokens::{email_handle, limit_key, mail_error};
 use super::throttle::Scope;
 use super::{AuthError, OpaqueToken, now, timestamp};
@@ -48,7 +48,7 @@ impl<'a> PasswordResets<'a> {
         auth.throttle
             .hit_ip(Scope::Mail, ip)
             .map_err(|retry_after| AuthError::Throttled { retry_after })?;
-        let email = normalise_email(raw_email)?;
+        let email = normalize_email(raw_email)?;
         if auth.mail_limits.reset.hit(&limit_key(&email)).is_err() {
             return Ok(());
         }

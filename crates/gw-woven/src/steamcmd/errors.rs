@@ -72,9 +72,9 @@ pub enum SteamError {
     /// Local I/O or state failed.
     #[error("{0}")]
     Io(String),
-    /// The command was cancelled.
-    #[error("the command was cancelled")]
-    Cancelled,
+    /// The command was canceled.
+    #[error("the command was canceled")]
+    Canceled,
 }
 
 impl SteamError {
@@ -102,7 +102,7 @@ impl SteamError {
             Self::Unavailable(_) => "steamcmd_unavailable",
             Self::Runtime(_) => codes::RUNTIME_FAILED,
             Self::Io(_) => "io",
-            Self::Cancelled => codes::CANCELLED,
+            Self::Canceled => codes::CANCELED,
         }
     }
 
@@ -114,8 +114,8 @@ impl SteamError {
 
 impl From<SteamError> for CommandError {
     fn from(error: SteamError) -> Self {
-        if error == SteamError::Cancelled {
-            return Self::cancelled();
+        if error == SteamError::Canceled {
+            return Self::canceled();
         }
         Self::new(error.code(), error.to_string())
     }
@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn prompts_are_recognised_without_a_line_break() {
+    fn prompts_are_recognized_without_a_line_break() {
         assert!(is_guard_prompt("Two-factor code:"));
         assert!(is_guard_prompt("Steam Guard code: "));
         assert!(!is_guard_prompt("Logging in user 'x'"));
@@ -415,10 +415,10 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_becomes_a_cancelled_result() {
+    fn canceled_becomes_a_canceled_result() {
         assert_eq!(
-            CommandError::from(SteamError::Cancelled),
-            CommandError::cancelled()
+            CommandError::from(SteamError::Canceled),
+            CommandError::canceled()
         );
         let failed = CommandError::from(SteamError::NoSubscription(10));
         assert_eq!(failed.code, "steam_no_subscription");

@@ -86,7 +86,7 @@ describe("ThemeProvider", () => {
 		expect(onPersist).toHaveBeenCalledWith({ theme: "darker" });
 	});
 
-	it("applies custom colours from the account and ignores a bad cache", () => {
+	it("applies custom colors from the account and ignores a bad cache", () => {
 		window.localStorage.setItem("gw.custom-themes", JSON.stringify({ "custom-1": { primary: "red;}" } }));
 		window.localStorage.setItem("gw.theme", "custom-1");
 		render(

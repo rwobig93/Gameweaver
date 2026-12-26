@@ -1,5 +1,5 @@
 @layer components {
-	/* Centred against the dismiss button, which is taller than a line of text */
+	/* Centered against the dismiss button, which is taller than a line of text */
 	.banner > svg {
 		align-self: center;
 	}

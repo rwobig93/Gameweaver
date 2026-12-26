@@ -737,7 +737,7 @@ fn coded(status: StatusCode, code: &'static str, message: impl Into<String>) -> 
 }
 
 /// Checks a path from a request: `""` (only where `allow_root`) or a valid relative path.
-/// Returns it normalised to `/` separators.
+/// Returns it normalized to `/` separators.
 pub fn check_path(path: &str, allow_root: bool) -> Result<String, ApiError> {
     if path.is_empty() && allow_root {
         return Ok(String::new());
@@ -910,7 +910,7 @@ pub fn failure(code: &str, message: String) -> ApiError {
         "not_installed" | "unknown_server" => (S::CONFLICT, "not_installed"),
         "transfer_unavailable" => (S::CONFLICT, "transfer_unavailable"),
         "unsupported_command" => (S::CONFLICT, "unsupported_on_host"),
-        "cancelled" => (S::CONFLICT, "cancelled"),
+        "canceled" => (S::CONFLICT, "canceled"),
         "expired" => (S::GATEWAY_TIMEOUT, "host_timeout"),
         _ => (S::BAD_GATEWAY, "host_error"),
     };

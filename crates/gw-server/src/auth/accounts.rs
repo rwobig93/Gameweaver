@@ -32,7 +32,7 @@ const MAX_EMAIL: usize = 254;
 
 /// Case-fold and validate a username: 2 to 64 of `a-z 0-9 . _ -`, starting with a letter or
 /// digit. ASCII only, so look-alike characters cannot imitate another account.
-pub fn normalise_username(raw: &str) -> Result<String, AuthError> {
+pub fn normalize_username(raw: &str) -> Result<String, AuthError> {
     let name = raw.trim().to_ascii_lowercase();
     let valid = (2..=MAX_USERNAME).contains(&name.len())
         && name
@@ -52,7 +52,7 @@ pub fn normalise_username(raw: &str) -> Result<String, AuthError> {
 }
 
 /// Case-fold and validate an email address: one `@`, a dotted domain, no spaces or controls.
-pub fn normalise_email(raw: &str) -> Result<String, AuthError> {
+pub fn normalize_email(raw: &str) -> Result<String, AuthError> {
     let email = raw.trim().to_lowercase();
     let valid = email.len() <= MAX_EMAIL
         && !email.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -512,16 +512,16 @@ mod tests {
 
     #[test]
     fn usernames_are_folded_and_restricted() {
-        assert_eq!(normalise_username("  Alice.B ").unwrap(), "alice.b");
+        assert_eq!(normalize_username("  Alice.B ").unwrap(), "alice.b");
         for bad in ["a", "-lead", "has space", "ünicode", "a@b", &"x".repeat(65)] {
-            assert!(normalise_username(bad).is_err(), "{bad}");
+            assert!(normalize_username(bad).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn emails_are_folded_and_checked() {
         assert_eq!(
-            normalise_email(" Alice@Example.COM ").unwrap(),
+            normalize_email(" Alice@Example.COM ").unwrap(),
             "alice@example.com"
         );
         for bad in [
@@ -533,7 +533,7 @@ mod tests {
             "a@.com",
             "a@com.",
         ] {
-            assert!(normalise_email(bad).is_err(), "{bad}");
+            assert!(normalize_email(bad).is_err(), "{bad}");
         }
     }
 }

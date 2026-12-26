@@ -12,7 +12,7 @@ export interface AuthPageProps {
 	children: ReactNode;
 }
 
-/** Centred card for the pages shown without a session; children render below the heading in order. */
+/** Centered card for the pages shown without a session; children render below the heading in order. */
 export function AuthPage({ heading, width = "narrow", children }: AuthPageProps) {
 	return (
 		<Main>

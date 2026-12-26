@@ -1,5 +1,5 @@
 //! The ledger operations: every balance change is one signed ledger row plus a conditional
-//! update of the materialised balance, in the caller's transaction.
+//! update of the materialized balance, in the caller's transaction.
 //!
 //! The operations that take a [`Tx`] must run inside a transaction that is rolled back when
 //! they fail: a failed debit leaves nothing behind, but a later error in the same

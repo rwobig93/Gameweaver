@@ -144,7 +144,7 @@ repo_suite!(
         }
         let heads = repo.queued_heads(&host, 10).await.unwrap();
         assert_eq!(ids(&heads), vec![a1.id.clone(), b1.id.clone()]);
-        let free = repo.queued_unserialised(&host, 10).await.unwrap();
+        let free = repo.queued_unserialized(&host, 10).await.unwrap();
         assert_eq!(ids(&free), vec![console.id.clone(), update.id.clone()]);
 
         assert_eq!(
@@ -360,7 +360,7 @@ repo_suite!(finished_commands_are_purged_by_age, |db: Db| async move {
     for state in [
         states::SUCCEEDED,
         states::FAILED,
-        states::CANCELLED,
+        states::CANCELED,
         states::EXPIRED,
     ] {
         let row = command(&host, Some(&new_id()), "server_start", true);

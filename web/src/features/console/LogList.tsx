@@ -15,7 +15,7 @@ export interface LogListProps {
 	items: readonly ConsoleItem[];
 	/** Accessible name of the log region. */
 	label: string;
-	/** DOM id of the log region, so a neighbouring control can move focus to it. */
+	/** DOM id of the log region, so a neighboring control can move focus to it. */
 	id?: string;
 	/** Items ever received; lets "Jump to latest" count past the buffer cap. Defaults to `items.length`. */
 	total?: number;

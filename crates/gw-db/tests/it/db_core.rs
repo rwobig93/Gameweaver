@@ -1,4 +1,4 @@
-//! Behaviour of the database layer on every available backend.
+//! Behavior of the database layer on every available backend.
 #![allow(clippy::expect_used)]
 
 use crate::harness;
@@ -71,6 +71,38 @@ async fn future_migration_is_refused() {
             Err(DbError::SchemaNewer { version }) => assert_eq!(version, 99_999_999_999_999),
             other => panic!("expected SchemaNewer, got {other:?}"),
         }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_with_a_replaced_schema_is_refused_and_left_unchanged() {
+    with_each_backend(|db, _| async move {
+        // The first migration differs and the newest is still pending, as after an update
+        // from a release whose migrations were replaced.
+        let sqlite_checksum = "UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = (SELECT MIN(version) FROM _sqlx_migrations)";
+        let pg_checksum = "UPDATE _sqlx_migrations SET checksum = '\\x00'::bytea WHERE version = (SELECT MIN(version) FROM _sqlx_migrations)";
+        exec(
+            &db,
+            match &db {
+                Db::Sqlite(_) => sqlite_checksum,
+                Db::Postgres(_) => pg_checksum,
+            },
+        )
+        .await;
+        exec(
+            &db,
+            "DELETE FROM _sqlx_migrations WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)",
+        )
+        .await;
+        let recorded = count(&db, "_sqlx_migrations").await;
+
+        let error = db.migrate().await.expect_err("a replaced schema is refused");
+        assert!(matches!(error, DbError::SchemaReplaced { .. }), "{error}");
+        let text = error.to_string();
+        assert!(text.contains("a fresh installation with a new database is needed"), "{text}");
+        assert!(!text.contains('\n'), "{text}");
+        assert_eq!(count(&db, "_sqlx_migrations").await, recorded);
     })
     .await;
 }

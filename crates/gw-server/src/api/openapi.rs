@@ -56,7 +56,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::game_files::Doc::openapi());
     doc.merge(super::profiles::Doc::openapi());
     doc.merge(super::steam::Doc::openapi());
-    doc.merge(super::catalogue_export::Doc::openapi());
+    doc.merge(super::catalog_export::Doc::openapi());
     doc.merge(super::builtins::Doc::openapi());
     doc.merge(super::portable::Doc::openapi());
     doc.merge(super::servers::Doc::openapi());
@@ -163,7 +163,7 @@ fn accept_bearer(doc: &mut utoipa::openapi::OpenApi) {
     }
 }
 
-/// The document serialised once; `None` when serialisation failed.
+/// The document serialized once; `None` when serialization failed.
 static SPEC: LazyLock<Option<String>> = LazyLock::new(|| serde_json::to_string(&document()).ok());
 
 /// The document as pretty JSON with a trailing newline, the form committed for the web client.
@@ -290,7 +290,7 @@ async fn spec(State(state): State<AppState>, mut parts: Parts) -> Result<Respons
         crate::auth::mfa::gate(&state, &authz, crate::auth::mfa::MfaAllowance::Complete).await?;
     }
     let body = SPEC.as_deref().ok_or_else(|| {
-        ApiError::internal(anyhow::anyhow!("the OpenAPI document does not serialise"))
+        ApiError::internal(anyhow::anyhow!("the OpenAPI document does not serialize"))
     })?;
     Ok((
         [

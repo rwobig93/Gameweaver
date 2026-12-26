@@ -4,7 +4,7 @@
 #   - web:build: merge requests, main and develop pushes, web runs; builds web/dist once and
 #     passes it on as an artifact (gw-server embeds it, so every Linux build needs it)
 #   - build:linux-smoke: merge requests that change build inputs (manual on the others); x86_64
-#     musl only, unoptimised smoke profile, without cargo-auditable
+#     musl only, unoptimized smoke profile, without cargo-auditable
 #   - build:linux: develop pushes and web runs (not the release dry run); both musl targets with
 #     cargo-auditable and the snapshot profile
 #   - build:linux-release: main pushes and the release dry run (release.yml); both musl targets on
@@ -75,10 +75,10 @@ web:build:
     expire_in: 1 week
 
 # The release build path (cargo-zigbuild, static musl, version stamp, embedded web bundle, the
-# binary checks) without optimisation. test:rust already compiles and links every workspace binary
+# binary checks) without optimization. test:rust already compiles and links every workspace binary
 # natively for the musl host, so the smoke build adds the zig toolchain and build-linux.sh, which
 # only change with the inputs listed below; it is manual on other merge requests, and every develop
-# push builds the optimised binaries for both targets. Nothing writes the smoke cache key, so the
+# push builds the optimized binaries for both targets. Nothing writes the smoke cache key, so the
 # build is cold: only the registry cache can hit.
 build:linux-smoke:
   extends: [.build-linux, .interruptible]
@@ -126,7 +126,7 @@ build:linux:
   script:
     - bash scripts/ci/build-linux.sh "$TARGET" --profile snapshot
 
-# Clean build for releases: pinned image, no cache in or out, never cancelled by a new commit.
+# Clean build for releases: pinned image, no cache in or out, never canceled by a new commit.
 build:linux-release:
   extends: [.build-linux]
   image: $PIPELINE_IMAGE_DIGEST

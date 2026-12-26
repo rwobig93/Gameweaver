@@ -21,7 +21,9 @@ impl Db {
     /// Apply pending migrations; applying twice is a no-op.
     ///
     /// Fails with [`DbError::SchemaNewer`] when the database records a migration this
-    /// binary does not embed, so an older server never runs on a newer schema. On
+    /// binary does not embed, so an older server never runs on a newer schema, and with
+    /// [`DbError::SchemaReplaced`] when a recorded migration differs from the embedded one.
+    /// Recorded migrations are compared before the first pending one runs. On
     /// PostgreSQL the schema is created first and the migrations table lives inside it.
     pub async fn migrate(&self) -> Result<(), DbError> {
         match self {

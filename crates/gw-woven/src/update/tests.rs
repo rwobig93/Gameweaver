@@ -387,7 +387,7 @@ impl UpdateContext for Ctx {
 
     fn touch(&self) {}
 
-    fn is_cancelled(&self) -> bool {
+    fn is_canceled(&self) -> bool {
         false
     }
 

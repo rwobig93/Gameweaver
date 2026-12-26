@@ -95,7 +95,7 @@ Woven (`gw-woven`) is the host service. This page maps its modules and covers lo
 | `woven.db` | `servers` (with `desired_state`), `outbox`, `local_secrets`, `settings`, `server_mods` | snapshotted and restored (call `StateStore::checkpoint_woven` before copying so the copy is one complete file) |
 | `runtime.db` | `server_runtime`, `server_step_runtime`, `runtime_secrets`, `command_journal`, `host_boot`, `server_reconcile` | never touched: game servers keep running through a rollback |
 
-Both files are created as owner-only before SQLite opens them and the protection is re-checked on every open (the same Unix mode and Windows ACL rules as the identity files); a file that others can read stops Woven. Secrets are sealed with AES-256-GCM, bound to their table and name, under `identity/local.key`. Woven refuses to start when the key is missing but sealed secrets exist, instead of silently making a new key. `runtime.db` follows the additive-only schema contract in [ADR 0003](adr/0003-persistent-game-processes.md#runtime-state-schema-contract); a test lints every migration in `migrations/runtime/`.
+Both files are created as owner-only before SQLite opens them and the protection is re-checked on every open (the same Unix mode and Windows ACL rules as the identity files); a file that others can read stops Woven. Secrets are sealed with AES-256-GCM, bound to their table and name, under `identity/local.key`. Woven refuses to start when the key is missing but sealed secrets exist, instead of silently making a new key. It also refuses a file whose recorded migrations differ from the embedded ones, such as the state of 0.1.0, with `StateError::Replaced` and leaves it unchanged. `runtime.db` follows the additive-only schema contract in [ADR 0003](adr/0003-persistent-game-processes.md#runtime-state-schema-contract); a test lints every migration in `migrations/runtime/`.
 
 - `ServerRecord::definition` parses the stored definition; the executor re-validates it on load, and a stored definition that is not a JSON object is refused
 - The outbox is delivered in id order, which survives restarts, and holds at most 10 000 rows: it drops the oldest metrics, then events, never command results
@@ -134,7 +134,7 @@ Both files are created as owner-only before SQLite opens them and the protection
 
 ### Renewal
 
-A background loop renews at two thirds of the certificate's lifetime plus an hour (the server refuses earlier with `renewal_not_due`), retrying every 15 minutes while it fails and checking hourly otherwise. Renewal generates a new key. Because the key and the certificate are two files, the swap is staged: the new key is written as `client.key.new` before the request, the new certificate as `client.crt.new` after it, then the CA bundle is replaced and the two are renamed key first. At start-up `renew::recover` keeps whichever pair matches, so a crash at any point leaves a usable identity. One process-wide lock serialises the swap with identity loads.
+A background loop renews at two thirds of the certificate's lifetime plus an hour (the server refuses earlier with `renewal_not_due`), retrying every 15 minutes while it fails and checking hourly otherwise. Renewal generates a new key. Because the key and the certificate are two files, the swap is staged: the new key is written as `client.key.new` before the request, the new certificate as `client.crt.new` after it, then the CA bundle is replaced and the two are renamed key first. At start-up `renew::recover` keeps whichever pair matches, so a crash at any point leaves a usable identity. One process-wide lock serializes the swap with identity loads.
 
 ## Executor
 
@@ -187,7 +187,7 @@ Every command kind and where Woven handles it. Kinds marked "none" have no regis
 A handler (`Handler` or `HandlerRegistry::register_fn`) receives the typed `CommandKind` and a `CommandContext`, and returns `Ok(Option<ResultData>)` or a `CommandError { code, message }`. Register handlers by adding one line to `HandlerRegistry::builtin` in `src/exec/handlers.rs`.
 
 - `ctx.progress(phase, percent, message)` queues a `progress` frame and resets the watchdog; `ctx.touch()` resets it without telling the server
-- `ctx.cancelled()` fires on `cancel`, on a stall and when Woven stops; handlers return `CommandError::cancelled()` then
+- `ctx.canceled()` fires on `cancel`, on a stall and when Woven stops; handlers return `CommandError::canceled()` then
 - `ctx.steam_guard_code()` waits for a code relayed by a `steam_guard_code` command naming this command
 
 Each command runs in a task of one `JoinSet`, so every path ends in exactly one result:
@@ -196,13 +196,13 @@ Each command runs in a task of one `JoinSet`, so every path ends in exactly one 
 | --- | --- |
 | The handler returned data | `succeeded` |
 | The handler returned an error | `failed` with its code (an invalid code becomes `handler_error`; messages are cut to 4 KiB) |
-| The handler returned `cancelled` after a `cancel` | `cancelled` |
+| The handler returned `canceled` after a `cancel` | `canceled` |
 | The task panicked | `failed` `woven_task_crashed` (the panic payload is not logged) |
-| No progress for longer than the command's lease | `failed` `command_stalled`; the handler is cancelled, then aborted after the grace |
-| A cancelled handler did not return within the grace (10 s) | aborted; `cancelled` |
+| No progress for longer than the command's lease | `failed` `command_stalled`; the handler is canceled, then aborted after the grace |
+| A canceled handler did not return within the grace (10 s) | aborted; `canceled` |
 | The result breaks a protocol limit | `failed` `invalid_result` |
 
-`cancel {command_id}` stops its target and waits for it to end, so the target's `cancelled` result is queued before the cancel's own `succeeded`. A target that is unknown or already finished is ignored and the cancel still succeeds.
+`cancel {command_id}` stops its target and waits for it to end, so the target's `canceled` result is queued before the cancel's own `succeeded`. A target that is unknown or already finished is ignored and the cancel still succeeds.
 
 Every result is journaled first, then queued in the outbox. On start, `Executor::recover` answers every journal row left open by the last run with `failed` `woven_restarted`, except `woven_update`, which the server settles from the next `hello`; it also queues any unacknowledged journal result missing from the outbox (a crash between the two writes, or a `woven.db` restored by an update rollback). On stop, running tasks are aborted without a result, so the next start reports them. Game servers are not affected: only command tasks end.
 

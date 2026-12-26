@@ -354,8 +354,8 @@ impl Handler for ConfigApply {
 
             let mut outcomes = Vec::with_capacity(files.len());
             for file in files {
-                if ctx.is_cancelled() {
-                    return Err(CommandError::cancelled());
+                if ctx.is_canceled() {
+                    return Err(CommandError::canceled());
                 }
                 ctx.touch();
                 let worker = this.clone();

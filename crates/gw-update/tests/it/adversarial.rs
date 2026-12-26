@@ -421,7 +421,7 @@ fn matching_hash_with_a_different_size_and_matching_size_with_another_hash_are_r
     assert!(matches!(err, DownloadError::HashMismatch), "{err}");
     assert!(entries(dir.path()).is_empty());
 
-    // A dropped stager (a failed or cancelled transfer) removes its partial file.
+    // A dropped stager (a failed or canceled transfer) removes its partial file.
     let mut stager = Stager::new(&a, dir.path(), DownloadLimits::default()).unwrap();
     stager.write(&content[..4]).unwrap();
     drop(stager);

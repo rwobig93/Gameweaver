@@ -57,7 +57,7 @@ The check refuses private addresses unless the host is in **Allowed private host
 Gameweaver ships a Minecraft Java definition. There is no button for it yet. With an [API token](api.md) that has `game.manage`:
 
 ```bash
-curl -X POST "https://gameweaver.example.com/api/v1/catalogue/builtins/minecraft-java" \
+curl -X POST "https://gameweaver.example.com/api/v1/catalog/builtins/minecraft-java" \
   -H "Authorization: Bearer <token>"
 ```
 
@@ -81,7 +81,7 @@ Install Java on every host that runs the game. Woven does not install it
 
 Check with `java -version`. Woven must also know where Java is: `[runtime.interpreters] java` in `woven.toml`
 
-### Licence
+### License
 
 Read the [Minecraft EULA](https://www.minecraft.net/en-us/eula). You accept it per server. Until then `eula.txt` says `eula=false` and Minecraft exits at start
 
@@ -96,7 +96,7 @@ An update replaces only the files the new version contains. Worlds, saves and se
 | Code | Fix |
 | --- | --- |
 | `no_game_file` | Upload a file and make it current |
-| `acceptance_required` | Accept the game's licence for the server |
+| `acceptance_required` | Accept the game's license for the server |
 | `install_target_unknown` | The game definition must name exactly one program for a single-file version |
 | `definition_invalid` | Fix the errors in the server's profiles |
 | `java_missing`, `java_too_old` | Install the Java version the game needs and set it in `woven.toml` |

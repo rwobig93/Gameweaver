@@ -4,7 +4,7 @@
 #
 # Usage: scripts/ci/build-linux.sh <target> [--smoke | --profile <dist|snapshot>]
 #   target     x86_64-unknown-linux-musl | aarch64-unknown-linux-musl
-#   --smoke    the unoptimised smoke profile with plain `cargo zigbuild` instead of
+#   --smoke    the unoptimized smoke profile with plain `cargo zigbuild` instead of
 #              `cargo auditable zigbuild` (merge request build check)
 #   --profile  cargo profile of the release binaries: dist (default, thin LTO, 16 codegen units, releases) or
 #              snapshot (workspace crates at opt-level 1, no LTO, develop snapshots)

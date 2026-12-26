@@ -54,7 +54,7 @@ pub trait ReadinessProbe: Send + Sync {
 pub struct AppState {
     /// The loaded configuration.
     pub config: Arc<ServerConfig>,
-    /// Cancelled on SIGTERM or Ctrl+C; background tasks stop when it fires.
+    /// Canceled on SIGTERM or Ctrl+C; background tasks stop when it fires.
     pub shutdown: CancellationToken,
     /// Resolver for the client address of a request.
     pub client_ip: Arc<ClientIpResolver>,
@@ -93,7 +93,7 @@ pub struct AppState {
     /// tests and on installs without it.
     pub updates: Option<Arc<crate::updates::UpdateService>>,
     /// The server's own copies of game images.
-    pub game_images: Arc<crate::catalogue::images::GameImages>,
+    pub game_images: Arc<crate::catalog::images::GameImages>,
 }
 
 impl AppState {
@@ -102,7 +102,7 @@ impl AppState {
         let client_ip = ClientIpResolver::new(config.http.trusted_proxies.clone());
         let spa = SpaAssets::new(config.http.web_dir.as_deref());
         let auth = AuthState::new(&config);
-        let game_images = crate::catalogue::images::GameImages::new(&config.paths.data_dir);
+        let game_images = crate::catalog::images::GameImages::new(&config.paths.data_dir);
         Self {
             auth: Arc::new(auth),
             config: Arc::new(config),
@@ -287,32 +287,32 @@ const ROUTE_BODY_LIMITS: [RouteBodyLimit; 7] = [
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "profiles"],
-        setting: Some(crate::catalogue::profiles::MAX_FILE_BYTES_SETTING),
-        default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
+        setting: Some(crate::catalog::profiles::MAX_FILE_BYTES_SETTING),
+        default: crate::catalog::profiles::DEFAULT_MAX_FILE_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "profiles", "preview"],
-        setting: Some(crate::catalogue::profiles::MAX_FILE_BYTES_SETTING),
-        default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
+        setting: Some(crate::catalog::profiles::MAX_FILE_BYTES_SETTING),
+        default: crate::catalog::profiles::DEFAULT_MAX_FILE_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::PATCH,
         path: &["", "api", "v1", "profiles", "{}"],
-        setting: Some(crate::catalogue::profiles::MAX_FILE_BYTES_SETTING),
-        default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
+        setting: Some(crate::catalog::profiles::MAX_FILE_BYTES_SETTING),
+        default: crate::catalog::profiles::DEFAULT_MAX_FILE_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::POST,
-        path: &["", "api", "v1", "catalogue", "import"],
-        setting: Some(crate::catalogue::export::MAX_IMPORT_SETTING),
-        default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
+        path: &["", "api", "v1", "catalog", "import"],
+        setting: Some(crate::catalog::export::MAX_IMPORT_SETTING),
+        default: crate::catalog::export::DEFAULT_MAX_IMPORT_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "portable", "import"],
-        setting: Some(crate::catalogue::export::MAX_IMPORT_SETTING),
-        default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
+        setting: Some(crate::catalog::export::MAX_IMPORT_SETTING),
+        default: crate::catalog::export::DEFAULT_MAX_IMPORT_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::PUT,

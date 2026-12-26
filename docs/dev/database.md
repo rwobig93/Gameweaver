@@ -8,7 +8,7 @@ Audience: developers and coding agents working on `crates/gw-db` or on code that
 
 `Db::connect(&DbConfig)` selects the backend from the URL scheme (`sqlite://<path>` or `postgres://...`). `Db::migrate()` applies the embedded migrations. The server runs both at startup and exits with a readable error if either fails.
 
-| Backend | Behaviour |
+| Backend | Behavior |
 | --- | --- |
 | SQLite | WAL, `busy_timeout` 5 seconds, `foreign_keys` on, one writer connection plus a query-only read pool, database file created with mode 0600 on Unix (WAL files inherit it) |
 | PostgreSQL | TLS required unless the URL says `sslmode=disable`; `prefer` and `allow` are rejected; all objects live in the `gameweaver` schema |
@@ -17,7 +17,7 @@ Connection URLs can carry passwords. `DbConfig` redacts the URL in `Debug` outpu
 
 ## PostgreSQL schema
 
-Every object, including the `_sqlx_migrations` table, lives in one schema (`gameweaver` by default, `DbConfig::pg_schema`). The schema is created before the first migration and `search_path` is set to it on every connection, so restores drop and recreate that schema without touching other schemas in the database. The migrator looks the schema up in `pg_namespace` and only runs `CREATE SCHEMA` when it is missing, so `CREATE` on the database is needed only on the first start; afterwards owning the schema is enough. The schema name is validated as `[a-z_][a-z0-9_]{0,62}` because it is interpolated into DDL.
+Every object, including the `_sqlx_migrations` table, lives in one schema (`gameweaver` by default, `DbConfig::pg_schema`). The schema is created before the first migration and `search_path` is set to it on every connection, so restores drop and recreate that schema without touching other schemas in the database. The migrator looks the schema up in `pg_namespace` and only runs `CREATE SCHEMA` when it is missing, so `CREATE` on the database is needed only on the first start; afterward owning the schema is enough. The schema name is validated as `[a-z_][a-z0-9_]{0,62}` because it is interpolated into DDL.
 
 ## Dialect rules
 
@@ -27,7 +27,7 @@ Both dialects run the same schema design, so shared code paths stay portable.
 - UUIDs are `TEXT` (`gw_db::new_id()` returns a UUIDv7).
 - Timestamps are UTC; store `TEXT` in SQLite and `TIMESTAMPTZ` in PostgreSQL, or RFC 3339 `TEXT` in both when the code path is shared.
 - Do not rely on `RETURNING` in shared code paths.
-- Tenancy is flat: no organisation or team keys on core tables.
+- Tenancy is flat: no organization or team keys on core tables.
 - Foreign keys always state `ON DELETE`. Use soft delete only where the feature needs it.
 
 ## Queries
@@ -44,6 +44,7 @@ Enforce invariants with constraints first (unique, partial unique, check, foreig
 | Versioned update matched no row | `VersionConflict` | 412 |
 | `RowNotFound` | `NotFound` | 404 |
 | Database holds a migration the binary lacks | `SchemaNewer` | startup failure |
+| A recorded migration differs from the embedded one | `SchemaReplaced` | startup failure |
 
 Contended rows that users edit carry `version INTEGER`. Update with `WHERE id = ? AND version = ?`, set `version = version + 1`, and pass `rows_affected` to `DbError::expect_version_match`. The client supplies the expected version through `If-Match` or `expected_version`.
 
@@ -72,7 +73,7 @@ The closure bound is `for<'t> FnOnce(&'t mut Tx) -> TxFuture<'t, T>`, so the fut
 
 ## Repository traits and RepoSuite
 
-One trait per aggregate in `crates/gw-db/src/repo/<entity>.rs`, implemented for both backends. Add one `pub mod` line per entity to `repo/mod.rs` and leave neighbouring lines alone. Every trait ships a `RepoSuite` conformance test built with the harness in `crates/gw-db/tests/support/harness.rs`:
+One trait per aggregate in `crates/gw-db/src/repo/<entity>.rs`, implemented for both backends. Add one `pub mod` line per entity to `repo/mod.rs` and leave neighboring lines alone. Every trait ships a `RepoSuite` conformance test built with the harness in `crates/gw-db/tests/support/harness.rs`:
 
 ```rust
 #[path = "harness.rs"]
@@ -83,15 +84,15 @@ repo_suite!(user_repo_suite, |db: gw_db::Db| async move {
 });
 ```
 
-`with_each_backend` runs a body on a migrated SQLite temporary file and, when `GW_TEST_PG_URL` is set, on PostgreSQL in a throwaway database copied from a migrated template and dropped afterwards; `with_each_backend_from_empty` migrates an empty schema instead, for tests of the migrations themselves. The harness adds `sslmode=disable` when the URL has no `sslmode`. Setup details are in [testing.md](testing.md#postgresql-tests).
+`with_each_backend` runs a body on a migrated SQLite temporary file and, when `GW_TEST_PG_URL` is set, on PostgreSQL in a throwaway database copied from a migrated template and dropped afterward; `with_each_backend_from_empty` migrates an empty schema instead, for tests of the migrations themselves. The harness adds `sslmode=disable` when the URL has no `sslmode`. Setup details are in [testing.md](testing.md#postgresql-tests).
 
 ## Add a migration
 
 1. Create `crates/gw-db/migrations/sqlite/<YYYYMMDDHHMMSS>_<name>.sql` and the same file name under `migrations/postgres/`. Timestamp prefixes keep parallel branches from colliding.
-2. Never edit a migration that shipped; add a new one. A changed checksum stops startup.
+2. Never edit a migration that shipped; add a new one. A changed checksum stops startup. Before 1.0.0 a release may replace migrations, only when its release notes ask for a fresh installation.
 3. Run `cargo test -p gw-db` on SQLite, and on PostgreSQL with `GW_TEST_PG_URL` set.
 
-A database that records a migration the binary does not embed fails startup with `SchemaNewer`, so an older server never runs against a newer schema.
+A database that records a migration the binary does not embed fails startup with `SchemaNewer`, so an older server never runs against a newer schema. A database whose recorded migrations differ from the embedded ones fails with `SchemaReplaced`, which says that a fresh installation is needed. Both are found before a pending migration runs, so the database stays as it was. A database of 0.1.0 is refused this way.
 
 ## Tables
 
@@ -107,25 +108,25 @@ Each migration file adds the tables of one feature; `crates/gw-db/migrations/sql
 | Platform | `audit_events`, `job_runs`, `job_settings`, `job_locks`, `notifications`, `notification_channels`, `notification_deliveries`, `notification_subscriptions`, `server_watches`, `host_watches`, `settings`, `email_outbox`, `email_status`, `ip_rules` |
 | Self-update | `update_db_restores`, `update_carried_audit`, `woven_restore_notices`, `woven_auto_rollouts`, `woven_auto_rollout_hosts` |
 | Hosts and Woven | `hosts`, `enroll_tokens`, `enroll_token_downloads`, `woven_ca`, `woven_certs`, `commands`, `command_secrets`, `host_metrics_1m` |
-| Catalogue | `games`, `game_metadata`, `game_versions`, `game_images`, `game_image_uploads`, `game_files`, `game_version_checks`, `profiles`, `steam_import_failures`, `discovery_reports` |
+| Catalog | `games`, `game_metadata`, `game_versions`, `game_images`, `game_image_uploads`, `game_files`, `game_version_checks`, `profiles`, `steam_import_failures`, `discovery_reports` |
 | Currency | `currency_balances`, `currency_transactions`; the column `games.currency_cost` |
 | Servers | `game_servers`, `favorites`, `port_allocations`, `steam_accounts`, `server_steam_accounts`, `backups`, `backup_schedules`, `server_metrics_1m`, `mods`, `server_mods`, `server_schedules`, `server_schedule_runs`, `idempotency_keys` |
 
 <!-- /sync:tables -->
 
-Game images: `game_images` has one row per game, `kind` (`cover` or `header`) and `source` (`steam` or `custom`). `origin` says what the copy was made for (`app:<id>`, `server:<id>` or the admin's link); a row that no longer matches its game is ignored and removed by the next run. `sha256` names the file `game-images/<sha256>.jpg` in the data directory and is empty while there is no copy; `failures` and `next_attempt_at` control the next attempt. `games.cover_image_url` and `header_image_url` hold links set by an admin only. `gw-server backup` holds the rows but not the files: the `games.images` job, which also runs at server start, fetches missing files again (`repo/game_images.rs`, `catalogue/images/`).
+Game images: `game_images` has one row per game, `kind` (`cover` or `header`) and `source` (`steam` or `custom`). `origin` says what the copy was made for (`app:<id>`, `server:<id>` or the admin's link); a row that no longer matches its game is ignored and removed by the next run. `sha256` names the file `game-images/<sha256>.jpg` in the data directory and is empty while there is no copy; `failures` and `next_attempt_at` control the next attempt. `games.cover_image_url` and `header_image_url` hold links set by an admin only. `gw-server backup` holds the rows but not the files: the `games.images` job, which also runs at server start, fetches missing files again (`repo/game_images.rs`, `catalog/images/`).
 
 Uploaded game images: `game_image_uploads` holds the re-encoded JPEG itself (`bytes`, 1 byte to 4 MiB by check constraint) with its `sha256`, one row per game and `kind`, deleted with the game. An upload cannot be fetched again, so like `user_avatars` it lives in the database, and `gw-server backup` and the snapshots before an update include it. It never counts against the 512 MiB limit of the copies and no job changes it. A game has an upload or a link for a kind, never both: `put_upload_in` and `clear_custom_in` lock the game row and change both sides in one transaction, setting a link deletes the upload in the transaction that updates the game, and `GameRepo::update_in` drops a link that meets an upload, so a game row read before the upload cannot bring its link back.
 
 Discovery: `discovery_reports` holds one scan of a server directory (`files_json` as the host reported it, at most 1 MiB), the OS it ran on and its state (`pending`, `accepted`, `dismissed`); suggestions are computed from `files_json` on read. Storing a report replaces the pending one of the same server and keeps the latest 10 decided reports per game (`repo/discovery_reports.rs`).
 
-Currency: `currency_transactions` is the ledger (`kind`, signed `amount` between -1,000,000 and 1,000,000 and never 0, `refund_of`, `actor_id`, `note`) and `currency_balances.balance` its materialised sum, never negative; both change in one transaction (`repo/currency.rs`, `currency/ledger.rs`). A unique partial index on `refund_of` (`WHERE refund_of IS NOT NULL`) lets a charge be refunded or moved once, and the inserts use `ON CONFLICT DO NOTHING` so the loser of a race reports nothing instead of aborting. `games.currency_cost` is 0 to 1,000,000 by check constraint.
+Currency: `currency_transactions` is the ledger (`kind`, signed `amount` between -1,000,000 and 1,000,000 and never 0, `refund_of`, `actor_id`, `note`) and `currency_balances.balance` its materialized sum, never negative; both change in one transaction (`repo/currency.rs`, `currency/ledger.rs`). A unique partial index on `refund_of` (`WHERE refund_of IS NOT NULL`) lets a charge be refunded or moved once, and the inserts use `ON CONFLICT DO NOTHING` so the loser of a race reports nothing instead of aborting. `games.currency_cost` is 0 to 1,000,000 by check constraint.
 
 Notification channels: `notification_channels` keeps `kind` (`webhook` or `discord`), a `name` (unique per owner through the index on `COALESCE(owner_id, '')` and `name`, so two accounts may use the same name and instance-wide channels share one namespace), the display `host`, the JSON `events` list, `enabled`, the nullable `owner_id` (null for an instance-wide channel, an account id for a personal one; no foreign key, indexed) and the latest attempt (`last_status`, `last_error`, `last_attempt_at`, `last_success_at`); the destination URL and signing secret are one sealed JSON secret referenced by `secret_id` (`ON DELETE RESTRICT`, deleted with the channel). `notification_deliveries` is the bounded queue (`queued`, `sent`, `failed`, `attempts`, `next_attempt_at` doubling as the lease) with `ON DELETE CASCADE` from the channel; `notification_subscriptions` holds the per-user email opt-ins (`channel` is `email` only; in-app needs no row). The repository is `repo/notification_channels.rs`.
 
 IP rules: `ip_rules` holds one row per `(cidr, action)` (unique index) with `action` `allow` or `deny`, `source` `manual` or `auto`, `reason` (at most 256 characters), an optional `expires_at`, `created_by` (`ON DELETE SET NULL`) and `hits`. A check constraint keeps automatic rows temporary denies. `upsert_auto` restarts the block of an automatic row in place and never overwrites a manual one (`ON CONFLICT ... DO UPDATE ... WHERE source = 'auto'`); `purge_expired` drops expired manual rows and automatic rows past the repeat window (`repo/ip_rules.rs`).
 
-Host allotment: `hosts` carries `visibility` (`private` default or `public`), `max_servers` and `max_servers_per_user` (null or 1 to 100,000), and the reserves `reserve_cpu_pct` (0 to 100), `reserve_ram_mb` and `reserve_disk_gb`, all check constrained (`repo/host_allotment.rs`). `lock_in` serialises creates on a host: `SELECT ... FOR UPDATE` on PostgreSQL, the single writer on SQLite.
+Host allotment: `hosts` carries `visibility` (`private` default or `public`), `max_servers` and `max_servers_per_user` (null or 1 to 100,000), and the reserves `reserve_cpu_pct` (0 to 100), `reserve_ram_mb` and `reserve_disk_gb`, all check constrained (`repo/host_allotment.rs`). `lock_in` serializes creates on a host: `SELECT ... FOR UPDATE` on PostgreSQL, the single writer on SQLite.
 
 Self-update: `update_db_restores` records each restored snapshot by its SHA-256 (unique, so a snapshot is never restored twice), with the source (`rollback` or `cli`), the versions, the counts of carried-over audit rows, deleted sessions and revoked tokens, the JSON list of undone auth changes and `dismissed_at`. `update_carried_audit` marks the audit rows re-appended by a restore without touching the append-only `audit_events` (`ON DELETE CASCADE` from the restore). `woven_restore_notices` remembers per host which restore its last session was told about, so `db_restored_since_last_session` is sent once (`repo/updates.rs`). The applied migration level for the rollback rule is read from `_sqlx_migrations`.
 

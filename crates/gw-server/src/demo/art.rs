@@ -6,13 +6,13 @@ use std::io::Cursor;
 use anyhow::Context;
 use image::{ImageFormat, Rgb, RgbImage};
 
-use crate::catalogue::images::ImageKind;
+use crate::catalog::images::ImageKind;
 
 /// Samples per output pixel in each direction, to smooth the edges.
 const SAMPLES: u32 = 2;
 
-/// A colour.
-type Colour = [u8; 3];
+/// A color.
+type Color = [u8; 3];
 
 /// The picture of one game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,9 +61,9 @@ impl Canvas {
         self.width().min(self.height())
     }
 
-    /// Colours the samples for which `inside` holds, looking only within `bounds`: left, top,
+    /// Colors the samples for which `inside` holds, looking only within `bounds`: left, top,
     /// right and bottom. Small shapes stay cheap that way, also in a debug build.
-    fn paint(&mut self, bounds: [f32; 4], inside: impl Fn(f32, f32) -> bool, colour: Colour) {
+    fn paint(&mut self, bounds: [f32; 4], inside: impl Fn(f32, f32) -> bool, color: Color) {
         let (width, height) = (self.width(), self.height());
         let [left, top, right, bottom] = bounds;
         let span = |from: f32, to: f32, size: f32| {
@@ -73,14 +73,14 @@ impl Canvas {
         for y in span(top, bottom, height) {
             for x in span(left, right, width) {
                 if inside((x as f32 + 0.5) / width, (y as f32 + 0.5) / height) {
-                    self.image.put_pixel(x, y, Rgb(colour));
+                    self.image.put_pixel(x, y, Rgb(color));
                 }
             }
         }
     }
 
     /// A vertical blend from `top` to `bottom`.
-    fn sky(&mut self, top: Colour, bottom: Colour) {
+    fn sky(&mut self, top: Color, bottom: Color) {
         let height = self.height();
         for (_, y, pixel) in self.image.enumerate_pixels_mut() {
             let t = y as f32 / height;
@@ -91,7 +91,7 @@ impl Canvas {
     }
 
     /// A ring between the radii `inner` and `outer`, or a disc when `inner` is zero.
-    fn ring(&mut self, x: f32, y: f32, inner: f32, outer: f32, colour: Colour) {
+    fn ring(&mut self, x: f32, y: f32, inner: f32, outer: f32, color: Color) {
         let (width, height, unit) = (self.width(), self.height(), self.unit());
         let (dx, dy) = (outer * unit / width, outer * unit / height);
         self.paint(
@@ -100,24 +100,24 @@ impl Canvas {
                 let distance = ((px - x) * width).hypot((py - y) * height) / unit;
                 distance >= inner && distance <= outer
             },
-            colour,
+            color,
         );
     }
 
-    fn disc(&mut self, x: f32, y: f32, radius: f32, colour: Colour) {
-        self.ring(x, y, 0.0, radius, colour);
+    fn disc(&mut self, x: f32, y: f32, radius: f32, color: Color) {
+        self.ring(x, y, 0.0, radius, color);
     }
 
-    fn rect(&mut self, left: f32, top: f32, right: f32, bottom: f32, colour: Colour) {
+    fn rect(&mut self, left: f32, top: f32, right: f32, bottom: f32, color: Color) {
         self.paint(
             [left, top, right, bottom],
             |x, y| x >= left && x < right && y >= top && y < bottom,
-            colour,
+            color,
         );
     }
 
     /// The area below the line through `points`, which run from the left edge to the right.
-    fn ground(&mut self, points: &[(f32, f32)], colour: Colour) {
+    fn ground(&mut self, points: &[(f32, f32)], color: Color) {
         let highest = points.iter().map(|p| p.1).fold(1.0, f32::min);
         self.paint(
             [0.0, highest, 1.0, 1.0],
@@ -127,16 +127,16 @@ impl Canvas {
                     x >= ax && x < bx && y >= ay + (by - ay) * (x - ax) / (bx - ax)
                 })
             },
-            colour,
+            color,
         );
     }
 
     /// A wavy surface around `level`.
-    fn wave(&mut self, level: f32, depth: f32, turns: f32, shift: f32, colour: Colour) {
+    fn wave(&mut self, level: f32, depth: f32, turns: f32, shift: f32, color: Color) {
         self.paint(
             [0.0, level - depth, 1.0, 1.0],
             |x, y| y >= level + depth * (x * turns * std::f32::consts::TAU + shift).sin(),
-            colour,
+            color,
         );
     }
 
@@ -244,12 +244,12 @@ fn keep(c: &mut Canvas) {
 
 fn arena(c: &mut Canvas) {
     c.sky([190, 82, 56], [246, 184, 92]);
-    for (inner, outer, colour) in [
+    for (inner, outer, color) in [
         (0.2, 0.24, [252, 238, 208]),
         (0.11, 0.15, [252, 238, 208]),
         (0.0, 0.055, [86, 38, 44]),
     ] {
-        c.ring(0.5, 0.36, inner, outer, colour);
+        c.ring(0.5, 0.36, inner, outer, color);
     }
     c.rect(0.497, 0.06, 0.503, 0.2, [86, 38, 44]);
     c.rect(0.497, 0.52, 0.503, 0.66, [86, 38, 44]);

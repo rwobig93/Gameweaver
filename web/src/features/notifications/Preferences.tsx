@@ -33,7 +33,7 @@ export function NotificationPreferences() {
 
 	return (
 		<Section title="Email notifications">
-			<Text tone="muted">Every event appears in the notification centre. Choose the ones you also want by email.</Text>
+			<Text tone="muted">Every event appears in the notification center. Choose the ones you also want by email.</Text>
 			{verified ? null : (
 				<Alert tone="warning" role="note">
 					Your email address is not verified, so no email is sent. Verify it on the <Link to="/account/security">security page</Link>.

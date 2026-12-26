@@ -171,7 +171,7 @@ const INTERPRETED_EXTENSIONS: &[&str] =
 
 pub use gw_common::paths::PathError;
 
-/// Validates a relative path inside a root and returns it normalised to `/` separators.
+/// Validates a relative path inside a root and returns it normalized to `/` separators.
 ///
 /// The rules are those of [`gw_common::paths::validate_relative`], shared with Woven's
 /// confined file access and archive extraction.

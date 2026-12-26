@@ -40,7 +40,7 @@
 #   REQUIRE_SIGNED_BUNDLE        1 refuses a bundle without woven-bundle.json.minisig2
 #   GW_REGISTRY_PACKAGE          gameweaver-dryrun pushes only the :dryrun tag (release dry run)
 #   GW_DOCKER_ATTESTATIONS       0 builds without attestations; default 1
-#   GW_THIRD_PARTY_LICENSES      licence inventory copied into the image as /licenses/THIRD_PARTY_LICENSES.md;
+#   GW_THIRD_PARTY_LICENSES      license inventory copied into the image as /licenses/THIRD_PARTY_LICENSES.md;
 #                                default dist/THIRD_PARTY_LICENSES.md (scripts/ci/licenses.sh)
 #   SOURCE_DATE_EPOCH            default the HEAD commit time
 # Output: <out> holds "<image>@sha256:<index digest>"; the log lists the tags.

@@ -73,7 +73,7 @@ Use it when the current key or its password may have been exposed.
 1. Stop the release pipeline: disable the scheduled and manual release jobs and lock `main`
 2. Remove `GW_MINISIGN_SECRET_KEY` and `GW_MINISIGN_PASSWORD` from the CI variables
 3. Publish an advisory with the affected release range and the steps below
-4. Sign a revocation of the current key with the next key, offline. Installs that honour it drop the highest-seen and floor values recorded from manifests signed by the revoked key, so a version the attacker pushed high no longer blocks real releases. The current key cannot revoke the next key, so a thief cannot block this
+4. Sign a revocation of the current key with the next key, offline. Installs that honor it drop the highest-seen and floor values recorded from manifests signed by the revoked key, so a version the attacker pushed high no longer blocks real releases. The current key cannot revoke the next key, so a thief cannot block this
 5. Promote the next key to `keys/release-signing.pub`, ship a new next key in `keys/release-signing-next.pub` and put the promoted key into the CI variables
 6. Keep the recovery release within one major version of the versions in the field, because larger jumps are refused
 7. Raise `release/min-version` in the recovery release so manifests older than it stop installing

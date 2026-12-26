@@ -25,7 +25,16 @@ pub enum DbError {
         /// Version of the unknown migration.
         version: i64,
     },
-    /// A migration could not be applied or no longer matches the recorded checksum.
+    /// The database was created by a release whose schema this binary cannot upgrade: a
+    /// migration it records differs from the embedded one. Nothing was changed.
+    #[error(
+        "the database was created by an earlier version of Gameweaver that cannot be upgraded; a fresh installation with a new database is needed, and this database was left unchanged"
+    )]
+    SchemaReplaced {
+        /// Version of the first migration that differs.
+        version: i64,
+    },
+    /// A migration could not be applied.
     #[error("database migration failed: {0}")]
     Migration(String),
     /// The connection settings are invalid.
@@ -56,6 +65,9 @@ impl From<sqlx::migrate::MigrateError> for DbError {
     fn from(error: sqlx::migrate::MigrateError) -> Self {
         match error {
             sqlx::migrate::MigrateError::VersionMissing(version) => Self::SchemaNewer { version },
+            sqlx::migrate::MigrateError::VersionMismatch(version) => {
+                Self::SchemaReplaced { version }
+            }
             other => Self::Migration(other.to_string()),
         }
     }
@@ -65,7 +77,7 @@ impl DbError {
     /// Map the rows affected by a `WHERE id = ? AND version = ?` update to a result.
     ///
     /// Zero rows means another writer bumped the version first (or the row is gone);
-    /// callers that must tell the two apart look the row up afterwards.
+    /// callers that must tell the two apart look the row up afterward.
     pub fn expect_version_match(rows_affected: u64) -> Result<(), Self> {
         if rows_affected == 0 {
             Err(Self::VersionConflict)

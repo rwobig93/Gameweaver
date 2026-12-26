@@ -7,7 +7,7 @@ export interface PageLayoutProps extends ComponentPropsWithRef<"div"> {
 	width?: "wide" | "form";
 }
 
-/** The centred content column of a page, with the spacing between its blocks. */
+/** The centered content column of a page, with the spacing between its blocks. */
 export function PageLayout({ width = "wide", className, ...rest }: PageLayoutProps) {
 	return <div {...rest} className={cx(classes.page, classes[width], className)} />;
 }

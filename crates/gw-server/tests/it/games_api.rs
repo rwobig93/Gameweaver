@@ -1,4 +1,4 @@
-//! The game catalogue API: creation rules, filters, deletion, images, versions and the
+//! The game catalog API: creation rules, filters, deletion, images, versions and the
 //! allow, deny and not-found rows of every route.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -10,7 +10,7 @@ use auth_support::Call;
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case};
 use axum::http::{Method, StatusCode};
 use gw_db::repo::games::{GameRepo, GameVersionRow, SqlGameRepo};
-use gw_server::catalogue::games::{GameUsage, GameUsages, UsageFuture};
+use gw_server::catalog::games::{GameUsage, GameUsages, UsageFuture};
 use harness::with_each_backend;
 use serde_json::{Value, json};
 use woven_support::rig;

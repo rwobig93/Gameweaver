@@ -1,6 +1,6 @@
 //! Installs of manual games through a connected host: the plan `server_install` and
 //! `server_update` carry (the current file, its hash and size, where it goes, the resolved
-//! definition and the recorded licence acceptance), the refusals before anything is queued
+//! definition and the recorded license acceptance), the refusals before anything is queued
 //! (no acceptance, no file), and rollbacks.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -34,7 +34,7 @@ const NO_FILE_GAME: &str = "00000000-0000-7000-8000-0000000000d2";
 const STEAM_GAME: &str = "00000000-0000-7000-8000-0000000000d3";
 const OLD: &str = "2020-01-01T00:00:00.000Z";
 
-/// A Java game with a licence: its `eula.txt` renders the acceptance.
+/// A Java game with a license: its `eula.txt` renders the acceptance.
 fn definition() -> Value {
     json!({
         "schema_version": 1,
@@ -124,7 +124,7 @@ async fn setup(db: Db) -> (World, GameFileRow) {
     (world, file)
 }
 
-/// Store a server of `game` on `host` directly, with no licence acceptance recorded.
+/// Store a server of `game` on `host` directly, with no license acceptance recorded.
 async fn insert_server(db: &Db, game: &str, host: &str, owner: &str) -> String {
     let id = gw_db::new_id();
     let profile = profile_row(game, "server", &json!({ "schema_version": 1 }));
@@ -224,7 +224,7 @@ async fn open_installs(world: &World, host: &str) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn manual_installs_carry_their_plan_and_need_the_licence_accepted() {
+async fn manual_installs_carry_their_plan_and_need_the_license_accepted() {
     with_each_backend(|db, _| async move {
         let (world, file) = setup(db.clone()).await;
         let (port, handle) = serve(&world).await;

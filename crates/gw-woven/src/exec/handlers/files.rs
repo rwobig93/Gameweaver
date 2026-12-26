@@ -45,7 +45,7 @@ const PROGRESS_STEP: u64 = 10;
 /// What a transfer needs from the command running it: cancellation, the watchdog and
 /// progress. [`CommandContext`] in Woven; a stub in tests.
 pub trait Activity: Send + Sync {
-    /// Cancelled when the command must stop.
+    /// Canceled when the command must stop.
     fn token(&self) -> CancellationToken;
     /// Reset the watchdog.
     fn touch(&self);
@@ -254,7 +254,7 @@ impl FileHandlers {
         let mut reported = 0u64;
         loop {
             if cancel.is_cancelled() {
-                return Err(CommandError::cancelled());
+                return Err(CommandError::canceled());
             }
             let left = size - offset;
             let want = usize::try_from(left.min(MAX_TRANSFER_CHUNK_BYTES as u64))
@@ -276,7 +276,7 @@ impl FileHandlers {
             };
             tokio::select! {
                 sent = link.send_chunk(id, chunk, bytes) => sent.map_err(|e| transfer_failed(&e))?,
-                () = cancel.cancelled() => return Err(CommandError::cancelled()),
+                () = cancel.cancelled() => return Err(CommandError::canceled()),
             }
             offset += want as u64;
             ctx.touch();
@@ -315,7 +315,7 @@ impl FileHandlers {
         }
         let fetched = tokio::select! {
             fetched = link.fetch(id) => fetched.map_err(|e| transfer_failed(&e))?,
-            () = cancel.cancelled() => return Err(CommandError::cancelled()),
+            () = cancel.cancelled() => return Err(CommandError::canceled()),
         };
         let (length, mut stream) = fetched;
         if length.is_some_and(|l| l != size) {
@@ -330,7 +330,7 @@ impl FileHandlers {
         loop {
             let piece = tokio::select! {
                 piece = stream.next() => piece.map_err(|e| transfer_failed(&e))?,
-                () = cancel.cancelled() => return Err(CommandError::cancelled()),
+                () = cancel.cancelled() => return Err(CommandError::canceled()),
             };
             let Some(piece) = piece else { break };
             written = written.saturating_add(piece.len() as u64);

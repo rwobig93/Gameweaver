@@ -18,7 +18,7 @@ pub mod outcome {
     /// The run exceeded its time limit.
     pub const TIMEOUT: &str = "timeout";
     /// The run was stopped by a server shutdown.
-    pub const CANCELLED: &str = "cancelled";
+    pub const CANCELED: &str = "canceled";
     /// The server stopped while the run was in progress.
     pub const INTERRUPTED: &str = "interrupted";
 }

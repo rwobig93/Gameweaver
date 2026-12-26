@@ -3,7 +3,7 @@
 //!
 //! The server renders every item with `gw_gamedef::render_resource`, so values are escaped for
 //! the file format before they leave the server, and Woven only merges them. Values come from
-//! what the server holds: its name, ports, the licence acceptance, the player and memory limits
+//! what the server holds: its name, ports, the license acceptance, the player and memory limits
 //! and the sealed passwords.
 //! Passwords are opened for the render and live in the command only as [`Sensitive`] values,
 //! which the command queue seals again; nothing here logs or returns a value.

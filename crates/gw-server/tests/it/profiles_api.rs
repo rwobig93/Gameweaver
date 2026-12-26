@@ -15,7 +15,7 @@ use gw_db::Db;
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::GrantPrincipal;
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
-use gw_server::catalogue::profiles::{ProfileCleanup, ProfileUsage, ProfileUsages, UsageFuture};
+use gw_server::catalog::profiles::{ProfileCleanup, ProfileUsage, ProfileUsages, UsageFuture};
 use gw_server::jobs::clock::SystemClock;
 use gw_server::jobs::{Job, JobContext, JobDeps};
 use gw_server::rbac::catalog::Level;

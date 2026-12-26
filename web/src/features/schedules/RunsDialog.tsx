@@ -7,7 +7,7 @@ import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
 import { schedulesApi } from "./api";
 
-/** Badge colours of the run outcomes. */
+/** Badge colors of the run outcomes. */
 export const OUTCOME_TONE: Record<string, BadgeTone> = { running: "info", succeeded: "success", failed: "error", skipped: "warning", missed: "warning" };
 
 function Runs({ serverId, scheduleId }: { serverId: string; scheduleId: string }) {

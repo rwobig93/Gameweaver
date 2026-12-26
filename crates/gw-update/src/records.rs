@@ -147,7 +147,7 @@ impl DbSnapshot {
     }
 }
 
-/// An admin's acknowledgement that this update has no automatic database rollback.
+/// An admin's acknowledgment that this update has no automatic database rollback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoDbRollbackAck {
     /// Who acknowledged it.
@@ -179,7 +179,7 @@ pub struct UpdateRequest {
     /// Pre-update database snapshot, or `None` when acknowledged away.
     #[serde(default)]
     pub db_snapshot: Option<DbSnapshot>,
-    /// Acknowledgement of an update without database rollback.
+    /// Acknowledgment of an update without database rollback.
     #[serde(default)]
     pub ack_no_db_rollback: Option<NoDbRollbackAck>,
     /// How long the new or restored version has to confirm health, in seconds; the helper
@@ -354,7 +354,7 @@ pub struct Attempt {
     db_restore_required: bool,
     #[serde(default)]
     db_restored: Option<bool>,
-    /// Acknowledgement of an update without database rollback.
+    /// Acknowledgment of an update without database rollback.
     #[serde(default)]
     pub ack_no_db_rollback: Option<NoDbRollbackAck>,
 }

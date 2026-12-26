@@ -19,7 +19,7 @@ const STATE_TONE: Record<string, BadgeTone> = {
 	running: "info",
 	succeeded: "success",
 	failed: "error",
-	cancelled: "warning",
+	canceled: "warning",
 	expired: "warning",
 };
 
@@ -60,7 +60,7 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 				<Text as="span" tone="muted" size="sm">
 					{formatDateTime(activity.created_at)}
 				</Text>
-				{active && activity.cancellable ? (
+				{active && activity.cancelable ? (
 					<Button intent="neutral" pending={cancel.isPending} onClick={() => cancel.mutate()} aria-label={`Cancel ${kindLabel(activity.kind)}`}>
 						Cancel
 					</Button>

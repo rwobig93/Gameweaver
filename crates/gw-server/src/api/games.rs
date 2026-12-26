@@ -1,4 +1,4 @@
-//! The game catalogue under `/api/v1/games`.
+//! The game catalog under `/api/v1/games`.
 //!
 //! Reading needs `game.view`, changing needs `game.manage`; both are global verbs. A game is
 //! installed from Steam or from files the owner supplies (manual); only Steam games need Steam
@@ -21,13 +21,13 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalogue::games::{
+use crate::catalog::games::{
     GameUsages, ImagePolicy, Slug, clean_description, clean_name, list_from_json, list_json,
     store_url,
 };
-use crate::catalogue::images::{ImageKind, StoredImages};
-use crate::catalogue::source::GameSource;
-use crate::catalogue::systems::{Systems, system_in_use};
+use crate::catalog::images::{ImageKind, StoredImages};
+use crate::catalog::source::GameSource;
+use crate::catalog::systems::{Systems, system_in_use};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -39,7 +39,7 @@ use crate::rbac::{Authorized, Policy, Routes, verb};
 #[openapi(paths(list, get_one, create, patch, delete, versions))]
 pub(super) struct Doc;
 
-/// Routes of the game catalogue.
+/// Routes of the game catalog.
 pub fn routes() -> Routes {
     Routes::new()
         .get("/v1/games", list, Policy::Global(Verb::GameView))
@@ -173,7 +173,7 @@ fn write_error(error: DbError) -> ApiError {
     }
 }
 
-/// Games in the catalogue.
+/// Games in the catalog.
 ///
 /// Filters: `filter[source]` (`steam` or `manual`), `filter[os]` (`windows` or `linux`) and
 /// `filter[has_servers]` (`true` or `false`). `q` matches the name or slug. Sort by `name`

@@ -17,7 +17,7 @@ Each game server runs under its own `gw-shim` process ([ADR 0003](adr/0003-persi
 | `src/supervisor.rs` | the shim's main loop: start the game, route output, stdin and stop requests, write `last-exit.json`, report the exit |
 | `src/console_log.rs` | sequence numbers, the in-memory ring and the rolling `console.log` |
 | `src/stdio.rs`, `src/stop.rs` | output line framing and the stdin writer; the stop state machine and the stop spec |
-| `src/ipc_client.rs` | dialling Woven with backoff, the handshake, replay and exit reporting |
+| `src/ipc_client.rs` | dialing Woven with backoff, the handshake, replay and exit reporting |
 | `src/secret.rs`, `src/platform.rs`, `src/ffi_windows.rs` | the per-launch secret source, process groups and signals, and the Windows FFI (nested kill job, `CTRL_BREAK_EVENT`, inherited handles, pipe client) |
 | `src/bin/test_game.rs` | `gw-shim-test-game`, the echo game the tests drive (feature `test-game`, never packaged) |
 
@@ -153,7 +153,7 @@ A single-step server is unchanged: same unit, job, records, spec (no `step` fiel
 
 ### Start
 
-1. A server whose launch is alive is left alone (state-based no-op), except that its launch steps that are not running are started again (a user's start of a `degraded` server). A runtime record whose process still runs refuses the start; one whose process is gone is cleared. Step records left from an earlier launch are stopped when their identity matches and cleared, never signalled when it does not
+1. A server whose launch is alive is left alone (state-based no-op), except that its launch steps that are not running are started again (a user's start of a `degraded` server). A runtime record whose process still runs refuses the start; one whose process is gone is cleared. Step records left from an earlier launch are stopped when their identity matches and cleared, never signaled when it does not
 2. The stored definition is parsed and validated again; `LaunchValueSource::values` supplies placeholder values and ports (`RecordValues`, the default, supplies only `install_dir`); a template that needs a missing value fails the start naming it
 3. `launch::build_set` builds every launch step for this OS in start order from one set of values (more than 4 are refused) and the primary's `LaunchPlan`: for each step the absolute program (install-dir file or an interpreter from `[runtime.interpreters]`, never `PATH`), the environment (Linux: `PATH`, `HOME` = install dir, `LANG`, then the step's `env`; Windows: the shim's minimal set plus `PATH`), the shim stop spec (RCON stops become signal stops) and the readiness plan
 4. A new launch id and secret; the server directory and working directory are the install dir, which the launcher confines to `servers_root`
@@ -171,7 +171,7 @@ A single-step server is unchanged: same unit, job, records, spec (no `step` fiel
 
 ### Attach and orphans
 
-`attach_all` checks every record concurrently with `ServerHost::identity`: Linux compares the unit's `ActiveState`, `InvocationID` and `MainPID` (a record without an invocation id adopts the active unit and stores its identity); Windows opens the shim pid and compares its creation time and job membership. Alive servers are adopted (ready at once when last reported running, otherwise readiness is watched again) and get 30 s to dial back. Gone servers are settled from `last-exit.json` of the same launch (read with the untrusted-file rules); without one the end counts as a crash. A different identity is never signalled: the record is cleared and reported as a mismatch.
+`attach_all` checks every record concurrently with `ServerHost::identity`: Linux compares the unit's `ActiveState`, `InvocationID` and `MainPID` (a record without an invocation id adopts the active unit and stores its identity); Windows opens the shim pid and compares its creation time and job membership. Alive servers are adopted (ready at once when last reported running, otherwise readiness is watched again) and get 30 s to dial back. Gone servers are settled from `last-exit.json` of the same launch (read with the untrusted-file rules); without one the end counts as a crash. A different identity is never signaled: the record is cleared and reported as a mismatch.
 
 Step records are checked after the primaries. A running step whose primary was adopted rejoins the launch set; one whose primary is gone is stopped (only when its identity matches; an unknown identity is left alone and logged); a gone step is settled from `.gameweaver/s<n>/last-exit.json` and only logged. Steps never produce an `AttachOutcome`.
 
@@ -217,7 +217,7 @@ The server pushes the values a launch needs to Woven; Woven keeps them so restar
 Boot order in `Woven::serve`, before any server connection:
 
 1. `Reconciler::boot` stores the host boot id in `host_boot` (Linux `/proc/sys/kernel/random/boot_id`, elsewhere `boot_time:<secs>` from the boot time, matched within 60 s) and compares it with the previous one
-2. `attach_all` adopts servers that kept running (reported once with reason `reattached`) and reports the ones that ended while Woven was down or whose identity no longer matches (never signalled). `orphans` are logged as host warnings and never killed
+2. `attach_all` adopts servers that kept running (reported once with reason `reattached`) and reports the ones that ended while Woven was down or whose identity no longer matches (never signaled). `orphans` are logged as host warnings and never killed
 3. A server that ended while Woven was down is a host reboot when the boot id changed (no crash count, no crash event; a server that should run is started like any other, under the crash-loop policy), otherwise a crash unless the exit followed a stop request
 4. One pass runs, then the loop runs every 10 s and when woken, with or without a connection
 
@@ -231,9 +231,9 @@ Each pass, per server in `woven.db` (servers in `not_installed`, `installing` or
 | stopped | stopped or crashed | none |
 
 - Crash-loop policy (`RestartPolicy`): 5 restarts per 10-minute window, waiting 5 s, 15 s, 45 s, 2 min and 5 min; the next crash stops restarts, a host reboot does not lift that, and only a user start, restart, stop or kill command or a changed desired state does (it clears the stop, the backoff, the crash counter and the window, so the server gets the full 5 restarts again). Reboots, Woven restarts and unchanged syncs never reset it. A failed start counts like a crash. Counters, the next start time and the stop live in `runtime.db` `server_reconcile`, kept across launches and Woven restarts
-- `ServerGate` is one lock per server. `Reconciler::install` wraps the handlers of every kind the executor serialises per server so they hold the lock while they run, and the reconciler skips a locked server. The wrappers of `server_start`, `server_restart`, `server_stop` and the unlocked `server_kill` also record the user's intent (desired state and resetting the crash-loop limit) before the handler runs
+- `ServerGate` is one lock per server. `Reconciler::install` wraps the handlers of every kind the executor serializes per server so they hold the lock while they run, and the reconciler skips a locked server. The wrappers of `server_start`, `server_restart`, `server_stop` and the unlocked `server_kill` also record the user's intent (desired state and resetting the crash-loop limit) before the handler runs
 - `desired_state_sync` stores `desired_state` for servers in local state and ignores the rest; a sync older than one already applied (by `generation`, within 10 minutes) is ignored, because two syncs can run at once
-- `server_state` events go out on transitions only (the stored `actual_state` is the baseline) with the reason in `detail`: `user`, `reconcile`, `crash`, `boot`, `host_reboot` or `reattached`. A runtime condition is sent as the `detail` of the unchanged state, once when it appears (`stalled` while starting, `unresponsive` while running) and once when it clears. Every report carries `config_hash` when one is stored; a crash also carries `console_tail`, the last 50 console lines. Before the executor starts they are written to the outbox directly; afterwards through `Exec::outbox()`
+- `server_state` events go out on transitions only (the stored `actual_state` is the baseline) with the reason in `detail`: `user`, `reconcile`, `crash`, `boot`, `host_reboot` or `reattached`. A runtime condition is sent as the `detail` of the unchanged state, once when it appears (`stalled` while starting, `unresponsive` while running) and once when it clears. Every report carries `config_hash` when one is stored; a crash also carries `console_tail`, the last 50 console lines. Before the executor starts they are written to the outbox directly; afterward through `Exec::outbox()`
 - The loop also runs whenever the runtime's `changes()` counter moves (a server became ready, stalled, crashed or stopped), so reports do not wait for the next 10 s pass
 
 A restart interrupted by a Woven restart is answered `woven_restarted` by the executor and `server_restart` is not retried, so the reconciler alone brings the game back, once.
@@ -246,7 +246,7 @@ A restart interrupted by a Woven restart is answered `woven_restarted` by the ex
 
 Capture (`console/capture.rs`):
 
-- Each line is cleaned with `gw_protocol::console::clean_line`: C0 and C1 controls (tab kept), DEL, bidirectional overrides and isolates (U+202A-U+202E, U+2066-U+2069) and terminal escapes are removed, except SGR colour sequences (`ESC [ ... m`, at most 32 parameter characters), and the line is cut at 4 KiB on a character boundary
+- Each line is cleaned with `gw_protocol::console::clean_line`: C0 and C1 controls (tab kept), DEL, bidirectional overrides and isolates (U+202A-U+202E, U+2066-U+2069) and terminal escapes are removed, except SGR color sequences (`ESC [ ... m`, at most 32 parameter characters), and the line is cut at 4 KiB on a character boundary
 - Per server the task tracks the launch and the last shim sequence number. A new launch, or the first lines after Woven starts, emits `console_mark` with the launch id; lines at or below the last number are dropped (replays); a hole emits `console_mark` with the `lost` range
 - Batches go out every 250 ms or at 256 lines or 256 KiB as `console_lines`, outbox class `metric` (dropped first under the outbox cap, never before state events). The queue in front of the outbox holds at most 5,000 lines or 8 MiB; when full the oldest batch is dropped and reported as a lost range
 - Capture runs per channel: a launch step other than the primary has its own launch tracking and sequence numbers, and its `console_mark` and `console_lines` carry the server id and `step` (the step key; absent for the primary), so the server keeps one console per step

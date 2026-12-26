@@ -190,7 +190,7 @@ try {
 				Write-Host "  PID $($game.ProcessId)  $($game.ExecutablePath)"
 			}
 			if (-not (Confirm-Action "Stop them?")) {
-				throw "cancelled; the game servers keep running and nothing was removed"
+				throw "canceled; the game servers keep running and nothing was removed"
 			}
 		}
 	}
@@ -198,7 +198,7 @@ try {
 		[Logger]::Warn("-Purge deletes:")
 		$layout.PurgePaths() | ForEach-Object { Write-Host "  $_" }
 		if (-not (Confirm-Action "Delete this data permanently?")) {
-			throw "cancelled; nothing was removed"
+			throw "canceled; nothing was removed"
 		}
 	}
 

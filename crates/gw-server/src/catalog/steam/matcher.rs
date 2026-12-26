@@ -45,7 +45,7 @@ impl Matcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalogue::systems::Systems;
+    use crate::catalog::systems::Systems;
 
     fn accepts(excluded: &[&str], server: &str, game: &str, name: Option<&str>) -> bool {
         let excluded: Vec<String> = excluded.iter().map(|p| (*p).to_owned()).collect();

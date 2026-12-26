@@ -17,7 +17,7 @@ pub const PAUSED: &str = "paused";
 /// Every host reached a final state.
 pub const COMPLETED: &str = "completed";
 /// Stopped for good.
-pub const CANCELLED: &str = "cancelled";
+pub const CANCELED: &str = "canceled";
 /// States of a rollout that is not over.
 pub const OPEN: &[&str] = &[WAITING, RUNNING, PAUSED];
 
@@ -46,13 +46,13 @@ pub struct RolloutRow {
     pub state: String,
     /// Nothing is pushed before this time.
     pub settle_until: String,
-    /// Why the rollout paused or was cancelled.
+    /// Why the rollout paused or was canceled.
     pub pause_reason: Option<String>,
     /// Creation time.
     pub created_at: String,
     /// Last change.
     pub updated_at: String,
-    /// When it completed or was cancelled.
+    /// When it completed or was canceled.
     pub ended_at: Option<String>,
 }
 
@@ -138,7 +138,7 @@ mod sql {
     pub const LATEST: &str =
         "SELECT * FROM woven_auto_rollouts ORDER BY created_at DESC, id DESC LIMIT 1";
     pub const SET_STATE: &str = "UPDATE woven_auto_rollouts SET state = $2, pause_reason = $3, \
-        updated_at = $4, ended_at = CASE WHEN $2 IN ('completed', 'cancelled') THEN $4 ELSE NULL END \
+        updated_at = $4, ended_at = CASE WHEN $2 IN ('completed', 'canceled') THEN $4 ELSE NULL END \
         WHERE id = $1";
     pub const HOSTS: &str = "SELECT rollout_id, host_id, CAST(position AS BIGINT) AS position, \
         CAST(batch AS BIGINT) AS batch, state, reason, command_id, CAST(attempts AS BIGINT) AS attempts, \
@@ -151,7 +151,7 @@ mod sql {
         WHERE rollout_id = $1 AND host_id = $2";
     pub const SKIP_QUEUED: &str = "UPDATE woven_auto_rollout_hosts SET state = 'skipped', \
         reason = $2, updated_at = $3 WHERE rollout_id = $1 AND state = 'queued'";
-    pub const PRUNE: &str = "DELETE FROM woven_auto_rollouts WHERE state IN ('completed', 'cancelled') \
+    pub const PRUNE: &str = "DELETE FROM woven_auto_rollouts WHERE state IN ('completed', 'canceled') \
         AND id NOT IN (SELECT id FROM woven_auto_rollouts ORDER BY created_at DESC, id DESC LIMIT $1)";
 }
 

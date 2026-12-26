@@ -21,12 +21,12 @@ use gw_common::net::{Lookup, LookupFuture, NetClientBuilder, SharedAllowlist};
 use gw_db::repo::game_images::{GameImageRepo, GameImageRow, SqlGameImageRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::{Db, DbConfig};
-use gw_server::catalogue::export::{Exporter, Importer, RawBundle};
-use gw_server::catalogue::games::{GameUsage, GameUsages, UsageFuture};
-use gw_server::catalogue::images::GameImages;
-use gw_server::catalogue::images::fetch::{ImageError, ImageFetcher};
-use gw_server::catalogue::images::refresh::{RefreshReport, RefreshRun};
-use gw_server::catalogue::steam::client::{SteamClient, SteamEndpoints};
+use gw_server::catalog::export::{Exporter, Importer, RawBundle};
+use gw_server::catalog::games::{GameUsage, GameUsages, UsageFuture};
+use gw_server::catalog::images::GameImages;
+use gw_server::catalog::images::fetch::{ImageError, ImageFetcher};
+use gw_server::catalog::images::refresh::{RefreshReport, RefreshRun};
+use gw_server::catalog::steam::client::{SteamClient, SteamEndpoints};
 use gw_server::settings::Settings;
 use gw_server::updates::db_snapshot::{self, PgAccess};
 use harness::with_each_backend;
@@ -168,7 +168,7 @@ fn fixed(ip: [u8; 4]) -> Arc<dyn Lookup> {
     Arc::new(Fixed(ip.into()))
 }
 
-/// Source, size and main colour of a shown image.
+/// Source, size and main color of a shown image.
 type Look = (String, (u32, u32), usize);
 
 fn encoded((width, height): (u32, u32), color: [u8; 3], format: ImageFormat) -> Vec<u8> {
@@ -183,7 +183,7 @@ fn jpeg(size: (u32, u32), color: [u8; 3]) -> Vec<u8> {
     encoded(size, color, ImageFormat::Jpeg)
 }
 
-/// Size and main colour (0 red, 1 green, 2 blue) of a stored image.
+/// Size and main color (0 red, 1 green, 2 blue) of a stored image.
 fn looks(bytes: &[u8]) -> ((u32, u32), usize) {
     assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]), "not a JPEG");
     let picture = image::load_from_memory(bytes).unwrap().to_rgb8();
@@ -561,7 +561,7 @@ fn bundle_game(slug: &str, app: i64, cover: &str, header: &str) -> Value {
 
 async fn import(world: &World, settings: &Settings, games: &[Value]) {
     let bundle = json!({
-        "format": "gameweaver-catalogue", "schema_version": 1,
+        "format": "gameweaver-catalog", "schema_version": 1,
         "generated_at": "2026-01-01T00:00:00.000Z", "source_instance": "test", "games": games,
     });
     let raw = RawBundle::parse(bundle.to_string().as_bytes(), 1 << 20).unwrap();
@@ -1412,7 +1412,7 @@ async fn uploads_outlive_refreshes_imports_and_a_full_store() {
         let other = format!("{ART}/other.jpg");
         for days in [0, 31, 400] {
             for cover in ["", other.as_str()] {
-                // The upstream catalogue ends in this importer too.
+                // The upstream catalog ends in this importer too.
                 import(&world, &settings, &[bundle_game("kept", 10, cover, "")]).await;
                 refresh_at(&world.app, Some(&settings), in_days(days)).await;
                 let view = game(&world, &id).await;
@@ -1591,7 +1591,7 @@ async fn hostile_uploads_are_refused_and_change_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_catalogue_managers_change_images_and_never_across_sites() {
+async fn only_catalog_managers_change_images_and_never_across_sites() {
     with_each_backend(|db, _| async move {
         let (world, _settings, _) = rigged(db).await;
         let id = create(
