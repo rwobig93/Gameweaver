@@ -104,6 +104,8 @@ printf 'untrusted comment: test next\nRWTESTKEYNEXT0123456789abcdefghijklmnopqrs
 
 export SOURCE_DATE_EPOCH=1700000000
 export GW_KEY_CURRENT_FILE="$WORK/current.pub" GW_KEY_NEXT_FILE="$WORK/next.pub"
+# The registry base comes from the cases alone, not from the pipeline that runs them.
+unset CI_API_V4_URL CI_PROJECT_ID
 export GW_REGISTRY_PACKAGE=gameweaver GW_REGISTRY_BASE=https://registry.invalid/packages/generic
 unset GW_DOWNLOAD_BASE
 printf 'stand-in third-party license inventory\n' >"$WORK/THIRD_PARTY_LICENSES.md"
