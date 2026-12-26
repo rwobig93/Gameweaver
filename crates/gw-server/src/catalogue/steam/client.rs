@@ -1,4 +1,4 @@
-//! The Steam HTTP client: the app list, store details, store images and the build id of an app.
+//! The Steam HTTP client: store details, store images and the app info with its build id.
 //!
 //! Every request goes through the SSRF-guarded [`NetClient`] with a body cap, a 20 second
 //! timeout and a shared pacer of two requests per second. An HTTP 429 pauses the client in
@@ -11,7 +11,6 @@ use std::time::Duration;
 use gw_common::net::{
     HostAllowlist, NetClient, NetClientBuilder, NetError, SharedAllowlist, StatusCode, Url,
 };
-use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -27,17 +26,11 @@ pub const BACKOFF_STEP: Duration = Duration::from_secs(60);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// Times a request is sent again after a 429 before the client gives up.
 pub const MAX_RETRIES: u32 = 4;
-/// Largest app list response.
-pub const APP_LIST_CAP: usize = 32 * 1024 * 1024;
 /// Largest store details response.
 pub const DETAILS_CAP: usize = 2 * 1024 * 1024;
 /// Largest app info response.
 pub const INFO_CAP: usize = 4 * 1024 * 1024;
 
-/// Apps per page of the store list (Steam allows 50,000).
-const LIST_PAGE_SIZE: u32 = 50_000;
-/// Most pages read from the store list.
-const MAX_LIST_PAGES: usize = 64;
 const MAX_APP_NAME: usize = 256;
 const MAX_DESCRIPTION: usize = 4000;
 const MAX_LIST_ENTRIES: usize = 16;
@@ -70,8 +63,8 @@ pub enum SteamError {
 /// Where the three Steam endpoints live; the base URLs carry no trailing slash.
 #[derive(Debug, Clone)]
 pub struct SteamEndpoints {
-    /// Base of `ISteamApps/GetAppList/v2/`.
-    pub app_list: String,
+    /// Base of Valve's Web API, which serves `IStoreBrowseService/GetItems/v1/`.
+    pub api: String,
     /// Base of the third-party `SteamCMD` mirror's `v1/info/{appId}`.
     pub app_info: String,
     /// Base of the store's `api/appdetails`.
@@ -81,29 +74,11 @@ pub struct SteamEndpoints {
 impl Default for SteamEndpoints {
     fn default() -> Self {
         Self {
-            app_list: "https://api.steampowered.com".to_owned(),
+            api: "https://api.steampowered.com".to_owned(),
             app_info: "https://api.steamcmd.net".to_owned(),
             store: "https://store.steampowered.com".to_owned(),
         }
     }
-}
-
-/// Which apps [`SteamClient::store_app_list`] asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoreListScope {
-    /// Games only: no DLC, software, videos or hardware.
-    Games,
-    /// Games, DLC, software, videos and hardware.
-    Everything,
-}
-
-/// An entry of the Steam app list.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SteamApp {
-    /// Steam app id.
-    pub app_id: i64,
-    /// Name Steam lists the app under.
-    pub name: String,
 }
 
 /// What the store says about an app.
@@ -153,8 +128,7 @@ pub struct AppInfo {
     pub linux: bool,
     /// Build id of the public branch; empty when none is listed.
     pub build_id: String,
-    /// App id of the base game named in `common.parent`, when the app info has one; whether
-    /// dedicated server apps carry it is unverified.
+    /// App id of the base game named in `common.parent`; many server apps carry none.
     pub parent: Option<i64>,
 }
 
@@ -272,132 +246,6 @@ impl SteamClient {
         }
     }
 
-    /// Every app Steam lists. Entries without a positive id or a usable name are dropped.
-    pub async fn app_list(&self) -> Result<Vec<SteamApp>, SteamError> {
-        #[derive(Deserialize)]
-        struct Raw {
-            applist: RawList,
-        }
-        #[derive(Deserialize)]
-        struct RawList {
-            apps: Vec<RawApp>,
-        }
-        #[derive(Deserialize)]
-        struct RawApp {
-            appid: i64,
-            #[serde(default)]
-            name: String,
-        }
-        let url = format!("{}/ISteamApps/GetAppList/v2/", self.endpoints.app_list);
-        let body = self.fetch(&url, APP_LIST_CAP).await?;
-        let raw: Raw = serde_json::from_slice(&body)
-            .map_err(|e| SteamError::Unexpected(format!("app list: {e}")))?;
-        Ok(raw
-            .applist
-            .apps
-            .into_iter()
-            .filter_map(|app| {
-                let name = clean_text(&app.name, MAX_APP_NAME, false);
-                (app.appid > 0 && !name.is_empty()).then_some(SteamApp {
-                    app_id: app.appid,
-                    name,
-                })
-            })
-            .collect())
-    }
-
-    /// The apps `IStoreService/GetAppList` returns for `scope`, read page by page. The key is
-    /// sent as a query parameter, so no URL of this request may be logged.
-    pub async fn store_app_list(
-        &self,
-        key: &SecretString,
-        scope: StoreListScope,
-    ) -> Result<Vec<SteamApp>, SteamError> {
-        #[derive(Deserialize)]
-        struct Raw {
-            response: RawPage,
-        }
-        #[derive(Deserialize)]
-        struct RawPage {
-            #[serde(default)]
-            apps: Vec<RawApp>,
-            #[serde(default)]
-            have_more_results: bool,
-            #[serde(default)]
-            last_appid: i64,
-        }
-        #[derive(Deserialize)]
-        struct RawApp {
-            appid: i64,
-            #[serde(default)]
-            name: String,
-        }
-        let everything = scope == StoreListScope::Everything;
-        let flag = |on: bool| if on { "true" } else { "false" };
-        let mut out = Vec::new();
-        let mut last = 0_i64;
-        for _ in 0..MAX_LIST_PAGES {
-            let mut url = Url::parse(&format!(
-                "{}/IStoreService/GetAppList/v1/",
-                self.endpoints.app_list
-            ))
-            .map_err(|_| SteamError::Unexpected("invalid store list endpoint".to_owned()))?;
-            url.query_pairs_mut()
-                .append_pair("key", key.expose_secret())
-                .append_pair("max_results", &LIST_PAGE_SIZE.to_string())
-                .append_pair("include_games", "true")
-                .append_pair("include_dlc", flag(everything))
-                .append_pair("include_software", flag(everything))
-                .append_pair("include_videos", flag(everything))
-                .append_pair("include_hardware", flag(everything))
-                .append_pair("last_appid", &last.to_string());
-            let body = self.fetch(url.as_str(), APP_LIST_CAP).await?;
-            let raw: Raw = serde_json::from_slice(&body)
-                .map_err(|e| SteamError::Unexpected(format!("store app list: {e}")))?;
-            let page = raw.response;
-            let page_last = page.apps.iter().map(|a| a.appid).max().unwrap_or(0);
-            out.extend(page.apps.into_iter().filter_map(|app| {
-                let name = clean_text(&app.name, MAX_APP_NAME, false);
-                (app.appid > 0 && !name.is_empty()).then_some(SteamApp {
-                    app_id: app.appid,
-                    name,
-                })
-            }));
-            let next = if page.last_appid > 0 {
-                page.last_appid
-            } else {
-                page_last
-            };
-            if !page.have_more_results {
-                return Ok(out);
-            }
-            if next <= last {
-                return Err(SteamError::Unexpected(
-                    "store app list does not advance".to_owned(),
-                ));
-            }
-            last = next;
-        }
-        Err(SteamError::Unexpected(
-            "store app list has too many pages".to_owned(),
-        ))
-    }
-
-    /// Every app Steam lists: the keyless list, or with a key the store list of every kind
-    /// of app when the keyless list is not available.
-    pub async fn full_app_list(
-        &self,
-        key: Option<&SecretString>,
-    ) -> Result<Vec<SteamApp>, SteamError> {
-        match (self.app_list().await, key) {
-            (Err(SteamError::Status(_) | SteamError::Unexpected(_)), Some(key)) => {
-                tracing::warn!("the keyless Steam app list failed; using the keyed store list");
-                self.store_app_list(key, StoreListScope::Everything).await
-            }
-            (other, _) => other,
-        }
-    }
-
     /// What the store says about `app_id`.
     pub async fn store_details(&self, app_id: i64) -> Result<StoreLookup, SteamError> {
         let url = format!(
@@ -426,7 +274,7 @@ impl SteamClient {
         });
         let mut url = Url::parse(&format!(
             "{}/IStoreBrowseService/GetItems/v1/",
-            self.endpoints.app_list
+            self.endpoints.api
         ))
         .map_err(|_| SteamError::Unexpected("invalid store items endpoint".to_owned()))?;
         url.query_pairs_mut()

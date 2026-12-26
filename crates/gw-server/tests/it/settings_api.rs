@@ -409,6 +409,8 @@ async fn environment_variables_that_cannot_apply_stop_the_load() {
                 "a.example, b.example",
             ),
             ("GW_SETTING__TEST__SECRET_TEXT", "from-the-environment"),
+            // A setting that an earlier release had does not stop the server.
+            ("GW_SETTING__STEAM__WEB_API_KEY", "left-over"),
         ])
         .await
         .unwrap();
@@ -424,7 +426,9 @@ async fn environment_variables_that_cannot_apply_stop_the_load() {
                 .expose_secret(),
             "from-the-environment"
         );
+        assert!(ok.def("steam.web_api_key").is_none());
         let listing = serde_json::to_value(ok.views()).unwrap();
+        assert!(!listing.to_string().contains("left-over"));
         let secret = listing
             .as_array()
             .unwrap()

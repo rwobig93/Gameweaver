@@ -1,3 +1,12 @@
 {
-  "webExtra": ["Unlicense", "OFL-1.1"]
+  "webExtra": ["Unlicense", "OFL-1.1"],
+  "data": [
+    {
+      "name": "SteamAppIDList",
+      "url": "https://github.com/NearlyTRex/SteamAppIDList",
+      "license": "MIT",
+      "use": "The built-in list of Steam games with a dedicated server is selected from it.",
+      "text": "steam-app-id-list.txt"
+    }
+  ]
 }

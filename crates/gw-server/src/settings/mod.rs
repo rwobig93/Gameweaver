@@ -45,6 +45,9 @@ use crate::rbac::catalog::Verb;
 pub const DEFAULT_POLL: Duration = Duration::from_secs(2);
 /// Most settings one request may change.
 pub const MAX_CHANGES: usize = 64;
+/// Settings that earlier releases had. A variable that still forces one is ignored with a
+/// warning, so an upgrade does not stop the server.
+const RETIRED: &[&str] = &["steam.web_api_key"];
 /// Shown in place of a sensitive value that is set.
 pub const MASK: &str = "********";
 
@@ -278,7 +281,8 @@ impl Settings {
     /// Load the stored values of `registry` and apply the forcing variables in `env`.
     ///
     /// A variable `GW_SETTING__...` that names no setting or holds an invalid value is an
-    /// error, so a typo does not silently leave a setting unforced.
+    /// error, so a typo does not silently leave a setting unforced. One that names a retired
+    /// setting is ignored.
     pub async fn load(
         db: Db,
         secrets: Arc<SecretStore>,
@@ -309,6 +313,10 @@ impl Settings {
             let Some(key) = types::key_from_env_name(&name) else {
                 continue;
             };
+            if RETIRED.contains(&key.as_str()) {
+                tracing::warn!(%name, "this setting no longer exists; remove the variable");
+                continue;
+            }
             let fail = |message: &str| SettingsError::Env {
                 name: name.clone(),
                 message: message.to_owned(),

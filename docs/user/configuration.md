@@ -99,11 +99,10 @@ The config file holds what the server needs before it can start: addresses, the 
 | `currency.transfer_moves_cost` | `true` | Move the cost of a server to its new owner when ownership is transferred |
 | `hosts.default_visibility` | `private` | `public` or `private`: the visibility a newly enrolled host starts with; see [hosts](hosts.md#sharing-and-limits) |
 | `ui.banner_top`, `ui.banner_bottom` | off | Banners above and below the page content; only an Admin can change them; see [administer the server](admin.md#banners) |
-| `steam.sync_enabled` | `false` | Sync games with a dedicated server from Steam once a day; only an Admin can change it; see [Steam sync](games.md#steam-sync) |
-| `steam.web_api_key` | empty | Optional Steam Web API key, stored encrypted; only an Admin can change it; see [Web API key](games.md#web-api-key) |
-| `steam.filter_mode` | `strict` | `strict` or `lenient`; only an Admin can change it |
+| `steam.sync_enabled` | `false` | Add the Steam games with a dedicated server that this release knows, once a day; only an Admin can change it; see [Steam sync](games.md#steam-sync) |
+| `steam.filter_mode` | `strict` | `strict` leaves out server apps that Steam lists as a demo, DLC, soundtrack or video; `lenient` accepts every type; only an Admin can change it |
 | `steam.images_enabled` | `true` | Fetch the default images of games with a Steam app id from Steam and keep a copy on this server; off keeps the copies already stored; only an Admin can change it; see [images](games.md#images) |
-| `steam.server_name_patterns`, `steam.excluded_name_patterns` | built-in lists | Phrases that mark a Steam app as a dedicated server and words that exclude beta, demo and tool builds; only an Admin can change them |
+| `steam.server_name_patterns`, `steam.excluded_name_patterns` | built-in lists | Phrases a server's name must contain and words that leave out beta, demo and tool builds; they narrow the list the release knows; only an Admin can change them |
 | `profiles.max_file_bytes` | `10485760` | Largest profile document and raw config file, 1 KiB to 1 GiB; only an Admin can change it |
 | `profiles.auto_cleanup` | `true` | Delete shared profiles that allow it once unused for 30 days; see [profiles](profiles.md#automatic-cleanup) |
 | `ports.reachability_probe` | `false` | Let a port test probe the host's public addresses from the server; see [ports](game-servers.md#ports-and-firewall) |
@@ -141,7 +140,7 @@ GW_SETTING__NET__ALLOWED_PRIVATE_HOSTS=intranet.example,10.0.0.0/8
 
 The server container can take its SMTP settings the same way, for example `GW_SETTING__SMTP__HOST` and `GW_SETTING__SMTP__PASSWORD`; see [set up email](email.md#provide-the-settings-with-environment-variables).
 
-A forced value wins over the stored value. The list shows the setting as read-only with the variable that sets it, and a change through the API is refused with `409`. Text, time and enumeration values are taken as written; true or false, numbers and durations in seconds are written as JSON; a list is a JSON array or comma-separated entries. A variable that names no runtime setting or holds an invalid value stops start-up with the variable name in the message.
+A forced value wins over the stored value. The list shows the setting as read-only with the variable that sets it, and a change through the API is refused with `409`. Text, time and enumeration values are taken as written; true or false, numbers and durations in seconds are written as JSON; a list is a JSON array or comma-separated entries. A variable that names no runtime setting or holds an invalid value stops start-up with the variable name in the message. `GW_SETTING__STEAM__WEB_API_KEY` from earlier releases has no effect any more; remove it.
 
 ## Environment variables
 

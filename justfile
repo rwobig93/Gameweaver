@@ -66,6 +66,14 @@ check-structure:
 e2e-smoke *args:
     bash scripts/e2e-smoke.sh {{ args }}
 
+# Refresh the built-in list of Steam games with a dedicated server; review the diff (network, about 15 minutes)
+update-steam-servers *args:
+    node scripts/update-steam-servers.mjs {{ args }}
+
+# Test the script behind update-steam-servers (no network)
+test-steam-servers:
+    node --test scripts/ci/tests/steam-server-list.mjs
+
 # Test the next-version and release-notes scripts on throwaway repositories (needs git-cliff)
 test-release-scripts:
     bash scripts/ci/tests/release-versioning.sh

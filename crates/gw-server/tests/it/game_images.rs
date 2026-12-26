@@ -204,7 +204,7 @@ async fn stubbed(dir: &std::path::Path) -> (Arc<Stub>, GameImages) {
     let base = format!("http://127.0.0.1:{port}");
     let steam = SteamClient::for_loopback(
         SteamEndpoints {
-            app_list: base.clone(),
+            api: base.clone(),
             app_info: base.clone(),
             store: base,
         },
@@ -963,7 +963,7 @@ async fn hosts_that_never_answer_end_the_run() {
         let base = format!("http://127.0.0.1:{port}");
         let client = SteamClient::for_loopback(
             SteamEndpoints {
-                app_list: base.clone(),
+                api: base.clone(),
                 app_info: base.clone(),
                 store: base,
             },

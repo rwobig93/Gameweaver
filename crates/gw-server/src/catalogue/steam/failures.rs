@@ -22,12 +22,8 @@ pub const RECHECK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 7);
 pub enum FailureReason {
     /// The store says it is not a game (DLC, demo, soundtrack and so on).
     NotGame,
-    /// A game without a dedicated server.
+    /// The server app is of a type that is no dedicated server.
     NoServer,
-    /// A server app without a base game.
-    NoMatch,
-    /// A server app with several possible base games.
-    Ambiguous,
     /// Fetching or reading the app failed.
     Error,
 }
@@ -38,8 +34,6 @@ impl FailureReason {
         match self {
             Self::NotGame => "not_game",
             Self::NoServer => "no_server",
-            Self::NoMatch => "no_match",
-            Self::Ambiguous => "ambiguous",
             Self::Error => "error",
         }
     }

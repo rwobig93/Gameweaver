@@ -44,11 +44,11 @@ async fn failures_are_listed_filtered_and_cleared() {
         let (world, _) = rig(db.clone()).await;
         let repo = SqlSteamImportFailureRepo::new(db);
         repo.upsert(&failure(10, "not_game", true)).await.unwrap();
-        repo.upsert(&failure(20, "ambiguous", false)).await.unwrap();
+        repo.upsert(&failure(20, "no_server", false)).await.unwrap();
         let (status, page) = get(&world, &format!("{BASE}/failures")).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert_eq!(page["total"], 2);
-        let (_, page) = get(&world, &format!("{BASE}/failures?filter[reason]=ambiguous")).await;
+        let (_, page) = get(&world, &format!("{BASE}/failures?filter[reason]=no_server")).await;
         assert_eq!(page["items"][0]["app_id"], 20);
         assert_eq!(page["total"], 1);
         let (_, page) = get(&world, &format!("{BASE}/failures?filter[excluded]=true")).await;

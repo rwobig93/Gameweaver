@@ -1,9 +1,8 @@
-//! The `steam.*` settings: the opt-in switch, the optional Web API key and the filters that
-//! decide which Steam apps count as dedicated servers and base games.
+//! The `steam.*` settings: the opt-in switches and the filters that narrow the shipped list of
+//! dedicated servers.
 
 use std::sync::Arc;
 
-use secrecy::SecretString;
 use serde_json::json;
 
 use super::matcher::{DEFAULT_EXCLUDED_PATTERNS, DEFAULT_SERVER_PATTERNS, MatchRules};
@@ -11,8 +10,6 @@ use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 
 /// Setting that turns the daily sync on.
 pub const SYNC_ENABLED_SETTING: &str = "steam.sync_enabled";
-/// Setting holding the Steam Web API key; optional, sensitive.
-pub const WEB_API_KEY_SETTING: &str = "steam.web_api_key";
 /// Setting holding the phrases that mark a dedicated server app.
 pub const SERVER_PATTERNS_SETTING: &str = "steam.server_name_patterns";
 /// Setting holding the phrases that mark a build that is not the released game.
@@ -26,10 +23,10 @@ pub const IMAGES_ENABLED_SETTING: &str = "steam.images_enabled";
 /// How hard the sync checks a server app before it counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterMode {
-    /// The server app must be a Steam `Tool` app.
+    /// The server app must not be a demo, DLC, soundtrack or video to Steam.
     #[default]
     Strict,
-    /// A matching name is enough.
+    /// The type does not matter.
     Lenient,
 }
 
@@ -58,21 +55,8 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
         SettingDef::boolean(
             SYNC_ENABLED_SETTING,
             false,
-            "Sync games with a dedicated server from Steam once a day (contacts Steam and a third-party SteamCMD mirror)",
+            "Add the games with a dedicated server that this release knows, once a day (contacts Steam and a third-party SteamCMD mirror)",
         )
-        .admin_only(),
-    );
-    registry.add(
-        SettingDef::new(
-            WEB_API_KEY_SETTING,
-            SettingKind::String {
-                max_len: 128,
-                check: None,
-            },
-            json!(""),
-            "Optional Steam Web API key; with it the sync reads Steam's list of games instead of testing every app, and it is the fallback when the keyless app list is gone",
-        )
-        .sensitive()
         .admin_only(),
     );
     registry.add(
@@ -84,7 +68,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
                 check: None,
             },
             json!(DEFAULT_SERVER_PATTERNS),
-            "Steam apps whose name contains one of these phrases count as dedicated servers (case-insensitive)",
+            "The sync adds only listed servers whose name contains one of these phrases (case-insensitive)",
         )
         .admin_only(),
     );
@@ -97,7 +81,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
                 check: None,
             },
             json!(DEFAULT_EXCLUDED_PATTERNS),
-            "Words that mark a beta, test, demo or tool build; apps carrying them are never paired (case-insensitive)",
+            "Words that mark a beta, test, demo or tool build; the sync leaves out a server when only one of the names of server and game has such a word (case-insensitive)",
         )
         .admin_only(),
     );
@@ -108,7 +92,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
                 values: &["strict", "lenient"],
             },
             json!(FilterMode::Strict.as_str()),
-            "strict: a server app must be a Steam tool app; lenient: a matching name is enough",
+            "strict: leave out server apps that Steam lists as a demo, DLC, soundtrack or video; lenient: accept every type",
         )
         .admin_only(),
     );
@@ -129,8 +113,6 @@ pub struct SteamFilters {
     pub rules: MatchRules,
     /// How hard server apps are checked.
     pub mode: FilterMode,
-    /// The Web API key, when one is set.
-    pub api_key: Option<SecretString>,
 }
 
 impl SteamFilters {
@@ -151,16 +133,7 @@ impl SteamFilters {
         let mode = settings
             .get::<String>(FILTER_MODE_SETTING)
             .map_or_else(|_| FilterMode::default(), |m| FilterMode::parse(&m));
-        let api_key = settings
-            .get_secret(WEB_API_KEY_SETTING)
-            .ok()
-            .flatten()
-            .filter(|k| !secrecy::ExposeSecret::expose_secret(k).trim().is_empty());
-        Self {
-            rules,
-            mode,
-            api_key,
-        }
+        Self { rules, mode }
     }
 }
 
@@ -169,23 +142,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_web_api_key_is_sensitive_and_the_filters_have_defaults() {
+    fn the_filters_have_defaults_and_nothing_is_secret() {
         let mut registry = SettingsRegistry::new();
         register_settings(&mut registry);
         let built = registry.build().expect("valid definitions");
-        assert!(built.get(WEB_API_KEY_SETTING).is_some_and(|d| d.sensitive));
-        assert!(
-            ![
-                SERVER_PATTERNS_SETTING,
-                EXCLUDED_PATTERNS_SETTING,
-                FILTER_MODE_SETTING
-            ]
-            .iter()
-            .any(|k| built.get(k).is_none_or(|d| d.sensitive))
-        );
+        assert!(built.iter().all(|d| !d.sensitive && d.admin_only));
         let filters = SteamFilters::load(None);
         assert_eq!(filters.mode, FilterMode::Strict);
-        assert!(filters.api_key.is_none());
         assert_eq!(filters.rules, MatchRules::default());
     }
 }

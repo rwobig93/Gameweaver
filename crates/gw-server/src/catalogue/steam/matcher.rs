@@ -1,17 +1,9 @@
-//! Pairs dedicated server apps with their base game by name.
-//!
-//! A server app is a Steam app whose name contains one of the configured phrases (default
-//! "dedicated server"). Its base game is found among the other apps by sanitised name: an
-//! exact match wins, otherwise a single app whose name starts with the server's base name.
-//! Builds whose name carries an excluded word (beta, test, demo, soundtrack and so on) never
-//! count. Anything else is reported back as ambiguous or unmatched and is never guessed.
+//! The configured name patterns, which narrow the shipped list of dedicated servers.
 
-use std::collections::{BTreeMap, HashSet};
+use super::servers::KnownServer;
 
-use super::client::SteamApp;
-use super::failures::FailureReason;
-
-/// Default phrases that mark a server app.
+/// Default phrases that mark a server app. `scripts/lib/steam-server-list.mjs` reads this list
+/// and [`DEFAULT_EXCLUDED_PATTERNS`] from here.
 pub const DEFAULT_SERVER_PATTERNS: &[&str] = &["dedicated server"];
 /// Default words that mark a build that is not the released game.
 pub const DEFAULT_EXCLUDED_PATTERNS: &[&str] = &[
@@ -41,24 +33,6 @@ fn has_run(haystack: &[&str], needle: &[String]) -> bool {
         && haystack
             .windows(needle.len())
             .any(|w| w.iter().zip(needle).all(|(a, b)| *a == b.as_str()))
-}
-
-/// `name` as space-joined words with the first server phrase of `patterns` it contains
-/// removed.
-pub fn sanitise(name: &str, patterns: &[String]) -> String {
-    let mut parts = words(name);
-    for pattern in patterns {
-        let phrase = words(pattern);
-        if !phrase.is_empty()
-            && let Some(at) = parts
-                .windows(phrase.len())
-                .position(|window| window == phrase.as_slice())
-        {
-            parts.drain(at..at + phrase.len());
-            break;
-        }
-    }
-    parts.join(" ")
 }
 
 /// The phrases the matcher works with.
@@ -108,42 +82,7 @@ impl Default for MatchRules {
     }
 }
 
-/// A server app and the base game it belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pairing {
-    /// The dedicated server app.
-    pub server: SteamApp,
-    /// The base game.
-    pub game: SteamApp,
-    /// Store details of the game, once fetched.
-    pub details: Option<super::client::StoreDetails>,
-    /// App info of the server app, once fetched.
-    pub info: Option<super::client::AppInfo>,
-}
-
-/// An app a stage turned down and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rejection {
-    /// The app the failure is recorded for.
-    pub app_id: i64,
-    /// Its name.
-    pub name: String,
-    /// Why it was turned down.
-    pub reason: FailureReason,
-}
-
-/// Result of matching.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Matches {
-    /// Server apps with their base game.
-    pub pairs: Vec<Pairing>,
-    /// Server apps without a usable game.
-    pub rejected: Vec<Rejection>,
-    /// How many server apps were looked at.
-    pub servers: usize,
-}
-
-/// Finds server apps and their base games.
+/// Decides by name whether an entry of the shipped list counts.
 #[derive(Debug, Clone, Default)]
 pub struct Matcher {
     rules: MatchRules,
@@ -155,8 +94,17 @@ impl Matcher {
         Self { rules }
     }
 
-    /// Whether `name` holds one of the server phrases.
-    pub fn is_server(&self, name: &str) -> bool {
+    /// Whether the server's name holds one of the server phrases and neither name marks another
+    /// build of the game. Only words that one of the two names lacks can mark a build, so a game
+    /// called "Test Drive Unlimited" still passes with its server.
+    pub fn accepts(&self, entry: &KnownServer) -> bool {
+        let (server, game) = (words(&entry.server_name), words(&entry.game_name));
+        self.is_server(&entry.server_name)
+            && !self.marks_build(&server, &game)
+            && !self.marks_build(&game, &server)
+    }
+
+    fn is_server(&self, name: &str) -> bool {
         let lower = name.to_lowercase();
         self.rules
             .servers
@@ -164,291 +112,73 @@ impl Matcher {
             .any(|p| lower.contains(p.as_str()))
     }
 
-    /// Whether `parts` hold an excluded phrase.
-    fn marks_excluded(&self, parts: &[&str]) -> bool {
+    /// Whether the words `own` has beyond `other` hold an excluded phrase.
+    fn marks_build(&self, own: &[String], other: &[String]) -> bool {
+        let extra: Vec<&str> = own
+            .iter()
+            .filter(|w| !other.contains(w))
+            .map(String::as_str)
+            .collect();
         self.rules
             .excluded
             .iter()
-            .any(|pattern| has_run(parts, &words(pattern)))
-            || parts.windows(2).any(|pair| {
-                EXCLUDED_PAIRS
-                    .iter()
-                    .any(|(a, b)| *a == pair[0] && *b == pair[1])
-            })
+            .any(|pattern| has_run(&extra, &words(pattern)))
+            || extra
+                .windows(2)
+                .any(|pair| EXCLUDED_PAIRS.contains(&(pair[0], pair[1])))
     }
-
-    /// Whether `name` carries an excluded phrase.
-    pub fn is_excluded(&self, name: &str) -> bool {
-        let parts = words(name);
-        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-        self.marks_excluded(&parts)
-    }
-
-    /// Pair the server apps of `apps` with their base games. Apps in `skip` are left out as
-    /// servers and as candidates; with `games`, only apps in that set may be base games.
-    pub fn pair(
-        &self,
-        apps: &[SteamApp],
-        skip: &HashSet<i64>,
-        games: Option<&HashSet<i64>>,
-    ) -> Matches {
-        let mut out = Matches::default();
-        let mut index: BTreeMap<String, Vec<&SteamApp>> = BTreeMap::new();
-        let mut servers = Vec::new();
-        for app in apps.iter().filter(|a| !skip.contains(&a.app_id)) {
-            if self.is_server(&app.name) {
-                servers.push(app);
-            } else if games.is_none_or(|g| g.contains(&app.app_id)) {
-                index
-                    .entry(sanitise(&app.name, &self.rules.servers))
-                    .or_default()
-                    .push(app);
-            }
-        }
-        let mut noted = HashSet::new();
-        for server in servers {
-            out.servers += 1;
-            let base = sanitise(&server.name, &self.rules.servers);
-            if base.is_empty() {
-                continue;
-            }
-            let reject = |reason| Rejection {
-                app_id: server.app_id,
-                name: server.name.clone(),
-                reason,
-            };
-            let (selection, unreleased) = self.select(&index, &base);
-            // Soundtracks, demos and other builds next to a server are non-games for good.
-            for app in unreleased {
-                if noted.insert(app.app_id) {
-                    out.rejected.push(Rejection {
-                        app_id: app.app_id,
-                        name: app.name.clone(),
-                        reason: FailureReason::NotGame,
-                    });
-                }
-            }
-            match selection {
-                Selection::Game(game) => out.pairs.push(Pairing {
-                    server: server.clone(),
-                    game: game.clone(),
-                    details: None,
-                    info: None,
-                }),
-                // A server of a beta, test or developer build has no released game to pair
-                // with; it is not worth looking at again.
-                _ if self.is_excluded(&base) => out.rejected.push(reject(FailureReason::NotGame)),
-                Selection::None => out.rejected.push(reject(FailureReason::NoMatch)),
-                Selection::Ambiguous => out.rejected.push(reject(FailureReason::Ambiguous)),
-            }
-        }
-        out
-    }
-
-    /// The base game for `base`, and the apps that look like it but are unreleased builds.
-    fn select<'a>(
-        &self,
-        index: &BTreeMap<String, Vec<&'a SteamApp>>,
-        base: &str,
-    ) -> (Selection<'a>, Vec<&'a SteamApp>) {
-        let base_words: Vec<&str> = base.split(' ').collect();
-        let released = |name: &String| {
-            let parts: Vec<&str> = name.split(' ').collect();
-            // Only words the server's own name lacks can mark a build as unreleased, so a
-            // game called "Test Drive Unlimited" still matches its server.
-            let extra: Vec<&str> = parts
-                .iter()
-                .copied()
-                .filter(|w| !base_words.contains(w))
-                .collect();
-            !self.marks_excluded(&extra)
-        };
-        let prefix = format!("{base} ");
-        let (mut loose, mut unreleased) = (Vec::new(), Vec::new());
-        for (name, apps) in index
-            .range(prefix.clone()..)
-            .take_while(|(name, _)| name.starts_with(&prefix))
-        {
-            if released(name) {
-                loose.extend(apps.iter().copied());
-            } else {
-                unreleased.extend(apps.iter().copied());
-            }
-        }
-        let exact: Vec<&SteamApp> = index.get(base).into_iter().flatten().copied().collect();
-        // An exact name wins over longer names; two exact names are ambiguous.
-        let selection = match (exact.as_slice(), loose.as_slice()) {
-            ([one], _) | ([], [one]) => Selection::Game(one),
-            ([], []) => Selection::None,
-            _ => Selection::Ambiguous,
-        };
-        (selection, unreleased)
-    }
-}
-
-enum Selection<'a> {
-    Game(&'a SteamApp),
-    Ambiguous,
-    None,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn app(app_id: i64, name: &str) -> SteamApp {
-        SteamApp {
-            app_id,
-            name: name.to_owned(),
+    fn accepts(rules: MatchRules, server: &str, game: &str) -> bool {
+        Matcher::new(rules).accepts(&KnownServer {
+            server_app_id: 1,
+            server_name: server.to_owned(),
+            game_app_id: 2,
+            game_name: game.to_owned(),
+        })
+    }
+
+    #[test]
+    fn the_default_patterns_turn_down_other_builds_only() {
+        for (server, game, expect) in [
+            ("Foo Dedicated Server", "Foo", true),
+            ("FOO: Bar - DEDICATED SERVER", "Foo: Bar", true),
+            (
+                "Test Drive Unlimited Dedicated Server",
+                "Test Drive Unlimited",
+                true,
+            ),
+            ("Contest Dedicated Server", "Contest!", true),
+            ("Foo Beta Dedicated Server", "Foo", false),
+            ("Foo Dedicated Server SDK", "Foo", false),
+            ("Foo Developer Build Dedicated Server", "Foo", false),
+            ("Foo Dedicated Server", "Foo Demo", false),
+            ("Foo Server", "Foo", false),
+        ] {
+            assert_eq!(
+                accepts(MatchRules::default(), server, game),
+                expect,
+                "{server} for {game}"
+            );
         }
     }
 
-    fn pair(apps: &[SteamApp]) -> Matches {
-        Matcher::default().pair(apps, &HashSet::new(), None)
-    }
-
-    fn servers() -> Vec<String> {
-        vec!["dedicated server".to_owned()]
-    }
-
     #[test]
-    fn names_lose_the_phrase_and_punctuation() {
-        assert_eq!(
-            sanitise(
-                "Counter-Strike: Global Offensive - Dedicated Server",
-                &servers()
-            ),
-            "counter strike global offensive"
-        );
-        assert_eq!(
-            sanitise("ARK: Survival Evolved", &servers()),
-            "ark survival evolved"
-        );
-    }
-
-    #[test]
-    fn an_exact_name_beats_longer_names() {
-        let found = pair(&[
-            app(1, "Valheim Dedicated Server"),
-            app(2, "Valheim"),
-            app(3, "Valheim Soundtrack"),
-            app(4, "Valheim Demo"),
-        ]);
-        assert_eq!(found.pairs.len(), 1);
-        assert_eq!(found.pairs[0].game.app_id, 2);
-        let excluded: Vec<_> = found
-            .rejected
-            .iter()
-            .map(|r| (r.app_id, r.reason))
-            .collect();
-        assert_eq!(
-            excluded,
-            [(4, FailureReason::NotGame), (3, FailureReason::NotGame)]
-        );
-    }
-
-    #[test]
-    fn a_single_longer_name_is_taken_when_there_is_no_exact_one() {
-        let found = pair(&[
-            app(10, "ARK Dedicated Server"),
-            app(11, "ARK Survival Evolved"),
-            app(12, "ARK Survival Evolved Beta"),
-            app(13, "ARK Developer Build"),
-            app(14, "ARK Editor"),
-        ]);
-        assert_eq!(found.pairs.len(), 1, "{found:?}");
-        assert_eq!(found.pairs[0].game.app_id, 11);
-    }
-
-    #[test]
-    fn several_candidates_are_ambiguous_and_none_is_unmatched() {
-        let found = pair(&[
-            app(20, "Foo Dedicated Server"),
-            app(21, "Foo Origins"),
-            app(22, "Foo Legacy"),
-            app(30, "Bar Dedicated Server"),
-            app(40, "Test Drive Unlimited Dedicated Server"),
-            app(41, "Test Drive Unlimited"),
-        ]);
-        let reason = |id| {
-            found
-                .rejected
-                .iter()
-                .find(|r| r.app_id == id)
-                .map(|r| r.reason)
+    fn configured_patterns_replace_the_defaults() {
+        let rules = || {
+            MatchRules::new(
+                &[" Server Tool ".to_owned(), String::new()],
+                &["Early Alpha".to_owned()],
+            )
         };
-        assert_eq!(reason(20), Some(FailureReason::Ambiguous));
-        assert_eq!(reason(30), Some(FailureReason::NoMatch));
-        assert_eq!(found.pairs.len(), 1);
-        assert_eq!(found.pairs[0].game.app_id, 41);
-        assert_eq!(found.servers, 3);
-    }
-
-    #[test]
-    fn skipped_apps_are_not_considered() {
-        let apps = [
-            app(1, "Rust Dedicated Server"),
-            app(2, "Rust"),
-            app(3, "Rust DLC"),
-        ];
-        let skip: HashSet<i64> = [2].into();
-        let found = Matcher::default().pair(&apps, &skip, None);
-        assert_eq!(found.pairs.len(), 1);
-        assert_eq!(found.pairs[0].game.app_id, 3);
-        let skip: HashSet<i64> = [1].into();
-        assert_eq!(Matcher::default().pair(&apps, &skip, None).servers, 0);
-    }
-
-    #[test]
-    fn a_games_list_limits_the_base_games() {
-        let apps = [
-            app(1, "Rust Dedicated Server"),
-            app(2, "Rust"),
-            app(3, "Rust Reloaded"),
-        ];
-        let games: HashSet<i64> = [3].into();
-        let found = Matcher::default().pair(&apps, &HashSet::new(), Some(&games));
-        assert_eq!(found.pairs.len(), 1);
-        assert_eq!(found.pairs[0].game.app_id, 3);
-        let none: HashSet<i64> = HashSet::new();
-        let found = Matcher::default().pair(&apps, &HashSet::new(), Some(&none));
-        assert_eq!(found.rejected[0].reason, FailureReason::NoMatch);
-    }
-
-    #[test]
-    fn a_server_of_an_excluded_build_is_not_a_game() {
-        let found = pair(&[
-            app(1, "Foo Beta Dedicated Server"),
-            app(2, "Foo Dedicated Server SDK"),
-            app(4, "Foo Dedicated Server"),
-            app(3, "Foo"),
-        ]);
-        let reasons: Vec<_> = found
-            .rejected
-            .iter()
-            .map(|r| (r.app_id, r.reason))
-            .collect();
-        assert_eq!(
-            reasons,
-            [(1, FailureReason::NotGame), (2, FailureReason::NotGame)]
-        );
-        assert_eq!(found.pairs.len(), 1);
-    }
-
-    #[test]
-    fn several_phrases_and_custom_exclusions_apply() {
-        let rules = MatchRules::new(
-            &[" Dedicated Server ".to_owned(), "server tool".to_owned()],
-            &["alpha".to_owned()],
-        );
-        let apps = [
-            app(1, "Zed Server Tool"),
-            app(2, "Zed"),
-            app(3, "Zed Alpha"),
-        ];
-        let found = Matcher::new(rules).pair(&apps, &HashSet::new(), None);
-        assert_eq!(found.pairs.len(), 1);
-        assert_eq!(found.pairs[0].game.app_id, 2);
+        assert!(accepts(rules(), "Zed Server Tool", "Zed"));
+        assert!(accepts(rules(), "Zed Beta Server Tool", "Zed"));
+        assert!(!accepts(rules(), "Zed Early Alpha Server Tool", "Zed"));
+        assert!(!accepts(rules(), "Zed Dedicated Server", "Zed"));
         assert_eq!(MatchRules::new(&[], &[]).servers, ["dedicated server"]);
     }
 }

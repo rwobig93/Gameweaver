@@ -1,14 +1,15 @@
 //! Steam as a source of games: the catalogue sync and the build version check.
 //!
-//! [`SteamCatalogue`] holds what both jobs and the manual triggers need. The sync lists every
-//! Steam app, pairs dedicated server apps with their base game through a pipeline of
-//! [`sync_job::SyncStage`]s and imports the pairs that pass; the version check reads the
+//! [`SteamCatalogue`] holds what both jobs and the manual triggers need. The sync takes
+//! the list of dedicated servers compiled into this server ([`servers::ServerList`]), checks new
+//! entries in a pipeline of [`sync_job::SyncStage`]s and imports those that pass; the version check reads the
 //! public build id of games that have servers. Everything goes through one shared, paced
 //! [`client::SteamClient`].
 
 pub mod client;
 pub mod failures;
 pub mod matcher;
+pub mod servers;
 pub mod settings;
 pub mod sync_job;
 pub mod version_job;
@@ -23,6 +24,7 @@ use crate::events::EventBus;
 use crate::settings::Settings;
 
 use client::{SteamClient, SteamError};
+use servers::ServerList;
 pub use settings::register_settings;
 use settings::{SYNC_ENABLED_SETTING, SteamFilters};
 use sync_job::SyncStage;
@@ -48,6 +50,7 @@ pub struct SteamCatalogue {
     pub(crate) client: Arc<SteamClient>,
     pub(crate) stages: Vec<Arc<dyn SyncStage>>,
     pub(crate) filters: Option<SteamFilters>,
+    pub(crate) servers: Option<ServerList>,
 }
 
 impl std::fmt::Debug for SteamCatalogue {
@@ -71,6 +74,7 @@ impl SteamCatalogue {
             client,
             stages: sync_job::default_stages(),
             filters: None,
+            servers: None,
         }
     }
 
@@ -107,7 +111,14 @@ impl SteamCatalogue {
         self
     }
 
-    /// The filter settings, with the Web API key when one is set.
+    /// Use `servers` instead of the shipped list.
+    #[must_use]
+    pub fn with_servers(mut self, servers: ServerList) -> Self {
+        self.servers = Some(servers);
+        self
+    }
+
+    /// The filter settings.
     pub(crate) fn filters(&self) -> SteamFilters {
         self.filters
             .clone()

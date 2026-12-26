@@ -827,7 +827,7 @@ async fn steam_responses_are_size_capped_and_redirects_to_internal_hosts_refused
     let base = format!("http://127.0.0.1:{port}");
     let client = SteamClient::for_loopback(
         SteamEndpoints {
-            app_list: base.clone(),
+            api: base.clone(),
             app_info: base.clone(),
             store: base,
         },

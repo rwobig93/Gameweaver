@@ -85,7 +85,7 @@ To go back to the Steam image, choose **Use the Steam image**. A game without on
 ### Control image downloads
 
 - **Steam images enabled** (setting `steam.images_enabled`, on by default): off stops all requests for default images and keeps the copies. Turn it off on a server without internet access. If you leave it on, one line a day in the server log is the only sign
-- The **Games images** job (`games.images`) runs every day, after a sync, an import or an added game, and when the server starts. It checks a copy again after 30 days
+- The **Game images** job (`games.images`) runs every day, after a sync, an import or an added game, and when the server starts. It checks a copy again after 30 days
 - Downloaded copies take at most 512 MiB. After that no more are added; games with servers come first. Uploaded files do not count
 - `gw-server backup` does not include downloaded copies. The server fetches them again after a restore
 - An upgrade removes the image links that an earlier Steam sync stored, because those images are now the default
@@ -94,33 +94,33 @@ The server stores the images and the game details it reads from Steam. Gameweave
 
 ## Steam sync
 
-The sync adds Steam games that have a dedicated server. It is off by default
+The sync adds the Steam games with a dedicated server that this Gameweaver release knows. It is off by default and needs no Steam account or key
 
 1. Open **Admin > Settings** and turn on **Daily Steam sync**
 2. To run it now, open **Admin > Jobs** and choose **Run now** on **Steam sync**
 
-It then runs once a day. A Steam game page also has **Sync Steam catalogue**
+It then runs once a day. A Steam game page also has **Sync Steam catalogue**. The first run can take half an hour
 
+- **Last run** on **Admin > Jobs** shows how many games were added, or why a run failed. A failed run keeps the games it added, and the next run continues
+- New games arrive with Gameweaver updates. To have one sooner, [add it yourself](#add-a-game)
 - DLC, soundtracks, demos and tools are never added
 - Games already in the catalogue are left alone
 - A new game gets an empty `default` profile. See [install discovery](profiles.md#install-discovery)
 - The sync stores the description, images, developers, publishers, genres, supported systems and version number
 
+These settings leave out games the release knows. They cannot add others
+
 | Setting | What it does |
 | --- | --- |
-| **Dedicated server name patterns** | Words in an app's name that mark it as a server |
-| **Excluded name patterns** | Words such as beta or demo that exclude an app |
-| **Steam filter mode** | `strict` (default) accepts only server apps that Steam marks as tools; `lenient` accepts any matching name |
+| **Dedicated server name patterns** | Only servers whose name contains one of these are added |
+| **Excluded name patterns** | Words such as beta or demo. A server is left out when only its own name or only the game's name has one |
+| **Steam filter mode** | `strict` (default) leaves out server apps that Steam lists as a demo, DLC, soundtrack or video; `lenient` accepts every type |
 
-### Web API key
-
-**Steam Web API key** is optional. It makes the sync faster and more accurate. It is stored encrypted and shown masked
-
-The sync reads from `api.steampowered.com`, `store.steampowered.com` and `api.steamcmd.net`, a third-party service not run by Valve. It sends app ids, and the key if you set one. No account data is sent
+The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-party service not run by Valve. It sends app ids, no account data. The default images also need `api.steampowered.com` and Steam's image hosts
 
 ### Why a game is missing
 
-`GET /api/v1/catalogue/steam/failures` lists apps that were not added. A non-game is excluded for good; other apps are tried again later. `DELETE /api/v1/catalogue/steam/failures/<app id>` makes the next sync look again
+`GET /api/v1/catalogue/steam/failures` lists apps that were tried and not added. A non-game is excluded for good; other apps are tried again later. `DELETE /api/v1/catalogue/steam/failures/<app id>` makes the next sync look again
 
 ## Check for new versions
 

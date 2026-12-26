@@ -7,9 +7,10 @@
 // Fails (exit 1, nothing written) when
 //   - the accepted list of about.toml differs from the allow list of deny.toml,
 //   - a Rust crate or web package has a licence outside the accepted lists, or none,
-//   - a listing is empty.
+//   - a listing is empty,
+//   - a data entry of policy.json has a licence outside the accepted list or no text beside it.
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 function fail(message) {
@@ -157,6 +158,19 @@ function renderWeb(web, accepted) {
 	return { text: out.join(""), packages: packages.length };
 }
 
+// Data that is compiled into the server, listed by hand in policy.json with its licence text.
+function renderData(data, accepted, dir) {
+	const out = ["## Bundled data\n\n"];
+	for (const item of data) {
+		const file = join(dir, item.text);
+		if (!accepts(item.license, accepted) || !existsSync(file)) {
+			fail(`the data entry ${item.name} needs an accepted licence and its text`);
+		}
+		out.push(`### ${item.license}: ${item.name}\n\n${item.url}. ${item.use}\n\n`, fenced(normalize(readFileSync(file, "utf8"))), "\n");
+	}
+	return data.length > 0 ? out.join("") : "";
+}
+
 const { values } = parseArgs({
 	options: {
 		rust: { type: "string" },
@@ -186,11 +200,13 @@ const webAccepted = new Set([...aboutAccepted, ...(policy.webExtra ?? [])]);
 const rust = renderRust(JSON.parse(readFileSync(values.rust, "utf8")), rustAccepted);
 const web = renderWeb(JSON.parse(readFileSync(values.web, "utf8")), webAccepted);
 
+const data = renderData(policy.data ?? [], rustAccepted, dirname(values.policy));
+
 const header = [
 	"# Third-party licences\n\n",
 	"Gameweaver is released under the MIT licence (see LICENSE). It bundles the third-party software below; ",
 	"each section lists the licence texts and the components that use them. The inventory is generated from ",
 	"Cargo.lock and web/pnpm-lock.yaml for every release.\n\n",
 ].join("");
-writeFileSync(values.out, `${header}${rust.text}${web.text}`.replace(/\s*$/, "\n"));
+writeFileSync(values.out, `${header}${rust.text}${web.text}${data}`.replace(/\s*$/, "\n"));
 process.stdout.write(`render-licenses: ${rust.crates} crates, ${web.packages} web packages -> ${values.out}\n`);

@@ -12,6 +12,8 @@ Audience: maintainers and developers. How a release goes from a merge into `main
 
 ## The flow
 
+Before the merge, refresh the list of Steam servers with `just update-steam-servers` and review its diff ([how](game-definitions.md#refresh-the-list-of-servers)).
+
 A merge of `develop` into `main` starts one pipeline that does all of this:
 
 | Step | Jobs | Result | Detail |

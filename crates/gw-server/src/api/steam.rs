@@ -18,10 +18,11 @@ use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::catalogue::source::GameSource;
 use crate::catalogue::steam::SteamCatalogue;
-use crate::catalogue::steam::sync_job::SyncError;
+use crate::catalogue::steam::sync_job::JOB_NAME;
 use crate::catalogue::steam::version_job::{CheckOutcome, ServerOwnerSources};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
+use crate::jobs::JobError;
 use crate::rbac::catalog::Verb;
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authorized, Policy, Routes, verb};
@@ -59,13 +60,12 @@ pub fn routes() -> Routes {
 /// Answer of a started sync.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SyncStarted {
-    /// Always `started`; the result is in the server log and the games list.
+    /// Always `started`; the last run of the job `steam.sync` holds the result or the error.
     status: &'static str,
 }
 
-/// Start a Steam sync in the background. It runs even when the daily run is off, but the
-/// operator must have turned `steam.sync_enabled` on to opt in to contacting Steam. Needs
-/// `game.manage`.
+/// Start a run of the job `steam.sync`. The operator must have turned `steam.sync_enabled` on to
+/// opt in to contacting Steam. Needs `game.manage`.
 #[utoipa::path(
     post,
     path = "/api/v1/catalogue/steam/sync",
@@ -92,27 +92,18 @@ async fn start_sync(
             message: "turn on steam.sync_enabled to let the server contact Steam".into(),
         });
     }
-    if SteamCatalogue::sync_running() {
-        return Err(ApiError::Conflict("a Steam sync is running already".into()));
-    }
-    let cancel = state.shutdown.clone();
-    let images = std::sync::Arc::clone(&state.game_images);
-    tokio::spawn(async move {
-        match catalogue.sync(&cancel).await {
-            Ok(report) => {
-                tracing::info!(%report, "Steam sync finished");
-                if report.imported > 0 {
-                    images.request_run();
-                }
-            }
-            Err(SyncError::AlreadyRunning) => {}
-            Err(SyncError::Failed(error)) => tracing::warn!(%error, "Steam sync failed"),
+    // A run of the job records its outcome, so a failure is visible with the job runs.
+    let run_id = match state.jobs()?.trigger(JOB_NAME).await {
+        Ok(run_id) => run_id,
+        Err(JobError::AlreadyRunning) => {
+            return Err(ApiError::Conflict("a Steam sync is running already".into()));
         }
-    });
+        Err(error) => return Err(error.into()),
+    };
     state.auth.audit(
         AuditEvent::new("steam.sync", audit_actor(&authz))
             .ip(ip.addr)
-            .summary("started a Steam sync"),
+            .summary(format!("started a Steam sync, run {run_id}")),
     );
     Ok((
         StatusCode::ACCEPTED,
@@ -201,7 +192,7 @@ pub struct FailureView {
     app_id: i64,
     /// Name Steam gave the app.
     name: String,
-    /// `not_game`, `no_server`, `no_match`, `ambiguous` or `error`.
+    /// `not_game`, `no_server` or `error`.
     reason: String,
     /// Failed attempts so far.
     failure_count: i32,
@@ -230,7 +221,7 @@ impl From<SteamImportFailureRow> for FailureView {
 
 /// Steam apps the sync gave up on or is skipping.
 ///
-/// Filters: `filter[reason]` (`not_game`, `no_server`, `no_match`, `ambiguous` or `error`) and
+/// Filters: `filter[reason]` (`not_game`, `no_server` or `error`) and
 /// `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
 /// `app_id` or `failure_count`. Needs `game.manage`.
 #[utoipa::path(
@@ -254,12 +245,7 @@ async fn failures(
 ) -> Result<Json<ListPage<FailureView>>, ApiError> {
     let params = query.into_params();
     let reason = match params.filters.get("reason") {
-        Some(v)
-            if ["not_game", "no_server", "no_match", "ambiguous", "error"]
-                .contains(&v.as_str()) =>
-        {
-            Some(v.clone())
-        }
+        Some(v) if ["not_game", "no_server", "error"].contains(&v.as_str()) => Some(v.clone()),
         Some(_) => {
             return Err(ApiError::Validation(
                 "filter[reason]: unknown reason".into(),

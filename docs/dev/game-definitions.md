@@ -177,16 +177,31 @@ Manual end-to-end check (needs the required Java on the host): add the built-in,
 
 ## Steam sync
 
-`catalogue/steam/sync_job.rs` (job `steam.sync`) imports games that have a dedicated server. The stages run in order and each may turn an app down:
+`catalogue/steam/sync_job.rs` (job `steam.sync`) adds the games of a list that every release ships: `crates/gw-server/catalogue/steam/servers.json`, compiled in and checked by `catalogue/steam/servers.rs`. Steam has no public list of its apps, and the keyed one leaves out dedicated servers. Entries whose game or server is in the catalogue already are left alone. The others pass these steps, and each may turn an app down:
 
-1. Name match: apps whose name contains a phrase of `steam.server_name_patterns` are paired with their base game by name. An exact name wins, otherwise a single candidate; several are recorded as ambiguous and never guessed. Names carrying a word of `steam.excluded_name_patterns` (developer builds always) are excluded
-2. Server info: platforms and public build of the server app from `api.steamcmd.net`. In `strict` mode (`steam.filter_mode`, the default) it must be a tool app, `lenient` accepts any. A base game named in the app info wins over the name match; whether server apps carry that reference is unverified
-3. Store type: the store must list the base game as type `game`
+1. Name patterns (`matcher.rs`): the server's name must contain a phrase of `steam.server_name_patterns`; a word of `steam.excluded_name_patterns` that only one of the two names has leaves the entry out
+2. Server info: platforms and public build of the server app from `api.steamcmd.net`. In `strict` mode (`steam.filter_mode`, the default) a demo, DLC, soundtrack or video is turned down, `lenient` accepts any type. A listed server needs no `Tool` type, because Steam calls some, such as the one of Rust, a game. The parent in the app info is not used here
+3. Store type: `store.steampowered.com` must list the game as type `game`
 
-A game is added with its description, images, developers, publishers, genres and an empty `default` profile; games already in the catalogue are left alone. With `steam.web_api_key` the base games come from Steam's games-only list (`IStoreService/GetAppList`, whose answer shape is undocumented, so anything else is refused), and the key is the fallback when the deprecated keyless app list stops working. Server apps always come from the full app list, because tool apps are not in the games-only list.
+A game is added with its description, images, developers, publishers, genres and an empty `default` profile.
 
+- A run fails when a source limits the requests or fails 5 times in a row. It adds the games that passed until then, and the reason is the message of the job run. `POST /api/v1/catalogue/steam/sync` starts a run of the same job, so its result shows there too
 - Failed apps (`failures.rs`): a non-game is excluded for good, a server app that is no dedicated server is rechecked after 7 days, other errors are retried after 24 hours and exclude the app for 7 days after 3 failures. `GET` and `DELETE /api/v1/catalogue/steam/failures` list and reset them
 - Requests (`client.rs`): two per second, 60 to 300 s pause on "too many requests". Texts from Steam are stored as plain text
+
+### Refresh the list of servers
+
+```bash
+just update-steam-servers
+```
+
+The script (`scripts/update-steam-servers.mjs`, classes in `scripts/lib/steam-server-list.mjs`) takes about 15 minutes, needs no account and is the only thing that contacts the community copy of Steam's app list. It downloads [SteamAppIDList](https://github.com/NearlyTRex/SteamAppIDList) (MIT, notice in `packaging/licenses/`), picks the servers with the default name patterns, confirms names and types with Valve and finds each game through the server's parent, else through a unique exact name.
+
+1. Read the unresolved, removed and changed entries it prints, then review the diff of `servers.json`
+2. Settle doubtful ones in `overrides.json` beside it: `pairs` sets the game of a server, `exclude` keeps a server out, each with a reason
+3. Run it again with `--work-dir <dir>` to reuse the answers of an earlier run with the same folder
+
+It stops without writing when more than 5 % of the entries would disappear; `--force` overrides that. Its tests: `just test-steam-servers`.
 
 ## Catalogue bundles
 

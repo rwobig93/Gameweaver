@@ -1,21 +1,24 @@
-//! The Steam catalogue sync and version check against an in-process mock of the three Steam
-//! hosts: matching, exclusion of non-games, rate limit backoff, manual games and new builds.
+//! The Steam catalogue sync and version check against an in-process mock of the Steam hosts:
+//! the shipped list and its filters, failures an admin sees, rate limit backoff, manual games
+//! and new builds.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::{auth_support, harness};
+use crate::{auth_support, authz, harness, woven_support};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use auth_support::TestApp;
+use auth_support::{Call, TestApp};
+use authz::Who;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::job_runs::SqlJobRunRepo;
 use gw_db::repo::notifications::{NotificationRepo, SqlNotificationRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_db::repo::steam_import_failures::{
@@ -27,11 +30,15 @@ use gw_server::catalogue::steam::SteamCatalogue;
 use gw_server::catalogue::steam::client::{
     MAX_RETRIES, SteamClient, SteamEndpoints, SteamError, backoff_after,
 };
+use gw_server::catalogue::steam::matcher::MatchRules;
+use gw_server::catalogue::steam::servers::ServerList;
 use gw_server::catalogue::steam::settings::{FilterMode, SteamFilters};
+use gw_server::catalogue::steam::sync_job::{MAX_FAILED_IN_A_ROW, SteamSync};
 use gw_server::catalogue::steam::version_job::{CheckOutcome, OwnersFuture, ServerOwners};
 use gw_server::events::EventBus;
+use gw_server::jobs::{JobDeps, JobRegistry, JobScheduler, SchedulerOptions, SystemClock};
 use harness::with_each_backend;
-use secrecy::SecretString;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -43,10 +50,10 @@ struct Mock {
     hits: Arc<Mutex<HashMap<String, usize>>>,
     builds: Arc<Mutex<HashMap<i64, String>>>,
     throttle: Arc<AtomicUsize>,
-    key: Arc<Mutex<String>>,
-    keyless_gone: Arc<AtomicBool>,
-    parents: Arc<Mutex<HashMap<i64, i64>>>,
-    store_fail: Arc<AtomicBool>,
+    /// The store answers 500 while set.
+    store_down: Arc<AtomicBool>,
+    /// Apps whose info the mirror answers with 500.
+    broken_info: Arc<Mutex<Vec<i64>>>,
 }
 
 impl Mock {
@@ -62,82 +69,47 @@ impl Mock {
     }
 }
 
+/// Apps the store knows; 700 is a DLC to it.
 const APPS: &[(i64, &str)] = &[
-    (896_660, "Valheim"),
-    (896_661, "Valheim Dedicated Server"),
-    (896_662, "Valheim Soundtrack"),
-    (896_663, "Valheim Demo"),
+    (892_970, "Valheim"),
     (100, "Foo Game"),
-    (101, "Foo Game Dedicated Server"),
-    (300, "Baz Soundtrack"),
-    (301, "Baz Dedicated Server"),
-    (500, "Solo Game"),
-    (600, "Dup Dedicated Server"),
-    (601, "Dup One"),
-    (602, "Dup Two"),
     (700, "Qux Expansion Pass"),
-    (701, "Qux Dedicated Server"),
-    (800, "Zap Dedicated Server"),
     (801, "Zap"),
+    (901, "Trailer Park"),
 ];
 
-/// What the games-only store list holds; the store type of the rest is not "game".
-const GAMES: &[i64] = &[896_660, 100, 500, 601, 602, 801];
+/// Server id, server name, game id, game name.
+type Entry = (i64, &'static str, i64, &'static str);
 
-/// One sync runs at a time per process, so the tests that sync take turns.
-static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const SERVERS: &[Entry] = &[
+    (101, "Foo Game Dedicated Server", 100, "Foo Game"),
+    (301, "Baz Beta Dedicated Server", 300, "Baz"),
+    (701, "Qux Dedicated Server", 700, "Qux Expansion Pass"),
+    (800, "Zap Dedicated Server", 801, "Zap"),
+    (900, "Trailer Park Dedicated Server", 901, "Trailer Park"),
+    (896_660, "Valheim Dedicated Server", 892_970, "Valheim"),
+];
 
-const PAGE: usize = 3;
-
-async fn store_list(
-    State(mock): State<Mock>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    mock.hit("store_list".into());
-    if mock.store_fail.load(Ordering::SeqCst) {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    if query.get("key") != Some(&*mock.key.lock().unwrap()) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let everything = query["include_dlc"] == "true";
-    assert_eq!(query["include_games"], "true");
-    let after: i64 = query["last_appid"].parse().unwrap();
-    let mut apps: Vec<(i64, &str)> = APPS
+fn list(servers: &[Entry]) -> ServerList {
+    let servers: Vec<Value> = servers
         .iter()
-        .filter(|(id, _)| *id > after && (everything || GAMES.contains(id)))
-        .copied()
+        .map(|(server, server_name, game, game_name)| {
+            json!({ "server_app_id": server, "server_name": server_name,
+                "game_app_id": game, "game_name": game_name })
+        })
         .collect();
-    apps.sort_by_key(|(id, _)| *id);
-    let more = apps.len() > PAGE;
-    apps.truncate(PAGE);
-    let last = apps.last().map_or(0, |(id, _)| *id);
-    let apps: Vec<Value> = apps
-        .iter()
-        .map(|(id, name)| json!({ "appid": id, "name": name, "last_modified": 1 }))
-        .collect();
-    Json(json!({ "response": { "apps": apps, "have_more_results": more, "last_appid": last } }))
-        .into_response()
-}
-
-async fn app_list(State(mock): State<Mock>) -> Response {
-    mock.hit("list".into());
-    if mock.keyless_gone.load(Ordering::SeqCst) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let apps: Vec<Value> = APPS
-        .iter()
-        .map(|(id, name)| json!({ "appid": id, "name": name }))
-        .collect();
-    Json(json!({ "applist": { "apps": apps } })).into_response()
+    ServerList::parse(&json!({ "schema_version": 1, "servers": servers }).to_string()).unwrap()
 }
 
 async fn details(
     State(mock): State<Mock>,
     Query(query): Query<HashMap<String, String>>,
-) -> Json<Value> {
+) -> Response {
     let id: i64 = query["appids"].parse().unwrap();
     mock.hit(format!("details:{id}"));
+    if mock.store_down.load(Ordering::SeqCst) {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let (kind, name) = APPS
         .iter()
         .find(|(app, _)| *app == id)
@@ -149,6 +121,7 @@ async fn details(
         "developers": ["Dev"], "publishers": ["Pub"], "genres": [{ "description": "Survival" }],
         "platforms": { "windows": true, "mac": false, "linux": false },
     }}}))
+    .into_response()
 }
 
 async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
@@ -160,6 +133,15 @@ async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
     {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
+    if mock.broken_info.lock().unwrap().contains(&id) {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    // Steam calls the server of Zap a plain game, as it does for Rust.
+    let kind = match id {
+        800 => "Game",
+        900 => "Demo",
+        _ => "Tool",
+    };
     let build = mock
         .builds
         .lock()
@@ -168,8 +150,7 @@ async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
         .cloned()
         .unwrap_or_else(|| "111".to_owned());
     Json(json!({ "status": "success", "data": { id.to_string(): {
-        "common": { "name": "Server", "type": if id == 800 { "Game" } else { "Tool" }, "oslist": "windows,linux",
-            "parent": mock.parents.lock().unwrap().get(&id).map_or_default(ToString::to_string) },
+        "common": { "name": "Server", "type": kind, "oslist": "windows,linux", "parent": "4242" },
         "depots": { "branches": { "public": { "buildid": build, "timeupdated": "1" } } },
     }}}))
     .into_response()
@@ -177,8 +158,6 @@ async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
 
 async fn serve(mock: &Mock) -> SteamEndpoints {
     let app = Router::new()
-        .route("/ISteamApps/GetAppList/v2/", get(app_list))
-        .route("/IStoreService/GetAppList/v1/", get(store_list))
         .route("/api/appdetails", get(details))
         .route("/v1/info/{id}", get(info))
         .with_state(mock.clone());
@@ -186,22 +165,25 @@ async fn serve(mock: &Mock) -> SteamEndpoints {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     SteamEndpoints {
-        app_list: base.clone(),
+        api: base.clone(),
         app_info: base.clone(),
         store: base,
     }
 }
 
+async fn client(mock: &Mock) -> Arc<SteamClient> {
+    let client = SteamClient::for_loopback(serve(mock).await, Duration::from_secs(20)).unwrap();
+    Arc::new(client.with_interval(Duration::ZERO))
+}
+
 async fn catalogue(db: &Db, mock: &Mock) -> SteamCatalogue {
-    let client = SteamClient::for_loopback(serve(mock).await, Duration::from_secs(20))
-        .unwrap()
-        .with_interval(Duration::ZERO);
     SteamCatalogue::new(
         db.clone(),
         None,
         Arc::new(EventBus::default()),
-        Arc::new(client),
+        client(mock).await,
     )
+    .with_servers(list(SERVERS))
 }
 
 async fn all_games(db: &Db) -> Vec<GameRow> {
@@ -251,8 +233,7 @@ fn row(id: i64, reason: &str, excluded: bool) -> (i64, String, bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_sync_imports_games_with_a_server_and_excludes_non_games() {
-    let _one_sync = SYNC.lock().await;
+async fn the_sync_imports_the_listed_games_and_excludes_non_games() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         let steam = catalogue(&db, &mock).await;
@@ -260,41 +241,31 @@ async fn the_sync_imports_games_with_a_server_and_excludes_non_games() {
 
         let first = steam.sync(&cancel).await.unwrap();
         assert_eq!(
-            (
-                first.imported,
-                first.not_game,
-                first.no_server,
-                first.no_match,
-                first.ambiguous
-            ),
-            (2, 4, 1, 1, 1),
+            (first.listed, first.filtered, first.imported, first.not_game),
+            (6, 1, 3, 1),
             "{first}"
         );
+        assert_eq!((first.no_server, first.errors), (1, 0), "{first}");
         let counts: Vec<(&str, usize, usize)> = first
             .stages
             .iter()
             .map(|s| (s.name, s.kept, s.rejected))
             .collect();
-        assert_eq!(
-            counts,
-            [
-                ("name match", 4, 5),
-                ("server info", 3, 1),
-                ("store type", 2, 1)
-            ]
-        );
+        assert_eq!(counts, [("server info", 4, 1), ("store type", 3, 1)]);
         assert!(
             first
                 .to_string()
-                .contains("server info: 3 kept, 1 turned down")
+                .contains("server info: 4 kept, 1 turned down")
         );
 
         let games = all_games(&db).await;
         let names: Vec<&str> = games.iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(names, ["Foo Game", "Valheim"]);
+        // Zap's server is no tool app to Steam, yet the list vouches for it.
+        assert_eq!(names, ["Foo Game", "Valheim", "Zap"]);
         let valheim = &games[1];
-        assert_eq!(valheim.steam_app_id, Some(896_660));
-        assert_eq!(valheim.steam_server_app_id, Some(896_661));
+        // The pair on the list counts, not the parent the third-party mirror names.
+        assert_eq!(valheim.steam_app_id, Some(892_970));
+        assert_eq!(valheim.steam_server_app_id, Some(896_660));
         assert_eq!(valheim.latest_version, "111");
         assert!(valheim.supports_windows && valheim.supports_linux);
         // The links belong to admins; the Steam images are the default without one.
@@ -307,10 +278,6 @@ async fn the_sync_imports_games_with_a_server_and_excludes_non_games() {
         );
         assert_eq!(valheim.description, "A <b>fine</b> game");
         assert_eq!(valheim.genres, r#"["Survival"]"#);
-        // Games without a dedicated server, the DLC, soundtrack and demo never become games.
-        assert!(games.iter().all(|g| {
-            ![Some(500), Some(896_662), Some(896_663), Some(700)].contains(&g.steam_app_id)
-        }));
 
         // Every imported game starts with an empty default profile.
         for game in &games {
@@ -326,123 +293,175 @@ async fn the_sync_imports_games_with_a_server_and_excludes_non_games() {
 
         assert_eq!(
             failure_ids(&db).await,
-            [
-                row(300, "not_game", true),
-                row(301, "no_match", false),
-                row(600, "ambiguous", false),
-                row(700, "not_game", true),
-                row(800, "no_server", true),
-                row(896_662, "not_game", true),
-                row(896_663, "not_game", true),
-            ]
+            [row(700, "not_game", true), row(900, "no_server", true)]
         );
         let rows = failures(&db).await;
         assert_eq!(rows[0].next_recheck_at, None);
         assert!(
-            rows[4].next_recheck_at.is_some(),
+            rows[1].next_recheck_at.is_some(),
             "a missing server is rechecked later"
         );
-        assert_eq!(mock.hits("details:700"), 1);
-        assert_eq!(
-            mock.hits("details:300"),
-            0,
-            "excluded by name, never fetched"
-        );
-        assert_eq!(mock.hits("details:896662"), 0);
-        assert_eq!(mock.hits("info:800"), 1);
+        assert_eq!(mock.hits("info:301"), 0, "left out by name, never fetched");
 
-        // Excluded apps are skipped before any fetch; imported pairs are not fetched again.
+        // Excluded and imported apps are not fetched again.
+        let requests = || mock.hits.lock().unwrap().values().sum::<usize>();
+        let before = requests();
         let second = steam.sync(&cancel).await.unwrap();
         assert_eq!(
             (second.imported, second.existing, second.skipped),
-            (0, 2, 5),
+            (0, 3, 2),
             "{second}"
         );
-        assert_eq!(mock.hits("details:700"), 1);
-        assert_eq!(mock.hits("details:896660"), 1);
-        assert_eq!(mock.hits("info:896661"), 1);
-        assert_eq!(mock.hits("info:800"), 1);
-        assert_eq!(all_games(&db).await.len(), 2);
-
-        // An ambiguous pair is excluded after three failures.
-        steam.sync(&cancel).await.unwrap();
-        let rows = failures(&db).await;
-        let dup = rows.iter().find(|r| r.app_id == 600).unwrap();
-        assert_eq!((dup.failure_count, dup.excluded), (3, true));
-        assert!(dup.next_recheck_at.is_some());
-    })
-    .await;
-}
-
-fn keyed(steam: SteamCatalogue, key: &str) -> SteamCatalogue {
-    steam.with_filters(SteamFilters {
-        api_key: Some(SecretString::from(key.to_owned())),
-        ..SteamFilters::default()
-    })
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_web_api_key_limits_the_base_games_to_the_games_list() {
-    let _one_sync = SYNC.lock().await;
-    with_each_backend(|db, _| async move {
-        let mock = Mock::default();
-        let key = format!("k{}", new_id());
-        *mock.key.lock().unwrap() = key.clone();
-        let steam = keyed(catalogue(&db, &mock).await, &key);
-        let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!(
-            (report.imported, report.games_listed, report.no_server),
-            (2, GAMES.len(), 1),
-            "{report}"
-        );
-        assert!(
-            !report.to_string().contains(&key),
-            "the key never reaches a report"
-        );
-        // Two pages of three; the DLC and soundtracks were never looked at.
-        assert_eq!(mock.hits("store_list"), 2);
-        assert_eq!(mock.hits("details:700"), 0);
-        assert_eq!(mock.hits("details:896662"), 0);
-        let names: Vec<String> = all_games(&db).await.into_iter().map(|g| g.name).collect();
-        assert_eq!(names, ["Foo Game", "Valheim"]);
+        assert_eq!(requests(), before);
+        assert_eq!(all_games(&db).await.len(), 3);
     })
     .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_keyed_list_replaces_a_missing_keyless_list() {
-    let _one_sync = SYNC.lock().await;
-    with_each_backend(|db, _| async move {
-        let mock = Mock::default();
-        mock.keyless_gone.store(true, Ordering::SeqCst);
-        let key = format!("k{}", new_id());
-        *mock.key.lock().unwrap() = key.clone();
-        let steam = keyed(catalogue(&db, &mock).await, &key);
-        let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!(report.listed, APPS.len(), "{report}");
-        assert_eq!(report.imported, 2, "{report}");
-
-        // Without a key the missing list is an error, and no error shows the key.
-        let plain = catalogue(&db, &mock).await;
-        assert!(plain.sync(&CancellationToken::new()).await.is_err());
-        mock.store_fail.store(true, Ordering::SeqCst);
-        let error = steam.sync(&CancellationToken::new()).await.unwrap_err();
-        assert!(!format!("{error:?} {error}").contains(&key));
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn lenient_mode_accepts_server_apps_that_are_no_tools() {
-    let _one_sync = SYNC.lock().await;
+async fn the_filter_settings_narrow_the_list() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();
         let steam = catalogue(&db, &mock).await.with_filters(SteamFilters {
+            rules: MatchRules::new(&["zap dedicated".to_owned(), "trailer".to_owned()], &[]),
             mode: FilterMode::Lenient,
-            ..SteamFilters::default()
         });
         let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!((report.imported, report.no_server), (3, 0), "{report}");
+        // Lenient mode takes the server that Steam calls a demo.
+        assert_eq!(
+            (report.imported, report.filtered, report.no_server),
+            (2, 4, 0),
+            "{report}"
+        );
+        let names: Vec<String> = all_games(&db).await.into_iter().map(|g| g.name).collect();
+        assert_eq!(names, ["Trailer Park", "Zap"]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_single_failed_lookup_skips_only_that_game() {
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        mock.broken_info.lock().unwrap().push(101);
+        let steam = catalogue(&db, &mock).await;
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!((report.imported, report.errors), (2, 1), "{report}");
+        assert_eq!(failure_ids(&db).await[0], row(101, "error", false));
+
+        // The next run tries it again.
+        mock.broken_info.lock().unwrap().clear();
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!((report.imported, report.errors), (1, 0), "{report}");
+        assert!(failure_ids(&db).await.iter().all(|(id, ..)| *id != 101));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apps_that_always_fail_do_not_stop_every_run() {
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        let failing = i64::try_from(MAX_FAILED_IN_A_ROW).unwrap();
+        let mut servers: Vec<Entry> = (1..=failing)
+            .map(|i| (i, "Bad Dedicated Server", i + 1000, "Bad"))
+            .collect();
+        servers.push((896_660, "Valheim Dedicated Server", 892_970, "Valheim"));
+        mock.broken_info.lock().unwrap().extend(1..=failing);
+        let steam = catalogue(&db, &mock).await.with_servers(list(&servers));
+        for _ in 0..3 {
+            let error = steam.sync(&CancellationToken::new()).await.unwrap_err();
+            assert!(error.to_string().contains("api.steamcmd.net"), "{error}");
+            assert_eq!(all_games(&db).await.len(), 0);
+        }
+        // After three failures the apps are left out for a while and the rest gets its turn.
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!(
+            (report.imported, report.skipped),
+            (1, MAX_FAILED_IN_A_ROW),
+            "{report}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_breaks_off_keeps_what_it_has() {
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        let failing = i64::try_from(MAX_FAILED_IN_A_ROW).unwrap();
+        let mut servers: Vec<Entry> = vec![(101, "Foo Game Dedicated Server", 100, "Foo Game")];
+        servers.extend((1..=failing).map(|i| (i + 1000, "Bad Dedicated Server", i + 2000, "Bad")));
+        servers.push((896_660, "Valheim Dedicated Server", 892_970, "Valheim"));
+        mock.broken_info
+            .lock()
+            .unwrap()
+            .extend((1..=failing).map(|i| i + 1000));
+        let steam = catalogue(&db, &mock).await.with_servers(list(&servers));
+        let error = steam.sync(&CancellationToken::new()).await.unwrap_err();
+        assert!(
+            error.to_string().contains("added before that: 1"),
+            "{error}"
+        );
+        let names: Vec<String> = all_games(&db).await.into_iter().map(|g| g.name).collect();
+        assert_eq!(names, ["Foo Game"]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_started_sync_that_fails_shows_why_in_the_job_runs() {
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        mock.store_down.store(true, Ordering::SeqCst);
+        let (mut world, settings) = woven_support::rig(db.clone()).await;
+        let on = [("steam.sync_enabled".to_owned(), json!(true))].into();
+        settings
+            .apply(settings.prepare(&on).unwrap(), None)
+            .await
+            .unwrap();
+        let state = world.app.state.clone();
+        let deps = JobDeps::new(db.clone(), state.config.clone(), state.auth.clone())
+            .unwrap()
+            .with_settings(Some(settings));
+        let mut registry = JobRegistry::new();
+        registry.add(SteamSync::new(&deps).with_client(client(&mock).await));
+        let scheduler = Arc::new(JobScheduler::new(
+            registry.into_jobs().unwrap(),
+            Arc::new(SqlJobRunRepo::new(db)),
+            Arc::new(SystemClock),
+            TimeZone::UTC,
+            CancellationToken::new(),
+            SchedulerOptions::default(),
+        ));
+        world.app.state = state.with_jobs(Arc::clone(&scheduler));
+
+        let cookie = world.session_for(Who::Admin).await.unwrap();
+        let start = Call::post("/api/v1/catalogue/steam/sync")
+            .ip(84)
+            .cookie(&cookie)
+            .build();
+        let reply = world.app.send(start).await;
+        assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
+
+        let run = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let jobs = Call::get("/api/v1/jobs").ip(84).cookie(&cookie).build();
+                let run = world.app.send(jobs).await.body[0]["last_run"].clone();
+                if run["finished_at"].is_string() {
+                    return run;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(run["outcome"], "failed", "{run}");
+        assert_eq!(run["trigger"], "manual");
+        let message = run["message"].as_str().unwrap();
+        for part in ["store.steampowered.com", "HTTP 500", "added before that: 0"] {
+            assert!(message.contains(part), "{message}");
+        }
     })
     .await;
 }
@@ -616,26 +635,6 @@ async fn every_successful_check_records_its_time() {
         assert!(after.latest_version_checked_at.is_some());
         assert_eq!(after.latest_version, "111");
         assert_eq!(repo.versions(&current.id).await.unwrap().len(), 0);
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_explicit_base_game_reference_beats_the_name() {
-    let _one_sync = SYNC.lock().await;
-    with_each_backend(|db, _| async move {
-        let mock = Mock::default();
-        mock.parents.lock().unwrap().insert(101, 500);
-        let steam = catalogue(&db, &mock).await;
-        let report = steam.sync(&CancellationToken::new()).await.unwrap();
-        assert_eq!(report.imported, 2, "{report}");
-        let games = all_games(&db).await;
-        let paired: Vec<(Option<i64>, Option<i64>)> = games
-            .iter()
-            .map(|g| (g.steam_app_id, g.steam_server_app_id))
-            .collect();
-        assert!(paired.contains(&(Some(500), Some(101))), "{paired:?}");
-        assert!(games.iter().all(|g| g.steam_app_id != Some(100)));
     })
     .await;
 }

@@ -703,7 +703,7 @@ export interface paths {
 		};
 		/**
 		 * Steam apps the sync gave up on or is skipping.
-		 * @description Filters: `filter[reason]` (`not_game`, `no_server`, `no_match`, `ambiguous` or `error`) and
+		 * @description Filters: `filter[reason]` (`not_game`, `no_server` or `error`) and
 		 *     `filter[excluded]` (`true` or `false`). Sort by `last_attempt_at` (default, newest first),
 		 *     `app_id` or `failure_count`. Needs `game.manage`.
 		 */
@@ -743,9 +743,8 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Start a Steam sync in the background. It runs even when the daily run is off, but the
-		 *     operator must have turned `steam.sync_enabled` on to opt in to contacting Steam. Needs
-		 *     `game.manage`.
+		 * Start a run of the job `steam.sync`. The operator must have turned `steam.sync_enabled` on to
+		 *     opt in to contacting Steam. Needs `game.manage`.
 		 */
 		post: operations["steam_sync_start"];
 		delete?: never;
@@ -4759,7 +4758,7 @@ export interface components {
 			name: string;
 			/** @description When an excluded app is tried again; null excludes it for good. */
 			next_recheck_at: string | null;
-			/** @description `not_game`, `no_server`, `no_match`, `ambiguous` or `error`. */
+			/** @description `not_game`, `no_server` or `error`. */
 			reason: string;
 		};
 		/** @description An upload: one `file` field. */
@@ -5599,7 +5598,7 @@ export interface components {
 				name: string;
 				/** @description When an excluded app is tried again; null excludes it for good. */
 				next_recheck_at: string | null;
-				/** @description `not_game`, `no_server`, `no_match`, `ambiguous` or `error`. */
+				/** @description `not_game`, `no_server` or `error`. */
 				reason: string;
 			}[];
 			/**
@@ -7962,7 +7961,7 @@ export interface components {
 		};
 		/** @description Answer of a started sync. */
 		SyncStarted: {
-			/** @description Always `started`; the result is in the server log and the games list. */
+			/** @description Always `started`; the last run of the job `steam.sync` holds the result or the error. */
 			status: string;
 		};
 		/**
