@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { MdPlayArrow, MdRefresh, MdStop } from "react-icons/md";
 import { EntityCard } from "@/components/data";
 import { StatusBadge } from "@/components/status";
-import { Button } from "@/components/ui";
+import { Button, GameArt } from "@/components/ui";
 import { dashboardApi, type GameItem, type ServerAction, type ServerItem } from "./api";
 import { serverStatus } from "./format";
 import { TopicWatch } from "./Live";
@@ -28,7 +28,6 @@ export function ServerCard({ server, game }: ServerCardProps) {
 	const running = server.actual_state === "running";
 	const stopped = server.actual_state === "stopped" || server.actual_state === "crashed" || server.actual_state === "failed";
 	const pending = (kind: ServerAction): boolean => action.isPending && action.variables === kind;
-	const cover = game?.header_image_url || game?.cover_image_url || "";
 
 	return (
 		<>
@@ -41,7 +40,7 @@ export function ServerCard({ server, game }: ServerCardProps) {
 				}
 				subtitle={game?.name ?? "Unknown game"}
 				status={<StatusBadge state={serverStatus(server.actual_state)} />}
-				media={cover ? <img src={cover} alt="" loading="lazy" referrerPolicy="no-referrer" /> : undefined}
+				media={<GameArt kind="header" src={game?.header_image.url} lazy />}
 				alertState={effect(server.actual_state)}
 				actions={
 					stopped || running ? (

@@ -30,6 +30,13 @@ describe("PageLayout and PageHeader", () => {
 		expect(screen.getByText("example.test:27015")).toBeInTheDocument();
 		expect(await axeViolations()).toEqual([]);
 	});
+
+	it("keeps the title and actions beside the media, not inside it", () => {
+		render(<PageHeader title="Survival" media={<img src="/art.jpg" alt="" />} actions={<button type="button">Restart</button>} />);
+		const media = document.querySelector("img")?.parentElement;
+		expect(media).not.toContainElement(screen.getByRole("heading", { level: 1, name: "Survival" }));
+		expect(media).not.toContainElement(screen.getByRole("button", { name: "Restart" }));
+	});
 });
 
 describe("Section", () => {

@@ -35,7 +35,7 @@ export class DashboardApi {
 		return unwrap(await api.GET("/api/v1/hosts", { params: { query: { sort: "name", dir: "asc", per_page: PAGE_SIZE } } })).items;
 	}
 
-	/** Names and cover images; people without the permission to list games get none and cards fall back to a placeholder. */
+	/** Names and art; people without the permission to list games get none and cards show the default picture. */
 	public async games(): Promise<GameItem[]> {
 		const result = await api.GET("/api/v1/games", { params: { query: { per_page: PAGE_SIZE } } });
 		return result.response.ok ? (result.data?.items ?? []) : [];

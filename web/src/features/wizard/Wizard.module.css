@@ -56,6 +56,24 @@
 		gap: var(--gw-space-2);
 	}
 
+	/* The radio sits beside the middle of the cover, not its top */
+	.games label {
+		align-items: center;
+	}
+
+	.gameOption {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--gw-space-3);
+	}
+
+	.cover {
+		flex: none;
+		width: 3rem;
+		overflow: hidden;
+		border-radius: var(--gw-radius-sm);
+	}
+
 	.summaryValue {
 		display: flex;
 		align-items: center;

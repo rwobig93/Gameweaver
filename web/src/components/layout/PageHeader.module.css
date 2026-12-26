@@ -17,6 +17,34 @@
 		color: var(--gw-text-muted);
 	}
 
+	.split {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--gw-space-3) var(--gw-space-4);
+		align-items: start;
+		min-width: 0;
+	}
+
+	/* No wider than Steam's header image, so neither it nor the default one is enlarged */
+	.media {
+		max-width: 460px;
+		overflow: hidden;
+		border-radius: var(--gw-radius);
+	}
+
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--gw-space-2);
+		min-width: 0;
+	}
+
+	@media (min-width: 768px) {
+		.split {
+			grid-template-columns: minmax(0, min(40%, 460px)) minmax(0, 1fr);
+		}
+	}
+
 	.row {
 		display: flex;
 		flex-wrap: wrap;
@@ -68,12 +96,14 @@
 
 	/* Title, description, then actions; the row dissolves so the actions can move */
 	@media (max-width: 767.98px) {
-		.header > * {
+		.header > *,
+		.body > * {
 			order: 2;
 		}
 
 		.header > .breadcrumbs,
-		.header > .description {
+		.header > .description,
+		.body > .description {
 			order: 0;
 		}
 

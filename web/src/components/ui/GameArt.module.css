@@ -1,0 +1,18 @@
+@layer components {
+	.art {
+		display: block;
+		flex: none;
+		width: 100%;
+		height: auto;
+		object-fit: cover;
+		background: var(--gw-surface-2);
+	}
+
+	.cover {
+		aspect-ratio: 2 / 3;
+	}
+
+	.header {
+		aspect-ratio: 460 / 215;
+	}
+}

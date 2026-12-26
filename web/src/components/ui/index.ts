@@ -15,6 +15,7 @@ export { ErrorState, type ErrorStateProps } from "./ErrorState";
 export { Field, type FieldControlProps, type FieldProps } from "./Field";
 export { FileInput, type FileInputProps } from "./FileInput";
 export { FormRow, type FormRowProps } from "./FormRow";
+export { GameArt, type GameArtKind, type GameArtProps } from "./GameArt";
 export { PasswordField, type PasswordFieldProps } from "./PasswordField";
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { generatePassword } from "./password";

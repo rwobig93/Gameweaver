@@ -30,7 +30,8 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
-const game = { id: "g1", name: "Valheim", header_image_url: "", cover_image_url: "" } as GameItem;
+const noImage = { url: null, source: null, custom_type: null };
+const game = { id: "g1", name: "Valheim", cover_image: noImage, header_image: noImage } as GameItem;
 
 function server(over: Partial<ServerItem>): ServerItem {
 	return { id: "s1", name: "Alpha", game_id: "g1", actual_state: "stopped", host_id: "h1", favorite: false, ...over } as ServerItem;

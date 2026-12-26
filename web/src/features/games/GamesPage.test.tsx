@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApp } from "@/test/renderApp";
 import { type Game, gamesApi } from "./api";
@@ -36,7 +36,10 @@ describe("GamesPage", () => {
 	beforeEach(() => {
 		localStorage.clear();
 		vi.spyOn(gamesApi, "list").mockResolvedValue({
-			items: [game("g1", "Minecraft", { cover_image_url: "https://img.example.test/mc.jpg" }), game("g2", "Valheim")],
+			items: [
+				game("g1", "Minecraft", { cover_image: { url: "/api/v1/games/g1/images/cover?v=1", source: "steam", custom_type: null } }),
+				game("g2", "Valheim"),
+			],
 			page: 1,
 			per_page: 50,
 			total: 2,
@@ -62,6 +65,10 @@ describe("GamesPage", () => {
 		expect(screen.queryByText("Minecraft")).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Minecraft" })).toBeInTheDocument();
 		expect(localStorage.getItem("gw.games-names")).toBe("hidden");
+		// A game on the default picture keeps its name, also after a failed load
+		expect(screen.getByText("Valheim")).toBeInTheDocument();
+		fireEvent.error(screen.getByRole("link", { name: "Minecraft" }).querySelector("img") as HTMLImageElement);
+		expect(screen.getByText("Minecraft")).toBeInTheDocument();
 	});
 
 	it("switches to the table view and remembers it", async () => {

@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { type KeyValueItem, KeyValueList } from "@/components/data";
 import { PageHeader, PageLayout, Section, Stack } from "@/components/layout";
 import { SafeRichText } from "@/components/safe";
-import { Badge, Button, Card, ConfirmDestructive, ErrorState, Skeleton, Text, useToast } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDestructive, ErrorState, GameArt, Skeleton, Text, useToast } from "@/components/ui";
 import { GameCostField } from "@/features/currency";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
@@ -11,7 +11,6 @@ import { queryKeys } from "@/lib/api/keys";
 import { downloadJson } from "@/lib/download";
 import { type Game, gamesApi } from "./api";
 import { EditGameDialog } from "./EditGameDialog";
-import classes from "./Games.module.css";
 import { OsBadges } from "./GamesPage";
 import { VersionCheckForm } from "./VersionCheckForm";
 import { VersionFilesDialog } from "./VersionFilesDialog";
@@ -90,7 +89,6 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 
 	const data = game.data;
 	const steam = data.source_kind === "steam";
-	const image = data.header_image_url || data.cover_image_url;
 	const facts: KeyValueItem[] = [
 		{ label: "Latest version", value: data.latest_version || "unknown" },
 		{ label: "Developers", value: data.developers.join(", ") },
@@ -121,12 +119,7 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 			/>
 
 			<Section title="Details">
-				<div className={classes.details}>
-					{image ? <img className={classes.cover} src={image} alt="" referrerPolicy="no-referrer" /> : null}
-					<div className={classes.facts}>
-						<KeyValueList items={facts.filter((item) => item.value !== "")} />
-					</div>
-				</div>
+				<KeyValueList items={facts.filter((item) => item.value !== "")} />
 				<GameCostField gameId={gameId} />
 			</Section>
 
@@ -195,6 +188,7 @@ function GameHeader({ game, onExport }: { game: Game; onExport: () => Promise<vo
 		<PageHeader
 			title={game.name}
 			breadcrumbs={breadcrumbs}
+			media={<GameArt kind="header" src={game.header_image.url} />}
 			meta={
 				<>
 					<Badge tone={steam ? "info" : "neutral"}>{steam ? "Steam" : "Manual"}</Badge>

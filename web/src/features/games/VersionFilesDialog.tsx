@@ -157,6 +157,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 				}}
 				trigger={trigger}
 				title="Version files"
+				size="lg"
 				description="Servers of this game install the current file. Each upload is hashed by the server."
 			>
 				<Stack>

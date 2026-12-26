@@ -13,12 +13,13 @@ export interface PageHeaderProps {
 	description?: ReactNode;
 	/** Further header content under the title, for example connection details. */
 	children?: ReactNode;
+	/** A wide picture in the header frame: beside the text from 768px, above it below that. */
+	media?: ReactNode;
 }
 
-export function PageHeader({ title, meta, actions, breadcrumbs, description, children }: PageHeaderProps) {
-	return (
-		<header className={classes.header}>
-			{breadcrumbs ? <div className={classes.breadcrumbs}>{breadcrumbs}</div> : null}
+export function PageHeader({ title, meta, actions, breadcrumbs, description, children, media }: PageHeaderProps) {
+	const content = (
+		<>
 			<div className={classes.row}>
 				<div className={classes.heading}>
 					<h1 className={classes.title}>{title}</h1>
@@ -28,6 +29,19 @@ export function PageHeader({ title, meta, actions, breadcrumbs, description, chi
 			</div>
 			{description ? <div className={classes.description}>{description}</div> : null}
 			{children}
+		</>
+	);
+	return (
+		<header className={classes.header}>
+			{breadcrumbs ? <div className={classes.breadcrumbs}>{breadcrumbs}</div> : null}
+			{media ? (
+				<div className={classes.split}>
+					<div className={classes.media}>{media}</div>
+					<div className={classes.body}>{content}</div>
+				</div>
+			) : (
+				content
+			)}
 		</header>
 	);
 }

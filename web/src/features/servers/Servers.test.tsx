@@ -87,7 +87,14 @@ function server(over: Partial<Server> = {}): Server {
 	};
 }
 
-const GAME = { id: "g1", name: "Minecraft", source_kind: "manual", steam_app_id: null, latest_version: "100" } as Game;
+const GAME = {
+	id: "g1",
+	name: "Minecraft",
+	source_kind: "manual",
+	steam_app_id: null,
+	latest_version: "100",
+	header_image: { url: null, source: null, custom_type: null },
+} as Game;
 
 function activity(over: Partial<Activity> = {}): Activity {
 	return {

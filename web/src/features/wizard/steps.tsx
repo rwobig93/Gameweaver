@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { MdAutorenew } from "react-icons/md";
 import { KeyValueList } from "@/components/data";
 import { Stack } from "@/components/layout";
-import { Badge, Button, Checkbox, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
+import { Badge, Button, Checkbox, GameArt, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
 import type { CreateOptions, GameView, PortRole, ProfileSummary } from "./api";
 import { HostPicker } from "./HostPicker";
 import { PortPreview } from "./PortPreview";
@@ -37,6 +37,7 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 			<TextField label="Search games" type="search" value={search} onChange={(event) => setSearch(event.target.value)} autoComplete="off" />
 			<RadioGroup
 				label="Game"
+				className={classes.games}
 				hideLabel
 				variant="cards"
 				error={errors.gameId}
@@ -45,11 +46,16 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 				options={shown.map((game) => ({
 					value: game.id,
 					label: (
-						<span className={classes.choiceLabel}>
-							{game.name}{" "}
-							{osLabel(game).map((os) => (
-								<Badge key={os}>{os}</Badge>
-							))}
+						<span className={classes.gameOption}>
+							<span className={classes.cover}>
+								<GameArt kind="cover" src={game.cover_image.url} lazy />
+							</span>
+							<span className={classes.choiceLabel}>
+								{game.name}{" "}
+								{osLabel(game).map((os) => (
+									<Badge key={os}>{os}</Badge>
+								))}
+							</span>
 						</span>
 					),
 				}))}

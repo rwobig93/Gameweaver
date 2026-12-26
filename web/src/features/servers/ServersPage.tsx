@@ -6,7 +6,7 @@ import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
 import { PageHeader, PageLayout } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
-import { Button, Card, Checkbox, EmptyState, Text, useToast } from "@/components/ui";
+import { Button, Card, Checkbox, EmptyState, GameArt, Text, useToast } from "@/components/ui";
 import { dashboardApi } from "@/features/dashboard/api";
 import { serverStatus } from "@/features/dashboard/format";
 import { hostsApi } from "@/features/hosts/api";
@@ -65,7 +65,7 @@ export function ServersPage() {
 	});
 	const games = useQuery({ queryKey: queryKeys.dashboard.games(), queryFn: () => dashboardApi.games(), retry: false });
 	const hosts = useQuery({ queryKey: queryKeys.dashboard.hosts(), queryFn: () => hostsApi.all(), retry: false });
-	const gameName = new Map((games.data ?? []).map((game) => [game.id, game.name]));
+	const gameById = new Map((games.data ?? []).map((game) => [game.id, game]));
 	const hostName = new Map((hosts.data ?? []).map((host) => [host.id, host.name]));
 	const rows = query.data?.items;
 	const error = query.isError ? describeError(query.error) : null;
@@ -141,7 +141,23 @@ export function ServersPage() {
 				</Link>
 			),
 		},
-		{ id: "game", header: "Game", cell: (server) => gameName.get(server.game_id) ?? "-" },
+		{
+			id: "game",
+			header: "Game",
+			cell: (server) => {
+				const game = gameById.get(server.game_id);
+				return game ? (
+					<span className={classes.game}>
+						<span className={classes.thumb}>
+							<GameArt kind="cover" src={game.cover_image.url} lazy />
+						</span>
+						{game.name}
+					</span>
+				) : (
+					"-"
+				);
+			},
+		},
 		{
 			id: "host",
 			header: "Host",

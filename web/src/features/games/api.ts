@@ -1,4 +1,5 @@
 import { type ListSearch, toListQuery } from "@/components/data";
+import type { GameArtKind } from "@/components/ui";
 import { api, apiTransport, unwrap } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/gen/schema";
@@ -7,6 +8,9 @@ export type Game = components["schemas"]["GameView"];
 export type GameList = components["schemas"]["ListPage_GameView"];
 export type CreateGame = components["schemas"]["CreateGame"];
 export type GameChanges = components["schemas"]["PatchGame"];
+export type SavedGame = components["schemas"]["SavedGame"];
+export type ImageWarning = components["schemas"]["ImageWarning"];
+export type GameImage = components["schemas"]["GameImageView"];
 export type GameVersion = components["schemas"]["VersionView"];
 export type GameFile = components["schemas"]["FileView"];
 export type VersionCheck = components["schemas"]["CheckView"];
@@ -40,9 +44,23 @@ export class GamesApi {
 	}
 
 	/** Changes the given fields of a game; the others stay. */
-	public async patch(id: string, body: GameChanges): Promise<Game> {
+	public async patch(id: string, body: GameChanges): Promise<SavedGame> {
 		return unwrap(await api.PATCH("/api/v1/games/{id}", { params: { path: { id } }, body }));
 	}
+
+	//#region Images
+	/** Stores the file as the game's image of that kind; it replaces a link of the same kind. */
+	public async uploadImage(id: string, kind: GameArtKind, file: File): Promise<Game> {
+		const form = new FormData();
+		form.append("file", file, file.name);
+		return unwrap(await api.PUT("/api/v1/games/{id}/images/{kind}", { params: { path: { id, kind } }, body: { file: "" }, bodySerializer: () => form }));
+	}
+
+	/** Removes the game's own file or link of that kind, so the Steam image or the default one shows again. */
+	public async resetImage(id: string, kind: GameArtKind): Promise<Game> {
+		return unwrap(await api.DELETE("/api/v1/games/{id}/images/{kind}", { params: { path: { id, kind } } }));
+	}
+	//#endregion
 
 	public async remove(id: string): Promise<void> {
 		unwrap(await api.DELETE("/api/v1/games/{id}", { params: { path: { id } } }));

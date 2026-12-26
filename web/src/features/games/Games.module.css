@@ -9,15 +9,16 @@
 	}
 
 	.card {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
 		padding: 0;
-		aspect-ratio: 2 / 3;
 	}
 
 	.link {
-		display: block;
-		position: relative;
-		width: 100%;
-		height: 100%;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
 		color: inherit;
 		text-decoration: none;
 	}
@@ -27,74 +28,23 @@
 		outline-offset: -2px;
 	}
 
-	.poster {
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
-	.placeholder {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: var(--gw-space-3);
-		width: 100%;
-		height: 100%;
-		padding: var(--gw-space-3);
-		text-align: center;
-		background: var(--gw-surface-2);
-		overflow-wrap: anywhere;
-	}
-
-	.glyph {
-		display: inline-flex;
-		width: 3rem;
-		height: 3rem;
-		color: var(--gw-text-muted);
-	}
-
-	.glyph > svg {
-		width: 100%;
-		height: 100%;
-	}
-
-	.title {
-		font-weight: 500;
+	/* Without a name bar the cover fills the height its row gives it */
+	.link > img:only-child {
+		flex-grow: 1;
 	}
 
 	.name {
-		position: absolute;
-		inset-inline: 0;
-		bottom: 0;
+		flex: 1;
 		padding: var(--gw-space-2) var(--gw-space-3);
 		font-weight: 500;
-		color: var(--gw-on-media);
-		background: var(--gw-scrim-media);
+		background: var(--gw-surface-2);
 		overflow-wrap: anywhere;
-	}
-
-	.cover {
-		width: min(100%, 14rem);
-		border-radius: var(--gw-radius);
-		object-fit: cover;
-	}
-
-	.details {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: var(--gw-space-4);
-	}
-
-	.facts {
-		flex: 1 1 18rem;
-		min-width: 0;
 	}
 
 	.subheading {
 		margin: 0;
 		font-size: var(--gw-text-lg);
+		text-align: center;
 	}
 
 	.hash {

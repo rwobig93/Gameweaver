@@ -32,6 +32,7 @@ import {
 	ErrorState,
 	FileInput,
 	FormRow,
+	GameArt,
 	IconButton,
 	PasswordField,
 	ProgressBar,
@@ -139,7 +140,7 @@ export function KitGallery() {
 					title={<a href="/__style">Survival</a>}
 					subtitle="Minecraft"
 					status={<StatusBadge state="ready" />}
-					media={<img src="/images/game-default-vertical.jpg" alt="" />}
+					media={<GameArt kind="header" src={null} />}
 					alertState="running"
 					actions={
 						<>

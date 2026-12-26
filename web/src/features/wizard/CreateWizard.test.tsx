@@ -9,7 +9,14 @@ import { CreateWizard } from "./CreateWizard";
 const push = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ history: { push } }) }));
 
-const GAME = { id: "g1", name: "Minecraft", supports_linux: true, supports_windows: true, store_url: "" } as GameView;
+const GAME = {
+	id: "g1",
+	name: "Minecraft",
+	supports_linux: true,
+	supports_windows: true,
+	store_url: "",
+	cover_image: { url: null, source: null, custom_type: null },
+} as GameView;
 const OPTIONS: CreateOptions = {
 	hosts: [
 		{ id: "h1", name: "Alpha", os: "linux", status: "online", eligible: true, reason: null, cost: 0, affordable: true },

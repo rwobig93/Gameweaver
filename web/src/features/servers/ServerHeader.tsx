@@ -3,7 +3,7 @@ import { useState } from "react";
 import { MdCloudDownload, MdDelete, MdEdit, MdOpenInNew, MdPlayArrow, MdRefresh, MdStar, MdStarBorder, MdStop, MdSwapHoriz } from "react-icons/md";
 import { type OverflowItem, OverflowMenu, PageHeader } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
-import { Alert, Badge, Button, ConfirmDestructive, CopyButton, Text } from "@/components/ui";
+import { Alert, Badge, Button, ConfirmDestructive, CopyButton, GameArt, Text } from "@/components/ui";
 import { describeReason, serverStatus } from "@/features/dashboard/format";
 import type { HostDetail } from "@/features/hosts/api";
 import { WatchToggle } from "@/features/notifications";
@@ -93,6 +93,7 @@ export function ServerHeader({
 			<PageHeader
 				title={server.name}
 				breadcrumbs={breadcrumbs}
+				media={<GameArt kind="header" src={game?.header_image.url} />}
 				meta={
 					<>
 						<span role="status" aria-live="polite">
