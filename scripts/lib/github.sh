@@ -16,6 +16,7 @@
 #     rewrites, proxies and helpers of the checkout and the user are not read, tracing is off, and
 #     the credential helper answers for the GitHub host only.
 #   - only main, develop and v* tags can be pushed, never with force.
+#   - the one fetch from GitLab (github_refetch_branch) runs in the checkout, without the token.
 #
 # Dry run (GW_DRY_RUN=1 or github_init 1): nothing is sent and no token is needed. Writes print
 # "[dry-run] <METHOD> <url>" or "[dry-run] git push ..." and report success; reads print the same
@@ -309,7 +310,8 @@ github_listed_oid() { # ls-remote-output ref
 # GitHub to what the checkout fetched from GitLab: refs/remotes/origin/<branch> and the existing tag
 # objects. Every ref is checked before the first push: a branch must be a fast-forward, a tag that
 # exists on GitHub must be the same object, and no pushed commit may hold a workflow file. A
-# failed check pushes nothing. The refs are pushed one by one in the given order; name main first,
+# failed check pushes nothing. A branch on which GitHub is ahead with commits GitLab has (a newer
+# run mirrored first) is skipped. The refs are pushed one by one in the given order; name main first,
 # because the first branch pushed to an empty repository can become its default branch.
 # Safe to rerun: refs that are already there are skipped.
 github_push_refs() {
@@ -333,11 +335,15 @@ github_push_refs() {
     github_git -C "$GITHUB_WORK/refs.git" fetch --quiet --no-tags "$GITHUB_CHECKOUT" "${refspecs[@]}" ||
         die "could not read the refs of $GITHUB_CHECKOUT"
 
-    local listed="" theirs pending=() oids=() known=()
+    local listed="" theirs ahead pending=() oids=() known=()
     if [[ "$GITHUB_DRY_RUN" != 1 ]]; then listed="$(github_list_refs "${refs[@]}")" || exit 1; fi
     for ref in "${refs[@]}"; do
         oid="$(github_git -C "$GITHUB_WORK/refs.git" rev-parse --verify "$ref")"
         theirs="$(github_listed_oid "$listed" "$ref")"
+        ahead=0
+        if [[ -n "$theirs" && "$theirs" != "$oid" ]]; then
+            github_check_update "$ref" "$theirs" "$oid" || ahead=1
+        fi
         if [[ -n "$theirs" ]] && github_git -C "$GITHUB_WORK/refs.git" cat-file -e "$theirs" 2>/dev/null; then
             known+=("^$theirs")
         fi
@@ -345,7 +351,10 @@ github_push_refs() {
             log_skip "$ref is already at ${oid:0:12} on GitHub"
             continue
         fi
-        if [[ -n "$theirs" ]]; then github_check_update "$ref" "$theirs" "$oid"; fi
+        if [[ "$ahead" == 1 ]]; then
+            log_skip "$ref is already ahead of ${oid:0:12} on GitHub, at ${theirs:0:12}, which GitLab has"
+            continue
+        fi
         pending+=("$ref")
         oids+=("$oid")
     done
@@ -364,12 +373,37 @@ github_list_refs() { # ref...
         die "could not list the refs of $GITHUB_GIT_URL: check that GitHub is reachable and the repository exists"
 }
 
-# Fails unless GitHub's ref may move from its object to ours without force.
+# Returns 0 when GitHub's ref may move from its object to ours without force, and 1 when it is a
+# branch that must stay: GitHub is ahead of us on the history GitLab has now. Fails otherwise.
 github_check_update() { # ref their-oid our-oid
     [[ "$1" != refs/tags/* ]] ||
         die "$1 is ${2:0:12} on GitHub and ${3:0:12} on GitLab; tags are never moved (docs/dev/ci.md#github-mirror)"
-    github_git -C "$GITHUB_WORK/refs.git" merge-base --is-ancestor "$2" "$3" 2>/dev/null ||
-        die "$1 has diverged: GitHub is at ${2:0:12}, which is not in the history of ${3:0:12} on GitLab; it is never overwritten (docs/dev/ci.md#github-mirror)"
+    if github_is_ancestor "$2" "$3"; then return 0; fi
+    # GitLab may have moved since the checkout was fetched, and a newer run mirrored it.
+    github_refetch_branch "$1"
+    if github_is_ancestor "$2" "refs/gitlab/${1#refs/heads/}" && github_is_ancestor "$3" "$2"; then
+        return 1
+    fi
+    die "$1 has diverged: GitHub is at ${2:0:12}, which is not in the history of ${3:0:12} on GitLab; it is never overwritten (docs/dev/ci.md#github-mirror)"
+}
+
+# Fails also when refs.git lacks one of the two objects.
+github_is_ancestor() { # ancestor descendant
+    github_git -C "$GITHUB_WORK/refs.git" merge-base --is-ancestor "$1" "$2" 2>/dev/null
+}
+
+# Fetches a branch from GitLab again, into refs/gitlab/<branch> of the checkout and of refs.git. Only
+# the checkout's git settings can log in to GitLab, so this git runs with them and without the GitHub
+# token; no tracking branch or tag of the checkout changes.
+github_refetch_branch() { # ref
+    local fresh="refs/gitlab/${1#refs/heads/}"
+    (
+        unset WT_GITHUB_MIRROR_TOKEN "${!GIT_TRACE@}" GIT_CURL_VERBOSE
+        GIT_TERMINAL_PROMPT=0 exec git -C "$GITHUB_CHECKOUT" -c core.hooksPath=/dev/null \
+            fetch --quiet --no-tags --no-recurse-submodules --refmap= origin "+$1:$fresh"
+    ) || die "could not fetch $1 from GitLab again to compare it with GitHub: retry the job"
+    github_git -C "$GITHUB_WORK/refs.git" fetch --quiet --no-tags "$GITHUB_CHECKOUT" "+$fresh:$fresh" ||
+        die "could not read $fresh of $GITHUB_CHECKOUT"
 }
 
 # GitHub refuses such a push without the workflow scope, which the token lacks on purpose: a

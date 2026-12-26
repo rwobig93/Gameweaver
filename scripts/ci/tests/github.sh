@@ -10,7 +10,8 @@
 #
 # Cases: a dry run; the first push to an empty repository; a rerun; an update with a new tag;
 # refused pushes (diverged and rewritten branches, a moved tag, workflow files, a shallow checkout,
-# other refs, a refusing server, a wrong token); a checkout with hostile git settings; the
+# other refs, a refusing server, a wrong token); a branch on which GitHub is already ahead, for the
+# mirror and a release; a checkout with hostile git settings; the
 # credential helper answering for one host only; the request helpers; refused settings.
 # Releases: the dry run; draft, upload and publish; a rerun; every kind of failed upload and lost answer
 # and the rerun after it; a published file that differs; older versions and pre-releases never the
@@ -193,6 +194,37 @@ commit "$GITLAB" "fix: c"
 runner_fetch
 check "a branch with a foreign commit on GitHub is refused, and develop is not pushed either" \
     refused "refs/heads/main has diverged"
+
+# A newer run mirrored main after this job fetched: GitHub has a commit the checkout lacks.
+newer_mirror() {
+    git -C "$GITLAB" checkout -q main
+    commit "$GITLAB" "fix: newer"
+    git -C "$GITLAB" push -q "$GITHUB" main
+}
+# main_kept <command...>: the command passes, reports main as ahead and leaves it on GitHub.
+main_kept() {
+    local before
+    before="$(refs "$GITHUB" refs/heads/main)"
+    run "$@" && grep -q "refs/heads/main is already ahead" "$T/out.log" &&
+        [[ "$(refs "$GITHUB" refs/heads/main)" == "$before" ]]
+}
+
+world ahead
+run mirror || fail "the first push of the ahead case"
+newer_mirror
+# The fetch from GitLab fails here if it can see the GitHub token.
+# shellcheck disable=SC2016 # expanded by the shell git starts
+git -C "$CHECKOUT" config remote.origin.uploadpack 'test -z "$WT_GITHUB_MIRROR_TOKEN" && git-upload-pack'
+check "a branch GitHub is ahead on, with commits of GitLab, is left as it is" main_kept mirror
+git -C "$CHECKOUT" config remote.origin.url "file://$T/ahead/none"
+check "a failed fetch from GitLab is reported as such" refused "could not fetch refs/heads/main from GitLab again"
+
+world foreign
+run mirror || fail "the first push of the foreign case"
+git clone -q "$GITHUB" "$T/foreign/clone" -b main
+commit "$T/foreign/clone" "docs: edited on GitHub"
+git -C "$T/foreign/clone" push -q origin main
+check "a foreign commit on top of ours is refused" refused "refs/heads/main has diverged"
 
 world rewritten
 run mirror || fail "the first push of the rewritten case"
@@ -639,6 +671,23 @@ seal "$T/i2b"
 check "a reference to another repository is refused" refused_copy "image-digest.txt must hold" copy "$T/i2b" 0.2.0
 printf '%s@sha256:%064d\n' "$SOURCE_IMAGE" 1 >"$T/i2b/image-digest.txt"
 check "an unsigned change of the reference is refused" refused_copy "does not match SHA256SUMS" copy "$T/i2b" 0.2.0
+#endregion
+
+#region publish behind a newer mirror
+world behind
+git -C "$GITLAB" checkout -q main
+commit "$GITLAB" "feat: c"
+annotated_tag "$GITLAB" v0.2.0
+runner_fetch
+newer_mirror
+GITHUB_RELEASES="https://github.com/stub/behind/releases"
+make_release "$T/behind-r2" 0.2.0
+control reset ''
+check "a release is published when GitHub's main is already ahead" main_kept publish "$T/behind-r2" 0.2.0
+check "its tag is pushed" \
+    test "$(git -C "$GITHUB" rev-parse refs/tags/v0.2.0)" = "$(git -C "$GITLAB" rev-parse refs/tags/v0.2.0)"
+check "it is public and the latest" public "v0.2.0 latest v0.2.0"
+check "it has every file" has_files v0.2.0 "$T/behind-r2"
 #endregion
 
 #region backfill

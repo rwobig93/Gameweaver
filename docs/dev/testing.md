@@ -216,7 +216,7 @@ async fn start_allow_deny_and_hide() {
 - Channel abuse and trust tests are indexed in [security.md](security.md#woven-channel-tests); the lifecycle security tests and source-scan guards are in [security.md](security.md#lifecycle-security-tests).
 - `crates/gw-shim/tests/it/systemd.rs` needs root and systemd, so its tests are `#[ignore]`d. Run the gw-shim test binary as root with `GW_SHIM_SYSTEMD_TEST=1`, `--ignored`, `--test-threads=1` and the filter `systemd::`; the setup is in [woven.md](woven.md#shim-tests).
 - Tests that need the Windows APIs run in `test:rust-windows`.
-- `gw-server` tests enable its `test-support` feature through a dev-dependency on itself. It exposes `BundledWoven::load_unsigned_for_tests`, which indexes a Woven bundle without a signature, because the signed fixtures under `crates/gw-update/tests/fixtures/` list files that cannot be reproduced and new fixtures are not signed. Signature, scope and version checks use those fixtures; `woven_bundle.rs` and `woven_install.rs` cover the rest. Release builds never enable the feature
+- `gw-server` tests enable its `test-support` feature through a dev-dependency on itself. It exposes `BundledWoven::load_unsigned_for_tests`, which indexes a Woven bundle without a signature, because the signed fixtures under `crates/gw-update/tests/fixtures/` list files that cannot be reproduced and new fixtures are not signed. Signature, scope and version checks use those fixtures; `woven_bundle.rs` and `woven_install.rs` cover the rest. Release builds never enable the feature, and `scripts/ci/assert-release-features.sh` fails when one does
 
 ## Windows packaging tests
 

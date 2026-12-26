@@ -10,8 +10,9 @@
 # one run brings both branches up to date whichever of them started the pipeline. It needs the full
 # history. Tags are pushed as the existing objects and never created here. Fast-forward only: a
 # branch that diverged, a tag that differs or a workflow file fails the run before anything is
-# pushed (scripts/lib/github.sh, docs/dev/ci.md#github-mirror). Refs missing on GitLab are not
-# deleted on GitHub. Safe to rerun.
+# pushed (scripts/lib/github.sh, docs/dev/ci.md#github-mirror). A branch on which GitHub is already
+# ahead with commits GitLab has is skipped. Refs missing on GitLab are not deleted on GitHub. Safe to
+# rerun.
 #
 # Env: WT_GITHUB_MIRROR_TOKEN, GW_GITHUB_REPOSITORY, GW_REPO, GW_DRY_RUN (scripts/lib/github.sh)
 # Exit: 0 GitHub has every ref, or a dry run; 1 a failed check or a refused push.

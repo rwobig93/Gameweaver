@@ -78,7 +78,7 @@ The Woven bundle ships the Woven packages, which carry the file themselves.
 
 ## SBOM and release features
 
-`release:sbom` runs `scripts/ci/assert-release-features.sh`, which fails when `cargo tree -e normal,build,features` of any shipped crate enables `test-keys`, when `gw-server` enables `demo` or pulls `gw-testkit`, or when the x86_64 `gw-verify keys` does not print the IDs in `keys/release-signing*.pub`. It then runs `scripts/ci/sbom.sh generate`: `cargo cyclonedx --spec-version 1.6 --target all` gives one SBOM per shipped crate (cargo-cyclonedx cannot merge), and `pnpm sbom --lockfile-only` the web SBOM (`@cyclonedx/cyclonedx-npm` does not read pnpm projects). `release:sbom-validate` checks every file against the CycloneDX 1.6 schema with `cyclonedx-cli` (image pinned by digest)
+`release:sbom` runs `scripts/ci/assert-release-features.sh`, which fails when `cargo tree -e normal,build,features` of any shipped crate enables `test-keys`, when `gw-server` enables `demo` or `test-support` or pulls `gw-testkit`, or when the x86_64 `gw-verify keys` does not print the IDs in `keys/release-signing*.pub`. It then runs `scripts/ci/sbom.sh generate`: `cargo cyclonedx --spec-version 1.6 --target all` gives one SBOM per shipped crate (cargo-cyclonedx cannot merge), and `pnpm sbom --lockfile-only` the web SBOM (`@cyclonedx/cyclonedx-npm` does not read pnpm projects). `release:sbom-validate` checks every file against the CycloneDX 1.6 schema with `cyclonedx-cli` (image pinned by digest)
 
 ## Server image tags
 

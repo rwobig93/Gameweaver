@@ -457,7 +457,7 @@ package:docker:
 
 #region sbom
 # CycloneDX SBOMs of the Rust crates and the web app, and the dist feature assertion: no
-# test-keys or demo feature, and the x86_64 gw-verify embeds the release keys.
+# test-keys, demo or test-support feature, and the x86_64 gw-verify embeds the release keys.
 release:sbom:
   extends: [.package-linux]
   needs:
