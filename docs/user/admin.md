@@ -18,6 +18,8 @@ Open **Admin** to manage the server. You see only the pages your permissions all
 | **Jobs** | Run and schedule background jobs | [jobs](jobs.md) | `jobs.manage` |
 | **Updates** | Update and roll back | [updates](updates.md) | `system.update` |
 
+![Users page with seven accounts and their roles](../images/screenshots/admin-users.png)
+
 To back up Gameweaver itself, see [back up and recover](backup-and-recovery.md)
 
 ## Change settings
@@ -28,7 +30,7 @@ To back up Gameweaver itself, see [back up and recover](backup-and-recovery.md)
 
 Nothing is applied unless every value is valid. **Restore default** resets a value on the next save. **Discard changes** drops your edits
 
-![Admin settings](../images/screenshots/admin-settings.png)
+![Settings page with the general settings](../images/screenshots/admin-settings.png)
 
 A setting fixed by an [environment variable](configuration.md#force-a-setting-with-the-environment) is read-only. Some settings need a restart, and some only an admin can change. All settings are listed in [configuration](configuration.md)
 

@@ -31,6 +31,8 @@ You need the `system.update` permission. Admins have it.
 4. Wait while the page follows the update. It reconnects by itself when the server restarts
 5. The update is done when the page shows **Confirmed**
 
+![Updates page offering a newer release](../images/screenshots/admin-updates.png)
+
 **Rolled back** means the new version did not start properly. The previous version runs again and the page shows the reason.
 
 During an update you can read pages but cannot change anything.

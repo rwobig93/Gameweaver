@@ -18,7 +18,7 @@ The tab needs `server.console.read`. The view follows the newest line:
 
 The browser keeps the last 10,000 lines. Older output is under the **Logs** tab
 
-![Server console](../images/screenshots/server-console.png)
+![Console tab with live output and a command box](../images/screenshots/overview-console.png)
 
 ## Send a command
 
@@ -49,6 +49,8 @@ Open the server's **Files** tab (needs `server.files.read`). To change anything 
 | Create a folder | Choose **New folder** |
 | Download, rename or delete | Use the buttons on the file's row |
 | Fix file permissions | Choose **Repair permissions**, for example after copying files onto the host by hand |
+
+![Files tab with a settings file open in the editor](../images/screenshots/user-files.png)
 
 - The editor opens UTF-8 text files up to 5 MiB. Download other files instead
 - If the file changed while you edited it, the save is refused. Choose **Reload and discard my edit**

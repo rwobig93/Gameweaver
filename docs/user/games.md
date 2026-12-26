@@ -11,7 +11,7 @@ The catalog lists every game you can create servers for. Reading it needs `game.
 
 Switch between **Grid** and **Table** with the view buttons. **Show names** puts each game's name on its poster. The search and filters are part of the address, so you can share a view
 
-![Games grid](../images/screenshots/games-grid.png)
+![Games page with six games and the systems each runs on](../images/screenshots/admin-games.png)
 
 ## Add a game
 
@@ -48,8 +48,6 @@ A manual game gets its files on its page. See [manual games](manual-games.md)
 2. Choose **Edit game**, change what you need and choose **Save**
 
 The page also has **Profiles of this game**, **Export game**, and **Cost of one server** when [currency](currency.md) is on
-
-![Game detail](../images/screenshots/game-detail.png)
 
 ### Operating systems
 

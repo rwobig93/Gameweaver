@@ -69,8 +69,6 @@ If the provider breaks: sign in at `/login?local=1`, set `GW_SETTING__AUTH__SSO_
 
 Choose **Sign in with** and the provider's name. An account with its own second factor is asked for a code next
 
-![Sign-in page](../images/screenshots/login.png)
-
 ## Confirm yourself with the provider
 
 An account without a password proves who it is by signing in at its provider again, for example before it sets up a second factor. Discord and Spotify can do this only right after you sign in; later, sign in again

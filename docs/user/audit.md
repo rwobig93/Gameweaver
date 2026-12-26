@@ -11,6 +11,8 @@ The audit log records who did what, from where and with what result. Reading it 
 3. Choose **Apply filters**
 4. Choose **Open** on an event to see the changed values
 
+![Audit event showing a setting before and after a change](../images/screenshots/admin-audit.png)
+
 **Load older events** goes back in time. The filters are part of the address, so you can share a view
 
 **Export CSV** downloads the matching events, at most the newest 5,000

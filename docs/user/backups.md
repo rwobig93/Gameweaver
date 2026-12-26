@@ -14,7 +14,7 @@ The **Backups** tab of a server needs `server.backup` on that server
 
 The backup shows as pending until the host has written it. Manual backups are never deleted automatically
 
-![Server backups tab](../images/screenshots/server-backups.png)
+![Backups tab with five backups and a schedule](../images/screenshots/user-backups.png)
 
 ## Set a backup schedule
 

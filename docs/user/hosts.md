@@ -14,13 +14,11 @@ A host is a machine that runs Woven and your game servers. This page shows how t
 
 The token works once and is shown only in this dialog. For the full install steps see [install Woven](install-woven.md)
 
-![Add host dialog](../images/screenshots/host-add.png)
-
 ## Find a host
 
 Open **Hosts**. Choose **Grid** or **Table**, filter by status or search by name
 
-![Hosts list](../images/screenshots/hosts-list.png)
+![Hosts page with three online hosts](../images/screenshots/admin-hosts.png)
 
 ## Check a host
 
@@ -37,7 +35,7 @@ Open the host. Its tabs:
 
 Warnings show in a box under the host name
 
-![Host detail](../images/screenshots/host-detail.png)
+![Overview of a host with its load and usage charts](../images/screenshots/admin-host-detail.png)
 
 ## Watch a host
 

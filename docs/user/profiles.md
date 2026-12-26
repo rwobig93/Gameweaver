@@ -29,7 +29,7 @@ A badge shows where each value comes from: **Default**, **Shared** or **Override
 
 If someone else saved in the meantime, you are asked to discard your changes and reload
 
-![Profile editor](../images/screenshots/profile-editor.png)
+![Profile editor with the settings of a game](../images/screenshots/admin-profile.png)
 
 ## Change start steps
 

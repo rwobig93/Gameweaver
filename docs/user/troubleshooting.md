@@ -167,8 +167,6 @@ A failed or expired update pauses the automatic Woven rollout, and everyone with
 | You lost your authenticator and recovery codes | An admin with `user.manage` resets your second factor under **Admin > Users**, or run `gw-server admin reset-mfa --user <username>` on the server host. See [reset someone's second factor](security.md#reset-someones-second-factor) |
 | Nobody holds the Admin role | Run `gw-server admin setup-token` on the server host. See [accounts](accounts.md#issue-a-new-setup-token) |
 
-![Forgot password page](../images/screenshots/forgot-password.png)
-
 ## Questions about the second factor
 
 - A second factor is optional. It becomes required only when an admin turns on **Require MFA for holders of this role** for one of your roles. Until you enroll, every request except enrollment and sign-out is refused with `mfa_enrollment_required`. Enroll under your account's security page. See [require it for a role](security.md#require-it-for-a-role)

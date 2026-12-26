@@ -21,9 +21,7 @@ You can also pick from the panel behind your avatar, or **Account > Preferences*
 
 Until you pick one, Gameweaver follows your system's light or dark setting
 
-![Account themes](../images/screenshots/account-themes.png)
-
-![Dashboard in the Bright theme](../images/screenshots/dashboard-bright.png)
+![Themes page with a custom theme, its colors and a preview](../images/screenshots/user-themes.png)
 
 ## Make your own theme
 

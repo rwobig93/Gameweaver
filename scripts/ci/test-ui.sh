@@ -37,8 +37,7 @@ done
 run_in_docker() {
     require_cmd docker
     local image root args=() writable=()
-    image="$(sed -n 's/^PLAYWRIGHT_IMAGE=//p' "$GW_ROOT/ci/image-pins.env")"
-    [[ -n "$image" ]] || die "ci/image-pins.env has no PLAYWRIGHT_IMAGE"
+    image="$(image_pin PLAYWRIGHT_IMAGE)"
     root="$(cygpath -m "$GW_ROOT" 2>/dev/null || printf '%s' "$GW_ROOT")"
     mkdir -p "$GW_ROOT/$RESULTS" "$GW_ROOT/$BASELINES"
     writable=(-v "$root/$RESULTS:/out/results")
@@ -70,16 +69,6 @@ run_in_docker() {
             fi
             exit "$status"
         ' _ "${args[@]}" -- "$@"
-}
-
-# The image ships Node and npm; pnpm comes at the version web/package.json names.
-ensure_pnpm() {
-    local want
-    want="$(sed -n 's/.*"packageManager" *: *"pnpm@\([^"+]*\).*/\1/p' "$GW_ROOT/web/package.json")"
-    [[ -n "$want" ]] || die "web/package.json names no pnpm version"
-    if [[ "$(pnpm --version 2>/dev/null || true)" != "$want" ]]; then
-        npm install --global --no-fund --no-audit "pnpm@$want"
-    fi
 }
 
 if ((docker_mode)); then

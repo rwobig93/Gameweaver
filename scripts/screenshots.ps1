@@ -1,15 +1,18 @@
 <#
 .SYNOPSIS
-Regenerates the documentation screenshots by running scripts/screenshots.sh in Git Bash.
+Regenerates the documentation screenshots by running scripts/screenshots.sh --docker in Git Bash.
 
 .DESCRIPTION
-Playwright must run in the same environment that starts the demo server, and the screenshot script is written for Bash, so this wrapper locates Git Bash and hands over. Run it on Linux for fonts that match the committed images.
+The screenshot script is written for Bash, so this wrapper locates Git Bash and hands over. The build and the capture run in the pinned Linux containers, so the images match on every platform; Docker must be running.
 
 .PARAMETER Arguments
 Extra arguments passed on to `playwright test`, for example a test title filter.
 
 .EXAMPLE
 ./scripts/screenshots.ps1
+
+.EXAMPLE
+./scripts/screenshots.ps1 -g admin-hosts
 
 .NOTES
 Author: Gameweaver contributors
@@ -29,8 +32,8 @@ try {
 	$root = [Repo]::Root()
 	Set-Location $root
 	$bash = [GitBash]::Find()
-	[Logger]::Info("running scripts/screenshots.sh")
-	[Shell]::Run($bash, @("scripts/screenshots.sh") + $Arguments)
+	[Logger]::Info("running scripts/screenshots.sh --docker")
+	[Shell]::Run($bash, @("scripts/screenshots.sh", "--docker") + $Arguments)
 } catch {
 	[Logger]::Fail($PSItem.ToString())
 	Exit 1

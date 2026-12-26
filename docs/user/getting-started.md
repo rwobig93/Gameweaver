@@ -36,6 +36,8 @@ If your mail server has a private or self-signed certificate, paste its CA certi
 
 Open the server's address and enter your username and password. A wrong username and a wrong password give the same message, so the form does not reveal which accounts exist. After too many failed attempts the server asks you to wait.
 
+![Sign-in page](../images/screenshots/user-sign-in.png)
+
 If you opened a link to a page while signed out, you return to that page after signing in.
 
 If your account has a second factor, the next page asks for the code from your authenticator app or one of your recovery codes. If you lost your password, select **Forgot your password?** and enter your email address. The page shows the same message for every address; when the address belongs to an account, the email holds a link that works once for a limited time.

@@ -14,7 +14,7 @@ A manual game gets its server files from uploads or from a URL the server checks
 
 When the upload ends, the SHA-256 is shown. Compare it with the publisher's value
 
-![Version files dialog](../images/screenshots/game-version-files.png)
+![Version files dialog with three versions and the upload form](../images/screenshots/admin-version-files.png)
 
 Uploads are limited to **Largest upload (bytes)**, 2 GiB by default
 

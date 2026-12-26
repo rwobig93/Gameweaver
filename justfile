@@ -51,9 +51,9 @@ hooks:
 lint-commits base="origin/develop" head="HEAD":
     bash scripts/ci/lint-commits.sh {{ base }} {{ head }}
 
-# Regenerate the documentation screenshots from seeded demo data (needs Bash; Windows runs it through Git Bash)
+# Regenerate the documentation screenshots from seeded demo data in the pinned images (needs Docker; Windows runs it through Git Bash)
 screenshots *args:
-    {{ if os_family() == "windows" { "./scripts/screenshots.ps1" } else { "bash scripts/screenshots.sh" } }} {{ args }}
+    {{ if os_family() == "windows" { "./scripts/screenshots.ps1" } else { "bash scripts/screenshots.sh --docker" } }} {{ args }}
 
 # Lint and test
 verify: lint test

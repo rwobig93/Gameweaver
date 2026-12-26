@@ -21,7 +21,7 @@ Audience: people who use Gameweaver
 
 ## Dashboard
 
-![Dashboard](../images/screenshots/dashboard.png)
+![Dashboard of a player with three favorite servers](../images/screenshots/user-dashboard.png)
 
 - **Status** counts servers, hosts and activities you can see
 - **Needs attention** lists crashed servers, offline hosts, failed activities and Woven updates, with **Restart** or **View**
@@ -46,7 +46,7 @@ Select your avatar to change the theme, **Gamer Mode** and **Motion**, open **Ac
 
 The menu button opens the navigation over the page. Press Esc to close it. A bar at the bottom links to the main pages
 
-![Dashboard on a phone](../images/screenshots/dashboard-mobile.png)
+![Favorite servers on a phone](../images/screenshots/user-dashboard-phone.png)
 
 ## Keyboard and screen readers
 

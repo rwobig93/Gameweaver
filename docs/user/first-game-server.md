@@ -20,13 +20,9 @@ Open **Servers** and choose **New server**, or **Create a server** on an empty d
 4. **Credentials and ports** - enter the server name and passwords, choose whether it is private, and let Gameweaver assign ports or choose them yourself
 5. **Review** - check the summary, use **Edit** to change a step, accept the license agreement if the game has one, then choose **Create** or **Create and start**
 
-![Create server, step 1: choose a game](../images/screenshots/wizard-game.png)
-
-![Create server, step 5: review](../images/screenshots/wizard-review.png)
+![Last wizard step with the choices for a new Minecraft server](../images/screenshots/user-create-review.png)
 
 The server page opens. Follow the install on its **Activity** tab
-
-![Server overview after creation](../images/screenshots/server-overview.png)
 
 The wizard keeps your choices if you refresh the page, but not passwords. Enter those again
 

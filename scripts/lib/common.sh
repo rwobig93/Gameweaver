@@ -27,6 +27,24 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"
 }
 
+# The value of KEY in ci/image-pins.env.
+image_pin() {
+    local image
+    image="$(sed -n "s/^$1=//p" "$GW_ROOT/ci/image-pins.env")"
+    [[ -n "$image" ]] || die "ci/image-pins.env has no $1"
+    printf '%s' "$image"
+}
+
+# Installs pnpm at the version web/package.json names; the browser image ships only Node and npm.
+ensure_pnpm() {
+    local want
+    want="$(sed -n 's/.*"packageManager" *: *"pnpm@\([^"+]*\).*/\1/p' "$GW_ROOT/web/package.json")"
+    [[ -n "$want" ]] || die "web/package.json names no pnpm version"
+    if [[ "$(pnpm --version 2>/dev/null || true)" != "$want" ]]; then
+        npm install --global --no-fund --no-audit "pnpm@$want"
+    fi
+}
+
 # Logs the peak memory the job's cgroup reached (cgroup v2, else v1), to size CARGO_BUILD_JOBS.
 log_peak_memory() {
     local file bytes

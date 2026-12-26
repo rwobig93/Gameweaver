@@ -84,9 +84,9 @@ This runs `scripts/ci/gen.sh`, which rewrites the OpenAPI document and the gener
 just screenshots
 ```
 
-This runs `scripts/screenshots.sh` (`scripts/screenshots.ps1` on Windows, which hands over to Git Bash because Playwright must run where the browsers are installed). It builds the web app and a debug `gw-server` with the `demo` feature, starts it on a throwaway SQLite database under `temp/screenshots/`, seeds it with `gw-server demo seed` and runs the Playwright `docs-screenshots` project, which writes the images to `docs/images/screenshots/`. Everything is stopped and removed afterward; set `GW_SHOTS_KEEP=1` to keep `server.log` and `seed.log`, or `GW_SHOTS_SKIP_BUILD=1` to reuse an earlier build. Pass Playwright arguments after the recipe, for example `just screenshots -g dashboard`.
+This runs `scripts/screenshots.sh --docker` (through `scripts/screenshots.ps1` and Git Bash on Windows) and needs a running Docker. It builds a debug `gw-server` with the `demo` feature in the pipeline image, starts it on a throwaway SQLite database in the pinned Playwright image, seeds it with `gw-server demo seed`, runs the Playwright `docs-screenshots` project and reduces the images to a palette. Both images are pinned in `ci/image-pins.env`, so everyone gets the same fonts and pictures. A full run also deletes images the spec no longer takes. Pass Playwright arguments to take some only, for example `just screenshots -g admin-hosts`.
 
-Install the Playwright browsers first with `pnpm exec playwright install chromium` in `web/`. Generate the committed images on Linux: fonts render differently elsewhere and the images would change for no reason. The pipeline image is the reference. How the demo data and the images are built is in [testing.md](testing.md#documentation-screenshots).
+To work on the spec without rebuilding everything, run `bash scripts/screenshots.sh` directly: it uses your own toolchain and browser (`pnpm exec playwright install chromium` in `web/`). `GW_SHOTS_SKIP_BUILD=1` reuses an earlier build and `GW_SHOTS_KEEP=1` keeps `server.log` and `seed.log` in `temp/screenshots/`. Do not commit the images of such a run. How the demo data and the images are built is in [testing.md](testing.md#documentation-screenshots).
 
 ## Browse the Rust reference
 

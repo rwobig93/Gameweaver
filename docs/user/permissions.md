@@ -32,6 +32,8 @@ Each level includes View. Add several grants to combine levels. A grant on a hos
 2. Choose **New role** and enter a name
 3. Tick the permissions and choose **Save**
 
+![Roles page with the built-in roles and a custom one](../images/screenshots/admin-roles.png)
+
 Assign roles to people under [**Admin > Users**](accounts.md#manage-a-user). To delete a custom role, use **Delete role** under **Danger zone**
 
 ## Built-in roles

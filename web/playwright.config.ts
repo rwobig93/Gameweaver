@@ -43,6 +43,7 @@ export default defineConfig({
 					workers: 1,
 					timeout: 120_000,
 					use: {
+						actionTimeout: 15_000,
 						baseURL: serverUrl,
 						viewport: { width: 1440, height: 900 },
 						reducedMotion: "reduce",

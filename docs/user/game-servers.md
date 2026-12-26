@@ -20,7 +20,7 @@ You become the owner of the new server. To create one with a script, use the [AP
 
 The search and filters are part of the address, so you can share a view. On a narrow screen the table becomes a list of cards
 
-![Servers list](../images/screenshots/servers-list.png)
+![Servers page with eight servers in different states](../images/screenshots/user-servers.png)
 
 ## Start, stop and restart
 
@@ -31,7 +31,7 @@ To start or stop several servers, tick them in the list and choose **Start selec
 
 A stop sends the game its stop command and waits before it forces the game to close. To close it at once, open the menu at the end of the header and choose **Kill process**. A kill cannot be canceled
 
-![Server overview](../images/screenshots/server-overview.png)
+![Page of a running game server with its details and ports](../images/screenshots/overview-server.png)
 
 ## Share the address
 
@@ -53,7 +53,7 @@ To undo the last update of a manual game, stop the server and choose **Roll back
 
 Each game setting shows where its value comes from: **Default**, **Shared** or **Override**. See [profiles](profiles.md). Some changes apply after the next restart
 
-![Server configuration tab](../images/screenshots/server-config.png)
+![Config tab with the game's settings](../images/screenshots/user-server-config.png)
 
 Player and memory limits exist only for games that use them. A memory limit above the host's memory is refused
 
@@ -82,7 +82,7 @@ Ports come from the host's [port ranges](hosts.md#set-port-ranges). A host witho
 
 A CPU value of 100 means one full core, so a game using three cores shows about 300. Players show only when the game reports them. History is kept for 14 days (setting **Game server metric history (days)**)
 
-![Server metrics](../images/screenshots/server-metrics.png)
+![Metrics tab with charts for CPU, memory and players](../images/screenshots/user-server-metrics.png)
 
 ## Favorite and watch
 

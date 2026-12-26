@@ -87,6 +87,8 @@ The install script above does this for you. Do it by hand after a release, packa
 1. In **Hosts > Add host**, create a token and copy the command for your kind of install
 2. Run it on the host, with `sudo` on Linux or in an elevated PowerShell on Windows
 
+![Add host dialog with a new token and the command to run](../images/screenshots/admin-add-host.png)
+
 ```bash
 sudo /opt/gameweaver/bin/gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
 ```
