@@ -108,7 +108,6 @@ The config file holds what the server needs before it can start: addresses, the 
 | `profiles.auto_cleanup` | `true` | Delete shared profiles that allow it once unused for 30 days; see [profiles](profiles.md#automatic-cleanup) |
 | `ports.reachability_probe` | `false` | Let a port test probe the host's public addresses from the server; see [ports](game-servers.md#ports-and-firewall) |
 | `metrics.server_retention_days` | `14` | Days to keep one-minute game server metric history, 1 to 365; see [metrics](game-servers.md#metrics-and-logs) |
-| `users.avatar_max_bytes` | `1048576` | Largest avatar upload, 16 KiB to 16 MiB |
 | `auth.stepup.updates`, `auth.stepup.users_roles`, `auth.stepup.tokens`, `auth.stepup.secrets`, `auth.stepup.hosts` | `true` | Ask for a fresh second factor before that kind of operation; only an Admin can change them |
 | `security.ip_rules.enabled` | `true` | Apply the IP allow and deny rules; force it off with `GW_SETTING__SECURITY__IP_RULES__ENABLED=false` to recover from a lockout; see [IP rules](security.md#limit-which-addresses-can-reach-gameweaver); changing any `security.*` setting asks for a fresh second factor |
 | `security.autoblock.enabled`, `security.autoblock.threshold`, `security.autoblock.window_secs`, `security.autoblock.block_secs`, `security.autoblock.max_block_secs` | on, 20 failures in 600 s, 3600 s doubling to 86400 s | Temporary blocks after repeated failed sign-ins or registrations; see [automatic blocks](security.md#automatic-blocks) |

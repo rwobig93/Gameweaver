@@ -253,9 +253,11 @@ impl Miss {
         let text = format!("{url}: {error}");
         match error {
             NetError::Timeout | NetError::Transport(_) | NetError::Setup(_) => Self::NoAnswer(text),
-            NetError::Blocked(_) | NetError::TooLarge(_) | NetError::InvalidUrl => {
-                Self::Refused(text)
-            }
+            NetError::Blocked(_) => Self::Refused(format!(
+                "{text}. If the host is public, a DNS filter is the usual cause: allow it there, \
+                 or set updates.manifest_url to an address that works"
+            )),
+            NetError::TooLarge(_) | NetError::InvalidUrl => Self::Refused(text),
         }
     }
 }
