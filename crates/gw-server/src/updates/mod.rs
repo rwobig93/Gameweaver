@@ -254,6 +254,10 @@ impl UpdatePaths {
 
 /// The version of this binary.
 pub fn running_version() -> Version {
+    #[cfg(feature = "demo")]
+    if let Some(release) = crate::demo::presented_release().and_then(|v| Version::parse(v).ok()) {
+        return release;
+    }
     Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0))
 }
 

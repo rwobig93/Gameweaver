@@ -3,28 +3,57 @@
 //! Only built with the `demo` feature, which no release or dist build enables. The command
 //! fills a database that a server runs on with accounts, games, servers, history and
 //! notifications, enrolls three fake hosts through the real Woven listener and keeps them
-//! connected until the process is stopped, so the hosts show as online with live metrics.
-//! Account passwords are generated for every run and written to the credentials file; none
-//! is stored in the source.
+//! connected until the process is stopped, so the hosts show as online with steady metrics.
+//! Every time is relative to the start of the current hour. Account and server passwords are
+//! generated for every run; none is stored in the source.
 
+mod art;
+mod clock;
 mod data;
+mod games;
+mod history;
+mod people;
+mod quiet;
+#[cfg(test)]
+mod tests;
+mod update_check;
 mod woven;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use clap::Subcommand;
 use gw_db::repo::enroll_tokens::{EnrollTokenRepo, EnrollTokenRow, SqlEnrollTokenRepo};
-use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo, VIEWER_ROLE_ID};
-use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
+use gw_db::repo::secrets::SqlSecretRepo;
+use gw_db::repo::users::{SqlUserRepo, UserRepo};
 use gw_db::{Db, DbConfig, new_id};
-use secrecy::SecretString;
 use serde::Serialize;
 
-use crate::auth::password::{MIN_ITERATIONS, MIN_MEMORY_KIB, PasswordParams, Passwords};
+use self::clock::DemoClock;
+use self::data::Seed;
+use self::people::SignIns;
 use crate::auth::{OpaqueToken, now, timestamp};
+use crate::config::ServerConfig;
+use crate::crypto::{self, SecretStore};
+
+/// The release a demo server and its up-to-date hosts present.
+const RELEASE: &str = "1.4.0";
+/// Makes a server built with the `demo` feature present [`RELEASE`] instead of its own
+/// version, so hosts have an update to show.
+const RELEASE_ENV: &str = "GW_DEMO_RELEASE";
+
+/// How long the fake hosts run before the seed reports it is ready.
+const SETTLE: Duration = Duration::from_secs(5);
+
+/// The version to present instead of the built one, when asked for.
+pub(crate) fn presented_release() -> Option<&'static str> {
+    std::env::var_os(RELEASE_ENV)
+        .is_some_and(|value| value == "1")
+        .then_some(RELEASE)
+}
 
 /// Actions under `demo`.
 #[derive(Debug, Subcommand)]
@@ -42,46 +71,26 @@ pub struct SeedArgs {
     /// Port of the Woven listener of the running server on 127.0.0.1.
     #[arg(long)]
     pub woven_port: u16,
-    /// File that receives the generated account names and passwords as JSON.
+    /// File that receives the generated account names and passwords and the time the demo
+    /// data is relative to, as JSON.
     #[arg(long)]
     pub credentials_out: PathBuf,
     /// File created once the data is in place and the hosts are connected.
     #[arg(long)]
     pub ready_file: Option<PathBuf>,
+    /// Config file of the running server; with it the servers get passwords, sealed with
+    /// that server's key.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
 }
 
-/// Names and passwords of the demo accounts, as written to the credentials file.
 #[derive(Debug, Serialize)]
 struct Credentials {
-    admin: Account,
-    viewer: Account,
+    #[serde(flatten)]
+    sign_ins: SignIns,
+    /// The time all demo data is relative to, for a browser clock to be frozen at.
+    anchor: String,
 }
-
-#[derive(Debug, Serialize)]
-struct Account {
-    username: String,
-    password: String,
-}
-
-/// An account that is about to be stored.
-struct NewAccount {
-    username: &'static str,
-    display_name: &'static str,
-    role_id: &'static str,
-}
-
-const ACCOUNTS: [NewAccount; 2] = [
-    NewAccount {
-        username: "demo-admin",
-        display_name: "Demo Admin",
-        role_id: ADMIN_ROLE_ID,
-    },
-    NewAccount {
-        username: "demo-viewer",
-        display_name: "Demo Viewer",
-        role_id: VIEWER_ROLE_ID,
-    },
-];
 
 /// Run `action`.
 pub async fn run(action: DemoAction) -> anyhow::Result<()> {
@@ -101,89 +110,67 @@ async fn seed(args: SeedArgs) -> anyhow::Result<()> {
     result
 }
 
+/// The secret store of the server configured in `path`.
+async fn secret_store(db: &Db, path: &Path) -> anyhow::Result<SecretStore> {
+    let config = ServerConfig::load(Some(path)).context("cannot read the server config")?;
+    let repo = SqlSecretRepo::new(db.clone());
+    let loaded =
+        crypto::load_or_create_kek(&config, &crate::config::config_dir(Some(path)), &repo).await?;
+    Ok(SecretStore::new(repo, Arc::clone(&loaded.kek)))
+}
+
 async fn seed_and_hold(db: &Db, args: &SeedArgs) -> anyhow::Result<()> {
     let users = SqlUserRepo::new(db.clone());
     ensure!(
         !users.setup_claimed().await?,
         "the database already has accounts; seed a fresh one"
     );
-    let (credentials, admin_id) = create_accounts(db).await?;
+    let clock = DemoClock::current();
+    quiet::apply(db, clock).await?;
+    let (sign_ins, people) = people::create(db, clock).await?;
     write_private(
         &args.credentials_out,
-        &serde_json::to_vec_pretty(&credentials)?,
+        &serde_json::to_vec_pretty(&Credentials {
+            sign_ins,
+            anchor: clock.text(),
+        })?,
     )?;
+    let secrets = if let Some(path) = &args.config {
+        Some(secret_store(db, path).await?)
+    } else {
+        tracing::warn!("no --config given: the demo servers get no passwords");
+        None
+    };
 
-    let hosts = woven::enroll_hosts(db, args.woven_port, &admin_id).await?;
-    let world = data::seed(db, &admin_id, &hosts).await?;
+    let hosts = woven::enroll_hosts(db, args.woven_port, people.admin()).await?;
+    let refs: Vec<_> = hosts.iter().map(woven::EnrolledHost::reference).collect();
+    let work_dir = args.credentials_out.parent().unwrap_or(Path::new("."));
+    let seeding = Seed {
+        db,
+        clock,
+        people: &people,
+        hosts: &refs,
+        secrets,
+        data_dir: work_dir,
+    };
+    let world = seeding.run().await?;
     let sessions = woven::connect(args.woven_port, hosts, &world).await?;
+    let count = sessions.len();
+    let mut holding = tokio::spawn(woven::hold(sessions));
+    // The hosts report themselves first, so what the server records about that is in place.
+    tokio::select! {
+        ended = &mut holding => return ended?,
+        () = tokio::time::sleep(SETTLE) => {}
+    }
+    seeding.history(&world.servers).audit().await?;
+    if let Some(path) = &args.config {
+        update_check::record(path, clock)?;
+    }
     if let Some(ready) = &args.ready_file {
         write_private(ready, b"ready")?;
     }
-    tracing::info!(hosts = sessions.len(), "demo data seeded");
-    woven::hold(sessions).await
-}
-
-async fn create_accounts(db: &Db) -> anyhow::Result<(Credentials, String)> {
-    let hasher = Passwords::new(
-        PasswordParams {
-            memory_kib: MIN_MEMORY_KIB,
-            iterations: MIN_ITERATIONS,
-            parallelism: 1,
-        },
-        1,
-    );
-    let (users, roles) = (SqlUserRepo::new(db.clone()), SqlRoleRepo::new(db.clone()));
-    let at = timestamp(now());
-    let mut made = Vec::new();
-    for account in &ACCOUNTS {
-        let password = format!("{}-{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
-        let hash = hasher
-            .hash(&SecretString::from(password.clone()))
-            .await
-            .map_err(|e| anyhow::anyhow!("cannot hash a password: {e}"))?;
-        let row = UserRow {
-            id: new_id(),
-            username: account.username.to_owned(),
-            email: Some(format!("{}@example.test", account.username)),
-            email_verified_at: Some(at.clone()),
-            display_name: account.display_name.to_owned(),
-            kind: UserKind::User,
-            disabled: false,
-            password_hash: Some(hash),
-            created_at: at.clone(),
-            updated_at: at.clone(),
-        };
-        let (users, roles, stored, role, stamp) = (
-            users.clone(),
-            roles.clone(),
-            row.clone(),
-            account.role_id,
-            at.clone(),
-        );
-        let first = made.is_empty();
-        db.tx(move |tx| {
-            Box::pin(async move {
-                users.create_in(tx, &stored).await?;
-                roles.assign_in(tx, &stored.id, role, &stamp).await?;
-                if first {
-                    users.claim_setup_in(tx, &stored.id, &stamp).await?;
-                }
-                Ok(())
-            })
-        })
-        .await
-        .context("cannot store an account")?;
-        made.push((row.id, account.username, password));
-    }
-    let admin_id = made[0].0.clone();
-    let mut accounts = made.into_iter().map(|(_, username, password)| Account {
-        username: username.to_owned(),
-        password,
-    });
-    let (Some(admin), Some(viewer)) = (accounts.next(), accounts.next()) else {
-        bail!("the demo accounts were not created");
-    };
-    Ok((Credentials { admin, viewer }, admin_id))
+    tracing::info!(hosts = count, anchor = %clock.text(), "demo data seeded");
+    holding.await?
 }
 
 /// A token for the enroll route, stored the way the API stores one.

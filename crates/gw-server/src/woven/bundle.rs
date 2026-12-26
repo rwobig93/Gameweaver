@@ -583,6 +583,13 @@ pub fn start(state: &AppState) -> Option<JoinHandle<()>> {
         paths.status_file.clone(),
     ));
     woven.set_update_targets(Arc::clone(&targets) as Arc<dyn super::update_target::UpdateTargets>);
+    // A demo has no signed bundle: compare hosts with the presented release alone.
+    #[cfg(feature = "demo")]
+    if let Some(release) = crate::demo::presented_release() {
+        woven.set_update_targets(Arc::new(super::update_target::ServerVersionTargets::new(
+            release,
+        )));
+    }
     let shutdown = state.shutdown.clone();
     Some(tokio::spawn(async move {
         let (install, revoked) = {

@@ -1,13 +1,18 @@
 //! The fake hosts of the demo: enrollment through the real Woven listener and sessions that
-//! report inventory, server states, console output and metrics for as long as they run.
+//! report inventory, server states, console output, file listings and metrics for as long as they
+//! run. The reported figures are constant, so two captures show the same values.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use gw_db::Db;
+use gw_protocol::command::CommandKind;
 use gw_protocol::envelope::{Body, Hello};
-use gw_protocol::event::{ConsoleLine, ConsoleStream, Event, Outcome, ServerRunState};
+use gw_protocol::event::{
+    CommandResult, ConsoleLine, ConsoleStream, Event, Outcome, ResultData, ServerRunState,
+};
+use gw_protocol::files::{DirEntry, FileKind};
 use gw_protocol::inventory::{InstallKind, InstalledServer, Inventory, Nic, OsInfo, WovenBuild};
 use gw_protocol::listener::{ENROLL_PATH, EnrollRequest, EnrollResponse};
 use gw_protocol::metrics::{DiskUsage, HostMetrics, ServerMetrics};
@@ -25,8 +30,9 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 
-use super::data::{DemoServer, World};
-use super::{LISTENER_WAIT, WOVEN_ADDRESS, enroll_token};
+use super::clock::DemoClock;
+use super::data::{DemoServer, HostRef, World};
+use super::{LISTENER_WAIT, RELEASE, WOVEN_ADDRESS, enroll_token};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 /// How often the live hosts send metrics.
@@ -50,6 +56,14 @@ pub(super) struct HostSpec {
     pub install: InstallKind,
     /// Address shown for the network interface.
     pub address: &'static str,
+    /// Woven version the host runs.
+    pub woven: &'static str,
+    /// CPU load in percent.
+    pub cpu_percent: f32,
+    /// Memory in use in GiB.
+    pub memory_used_gib: u16,
+    /// Free disk space in GiB of 1000.
+    pub disk_free_gib: u64,
 }
 
 /// The three hosts of the demo.
@@ -63,6 +77,10 @@ pub(super) const HOSTS: [HostSpec; 3] = [
         os: ("Ubuntu", "24.04 LTS"),
         install: InstallKind::Deb,
         address: "192.0.2.11",
+        woven: RELEASE,
+        cpu_percent: 31.0,
+        memory_used_gib: 27,
+        disk_free_gib: 612,
     },
     HostSpec {
         name: "Rack 2",
@@ -73,6 +91,10 @@ pub(super) const HOSTS: [HostSpec; 3] = [
         os: ("Ubuntu", "24.04 LTS"),
         install: InstallKind::Tarball,
         address: "192.0.2.12",
+        woven: RELEASE,
+        cpu_percent: 24.0,
+        memory_used_gib: 17,
+        disk_free_gib: 448,
     },
     HostSpec {
         name: "Garage Box",
@@ -83,6 +105,10 @@ pub(super) const HOSTS: [HostSpec; 3] = [
         os: ("Debian", "13"),
         install: InstallKind::Tarball,
         address: "192.0.2.13",
+        woven: "1.3.2",
+        cpu_percent: 18.0,
+        memory_used_gib: 7,
+        disk_free_gib: 203,
     },
 ];
 
@@ -95,12 +121,22 @@ pub(super) struct EnrolledHost {
     credentials: Credentials,
 }
 
+impl EnrolledHost {
+    pub(super) fn reference(&self) -> HostRef {
+        HostRef {
+            id: self.id.clone(),
+            index: self.index,
+        }
+    }
+}
+
 /// A connected fake host.
 pub(super) struct Session {
     fake: FakeWoven,
     index: usize,
     heartbeat: Duration,
     servers: Vec<DemoServer>,
+    clock: DemoClock,
 }
 
 impl Session {
@@ -208,7 +244,7 @@ pub(super) async fn enroll_hosts(
             hostname: spec.hostname.to_owned(),
             os: "linux".to_owned(),
             arch: "x86_64".to_owned(),
-            woven_version: env!("CARGO_PKG_VERSION").to_owned(),
+            woven_version: spec.woven.to_owned(),
         };
         let reply = post_enroll(port, &request).await?;
         let cert = CertificateDer::from_pem_slice(reply.cert_pem.as_bytes())
@@ -238,7 +274,7 @@ async fn wait_for_listener(port: u16) -> anyhow::Result<()> {
 
 fn hello(spec: &HostSpec) -> Hello {
     Hello {
-        woven_version: env!("CARGO_PKG_VERSION").to_owned(),
+        woven_version: spec.woven.to_owned(),
         protocol_min: 1,
         protocol_max: PROTOCOL_VERSION,
         os: "linux".into(),
@@ -269,23 +305,27 @@ pub(super) async fn connect(
             index: host.index,
             heartbeat: Duration::from_secs(u64::from(welcome.heartbeat_secs.max(1))),
             servers: world.servers_on(&host.id),
+            clock: world.clock,
         });
     }
     Ok(sessions)
 }
 
-fn inventory(spec: &HostSpec, servers: &[DemoServer]) -> Inventory {
-    let disk = DiskUsage {
+fn disk(spec: &HostSpec) -> DiskUsage {
+    DiskUsage {
         mount: "/".into(),
         fs: Some("ext4".into()),
         total_bytes: 1000 * GIB,
-        free_bytes: 640 * GIB,
-    };
+        free_bytes: spec.disk_free_gib * GIB,
+    }
+}
+
+fn inventory(spec: &HostSpec, servers: &[DemoServer]) -> Inventory {
     Inventory {
         cpu_cores: spec.cores,
         cpu_model: spec.cpu_model.into(),
         memory_total_bytes: spec.memory_gib * GIB,
-        disks: vec![disk],
+        disks: vec![disk(spec)],
         servers: servers
             .iter()
             .filter(|s| s.state != ServerRunState::NotInstalled)
@@ -319,30 +359,142 @@ fn inventory(spec: &HostSpec, servers: &[DemoServer]) -> Inventory {
     }
 }
 
-fn console_lines(server: &DemoServer) -> Vec<ConsoleLine> {
-    let base = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis()),
-    )
-    .unwrap_or(0);
-    [
-        "Starting the server",
-        "Loading world data",
-        "Preparing spawn area: 42%",
-        "Preparing spawn area: 100%",
-        "Server started and listening",
-        "A player joined the game",
-        "Saving the world",
-    ]
-    .iter()
-    .zip(0_i64..)
-    .map(|(text, offset)| ConsoleLine {
-        at: base - (7 - offset) * 4000,
-        stream: ConsoleStream::Stdout,
-        text: format!("[{}] {text}", server.name),
-    })
-    .collect()
+const MINECRAFT_LOG: [&str; 34] = [
+    "[Server thread/INFO]: Starting minecraft server version 1.21.4",
+    "[Server thread/INFO]: Loading properties",
+    "[Server thread/INFO]: Default game type: SURVIVAL",
+    "[Server thread/INFO]: Generating keypair",
+    "[Server thread/INFO]: Starting Minecraft server on *:25565",
+    "[Server thread/INFO]: Preparing level \"world\"",
+    "[Server thread/INFO]: Preparing start region for dimension minecraft:overworld",
+    "[Worker-Main-1/INFO]: Preparing spawn area: 18%",
+    "[Worker-Main-2/INFO]: Preparing spawn area: 57%",
+    "[Worker-Main-1/INFO]: Preparing spawn area: 100%",
+    "[Server thread/INFO]: Time elapsed: 4210 ms",
+    "[Server thread/INFO]: Done (6.482s)! For help, type \"help\"",
+    "[Server thread/INFO]: Starting remote control listener",
+    "[User Authenticator #1/INFO]: UUID of player alex is 00000000-0000-4000-8000-000000000001",
+    "[Server thread/INFO]: alex joined the game",
+    "[Server thread/INFO]: <alex> anyone up for the mine tonight?",
+    "[Server thread/INFO]: jamie joined the game",
+    "[Server thread/INFO]: <jamie> on my way, bringing torches",
+    "[Server thread/INFO]: noor joined the game",
+    "[Server thread/INFO]: alex has made the advancement [Stone Age]",
+    "[Server thread/INFO]: Saving the game (this may take a moment!)",
+    "[Server thread/INFO]: Saved the game",
+    "[Server thread/INFO]: <noor> the bridge is finished",
+    "[Server thread/INFO]: jamie has made the advancement [Acquire Hardware]",
+    "[Server thread/INFO]: sam joined the game",
+    "[Server thread/INFO]: <sam> nice work on the harbour",
+    "[Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2014ms behind",
+    "[Server thread/INFO]: Saving the game (this may take a moment!)",
+    "[Server thread/INFO]: Saved the game",
+    "[Server thread/INFO]: alex has made the advancement [Isn't It Iron Pick]",
+    "[Server thread/INFO]: <alex> diamonds at level -58",
+    "[Server thread/INFO]: Automatic saving is now disabled",
+    "[Server thread/INFO]: Saved the game",
+    "[Server thread/INFO]: Automatic saving is now enabled",
+];
+
+const GENERIC_LOG: [&str; 20] = [
+    "[boot] Dedicated server starting",
+    "[config] Loaded server.cfg",
+    "[content] Mounting game data",
+    "[content] 1284 assets ready",
+    "[world] Loading save slot 1",
+    "[world] Save loaded in 2.8 s",
+    "[net] Listening for players",
+    "[net] Query port open",
+    "[ready] Server is ready",
+    "[join] alex connected (1 player online)",
+    "[join] jamie connected (2 players online)",
+    "[chat] alex: meet at the north gate",
+    "[join] noor connected (3 players online)",
+    "[world] Autosave started",
+    "[world] Autosave finished in 0.4 s",
+    "[chat] noor: supplies are in the store room",
+    "[join] sam connected (4 players online)",
+    "[match] Round 3 started",
+    "[world] Autosave started",
+    "[world] Autosave finished in 0.3 s",
+];
+
+/// The console of a running server, the last line a few seconds before the anchor.
+fn console_lines(server: &DemoServer, clock: DemoClock) -> Vec<ConsoleLine> {
+    let log: &[&str] = if server.minecraft {
+        &MINECRAFT_LOG
+    } else {
+        &GENERIC_LOG
+    };
+    let count = i64::try_from(log.len()).unwrap_or_default();
+    log.iter()
+        .zip(0_i64..)
+        .map(|(text, index)| ConsoleLine {
+            at: clock.millis_ago((count - index) * 47),
+            stream: ConsoleStream::Stdout,
+            text: (*text).to_owned(),
+        })
+        .collect()
+}
+
+/// What a directory of a server holds: name, size of a file (`None` for a directory) and age
+/// in minutes.
+fn listing(server: &DemoServer, path: &str) -> &'static [(&'static str, Option<u64>, i64)] {
+    match (server.minecraft, path) {
+        (true, "") => &[
+            ("logs", None, 4),
+            ("plugins", None, 2900),
+            ("world", None, 6),
+            ("banned-players.json", Some(2), 8600),
+            ("eula.txt", Some(158), 8640),
+            ("ops.json", Some(183), 4300),
+            ("server.jar", Some(57_264_102), 1800),
+            ("server.properties", Some(1_468), 310),
+            ("usercache.json", Some(612), 55),
+            ("whitelist.json", Some(331), 1450),
+        ],
+        (false, "") => &[
+            ("logs", None, 4),
+            ("saves", None, 6),
+            ("content", None, 2900),
+            ("licence.txt", Some(3_204), 8640),
+            ("server.cfg", Some(742), 310),
+        ],
+        (_, "logs") => &[
+            ("latest.log", Some(48_213), 1),
+            ("2026-01-02-1.log.gz", Some(9_870), 1500),
+            ("2026-01-01-1.log.gz", Some(11_024), 2900),
+        ],
+        (_, "world") => &[
+            ("data", None, 6),
+            ("playerdata", None, 12),
+            ("region", None, 6),
+            ("level.dat", Some(2_411), 6),
+            ("session.lock", Some(3), 540),
+        ],
+        _ => &[],
+    }
+}
+
+fn directory(server: &DemoServer, path: &str, clock: DemoClock) -> ResultData {
+    let entries = listing(server, path)
+        .iter()
+        .map(|(name, size, minutes)| DirEntry {
+            name: (*name).to_owned(),
+            kind: if size.is_some() {
+                FileKind::File
+            } else {
+                FileKind::Dir
+            },
+            size_bytes: size.unwrap_or_default(),
+            modified_at: Some(clock.millis_ago(minutes * 60)),
+        })
+        .collect();
+    ResultData::DirListing {
+        entries,
+        truncated: false,
+        skipped: 0,
+    }
 }
 
 impl Session {
@@ -373,7 +525,7 @@ impl Session {
                     .send(Body::Event(Event::ConsoleLines {
                         server_id,
                         from_seq: 1,
-                        lines: console_lines(server),
+                        lines: console_lines(server, self.clock),
                         step: None,
                     }))
                     .await;
@@ -382,42 +534,30 @@ impl Session {
         self.servers = servers;
     }
 
-    async fn report(&mut self, tick: u32) {
-        let wave = |scale: f32, offset: f32| {
-            #[allow(clippy::cast_precision_loss)]
-            let phase = tick as f32 / 6.0;
-            (phase.sin() * 0.5 + 0.5) * scale + offset
-        };
+    async fn report(&mut self) {
         let spec = self.host();
-        let memory_total = spec.memory_gib * GIB;
         let host = HostMetrics {
-            cpu_percent: wave(18.0, 22.0),
-            memory_used_bytes: memory_total / 10 * 4,
-            memory_total_bytes: memory_total,
-            disks: vec![DiskUsage {
-                mount: "/".into(),
-                fs: Some("ext4".into()),
-                total_bytes: 1000 * GIB,
-                free_bytes: 640 * GIB,
-            }],
+            cpu_percent: spec.cpu_percent,
+            memory_used_bytes: u64::from(spec.memory_used_gib) * GIB,
+            memory_total_bytes: spec.memory_gib * GIB,
+            disks: vec![disk(spec)],
             net_rx_bytes_per_sec: 180_000,
             net_tx_bytes_per_sec: 420_000,
             uptime_secs: 9 * 86_400,
             load_average: Some([0.8, 0.7, 0.6]),
         };
         self.fake.send(Body::Event(Event::HostMetrics(host))).await;
-        let servers = std::mem::take(&mut self.servers);
-        for server in servers
-            .iter()
-            .filter(|s| s.state == ServerRunState::Running)
-        {
+        for server in &self.servers {
+            if server.state != ServerRunState::Running {
+                continue;
+            }
             let Ok(server_id) = Uuid::parse_str(&server.id) else {
                 continue;
             };
             let metrics = ServerMetrics {
                 server_id,
-                cpu_percent: wave(40.0, 12.0),
-                memory_bytes: server.size_gib * GIB / 2 + 1500 * 1024 * 1024,
+                cpu_percent: server.cpu,
+                memory_bytes: server.memory_bytes(),
                 uptime_secs: 3 * 3600,
                 players: server.players,
                 max_players: Some(server.max_players),
@@ -428,20 +568,15 @@ impl Session {
                 .send(Body::Event(Event::ServerMetrics(metrics)))
                 .await;
         }
-        self.servers = servers;
     }
 
     async fn run(mut self) -> anyhow::Result<()> {
         self.announce().await;
         let mut report = tokio::time::interval(REPORT_EVERY);
         let mut beat = tokio::time::interval(self.heartbeat);
-        let mut tick = 0_u32;
         loop {
             tokio::select! {
-                _ = report.tick() => {
-                    tick = tick.wrapping_add(1);
-                    self.report(tick).await;
-                }
+                _ = report.tick() => self.report().await,
                 _ = beat.tick() => self.fake.heartbeat(Vec::new()).await,
                 frame = self.fake.receive(Duration::from_secs(3600)) => match frame {
                     Received::Closed { code, reason } => {
@@ -458,8 +593,20 @@ impl Session {
     async fn finish_work(&mut self, body: Body) {
         if let Body::Command(command) = body {
             self.fake.ack(command.command_id).await;
+            let data = match &command.kind {
+                CommandKind::FileList { server_id, path } => self
+                    .servers
+                    .iter()
+                    .find(|s| s.id == server_id.to_string())
+                    .map(|server| directory(server, path, self.clock)),
+                _ => None,
+            };
             self.fake
-                .result(command.command_id, Outcome::Succeeded)
+                .send(Body::Result(CommandResult {
+                    command_id: command.command_id,
+                    outcome: Outcome::Succeeded,
+                    data,
+                }))
                 .await;
         }
     }
