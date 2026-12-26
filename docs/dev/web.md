@@ -136,7 +136,7 @@ Gamer Mode effects (`.rainbow-text`, `.border-rainbow`, `.border-rainbow-glow`) 
 
 ### Style preview
 
-In development only, `/__style` shows the background, every effect, each theme and the theme, Gamer Mode and motion controls. `pnpm test:e2e` checks that no infinite animation runs under reduced motion (`getAnimations()`) and that no CSP violation or `style` attribute appears. First run needs `pnpm exec playwright install chromium`.
+In development only, `/__style` shows the background, every effect, each theme and the theme, Gamer Mode and motion controls. `pnpm test:e2e` checks that no infinite animation runs under reduced motion (`getAnimations()`) and that no CSP violation or `style` attribute appears. First run needs `pnpm exec playwright install chromium`. A change to tokens, shared components or page layout also changes the screenshot baselines; see [testing.md](testing.md#visual-baselines).
 
 ### Fonts and assets
 

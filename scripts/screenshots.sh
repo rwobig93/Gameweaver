@@ -98,6 +98,9 @@ format = "text"
 data_dir = "$DATA_DIR"
 TOML
 
+# The committed images must not depend on what Steam serves
+export GW_SETTING__STEAM__IMAGES_ENABLED=false
+
 log_info "starting gw-server on $URL"
 "$SERVER_BIN" run --config "$(native_path "$RUN_DIR/server.toml")" >"$RUN_DIR/server.log" 2>&1 &
 server_pid=$!

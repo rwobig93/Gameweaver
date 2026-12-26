@@ -107,6 +107,35 @@ test:rust-coverage:
         coverage_format: cobertura
         path: target/coverage/cobertura.xml
 
+# Visual baselines and axe over every route and theme, in the pinned browser image the baselines
+# were made in (PLAYWRIGHT_IMAGE, the Playwright version of web/package.json). main pushes and web
+# runs always have the job because .publish-gate needs it; elsewhere it runs when web/ or the job
+# itself changes.
+test:web-ui:
+  extends: [.linux, .pnpm-cache, .not-schedule, .interruptible]
+  stage: test
+  needs: []
+  image: $PLAYWRIGHT_IMAGE
+  timeout: 20m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: &web-ui-changes
+        - web/**/*
+        - scripts/ci/test-ui.sh
+        - ci/image-pins.env
+        - .gitlab/ci/test.yml
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      changes: *web-ui-changes
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    - bash scripts/ci/test-ui.sh
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    paths:
+      - temp/playwright/
+
 test:web:
   extends: [.linux, .pnpm-cache, .not-schedule, .interruptible]
   stage: test

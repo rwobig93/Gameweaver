@@ -10,7 +10,7 @@
 #   GW_SMOKE_WOVEN_PORT  Woven listener port on 127.0.0.1 (default 17443)
 #   GW_SMOKE_SKIP_BUILD  set to 1 to reuse the existing web/dist and gw-server binary
 #   GW_SMOKE_KEEP        set to 1 to keep temp/e2e-smoke/ (server.log, data) after the run
-#   GW_SMOKE_CONFIG      Playwright config to run (default playwright.smoke.config.ts); use playwright.config.ts with `--project=a11y` for the accessibility specs
+#   GW_SMOKE_CONFIG      Playwright config to run (default playwright.smoke.config.ts)
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 cd "$GW_ROOT"
@@ -95,6 +95,8 @@ TOML
 
 # One setting is forced from the environment so the settings page can be checked for a read-only field
 export GW_SETTING__COMMANDS__RETENTION_DAYS=45
+# No spec may depend on images fetched from Steam
+export GW_SETTING__STEAM__IMAGES_ENABLED=false
 
 log_info "starting gw-server on $URL"
 "$SERVER_BIN" run --config "$(native_path "$RUN_DIR/server.toml")" >"$RUN_DIR/server.log" 2>&1 &

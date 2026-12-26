@@ -124,3 +124,50 @@ test.describe("games and profiles", () => {
 		expect(world.unhandled).toEqual([]);
 	});
 });
+
+test.describe("game art", () => {
+	const header = (page: Page) => page.locator("main img").first();
+
+	test("a game shows its own picture, and the default one without a picture or when it cannot load", async ({ page }) => {
+		const world = new World(page);
+		const [game] = world.games;
+		if (!game) {
+			throw new Error("the world has no game");
+		}
+		await world.install();
+
+		await page.goto(`/games/${IDS.game}`);
+		await expect(header(page)).toHaveAttribute("src", "/images/game-default-horizontal.jpg");
+
+		world.giveArt(game);
+		await page.reload();
+		await expect(header(page)).toHaveAttribute("src", /\/api\/v1\/games\/[^/]+\/images\/header/);
+
+		world.route("GET", /^\/games\/[^/]+\/images\/header$/, () => ({ status: 404, json: world.error("not_found", "no image") }));
+		await page.reload();
+		await expect(header(page)).toHaveAttribute("src", "/images/game-default-horizontal.jpg");
+	});
+
+	test("a chosen cover file is previewed, uploaded on save and asked about before it is discarded", async ({ page }) => {
+		const world = new World(page);
+		world.route("GET", /^\/games\/[^/]+\/versions$/, () => ({ json: [] }));
+		world.route("PUT", /^\/games\/[^/]+\/images\/cover$/, () => ({ json: world.games[0] }));
+		await world.install();
+		await page.goto(`/games/${IDS.game}`);
+		const file = { name: "cover.png", mimeType: "image/png", buffer: Buffer.from("89504e470d0a1a0a", "hex") };
+		const dialog = page.getByRole("dialog", { name: "Edit game" });
+		const uploads = () => world.requests.filter((request) => request.method === "PUT" && request.path.endsWith("/images/cover"));
+
+		await page.getByRole("button", { name: "Edit game" }).click();
+		await dialog.getByLabel("Cover image file").setInputFiles(file);
+		await expect(dialog.getByRole("group", { name: "Cover image" }).getByRole("img")).toHaveAttribute("src", /^data:image\/png/);
+		await page.keyboard.press("Escape");
+		const confirm = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
+		await confirm.getByRole("button", { name: "Keep editing" }).click();
+		expect(uploads()).toHaveLength(0);
+
+		await dialog.getByRole("button", { name: "Save", exact: true }).click();
+		await expect(dialog).toBeHidden();
+		expect(uploads()).toHaveLength(1);
+	});
+});

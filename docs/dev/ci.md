@@ -21,7 +21,8 @@ The Windows runner, tool preflight and bumping, cache bounds and runner-side tas
 | `.gitlab/ci/docs.yml` | `docs:rustdoc`, the rustdoc reference (see Rustdoc) |
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
-| `ci/image-pins.env` | Digest pins of the release job images (see Image pinning) |
+| `ci/image-pins.env` | Digest pins of the release job images and the browser image (see Image pinning) |
+| `scripts/ci/test-ui.sh` | Visual and accessibility specs in the browser image (see Web UI job) |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
 | `scripts/ci/check-docs.sh` | Offline link, image and anchor check of the Markdown docs, and the external link report (see Documentation links) |
@@ -106,7 +107,7 @@ Not run on every pipeline:
 | `PNPM_STORE_DIR`, `pnpm_config_store_dir` | `$CI_PROJECT_DIR/.cache/pnpm` | Project-local pnpm store so it can be cached |
 | `GIT_DEPTH` | `20` | Shallow clones; jobs that need history (versioning, commit lint) fetch more |
 | `PIPELINE_IMAGE` | `registry.gitlab.wobig.tech/public-registry/pipeline-web:latest` | Build image for MR and develop jobs |
-| `PIPELINE_IMAGE_DIGEST`, `DIND_IMAGE`, `TRIVY_IMAGE` | `name:tag@sha256:...` | Digest pins for release jobs, the dind service and the Trivy scans; generated from `ci/image-pins.env` (see Image pinning) |
+| `PIPELINE_IMAGE_DIGEST`, `DIND_IMAGE`, `TRIVY_IMAGE`, `FUZZ_IMAGE`, `PLAYWRIGHT_IMAGE` | `name:tag@sha256:...` | Digest pins for release jobs, the dind service, the Trivy scans, `fuzz:run` and `test:web-ui`; generated from `ci/image-pins.env` (see Image pinning) |
 | `GW_GITHUB_REPOSITORY` | `rwobig93/Gameweaver` | The public mirror on GitHub (set in `release.yml`, see GitHub mirror) |
 
 No secrets are defined in YAML. Signing variables are protected, masked and scoped to the `production` environment, and only the consuming release job references them.
@@ -129,6 +130,14 @@ Defined in `.gitlab/ci/templates.yml`. `extends` replaces arrays such as `rules`
 | `.pnpm-cache` | pnpm store cache (key `pnpm-store`); pull-only unless `PNPM_CACHE_POLICY: pull-push`; `after_script` prunes the store before the save |
 
 A job that overrides `before_script` drops the preflight; include it again with `!reference [.linux, before_script]`.
+
+## Web UI job
+
+`test:web-ui` (`test.yml`) runs `scripts/ci/test-ui.sh`: the accessibility specs and the [visual baselines](testing.md#visual-baselines). It is required for publishing (`.publish-gate`).
+
+- Image: `PLAYWRIGHT_IMAGE`, the official Playwright image at the version of `@playwright/test`. The pipeline image is Alpine, which Playwright's browsers do not support, and its packaged Chromium moves with the distribution, so baselines made with it would not stay stable. The image ships Node; the script installs the pnpm version of `web/package.json`
+- Runs on every `main` push and web run (the publish gate needs it there); on merge requests and `develop` pushes only when `web/`, `scripts/ci/test-ui.sh`, `ci/image-pins.env` or `test.yml` change
+- No Rust and no server: it builds the web app once and serves the bundle, with the API mocked. The difference images are artifacts of a failed run
 
 ## Preflight
 
@@ -405,7 +414,7 @@ The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge req
 | Job | Image | Runs |
 | --- | --- | --- |
 | `test:install-scripts` | Ubuntu 24.04 (index digest) with `curl` and `openssl` installed | `scripts/ci/test-install-scripts.sh` with `GW_REQUIRE_TLS_CASES=1` |
-| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh` |
+| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/steam-server-list.mjs` |
 | `test:nfpm-keys` | Fedora 44 (index digest) | `test-nfpm-packages.sh keys`: throwaway rpm signing keys, artifact `dist/nfpm-test/keys/` |
 | `test:nfpm-build` | `$PIPELINE_IMAGE_DIGEST` | `test-nfpm-packages.sh build`: the deb and rpm packages of three versions, artifact for the two install jobs |
 | `test:nfpm-deb` | Ubuntu 24.04 | `test-nfpm-packages.sh deb`: apt install, upgrade, downgrade, remove and purge as root |
@@ -419,7 +428,7 @@ The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge req
 
 ## Image pinning
 
-Release-producing jobs, the dind service, the Trivy jobs and the fuzz job use images pinned by digest (`name:tag@sha256:...`, the tag is for readers). `ci/image-pins.env` is the source with five entries: `PIPELINE_IMAGE_DIGEST` (the pipeline-web release), `DIND_IMAGE`, `TRIVY_IMAGE`, `DISTROLESS_IMAGE` (the server image base) and `FUZZ_IMAGE` (the glibc Rust image of `fuzz:run`). GitLab resolves `image:` before any script runs, so a dotenv file cannot feed it; `scripts/ci/pin-images.sh` therefore copies the values into the block between the `image-pins` markers of the root `variables:` (a root variable replaces the same name from an included file) and into the `FROM` line of `packaging/docker/Dockerfile.server`.
+Release-producing jobs, the dind service, the Trivy jobs, the fuzz job and the web UI job use images pinned by digest (`name:tag@sha256:...`, the tag is for readers). `ci/image-pins.env` is the source with six entries: `PIPELINE_IMAGE_DIGEST` (the pipeline-web release), `DIND_IMAGE`, `TRIVY_IMAGE`, `DISTROLESS_IMAGE` (the server image base), `FUZZ_IMAGE` (the glibc Rust image of `fuzz:run`) and `PLAYWRIGHT_IMAGE` (the browser image of `test:web-ui`). GitLab resolves `image:` before any script runs, so a dotenv file cannot feed it; `scripts/ci/pin-images.sh` therefore copies the values into the block between the `image-pins` markers of the root `variables:` (a root variable replaces the same name from an included file) and into the `FROM` line of `packaging/docker/Dockerfile.server`.
 
 - `bash scripts/ci/pin-images.sh check` runs in `lint:ci-config` and is offline: entries are well formed, the root block and the Dockerfile equal the env file, and in `package.yml` and `release.yml` every `image:` and service `name:` is a pinned variable or an `@sha256:` literal, and a job that extends `.linux` directly sets its own image (`release:test-scripts` is exempt)
 - `bash scripts/ci/pin-images.sh update [--dry-run] [NAME=name:tag ...]` resolves each entry with `docker buildx imagetools inspect` (or `skopeo`; nothing is pulled) and rewrites the three places. Without arguments it refreshes every entry at its current tag; `NAME=name:tag` moves one entry, for example `PIPELINE_IMAGE_DIGEST=registry.gitlab.wobig.tech/public-registry/pipeline-web:1.5.0` after a new pipeline-web release. Commit the result and check that `develop` still builds

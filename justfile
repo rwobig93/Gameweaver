@@ -62,6 +62,10 @@ verify: lint test
 check-structure:
     bash scripts/ci/check-structure.sh
 
+# Visual and accessibility specs in the pinned CI browser image (Docker); --update regenerates the baselines
+test-ui *args:
+    bash scripts/ci/test-ui.sh --docker {{ args }}
+
 # Build, start a real gw-server on a throwaway data directory and run the Playwright smoke specs against it
 e2e-smoke *args:
     bash scripts/e2e-smoke.sh {{ args }}

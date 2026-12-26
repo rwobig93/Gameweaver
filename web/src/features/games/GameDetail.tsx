@@ -47,7 +47,8 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 	});
 	const sync = useMutation({
 		mutationFn: () => gamesApi.syncSteam(),
-		onSuccess: () => toast({ title: "Steam sync started", description: "The first run can take half an hour. Admin > Jobs shows the result.", tone: "info" }),
+		onSuccess: () =>
+			toast({ title: "Steam sync started", description: "The first run can take half an hour. Admin > Jobs shows the result.", tone: "info" }),
 		onError: failed("Could not start the Steam sync"),
 	});
 	const remove = useMutation({

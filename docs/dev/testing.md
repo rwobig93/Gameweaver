@@ -14,6 +14,7 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | `just gen` | `scripts/ci/gen.sh`: regenerates the OpenAPI document and web types; CI checks for drift (see [api](api.md)) |
 | `just verify` | `just lint` then `just test` |
 | `just ci-ready` | `scripts/ci/ci-ready.sh`: the fast pre-push check of what changed (see below); `--full` is the one-off worst case |
+| `just test-ui` | `scripts/ci/test-ui.sh`: the visual and accessibility specs in the pinned browser image (Docker); `--update` rewrites the baselines (see [Visual baselines](#visual-baselines)) |
 | `just e2e-smoke` | `scripts/e2e-smoke.sh`: builds `web/dist` and a debug `gw-server`, starts it on a throwaway data directory and runs the Playwright smoke specs (see [web.md](web.md#sign-in-and-setup-pages)) |
 
 ## Test pyramid
@@ -27,10 +28,11 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | Packaging and install scripts | Shell and PowerShell tests of the install scripts, NSIS, nfpm packages and release scripts | Pipeline: `test:install-scripts`, `test:nfpm-keys`, `test:nfpm-build`, `test:nfpm-deb`, `test:nfpm-rpm`, `test:windows-packaging`, `test:ci-script-fixtures`, `release:test-scripts` (version and release notes scripts only), `release:test-publish`, `package:nsis-woven` (NSIS tests). Locally: `scripts/ci/test-install-scripts.sh`, `scripts/ci/test-nfpm-packages.sh` (usage in its header), `just test-windows-packaging` | [Linux](#linux-packaging-tests) and [Windows](#windows-packaging-tests) packaging tests |
 | Property and fuzz | `crates/<crate>/tests/it/prop_<area>.rs` (proptest) and `fuzz/` (cargo-fuzz) over every parser of untrusted input | Property tests: `just test`, `test:rust`. Fuzz targets: `fuzz:run`, schedule only | [Fuzzing and property tests](#fuzzing-and-property-tests) |
 | Playwright end to end | `web/e2e/`: mocked specs on the Vite dev server, real-server smoke specs | Locally: `pnpm test:e2e`, `just e2e-smoke` | [End-to-end specs](#end-to-end-specs) |
-| Accessibility | `web/e2e/a11y.spec.ts`: axe over every route and theme | Locally | [accessibility.md](accessibility.md) |
+| Visual | `web/e2e/visual.spec.ts`: screenshots of the main screens compared with committed baselines | Pipeline: `test:web-ui`. Locally: `just test-ui` | [Visual baselines](#visual-baselines) |
+| Accessibility | `web/e2e/a11y.spec.ts`: axe over every route and theme, and the keyboard pass | Pipeline: `test:web-ui`. Locally: `pnpm test:e2e`, `just test-ui` | [accessibility.md](accessibility.md) |
 | Screenshots | `web/e2e/docs-screenshots.spec.ts` over seeded demo data | Locally: `just screenshots` | [Documentation screenshots](#documentation-screenshots) |
 
-The Playwright layers are not pipeline jobs; run them before a merge request that changes pages. A test never needs network access or secrets.
+Only the visual and accessibility specs are a pipeline job (`test:web-ui`); run the other Playwright layers before a merge request that changes pages. A test never needs network access or secrets.
 
 ## Integration test layout
 
@@ -232,16 +234,26 @@ async fn start_allow_deny_and_hide() {
 
 ## Web tests
 
-`just test` runs Vitest (jsdom, Testing Library, msw) through `scripts/ci/test-web.sh`; helpers are in `web/src/test/` (`renderApp.tsx`, `session.ts`, `axe.ts` for accessibility checks). `pnpm test:e2e` runs the Playwright specs in `web/e2e/` against the Vite dev server with mocked API answers; `just e2e-smoke` runs the `smoke-*.spec.ts` specs against a real server. The accessibility specs run against the same kind of server, see [accessibility.md](accessibility.md).
+`just test` runs Vitest (jsdom, Testing Library, msw) through `scripts/ci/test-web.sh`; helpers are in `web/src/test/` (`renderApp.tsx`, `session.ts`, `axe.ts` for accessibility checks). `pnpm test:e2e` runs the Playwright specs in `web/e2e/` against the Vite dev server with mocked API answers; `just e2e-smoke` runs the `smoke-*.spec.ts` specs against a real server. The accessibility specs are mocked too, see [accessibility.md](accessibility.md).
 
 ### End-to-end specs
 
 Two kinds of Playwright spec live in `web/e2e/`:
 
-- Mocked specs (default project, Vite dev server): `fixtures/session.ts` answers the session and `fixtures/world.ts` (`World`) is an in-memory Gameweaver that serves the REST routes and the `/api/ws` socket the S5 pages use (dashboard, servers, console, hosts, games, profiles). No Woven can enroll against the smoke server, so host-backed flows (a crash, a start, console lines, a host arriving) are driven by the test: change the world, then `world.emit(topic, payload)`. Override or add a route with `world.route(method, pattern, handler)`; `world.unhandled` lists requests no route answered. These specs check the browser side only, the server side of the same flows is covered by the Rust tests.
-- Real-server specs (`smoke-*.spec.ts`, `bash scripts/e2e-smoke.sh`): `fixtures/smoke.ts` creates or signs in the shared admin (`SmokeApi`), runs a plain SMTP listener (`SmtpStub`) so invitations arrive, creates people through the invitation flow and computes TOTP codes. Sign-ins are limited to five in a burst and then one every twelve seconds per address, so specs sign in once per person through `SmokeApi.signIn` and hand the session to a browser with `browserContext`; the script forces `commands.retention_days` through `GW_SETTING__COMMANDS__RETENTION_DAYS` so the settings page can be checked for a read-only field. The ten minute step-up freshness window cannot elapse in a test, so the step-up spec injects the first refusal and runs the real code verification.
+- Mocked specs (projects `mocked` and `a11y`, Vite dev server): `fixtures/session.ts` answers the session and `fixtures/world.ts` (`World`) is an in-memory Gameweaver that serves the REST routes and the `/api/ws` socket the S5 pages use (dashboard, servers, console, hosts, games, profiles). No Woven can enroll against the smoke server, so host-backed flows (a crash, a start, console lines, a host arriving) are driven by the test: change the world, then `world.emit(topic, payload)`. Override or add a route with `world.route(method, pattern, handler)`; `world.unhandled` lists requests no route answered. These specs check the browser side only, the server side of the same flows is covered by the Rust tests. `fixtures/showcase.ts` puts something on every page (game pictures are drawn SVG from `fixtures/art.ts`) and `fixtures/appearance.ts` sets the theme; the accessibility and visual specs share them.
+- Real-server specs (`smoke-*.spec.ts`, `bash scripts/e2e-smoke.sh`): `fixtures/smoke.ts` creates or signs in the shared admin (`SmokeApi`), runs a plain SMTP listener (`SmtpStub`) so invitations arrive, creates people through the invitation flow and computes TOTP codes. Sign-ins are limited to five in a burst and then one every twelve seconds per address, so specs sign in once per person through `SmokeApi.signIn` and hand the session to a browser with `browserContext`; the script forces `commands.retention_days` through `GW_SETTING__COMMANDS__RETENTION_DAYS` so the settings page can be checked for a read-only field, and turns `steam.images_enabled` off (the screenshot server does the same) so no result depends on Steam. The ten minute step-up freshness window cannot elapse in a test, so the step-up spec injects the first refusal and runs the real code verification.
 
 Run the mocked specs with `pnpm test:e2e` and the real-server specs from Git Bash with `bash scripts/e2e-smoke.sh` (`just e2e-smoke` fails from pwsh); pass a spec name to run one file. Both configs use long timeouts because the dev server compiles routes on first visit and the debug server hashes passwords slowly. Specs wait on conditions with bounded deadlines, never fixed sleeps.
+
+### Visual baselines
+
+`web/e2e/visual.spec.ts` compares screenshots of the mocked app with the PNG files in `web/e2e/visual/`, so a change to the look fails the `test:web-ui` job.
+
+- Regenerate after an intended change with `just test-ui --update` (`bash scripts/ci/test-ui.sh --docker --update`), look at the changed images and commit them with the change. A full update deletes the baselines of removed scenes; `just test-ui --update -- -g <scene>` updates some only
+- The baselines only match `PLAYWRIGHT_IMAGE` of `ci/image-pins.env`, so the `visual` project exists only when `GW_VISUAL=1`, which the script sets; `pnpm test:e2e` never compares or writes them. Bump the image tag together with `@playwright/test` and regenerate
+- Whole pages are taken in the Dark, Bright and a light custom theme at 1440 and 390 px; dialogs, menus, the toast and forms in Dark at 1440 and the light custom theme at 390. The clock, time zone and locale are fixed, motion is reduced and the animated background is hidden
+- A failing comparison leaves the expected, actual and difference images in `temp/playwright/` (in the pipeline, the job artifacts)
+- Keep the set small: add a scene for a new main page or a new kind of surface, not for every state. Pictures of games are drawn in the fixtures; never add publisher artwork
 
 ### Documentation screenshots
 
@@ -310,6 +322,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 | `lint:rust`, `lint:web`, `lint:structure` | Merge requests, `main` and `develop` | none |
 | `test:rust` | Merge requests, `main` and `develop` | Doc tests, then JUnit per run in the merge request test widget: `junit-sqlite.xml` (not on `develop`) and `junit-postgres.xml` (merge requests targeting `develop`, `develop`; names prefixed `postgres/`) |
 | `test:web` | Merge requests, `main` and `develop` | JUnit in the merge request test widget |
+| `test:web-ui` | `main` pushes and web runs; merge requests and `develop` pushes that change `web/` or the job | Difference images in `temp/playwright/` on failure |
 | `test:rust-coverage` | scheduled pipelines only | Cobertura coverage of the SQLite run; a second, instrumented build kept out of push and merge request pipelines |
 | `fuzz:run` | Schedule only | `fuzz/artifacts/` when a target crashes (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |
 

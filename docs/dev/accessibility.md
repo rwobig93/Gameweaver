@@ -8,8 +8,8 @@ The web app targets WCAG 2.2 level AA. Automated axe checks cover every route in
 
 - Routes: `web/e2e/fixtures/a11y-routes.ts` lists the setup page, the public pages (login, password reset, registration, invitation, email verification, MFA, not found) and every signed-in page. Add every new route there.
 - Themes: Dark, Darker, Hackerman and Bright. Public pages read the theme from `localStorage` (`gw.theme`); signed-in pages read it from the account preferences, which the spec sets through `PATCH /api/v1/me/preferences`.
-- Data: the spec runs against a real `gw-server` on an empty data directory and signs in as an administrator created through first-run setup (random password per run). No Woven can be enrolled there, so `web/e2e/fixtures/a11y-mocks.ts` answers the host and server reads (list and detail) with seeded data; every other call reaches the server.
-- Run: `GW_SMOKE_CONFIG=playwright.config.ts bash scripts/e2e-smoke.sh --project=a11y` (add `--grep` to narrow it, `GW_SMOKE_SKIP_BUILD=1` to reuse `web/dist` and the built server). The `a11y` project only exists when `GW_SMOKE_URL` is set, which the script does; the default `pnpm test:e2e` ignores the spec.
+- Data: the spec runs on the mocked World, no `gw-server` needed. `web/e2e/fixtures/showcase.ts` puts something on every page; a new page that reads new endpoints gets their answers there.
+- Run: `pnpm exec playwright test --project=a11y` in `web/` (add `--grep` to narrow it); `pnpm test:e2e` includes it. The pipeline job `test:web-ui` runs it with the [visual baselines](testing.md#visual-baselines), and `just test-ui` does the same locally.
 
 Gamer Mode is off in these runs. Axe cannot measure text over the animated background, so contrast over it is judged from the panel tokens: panels stay opaque enough that text keeps its ratio with the background paused.
 
@@ -42,7 +42,7 @@ The matching `-rgb` tokens changed with them. Custom themes keep the colours the
 
 ## Keyboard pass
 
-The `a11y: keyboard pass` describe in `a11y.spec.ts` runs against the seeded stack in the Dark theme unless noted. Results from the last run are in the table; "owner check" rows cannot be driven without a real host or a second factor.
+The `a11y: keyboard pass` describe in `a11y.spec.ts` runs on the mocked World in the Dark theme unless noted. Results from the last run are in the table; "owner check" rows cannot be driven without a real host or a second factor.
 
 | Flow | How it is checked | Result |
 | --- | --- | --- |

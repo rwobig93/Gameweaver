@@ -136,6 +136,8 @@ release:test-scripts:
       artifacts: false
     - job: test:web
       artifacts: false
+    - job: test:web-ui
+      artifacts: false
     - job: test:rust-windows
       artifacts: false
     - job: test:windows-packaging

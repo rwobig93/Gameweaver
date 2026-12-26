@@ -1,6 +1,7 @@
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import type { components } from "../../src/lib/api/gen/schema";
 import type { EventPayload } from "../../src/lib/protocol/gen/browser/EventPayload";
+import { type ArtKind, gameArtwork } from "./art";
 import { type SessionOptions, sessionBody } from "./session";
 
 type Schemas = components["schemas"];
@@ -38,6 +39,8 @@ export class World {
 	public readonly requests: Request[] = [];
 	public readonly unhandled: string[] = [];
 	public session: SessionOptions;
+	/** False answers the session with 401, as for a visitor who has not signed in. */
+	public signedIn = true;
 	public hosts: Host[] = [];
 	public games: Game[] = [];
 	public servers: Server[] = [];
@@ -162,6 +165,13 @@ export class World {
 		};
 	}
 
+	/** Gives the game its own cover and header pictures, served by the mocked image route. */
+	public giveArt(game: Game): void {
+		const image = (kind: ArtKind): Game["cover_image"] => ({ custom_type: null, source: "steam", url: `/api/v1/games/${game.id}/images/${kind}?v=1` });
+		game.cover_image = image("cover");
+		game.header_image = image("header");
+	}
+
 	public server(id: string = IDS.server): Server {
 		const found = this.servers.find((entry) => entry.id === id);
 		if (!found) {
@@ -240,6 +250,12 @@ export class World {
 			const found = this.games.find((entry) => entry.id === m[1]);
 			return found ? { json: found } : { status: 404, json: this.error("not_found", "no such game") };
 		});
+		this.route("GET", /^\/games\/([^/]+)\/images\/(cover|header)$/, (_, m) => {
+			const kind = m[2] as ArtKind;
+			const game = this.games.find((entry) => entry.id === m[1]);
+			const image = kind === "cover" ? game?.cover_image : game?.header_image;
+			return image?.url ? { contentType: "image/svg+xml", text: gameArtwork(kind) } : { status: 404, json: this.error("not_found", "no image") };
+		});
 		this.route("GET", /^\/hosts$/, () => ({ json: page1(this.hosts) }));
 		this.route("GET", /^\/hosts\/([^/]+)$/, (_, m) => {
 			const found = this.hosts.find((entry) => entry.id === m[1]);
@@ -300,7 +316,7 @@ export class World {
 		const entry: Request = { method: request.method(), path, query: url.searchParams, body };
 		this.requests.push(entry);
 		if (path === "/session") {
-			await route.fulfill({ json: sessionBody(this.session) });
+			await route.fulfill(this.signedIn ? { json: sessionBody(this.session) } : { status: 401, json: this.error("unauthorized", "Sign in") });
 			return;
 		}
 		for (const { method, pattern, handler } of this.handlers) {

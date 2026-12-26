@@ -28,8 +28,8 @@ readonly DOCKERFILE="$GW_ROOT/packaging/docker/Dockerfile.server"
 readonly BEGIN_MARK="# image-pins:begin"
 readonly END_MARK="# image-pins:end"
 # Entries in file order; every entry but DISTROLESS_IMAGE is written to the root variables.
-readonly NAMES=(PIPELINE_IMAGE_DIGEST DIND_IMAGE TRIVY_IMAGE DISTROLESS_IMAGE FUZZ_IMAGE)
-readonly YAML_NAMES=(PIPELINE_IMAGE_DIGEST DIND_IMAGE TRIVY_IMAGE FUZZ_IMAGE)
+readonly NAMES=(PIPELINE_IMAGE_DIGEST DIND_IMAGE TRIVY_IMAGE DISTROLESS_IMAGE FUZZ_IMAGE PLAYWRIGHT_IMAGE)
+readonly YAML_NAMES=(PIPELINE_IMAGE_DIGEST DIND_IMAGE TRIVY_IMAGE FUZZ_IMAGE PLAYWRIGHT_IMAGE)
 readonly PINNED_REF='^[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'
 readonly UNPINNED_REF='^[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?$'
 

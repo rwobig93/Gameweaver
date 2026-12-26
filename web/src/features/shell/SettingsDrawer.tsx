@@ -67,7 +67,7 @@ export function SettingsDrawer({ session }: { session: Session }) {
 				<Select
 					label="Motion"
 					value={motion.preference}
-					options={MOTION_PREFERENCES.map((value) => ({ value, label: `Motion: ${MOTION_LABELS[value]}` }))}
+					options={MOTION_PREFERENCES.map((value) => ({ value, label: MOTION_LABELS[value] }))}
 					onValueChange={(value) => isMotionPreference(value) && motion.setPreference(value)}
 				/>
 			</Section>

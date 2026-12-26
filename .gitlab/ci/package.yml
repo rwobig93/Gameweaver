@@ -685,6 +685,7 @@ test:ci-script-fixtures:
   timeout: 5m
   script:
     - bash scripts/ci/tests/check-environment-scope.sh
+    - node --test scripts/ci/tests/steam-server-list.mjs
 
 # The four jobs below form one chain: throwaway rpm signing keys (Fedora has gpg), the packages
 # (pipeline image, nfpm), then the deb install tests on Ubuntu and the rpm install tests on

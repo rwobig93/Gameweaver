@@ -116,7 +116,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - scripts/e2e-smoke.sh, web/playwright.smoke.config.ts - just e2e-smoke: real gw-server plus the smoke-*.spec.ts specs
 - web/e2e/fixtures/{session,world,smoke}.ts - e2e helpers: session answers, the in-memory World (REST plus socket) for mocked specs, SmokeApi/SmtpStub/TOTP for smoke specs; specs s5-*.spec.ts (mocked S5 flows), smoke-settings/smoke-users.spec.ts (real server); docs/dev/testing.md#end-to-end-specs
 - web/e2e/ - Playwright specs; csp-smoke.spec.ts with its test page and Vite config in e2e/csp/
-- web/e2e/a11y.spec.ts, web/e2e/fixtures/{a11y-routes,a11y-mocks}.ts - axe (WCAG 2.2 AA) over every route and theme plus the keyboard pass; run with `GW_SMOKE_CONFIG=playwright.config.ts bash scripts/e2e-smoke.sh --project=a11y`; docs/dev/accessibility.md
+- web/e2e/{a11y,visual}.spec.ts, web/e2e/visual/ (baselines), web/e2e/fixtures/{a11y-routes,showcase,appearance,art}.ts, scripts/ci/test-ui.sh - axe over every route and theme, keyboard pass and screenshot comparison on the mocked World; job test:web-ui, `just test-ui [--update]`; docs/dev/testing.md#visual-baselines, docs/dev/accessibility.md
 - web/public/, web/src/assets/fonts/ - static images, favicon and self-hosted Roboto
 - keys/ - release-signing.pub (minisign public key embedded in server and Woven), optional release-signing-next.pub
 - packaging/ - linux/ (install.sh, polkit/), systemd/ (incl. gw-game@.service, gameweaver-update@.service), nfpm/, windows/ (install.ps1, uninstall.ps1, nsis/), docker/, examples/ (reverse proxy configs for nginx, Caddy, HAProxy, Traefik)
