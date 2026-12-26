@@ -14,6 +14,11 @@
 //! - A value of the form `(k=v,...)` merges into an existing tuple value per sub-key and keeps
 //!   the sub-keys the item does not name. An item with a `path` sets that one sub-key inside the
 //!   tuple of its key, creating the line or the sub-key when missing.
+//! - Items whose result the next apply would read differently are refused: a sub-key or
+//!   sub-value that does not read back as one tuple entry, a tuple value naming a sub-key twice,
+//!   and a sub-key item next to a plain value for the same key.
+
+use std::collections::HashSet;
 
 use super::{
     Format, FormatError, Line, Mode, detect_eol, insert_lines, join_lines, prepare, split_lines,
@@ -87,15 +92,22 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
                 "INI sections cannot contain brackets or line breaks",
             ));
         }
-        if sub.contains(['=', ',', '(', ')', '\r', '\n']) {
+        if sub.contains(['=', ',', '(', ')', '"', '\r', '\n']) || sub.trim() != sub {
             return Err(locator_err(
-                "a tuple sub-key cannot contain `=`, `,`, `(` or `)`",
+                "a tuple sub-key cannot contain `=`, `,`, `(`, `)` or `\"` and has no surrounding blanks",
             ));
         }
         if item.value.contains(['\r', '\n']) {
             return Err(FormatError::Value {
                 item: id,
                 reason: "INI values are one line".to_owned(),
+            });
+        }
+        if !sub.is_empty() && !is_one_entry(&format!("{sub}={}", item.value)) {
+            return Err(FormatError::Value {
+                item: id,
+                reason: "a tuple sub-value needs balanced quotes and parentheses and no `,` outside them"
+                    .to_owned(),
             });
         }
         let found = out.iter_mut().find(|g| {
@@ -118,7 +130,56 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
             }),
         }
     }
+    check_tuples(&out)?;
     Ok(out)
+}
+
+/// Refuses whole-value groups that a second apply would not leave as the first one did.
+fn check_tuples(groups: &[Group]) -> Result<(), FormatError> {
+    for whole in groups.iter().filter(|g| g.sub.is_empty()) {
+        // Without `duplicate_key` only the last value is written.
+        let skipped = if whole.duplicate {
+            0
+        } else {
+            whole.values.len().saturating_sub(1)
+        };
+        let values = &whole.values[skipped..];
+        if !whole.duplicate && values.iter().any(|v| repeats_a_name(v)) {
+            return Err(FormatError::Value {
+                item: whole.id.clone(),
+                reason: "a tuple value names a sub-key twice".to_owned(),
+            });
+        }
+        let sub = groups.iter().find(|g| {
+            !g.sub.is_empty()
+                && g.category.eq_ignore_ascii_case(&whole.category)
+                && g.key.eq_ignore_ascii_case(&whole.key)
+        });
+        if let Some(sub) = sub
+            && values.iter().any(|v| parse_tuple(v).is_none())
+        {
+            return Err(FormatError::Conflict {
+                item: sub.id.clone(),
+                reason: "another item sets its key to a value that is not a `(k=v,...)` tuple"
+                    .to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether `entry` written into a tuple is read back as exactly that one entry.
+fn is_one_entry(entry: &str) -> bool {
+    parse_tuple(&format!("({entry})")).is_some_and(|entries| entries == [entry])
+}
+
+fn repeats_a_name(value: &str) -> bool {
+    let mut seen = HashSet::new();
+    parse_tuple(value)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| entry_split(e).map(|at| e[..at].trim().to_ascii_lowercase()))
+        .any(|name| !seen.insert(name))
 }
 
 struct ItemParts<'a> {
@@ -263,11 +324,17 @@ impl Doc {
         }
         for at in positions {
             let merged = match (current_value(&self.lines[at].text), parse_tuple(value)) {
-                (Some(old), Some(incoming)) => parse_tuple(old).map(|mut entries| {
+                (Some(old), Some(incoming)) => parse_tuple(old).map(|before| {
+                    let mut entries = before.clone();
                     for entry in &incoming {
                         merge_entry(&mut entries, entry);
                     }
-                    render_tuple(&entries)
+                    // Rendering an unchanged `( )` would rewrite it as `()`.
+                    if entries == before {
+                        old.to_owned()
+                    } else {
+                        render_tuple(&entries)
+                    }
                 }),
                 _ => None,
             };
@@ -346,7 +413,7 @@ fn set_value(line: &mut Line, new: &str) {
     // leading or trailing blanks reads back without them and must not be written again.
     if line.text[value_start..].trim_end() != new.trim_start_matches([' ', '\t']).trim_end() {
         line.text.truncate(value_start);
-        line.text.push_str(new);
+        line.text.push_str(new.trim_start_matches([' ', '\t']));
     }
 }
 

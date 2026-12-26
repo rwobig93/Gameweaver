@@ -29,7 +29,7 @@ fn text(alphabet: &'static str) -> impl Strategy<Value = String> {
 }
 
 fn ini_items() -> impl Strategy<Value = Vec<RenderedItem>> {
-    proptest::collection::vec(
+    let plain = proptest::collection::vec(
         (
             "[A-Za-z]{0,3}",
             "[A-Za-z+!.]{1,4}",
@@ -40,6 +40,21 @@ fn ini_items() -> impl Strategy<Value = Vec<RenderedItem>> {
                 rendered(String::new(), category, key, value, dup)
             }),
         0..6,
+    );
+    prop_oneof![plain, ini_tuple_items()]
+}
+
+/// Sub-key and whole-tuple items on a few shared keys, with the delimiters of the tuple syntax.
+fn ini_tuple_items() -> impl Strategy<Value = Vec<RenderedItem>> {
+    let path = prop_oneof![3 => Just(String::new()), 3 => "[aAb]", 1 => "[a\"(),= ]{1,3}"];
+    let value = prop_oneof![
+        "[a1\"(),=\\\\ ]{0,6}",
+        "\\((([aAb]=[1\" ]{0,2}|[x ]{0,1}),?){0,3}\\)",
+    ];
+    proptest::collection::vec(
+        (path, "[kK]", value, any::<bool>())
+            .prop_map(|(path, key, value, dup)| rendered(path, "S".to_owned(), key, value, dup)),
+        0..4,
     )
 }
 
@@ -162,7 +177,11 @@ fn assert_idempotent(
 
 proptest! {
     #[test]
-    fn ini_merge_is_idempotent(existing in text("[]=;#aAb+ \n\r"), items in ini_items()) {
+    fn ini_merge_is_idempotent(existing in prop_oneof![
+        text("[]=;#aAb+ \n\r"),
+        text("[S]\nk=(aAb1\",) \\"),
+        Just("[S]\nk=(a=1,b=\"x,y\")\n".to_owned()),
+    ], items in ini_items()) {
         assert_idempotent(ContentType::Ini, &existing, &items)?;
     }
 

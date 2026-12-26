@@ -164,3 +164,74 @@ fn values_with_leading_blanks_do_not_grow_on_every_apply() {
         assert_eq!(merge(Ini, &created, &items).unwrap(), created, "{value:?}");
     }
 }
+
+#[test]
+fn hostile_tuple_items_are_refused_or_merge_to_a_fixed_point() {
+    // The fuzzer's finding: the sub-key holds an unbalanced quote.
+    let found = item("A\u{1}{\"a*", ":\u{14}4", ":{", "\0\0\0b\0\u{12}");
+    let err = merge(Ini, "# c\n[S]S", &[found]).unwrap_err();
+    assert!(matches!(err, FormatError::Locator { .. }), "{err:?}");
+
+    let sub = |path: &str, value: &str| vec![item(path, "S", "R", value)];
+    let whole = |value: &str| vec![item("", "S", "R", value)];
+    let cases = [
+        sub("a\"", "1"),
+        sub("a\"b\"", "1"),
+        sub("a(", "1"),
+        sub("a)", "1"),
+        sub("a,b", "1"),
+        sub("a=b", "1"),
+        sub(" a ", "1"),
+        sub(" ", "1"),
+        sub("a[{", "1"),
+        sub("a", "\""),
+        sub("a", "\"x\\\""),
+        sub("a", "("),
+        sub("a", ")"),
+        sub("a", ")("),
+        sub("a", "1,b=2"),
+        sub("a", "x=y"),
+        sub("a", "\"x,(y\""),
+        sub("a", "(b=1,c=(d=2))"),
+        sub("a", " 1 "),
+        sub("a", ""),
+        whole("( )"),
+        whole("(,)"),
+        whole("(A=1,a=2)"),
+        whole("(A=1, A=1)"),
+        whole("(A=\"x)"),
+        vec![item("a", "S", "R", "1"), item("", "S", "R", "plain")],
+        vec![item("", "S", "R", "plain"), item("a", "S", "R", "1")],
+        vec![dup("S", "R", " (a=1)"), item("a", "S", "R", "")],
+    ];
+    for existing in ["", "[S]\nR=(a=0,z=\"q,r\")\n", "[S]\nR=()\n", "[S]\nR=x\n"] {
+        for items in &cases {
+            if let Ok(first) = merge(Ini, existing, items) {
+                let second = merge(Ini, &first, items);
+                assert_eq!(
+                    second.as_deref(),
+                    Ok(first.as_str()),
+                    "{existing:?} {items:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_palworld_option_tuple_keeps_nesting_and_quoted_commas() {
+    let existing = "[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(Difficulty=None,ServerName=\"a, (b)\",CrossplayPlatforms=(Steam,Xbox))\n";
+    let category = "/Script/Pal.PalGameWorldSettings";
+    let items = [item(
+        "ServerDescription",
+        category,
+        "OptionSettings",
+        "\"x, y=(z\"",
+    )];
+    let merged = merge(Ini, existing, &items).unwrap();
+    assert_eq!(
+        merged,
+        existing.replace("Xbox))", "Xbox),ServerDescription=\"x, y=(z\")")
+    );
+    assert_eq!(merge(Ini, &merged, &items).unwrap(), merged);
+}
