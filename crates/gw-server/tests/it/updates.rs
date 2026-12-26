@@ -880,7 +880,11 @@ async fn an_update_keeps_the_manifest_it_was_started_with() {
             ack_no_db_rollback: ack,
             confirm_failed_version: false,
         };
-        let actor = AuditActor::System { name: "test" };
+        // Only a person may accept an update without a database snapshot.
+        let actor = AuditActor::User {
+            id: "u1".into(),
+            username: "admin".into(),
+        };
         Arc::clone(&rig.service)
             .apply(actor, None, options)
             .await
