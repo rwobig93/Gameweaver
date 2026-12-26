@@ -128,7 +128,9 @@ pub trait GameRepo: Send + Sync {
         tx: &mut Tx,
         game: &GameRow,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// Replace every editable column of a game and its metadata;
+    /// Replace every editable column of a game and its metadata. An image link is dropped while the
+    /// game has an uploaded image of that kind, so a row read before the upload cannot bring the
+    /// link back; to set a link, delete the upload first in the same transaction.
     /// [`DbError::NotFound`] when the id is unknown and [`DbError::Conflict`] on a slug clash.
     fn update_in(
         &self,
@@ -203,6 +205,14 @@ mod sql {
         supports_linux = $9, latest_version = $10, latest_version_checked_at = $11, \
         default_profile_id = $12, cover_image_url = $13, header_image_url = $14, \
         store_url = $15, updated_at = $16 WHERE id = $1";
+    /// A statement of its own: it runs while the row is locked by [`UPDATE`], so on PostgreSQL it
+    /// also sees an upload that was committed while the update waited for that lock.
+    pub const DROP_SHADOWED_LINKS: &str = "UPDATE games SET \
+        cover_image_url = CASE WHEN EXISTS (SELECT 1 FROM game_image_uploads u \
+            WHERE u.game_id = games.id AND u.kind = 'cover') THEN '' ELSE cover_image_url END, \
+        header_image_url = CASE WHEN EXISTS (SELECT 1 FROM game_image_uploads u \
+            WHERE u.game_id = games.id AND u.kind = 'header') THEN '' ELSE header_image_url END \
+        WHERE id = $1 AND (cover_image_url <> '' OR header_image_url <> '')";
     pub const UPDATE_META: &str = "UPDATE game_metadata SET developers = $2, publishers = $3, \
         genres = $4 WHERE game_id = $1";
     pub const GET: &str = concat!(
@@ -345,6 +355,10 @@ impl GameRepo for SqlGameRepo {
                     .await?
                     .rows_affected();
                 one(affected)?;
+                sqlx::query(sql::DROP_SHADOWED_LINKS)
+                    .bind(&game.id)
+                    .execute(&mut *$c)
+                    .await?;
                 sqlx::query(sql::UPDATE_META)
                     .bind(&game.id)
                     .bind(&game.developers)

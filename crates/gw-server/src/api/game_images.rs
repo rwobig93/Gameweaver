@@ -1,26 +1,35 @@
 //! The images of games under `/api/v1/games/{id}/images/{kind}`: this server's own copies, the
-//! admin's image when there is one and the default from Steam otherwise.
+//! admin's image when there is one and the default from Steam otherwise. Holders of
+//! `game.manage` upload a file here or go back to the default; links are fields of the game.
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use gw_db::repo::game_images::{GameImageRepo, GameImageRow, SqlGameImageRepo};
+use gw_db::repo::game_images::{GameImageRepo, SqlGameImageRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::{Db, DbError};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::games::GameView;
-use super::openapi::{Forbidden, NotFound, Unauthorized};
+use super::openapi::{ApiErrorBody, BadRequest, Forbidden, NotFound, Unauthorized};
+use super::upload::{MULTIPART_OVERHEAD, read_file};
 use crate::app::AppState;
-use crate::catalogue::images::{self, ImageKind, ImageSource, LinkProblem};
+use crate::audit::AuditEvent;
+use crate::auth::{now, timestamp};
+use crate::catalogue::images::fetch::{ImageError, MAX_DOWNLOAD_BYTES};
+use crate::catalogue::images::{
+    self, CustomType, ImageKind, ImageSource, LinkProblem, Shown, StoredImages,
+};
+use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
-use crate::rbac::{Policy, Routes};
+use crate::rbac::manage::audit_actor;
+use crate::rbac::{Authorized, Policy, Routes, verb};
 
 /// Characters of the content hash that make an address change with its image.
 const VERSION_LEN: usize = 16;
@@ -29,18 +38,26 @@ const CACHE_VERSIONED: &str = "private, max-age=31536000, immutable";
 /// For any other address: ask again every time.
 const CACHE_CURRENT: &str = "private, no-cache";
 
+/// Body limit of an upload request.
+#[allow(clippy::cast_possible_wrap)]
+pub const MAX_BODY_BYTES: i64 = MAX_DOWNLOAD_BYTES as i64 + MULTIPART_OVERHEAD as i64;
+
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
-#[openapi(paths(get_image))]
+#[openapi(paths(get_image, put_image, delete_image))]
 pub(super) struct Doc;
 
 /// Routes of the game images.
 pub fn routes() -> Routes {
-    Routes::new().get(
-        "/v1/games/{id}/images/{kind}",
-        get_image,
-        Policy::Global(Verb::GameView),
-    )
+    const PATH: &str = "/v1/games/{id}/images/{kind}";
+    Routes::new()
+        .get(PATH, get_image, Policy::Global(Verb::GameView))
+        .put(
+            PATH,
+            axum::handler::Handler::layer(put_image, DefaultBodyLimit::disable()),
+            Policy::Global(Verb::GameManage),
+        )
+        .delete(PATH, delete_image, Policy::Global(Verb::GameManage))
 }
 
 /// The image shown for a game. When the game has a link of its own and `source` is not
@@ -50,19 +67,23 @@ pub struct GameImageView {
     /// Address of the image on this server; null when the game has none.
     #[schema(required = true)]
     url: Option<String>,
-    /// `custom` for the image behind an admin's link, `steam` for the default from Steam; null
-    /// when the game has none.
+    /// `custom` for the image an admin set, `steam` for the default from Steam; null when the
+    /// game has none.
     #[schema(required = true)]
     source: Option<ImageSource>,
+    /// `link` or `file` when `source` is `custom`; null otherwise.
+    #[schema(required = true)]
+    custom_type: Option<CustomType>,
 }
 
 impl GameImageView {
-    /// The image of `kind` for `game`, given its stored copies.
-    pub fn new(game: &GameRow, kind: ImageKind, rows: &[GameImageRow]) -> Self {
-        let Some((source, row)) = images::effective(game, kind, rows) else {
+    /// The image of `kind` for `game` among the stored ones.
+    pub fn new(game: &GameRow, kind: ImageKind, stored: &StoredImages) -> Self {
+        let Some(shown) = stored.effective(game, kind) else {
             return Self {
                 url: None,
                 source: None,
+                custom_type: None,
             };
         };
         Self {
@@ -70,15 +91,16 @@ impl GameImageView {
                 "/api/v1/games/{}/images/{}?v={}",
                 game.id,
                 kind.as_str(),
-                version(row)
+                version(shown)
             )),
-            source: Some(source),
+            source: Some(shown.source),
+            custom_type: shown.custom_type,
         }
     }
 }
 
-fn version(row: &GameImageRow) -> &str {
-    row.sha256.get(..VERSION_LEN).unwrap_or(&row.sha256)
+fn version(shown: Shown<'_>) -> &str {
+    shown.sha256.get(..VERSION_LEN).unwrap_or(shown.sha256)
 }
 
 /// A link that was saved although its image could not be stored.
@@ -127,12 +149,8 @@ impl SavedGame {
             .adopt_links(db, state.settings.as_deref(), &game, kinds)
             .await
             .map_err(ApiError::internal)?;
-        let mut views = with_images(db, vec![game]).await?;
-        let game = views
-            .pop()
-            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("the game has no view")))?;
         Ok(Json(Self {
-            game,
+            game: with_image(db, game).await?,
             image_warnings: problems.into_iter().map(ImageWarning::from).collect(),
         }))
     }
@@ -141,14 +159,37 @@ impl SavedGame {
 /// The views of `games` with their images.
 pub async fn with_images(db: &Db, games: Vec<GameRow>) -> Result<Vec<GameView>, ApiError> {
     let ids: Vec<String> = games.iter().map(|game| game.id.clone()).collect();
-    let rows = SqlGameImageRepo::new(db.clone())
-        .for_games(&ids)
+    let stored = StoredImages::load(db, &ids)
         .await
         .map_err(ApiError::internal)?;
     Ok(games
         .into_iter()
-        .map(|game| GameView::new(game, &rows))
+        .map(|game| GameView::new(game, &stored))
         .collect())
+}
+
+/// The view of one game with its images.
+async fn with_image(db: &Db, game: GameRow) -> Result<GameView, ApiError> {
+    with_images(db, vec![game])
+        .await?
+        .pop()
+        .ok_or_else(|| ApiError::internal(anyhow::anyhow!("the game has no view")))
+}
+
+/// The game and image kind a request names.
+async fn find(db: &Db, id: &str, kind: &str) -> Result<(GameRow, ImageKind), ApiError> {
+    let kind = ImageKind::parse(kind).ok_or_else(|| ApiError::not_found("no such image"))?;
+    match SqlGameRepo::new(db.clone()).get(id).await {
+        Ok(game) => Ok((game, kind)),
+        Err(error) => Err(game_error(error)),
+    }
+}
+
+fn game_error(error: DbError) -> ApiError {
+    match error {
+        DbError::NotFound => ApiError::not_found("no such game"),
+        other => ApiError::internal(other),
+    }
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -186,21 +227,16 @@ async fn get_image(
     Query(query): Query<ImageQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let kind = ImageKind::parse(&kind).ok_or_else(|| ApiError::not_found("no such image"))?;
     let db = state.db()?;
-    let game = match SqlGameRepo::new(db.clone()).get(&id).await {
-        Ok(game) => game,
-        Err(DbError::NotFound) => return Err(ApiError::not_found("no such game")),
-        Err(error) => return Err(ApiError::internal(error)),
-    };
-    let rows = SqlGameImageRepo::new(db.clone())
-        .for_games(std::slice::from_ref(&game.id))
+    let (game, kind) = find(db, &id, &kind).await?;
+    let stored = StoredImages::load(db, std::slice::from_ref(&game.id))
         .await
         .map_err(ApiError::internal)?;
-    let (_, row) = images::effective(&game, kind, &rows)
+    let shown = stored
+        .effective(&game, kind)
         .ok_or_else(|| ApiError::not_found("the game has no such image"))?;
-    let etag = format!("\"{}\"", row.sha256);
-    let cache = if query.v.as_deref() == Some(version(row)) {
+    let etag = format!("\"{}\"", shown.sha256);
+    let cache = if query.v.as_deref() == Some(version(shown)) {
         CACHE_VERSIONED
     } else {
         CACHE_CURRENT
@@ -224,8 +260,9 @@ async fn get_image(
     if unchanged {
         return Ok((StatusCode::NOT_MODIFIED, fixed).into_response());
     }
-    let (store, sha256) = (state.game_images.store().clone(), row.sha256.clone());
-    let bytes = tokio::task::spawn_blocking(move || store.read(&sha256))
+    let bytes = state
+        .game_images
+        .read(db, &game.id, kind, shown)
         .await
         .map_err(ApiError::internal)?
         .ok_or_else(|| ApiError::not_found("the image is missing"))?;
@@ -235,4 +272,139 @@ async fn get_image(
         bytes,
     )
         .into_response())
+}
+
+/// A game image upload: one `file` field.
+#[derive(Debug, ToSchema)]
+#[allow(dead_code)]
+struct GameImageUploadBody {
+    /// A PNG, JPEG or WebP image.
+    #[schema(format = Binary)]
+    file: String,
+}
+
+fn upload_error(error: &ImageError) -> ApiError {
+    let status = match error {
+        ImageError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        ImageError::NotAnImage | ImageError::TooManyPixels => StatusCode::BAD_REQUEST,
+        other => return ApiError::internal(anyhow::anyhow!("game image upload: {other}")),
+    };
+    ApiError::Coded {
+        status,
+        code: error.code(),
+        message: error.to_string(),
+    }
+}
+
+/// Upload the cover or header image of a game as `multipart/form-data` with one `file` field. It
+/// replaces an earlier upload and the link of the same kind. The picture is decoded and stored
+/// again as a JPEG without metadata, the cover at most 600 and the header at most 920 pixels
+/// wide; of an animated file only one still picture is kept. Larger than 8 MiB is 413
+/// `too_large`. Anything but PNG, JPEG or WebP (SVG included) is 400 `not_an_image`, and more
+/// than 8192 pixels per side or 16 megapixels is 400 `too_many_pixels`. Needs `game.manage`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/games/{id}/images/{kind}",
+    operation_id = "games_image_put",
+    tag = "games",
+    security(("session_cookie" = [])),
+    params(
+        ("id" = String, Path, description = "Game id"),
+        ("kind" = String, Path, description = "`cover` or `header`"),
+    ),
+    request_body(content = GameImageUploadBody, content_type = "multipart/form-data"),
+    responses(
+        (status = 200, description = "The game with its new image", body = GameView),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        (status = 413, description = "Larger than 8 MiB", body = ApiErrorBody),
+    ),
+)]
+async fn put_image(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    Authorized(authz, _): Authorized<verb::GameManage>,
+    Path((id, kind)): Path<(String, String)>,
+    request: Request,
+) -> Result<Json<GameView>, ApiError> {
+    let db = state.db()?;
+    let (game, kind) = find(db, &id, &kind).await?;
+    let bytes = read_file(&state, request, MAX_DOWNLOAD_BYTES as u64, || {
+        upload_error(&ImageError::TooLarge)
+    })
+    .await?;
+    state
+        .game_images
+        .upload(db, &game.id, kind, bytes)
+        .await
+        .map_err(game_error)?
+        .map_err(|error| upload_error(&error))?;
+    state.auth.audit(
+        AuditEvent::new("game.update", audit_actor(&authz))
+            .target("game", &game.id)
+            .ip(ip.addr)
+            .summary(format!(
+                "uploaded the {} image of {}",
+                kind.as_str(),
+                game.name
+            )),
+    );
+    let (game, _) = find(db, &game.id, kind.as_str()).await?;
+    Ok(Json(with_image(db, game).await?))
+}
+
+/// Remove the uploaded file or the link of an image, so the game shows the image from Steam again
+/// when there is one. Does nothing when the game has neither. Needs `game.manage`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/games/{id}/images/{kind}",
+    operation_id = "games_image_delete",
+    tag = "games",
+    security(("session_cookie" = [])),
+    params(
+        ("id" = String, Path, description = "Game id"),
+        ("kind" = String, Path, description = "`cover` or `header`"),
+    ),
+    responses(
+        (status = 200, description = "The game with the image it shows now", body = GameView),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+    ),
+)]
+async fn delete_image(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    Authorized(authz, _): Authorized<verb::GameManage>,
+    Path((id, kind)): Path<(String, String)>,
+) -> Result<Json<GameView>, ApiError> {
+    let db = state.db()?;
+    let (game, kind) = find(db, &id, &kind).await?;
+    let (repo, game_id, at) = (
+        SqlGameImageRepo::new(db.clone()),
+        game.id.clone(),
+        timestamp(now()),
+    );
+    let removed = db
+        .tx(move |tx| {
+            Box::pin(async move { repo.clear_custom_in(tx, &game_id, kind.as_str(), &at).await })
+        })
+        .await
+        .map_err(game_error)?;
+    if removed {
+        state.auth.audit(
+            AuditEvent::new("game.update", audit_actor(&authz))
+                .target("game", &game.id)
+                .ip(ip.addr)
+                .summary(format!(
+                    "removed the {} image set for {}",
+                    kind.as_str(),
+                    game.name
+                )),
+        );
+    }
+    let (game, _) = find(db, &game.id, kind.as_str()).await?;
+    Ok(Json(with_image(db, game).await?))
 }

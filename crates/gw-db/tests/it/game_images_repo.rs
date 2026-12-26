@@ -5,12 +5,14 @@
 use crate::harness;
 
 use gw_db::repo::game_images::{
-    GameImageRepo, GameImageRow, KIND_COVER, KIND_HEADER, SOURCE_CUSTOM, SOURCE_STEAM,
-    SqlGameImageRepo,
+    GameImageRepo, GameImageRow, GameImageUpload, KIND_COVER, KIND_HEADER, SOURCE_CUSTOM,
+    SOURCE_STEAM, SqlGameImageRepo,
 };
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
-use gw_db::{Db, new_id};
+use gw_db::{Db, DbError, new_id};
 use harness::with_each_backend;
+
+use std::time::{Duration, Instant};
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
 
@@ -176,6 +178,153 @@ async fn the_migration_clears_only_the_links_the_sync_stored() {
             );
             assert_eq!(now.updated_at, T0, "the change is no edit");
         }
+    })
+    .await;
+}
+
+const LINK: &str = "https://images.example.test/a.jpg";
+const T1: &str = "2026-02-01T00:00:00.000Z";
+
+async fn put_upload(db: &Db, game: &GameRow, kind: &str, sha: char) -> Result<(), DbError> {
+    let upload = GameImageUpload {
+        game_id: game.id.clone(),
+        kind: kind.to_owned(),
+        sha256: String::from(sha).repeat(64),
+        uploaded_at: T1.to_owned(),
+    };
+    let repo = SqlGameImageRepo::new(db.clone());
+    db.tx(move |tx| Box::pin(async move { repo.put_upload_in(tx, &upload, &[sha as u8]).await }))
+        .await
+}
+
+async fn write_game(db: &Db, row: &GameRow) {
+    let (repo, row) = (SqlGameRepo::new(db.clone()), row.clone());
+    db.tx(move |tx| Box::pin(async move { repo.update_in(tx, &row).await }))
+        .await
+        .expect("update the game");
+}
+
+async fn clear(db: &Db, id: &str, kind: &'static str) -> Result<bool, DbError> {
+    let (repo, id) = (SqlGameImageRepo::new(db.clone()), id.to_owned());
+    db.tx(move |tx| Box::pin(async move { repo.clear_custom_in(tx, &id, kind, T1).await }))
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_and_a_link_never_stand_side_by_side() {
+    with_each_backend(|db, _| async move {
+        let (images, games) = (
+            SqlGameImageRepo::new(db.clone()),
+            SqlGameRepo::new(db.clone()),
+        );
+        let row = game("one", None, LINK, LINK);
+        add(&db, &row).await;
+        put_upload(&db, &row, KIND_COVER, 'a').await.expect("put");
+        put_upload(&db, &row, KIND_COVER, 'b').await.expect("again");
+        let now = games.get(&row.id).await.expect("get");
+        assert_eq!(
+            (now.cover_image_url.as_str(), now.header_image_url.as_str()),
+            ("", LINK)
+        );
+        assert_eq!(now.updated_at, T1);
+        let uploads = images.uploads().await.expect("uploads");
+        assert_eq!(uploads.len(), 1);
+        assert_eq!(uploads[0].sha256, "b".repeat(64));
+        let ids = std::slice::from_ref(&row.id);
+        assert_eq!(images.uploads_for(ids).await.expect("of one"), uploads);
+        assert_eq!(images.stored_bytes().await.expect("sum"), 0);
+        for (kind, sha, found) in [
+            (KIND_COVER, 'b', Some(b"b".to_vec())),
+            (KIND_COVER, 'a', None),
+            (KIND_HEADER, 'b', None),
+        ] {
+            let bytes = images
+                .upload_bytes(&row.id, kind, &String::from(sha).repeat(64))
+                .await
+                .expect("bytes");
+            assert_eq!(bytes, found, "{kind} {sha}");
+        }
+
+        // The row as it was read before the upload cannot bring the link back.
+        write_game(&db, &row).await;
+        let now = games.get(&row.id).await.expect("get");
+        assert_eq!(
+            (now.cover_image_url.as_str(), now.header_image_url.as_str()),
+            ("", LINK)
+        );
+
+        assert!(clear(&db, &row.id, KIND_COVER).await.expect("the upload"));
+        assert!(clear(&db, &row.id, KIND_HEADER).await.expect("the link"));
+        assert!(!clear(&db, &row.id, KIND_HEADER).await.expect("nothing"));
+        assert_eq!(games.get(&row.id).await.expect("get").header_image_url, "");
+
+        // Uploads go with their game, and there are none for a game that is gone.
+        put_upload(&db, &row, KIND_HEADER, 'c').await.expect("put");
+        let (repo, id) = (games.clone(), row.id.clone());
+        db.tx(move |tx| Box::pin(async move { repo.delete_in(tx, &id).await }))
+            .await
+            .expect("delete the game");
+        assert_eq!(images.uploads().await.expect("uploads"), []);
+        let gone = put_upload(&db, &row, KIND_COVER, 'd').await;
+        assert!(matches!(gone, Err(DbError::NotFound)), "{gone:?}");
+        let gone = clear(&db, &row.id, KIND_COVER).await;
+        assert!(matches!(gone, Err(DbError::NotFound)), "{gone:?}");
+    })
+    .await;
+}
+
+/// Wait until another transaction waits for a lock; SQLite has only one writer anyway.
+async fn until_blocked(db: &Db) {
+    let Db::Postgres(p) = db else { return };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&p.pool)
+        .await
+        .expect("activity");
+        if waiting > 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "nothing waits");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_waited_for_an_upload_drops_its_link() {
+    with_each_backend(|db, _| async move {
+        let row = game("raced", None, LINK, "");
+        add(&db, &row).await;
+        let upload = GameImageUpload {
+            game_id: row.id.clone(),
+            kind: KIND_COVER.to_owned(),
+            sha256: "a".repeat(64),
+            uploaded_at: T1.to_owned(),
+        };
+        let (images, pool, stale) = (SqlGameImageRepo::new(db.clone()), db.clone(), row.clone());
+        let waiting = db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    images.put_upload_in(tx, &upload, b"a").await?;
+                    let other = pool.clone();
+                    let write = tokio::spawn(async move { write_game(&other, &stale).await });
+                    until_blocked(&pool).await;
+                    Ok(write)
+                })
+            })
+            .await
+            .expect("upload");
+        waiting.await.expect("the other change");
+        let now = SqlGameRepo::new(db.clone())
+            .get(&row.id)
+            .await
+            .expect("get");
+        assert_eq!(now.cover_image_url, "");
+        let uploads = SqlGameImageRepo::new(db.clone()).uploads().await;
+        assert_eq!(uploads.expect("uploads").len(), 1);
     })
     .await;
 }

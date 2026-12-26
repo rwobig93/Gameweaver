@@ -87,6 +87,14 @@ The tests in `openapi.rs` fail when a route has no operation, an operation has n
 
 `PATCH /api/v1/me/profile` (`ProfilePatch`, unknown fields refused) changes only the caller's display name: trimmed, 1 to 64 characters, no control characters (`400` otherwise); it writes `UserRepo::set_display_name` and the audit event `user.display_name_change`. On the first sign-in of an account without an avatar, a generic OIDC `picture` claim (`Identity.picture`, https only) is fetched through the SSRF-guarded client, capped at `users.avatar_max_bytes`, passed through `avatar::process` and stored with `put_avatar`; any failure is logged at debug level and the sign-in continues (`auth/oidc/flow.rs`, `adopt_picture`). Discord and Spotify do not supply one.
 
+## Game images
+
+`GET /api/v1/games/{id}/images/{kind}` (`cover` or `header`) serves the image a game shows: the file or link an admin set, else the copy from Steam. The address in the game view (`cover_image.url`, `header_image.url`) carries the version `?v=` and may be cached for a year.
+
+`PUT` on the same path takes a multipart `file` field and answers with the game. The picture is encoded again as a JPEG, a cover at most 600 and a header at most 920 pixels wide, and replaces an earlier upload or link. Errors: 413 `too_large`, 400 `not_an_image`, 400 `too_many_pixels`. `ROUTE_BODY_LIMITS` in `app.rs` allows the larger body; a request that is far too long gets a 413 without a JSON body from that layer. `DELETE` removes the upload or the link and answers with the game, also when there was neither. Both need `game.manage` and are audited as `game.update`.
+
+`api/upload.rs` reads the form for this route and for avatars. A new route for a small upload uses `read_file` and needs an entry in `ROUTE_BODY_LIMITS` and in `MULTIPART_PATHS` (`auth/csrf.rs`).
+
 ## Account administration
 
 `api/users_admin.rs` serves `GET /api/v1/users`, `GET /api/v1/users/{id}` and `POST /api/v1/users/{id}/disable` and `/enable`, all behind `user.manage` and the grant ceiling. The list is an in-memory page over `gw-db`'s `UserDirectory` (`repo/user_directory.rs`: accounts with their pending and second-factor state, plus every role assignment, with no password hash selected) using the shared list shape: `q` matches username, display name and email; `filter[role]`, `filter[status]` (`active`, `disabled`, `pending`) and `filter[kind]` (`user`, `service`); sort by `username`, `display_name`, `email` or `created_at`. Other pages that need to pick an account (grant and ownership dialogs) can call it through `UsersApi.find` in `web/src/features/admin/users/api.ts`, as long as the caller holds `user.manage`.

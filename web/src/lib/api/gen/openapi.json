@@ -4433,6 +4433,186 @@
 						"bearer": []
 					}
 				]
+			},
+			"put": {
+				"tags": ["games"],
+				"summary": "Upload the cover or header image of a game as `multipart/form-data` with one `file` field. It\nreplaces an earlier upload and the link of the same kind. The picture is decoded and stored\nagain as a JPEG without metadata, the cover at most 600 and the header at most 920 pixels\nwide; of an animated file only one still picture is kept. Larger than 8 MiB is 413\n`too_large`. Anything but PNG, JPEG or WebP (SVG included) is 400 `not_an_image`, and more\nthan 8192 pixels per side or 16 megapixels is 400 `too_many_pixels`. Needs `game.manage`.",
+				"operationId": "games_image_put",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "kind",
+						"in": "path",
+						"description": "`cover` or `header`",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"multipart/form-data": {
+							"schema": {
+								"$ref": "#/components/schemas/GameImageUploadBody"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "The game with its new image",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"413": {
+						"description": "Larger than 8 MiB",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["games"],
+				"summary": "Remove the uploaded file or the link of an image, so the game shows the image from Steam again\nwhen there is one. Does nothing when the game has neither. Needs `game.manage`.",
+				"operationId": "games_image_delete",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "kind",
+						"in": "path",
+						"description": "`cover` or `header`",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The game with the image it shows now",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/GameView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
 			}
 		},
 		"/api/v1/games/{id}/version-check": {
@@ -18893,7 +19073,7 @@
 				"properties": {
 					"cover_image_url": {
 						"type": "string",
-						"description": "Cover image URL; empty when none."
+						"description": "Cover image link; empty when none. An uploaded image is never in a bundle."
 					},
 					"description": {
 						"type": "string",
@@ -18915,7 +19095,7 @@
 					},
 					"header_image_url": {
 						"type": "string",
-						"description": "Header image URL; empty when none."
+						"description": "Header image link; empty when none. An uploaded image is never in a bundle."
 					},
 					"publishers": {
 						"type": "array",
@@ -19804,6 +19984,11 @@
 				},
 				"additionalProperties": false
 			},
+			"CustomType": {
+				"type": "string",
+				"description": "How an admin set an image.",
+				"enum": ["link", "file"]
+			},
 			"DashboardSummary": {
 				"type": "object",
 				"description": "The dashboard figures.",
@@ -20358,16 +20543,39 @@
 					}
 				}
 			},
+			"GameImageUploadBody": {
+				"type": "object",
+				"description": "A game image upload: one `file` field.",
+				"required": ["file"],
+				"properties": {
+					"file": {
+						"type": "string",
+						"format": "binary",
+						"description": "A PNG, JPEG or WebP image."
+					}
+				}
+			},
 			"GameImageView": {
 				"type": "object",
 				"description": "The image shown for a game. When the game has a link of its own and `source` is not\n`custom`, the server has no copy of the image behind that link.",
-				"required": ["url", "source"],
+				"required": ["url", "source", "custom_type"],
 				"properties": {
+					"custom_type": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/CustomType",
+								"description": "`link` or `file` when `source` is `custom`; null otherwise."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
 					"source": {
 						"oneOf": [
 							{
 								"$ref": "#/components/schemas/ImageSource",
-								"description": "`custom` for the image behind an admin's link, `steam` for the default from Steam; null\nwhen the game has none."
+								"description": "`custom` for the image an admin set, `steam` for the default from Steam; null when the\ngame has none."
 							},
 							{
 								"type": "null"
@@ -20444,7 +20652,7 @@
 					},
 					"cover_image_url": {
 						"type": "string",
-						"description": "Cover image link an admin set; empty when none."
+						"description": "Cover image link an admin set; empty when none or when the image is an uploaded file."
 					},
 					"created_at": {
 						"type": "string",
@@ -20478,7 +20686,7 @@
 					},
 					"header_image_url": {
 						"type": "string",
-						"description": "Header image link an admin set; empty when none."
+						"description": "Header image link an admin set; empty when none or when the image is an uploaded file."
 					},
 					"id": {
 						"type": "string",
@@ -21909,7 +22117,7 @@
 								},
 								"cover_image_url": {
 									"type": "string",
-									"description": "Cover image link an admin set; empty when none."
+									"description": "Cover image link an admin set; empty when none or when the image is an uploaded file."
 								},
 								"created_at": {
 									"type": "string",
@@ -21943,7 +22151,7 @@
 								},
 								"header_image_url": {
 									"type": "string",
-									"description": "Header image link an admin set; empty when none."
+									"description": "Header image link an admin set; empty when none or when the image is an uploaded file."
 								},
 								"id": {
 									"type": "string",
@@ -23460,7 +23668,7 @@
 				"properties": {
 					"cover_image_url": {
 						"type": ["string", "null"],
-						"description": "Cover image; empty clears it."
+						"description": "Cover image link. A link replaces an uploaded file; empty clears the link only."
 					},
 					"description": {
 						"type": ["string", "null"],
@@ -23482,7 +23690,7 @@
 					},
 					"header_image_url": {
 						"type": ["string", "null"],
-						"description": "Header image; empty clears it."
+						"description": "Header image link. A link replaces an uploaded file; empty clears the link only."
 					},
 					"name": {
 						"type": ["string", "null"],

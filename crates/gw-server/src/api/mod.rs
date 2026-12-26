@@ -53,6 +53,7 @@ pub mod steam;
 pub mod steam_accounts;
 pub mod tokens;
 pub mod updates;
+mod upload;
 pub mod users_admin;
 pub mod watches;
 pub mod woven_auto_rollout;

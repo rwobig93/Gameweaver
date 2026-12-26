@@ -19,7 +19,7 @@ use crate::catalogue::games::ImagePolicy;
 use crate::media::{self, DecodeError, DecodeLimits};
 use crate::settings::Settings;
 
-/// Largest download.
+/// Largest download and largest upload.
 pub const MAX_DOWNLOAD_BYTES: usize = 8 * 1024 * 1024;
 /// Most redirects followed.
 const MAX_REDIRECTS: usize = 3;
@@ -44,14 +44,18 @@ pub enum ImageError {
     /// The host answered with a failure.
     #[error("the host answered HTTP {0}")]
     Status(u16),
-    /// The download is larger than [`MAX_DOWNLOAD_BYTES`].
+    /// The file is larger than [`MAX_DOWNLOAD_BYTES`].
     #[error("the file is larger than {} MiB", MAX_DOWNLOAD_BYTES / (1024 * 1024))]
     TooLarge,
     /// The content is no picture in a supported format.
     #[error("the file is not a PNG, JPEG or WebP image")]
     NotAnImage,
     /// The picture has more pixels than allowed.
-    #[error("the picture has too many pixels")]
+    #[error(
+        "the picture is larger than {} pixels per side or {} megapixels",
+        LIMITS.max_side,
+        LIMITS.max_pixels / (1024 * 1024)
+    )]
     TooManyPixels,
     /// The image store reached its size limit.
     #[error("the image store is full")]
@@ -409,5 +413,69 @@ mod tests {
             render(&wide, ImageKind::Cover, false),
             Err(ImageError::TooManyPixels)
         );
+    }
+
+    fn chunk(id: [u8; 4], content: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend_from_slice(&u32::try_from(content.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(content);
+        if content.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+
+    /// An endless WebP animation with one frame of 16 x 16 pixels per color.
+    fn animation(colors: &[[u8; 3]]) -> Vec<u8> {
+        let mut content = b"WEBP".to_vec();
+        // Animation flag, then width and height less one.
+        content.extend(chunk(*b"VP8X", &[2, 0, 0, 0, 15, 0, 0, 15, 0, 0]));
+        content.extend(chunk(*b"ANIM", &[0; 6]));
+        for color in colors {
+            let still = image::RgbImage::from_pixel(16, 16, image::Rgb(*color));
+            let mut out = Cursor::new(Vec::new());
+            DynamicImage::ImageRgb8(still)
+                .write_to(&mut out, ImageFormat::WebP)
+                .unwrap();
+            // Position, size less one, duration and flags, then the frame's own chunk.
+            let mut frame = vec![0, 0, 0, 0, 0, 0, 15, 0, 0, 15, 0, 0, 100, 0, 0, 0];
+            frame.extend_from_slice(&out.into_inner()[12..]);
+            content.extend(chunk(*b"ANMF", &frame));
+        }
+        chunk(*b"RIFF", &content)
+    }
+
+    #[test]
+    fn an_animation_becomes_its_first_picture() {
+        let bytes = animation(&[[0, 0, 255], [255, 0, 0]]);
+        let done = render(&bytes, ImageKind::Cover, false).unwrap();
+        assert_eq!(size(&done), (16, 16));
+        let [red, _, blue] = image::load_from_memory(&done)
+            .unwrap()
+            .to_rgb8()
+            .get_pixel(8, 8)
+            .0;
+        assert!(blue > 200 && red < 60, "{red} {blue}");
+    }
+
+    #[test]
+    fn the_hardest_picture_fits_into_the_space_of_an_upload() {
+        // Every channel at random fully on or off leaves nothing to compress.
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        for kind in ImageKind::ALL {
+            let (width, height) = kind.largest();
+            let noise = image::RgbImage::from_fn(width, height, |_, _| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                image::Rgb([0, 1, 2].map(|bit| if state >> (20 + bit) & 1 == 1 { 255 } else { 0 }))
+            });
+            let done = render(&png(&DynamicImage::ImageRgb8(noise)), kind, false).unwrap();
+            assert!(
+                done.len() < gw_db::repo::game_images::MAX_UPLOAD_BYTES,
+                "{kind:?}: {} bytes",
+                done.len()
+            );
+        }
     }
 }

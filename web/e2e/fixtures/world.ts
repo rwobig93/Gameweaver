@@ -103,14 +103,14 @@ export class World {
 
 	public makeGame(name: string, id: string = IDS.game): Game {
 		return {
-			cover_image: { source: null, url: null },
+			cover_image: { custom_type: null, source: null, url: null },
 			cover_image_url: "",
 			created_at: NOW,
 			default_profile_id: null,
 			description: "",
 			developers: [],
 			genres: [],
-			header_image: { source: null, url: null },
+			header_image: { custom_type: null, source: null, url: null },
 			header_image_url: "",
 			id,
 			latest_version: "1.0",

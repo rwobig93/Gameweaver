@@ -10,10 +10,13 @@
 //! Bundles are untrusted input. The importer judges every game on its own, so one invalid
 //! game never blocks the others, and runs the same checks as the games and profiles APIs.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 
 use gw_db::Db;
+use gw_db::repo::game_images::{
+    GameImageRepo, GameImageUpload, KIND_COVER, KIND_HEADER, SqlGameImageRepo,
+};
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
@@ -132,10 +135,10 @@ pub struct BundleMetadata {
     /// A Linux build exists.
     #[serde(default)]
     pub supports_linux: bool,
-    /// Cover image URL; empty when none.
+    /// Cover image link; empty when none. An uploaded image is never in a bundle.
     #[serde(default)]
     pub cover_image_url: String,
-    /// Header image URL; empty when none.
+    /// Header image link; empty when none. An uploaded image is never in a bundle.
     #[serde(default)]
     pub header_image_url: String,
     /// Store page URL; empty when none.
@@ -440,15 +443,18 @@ enum Plan {
 /// Existing games with lookups for the match keys.
 struct Index {
     rows: Vec<GameRow>,
+    /// Game id and kind of the images uploaded here.
+    uploads: HashSet<(String, String)>,
     by_slug: HashMap<String, usize>,
     by_server: HashMap<i64, Vec<usize>>,
     by_app: HashMap<i64, Vec<usize>>,
 }
 
 impl Index {
-    fn new(rows: Vec<GameRow>) -> Self {
+    fn new(rows: Vec<GameRow>, uploads: Vec<GameImageUpload>) -> Self {
         let mut index = Self {
             rows: Vec::new(),
+            uploads: uploads.into_iter().map(|u| (u.game_id, u.kind)).collect(),
             by_slug: HashMap::new(),
             by_server: HashMap::new(),
             by_app: HashMap::new(),
@@ -560,7 +566,11 @@ impl Importer {
     /// Judge every game of `bundle` and, unless `dry_run`, write the accepted ones in one
     /// transaction.
     pub async fn import(&self, bundle: RawBundle, dry_run: bool) -> Result<ImportReport, ApiError> {
-        let mut index = Index::new(all_games(&self.db).await?);
+        let uploads = SqlGameImageRepo::new(self.db.clone())
+            .uploads()
+            .await
+            .map_err(ApiError::internal)?;
+        let mut index = Index::new(all_games(&self.db).await?, uploads);
         let mut report = ImportReport {
             dry_run,
             ..ImportReport::default()
@@ -817,12 +827,24 @@ impl Importer {
                     row.supports_linux != game.metadata.supports_linux,
                 );
                 let ids = [row.steam_app_id, row.steam_server_app_id];
-                for (field, current, new) in [
-                    ("cover_image_url", &mut row.cover_image_url, cover),
-                    ("header_image_url", &mut row.header_image_url, header),
+                for (field, kind, current, new) in [
+                    (
+                        "cover_image_url",
+                        KIND_COVER,
+                        &mut row.cover_image_url,
+                        cover,
+                    ),
+                    (
+                        "header_image_url",
+                        KIND_HEADER,
+                        &mut row.header_image_url,
+                        header,
+                    ),
                 ] {
-                    // A link set here wins, and an import without one clears nothing.
-                    if current.is_empty() && !new.is_empty() && !is_steam_default(&new, &ids) {
+                    // An image set here wins, and an import without one clears nothing.
+                    let own = !current.is_empty()
+                        || index.uploads.contains(&(row.id.clone(), kind.to_owned()));
+                    if !own && !new.is_empty() && !is_steam_default(&new, &ids) {
                         set(field, true);
                         *current = new;
                     }

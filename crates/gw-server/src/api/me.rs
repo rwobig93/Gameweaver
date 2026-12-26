@@ -2,7 +2,7 @@
 //! the public avatar route `/api/v1/users/{id}/avatar`.
 
 use axum::Json;
-use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, X_CONTENT_TYPE_OPTIONS,
 };
@@ -16,6 +16,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::auth::JsonBody;
 use super::openapi::{ApiErrorBody, BadRequest, NotFound, Unauthorized};
+use super::upload::read_file;
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::session::{CurrentSession, SessionKey, Sessions};
@@ -41,8 +42,6 @@ use crate::users::preferences::{Preferences, PreferencesPatch};
 ))]
 pub(super) struct Doc;
 
-/// Multipart framing allowed on top of the avatar limit.
-const MULTIPART_OVERHEAD: u64 = 4096;
 /// Stored avatars are immutable per validator, so clients may keep them for a year.
 const AVATAR_CACHE: &str = "private, max-age=31536000, immutable";
 
@@ -242,41 +241,7 @@ async fn put_avatar(
 ) -> Result<Json<PreferencesView>, ApiError> {
     let user_id = caller(&authz)?.to_owned();
     let limit = avatar::max_bytes(state.settings.as_deref());
-    let declared = request
-        .headers()
-        .get(axum::http::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|len| len > limit.saturating_add(MULTIPART_OVERHEAD)) {
-        return Err(too_large(limit));
-    }
-    let invalid = |message: &str| ApiError::Validation(message.to_owned());
-    let mut multipart = Multipart::from_request(request, &state)
-        .await
-        .map_err(|_| invalid("the body must be multipart/form-data"))?;
-    let mut upload: Option<Vec<u8>> = None;
-    while let Some(mut field) = multipart
-        .next_field()
-        .await
-        .map_err(|_| invalid("invalid multipart body"))?
-    {
-        if field.name() != Some("file") || upload.is_some() {
-            return Err(invalid("send one field named `file`"));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = field
-            .chunk()
-            .await
-            .map_err(|_| invalid("the upload was interrupted"))?
-        {
-            if (bytes.len() + chunk.len()) as u64 > limit {
-                return Err(too_large(limit));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        upload = Some(bytes);
-    }
-    let upload = upload.ok_or_else(|| invalid("send the image in a field named `file`"))?;
+    let upload = read_file(&state, request, limit, || too_large(limit)).await?;
     let processed = tokio::task::spawn_blocking(move || avatar::process(&upload))
         .await
         .map_err(ApiError::internal)??;

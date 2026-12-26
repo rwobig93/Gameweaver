@@ -13,13 +13,14 @@ use std::time::{Duration, Instant, SystemTime};
 use auth_support::{Call, NoNames, TestApp};
 use authz::{Relation, Who, World, authz_cases, case};
 use axum::Router;
+use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, Method, Request, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use gw_common::net::{Lookup, LookupFuture, NetClientBuilder, SharedAllowlist};
-use gw_db::Db;
 use gw_db::repo::game_images::{GameImageRepo, GameImageRow, SqlGameImageRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::{Db, DbConfig};
 use gw_server::catalogue::export::{Exporter, Importer, RawBundle};
 use gw_server::catalogue::games::{GameUsage, GameUsages, UsageFuture};
 use gw_server::catalogue::images::GameImages;
@@ -27,6 +28,7 @@ use gw_server::catalogue::images::fetch::{ImageError, ImageFetcher};
 use gw_server::catalogue::images::refresh::{RefreshReport, RefreshRun};
 use gw_server::catalogue::steam::client::{SteamClient, SteamEndpoints};
 use gw_server::settings::Settings;
+use gw_server::updates::db_snapshot::{self, PgAccess};
 use harness::with_each_backend;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use jiff::{SignedDuration, Timestamp};
@@ -385,7 +387,7 @@ async fn games_get_their_steam_images_by_default() {
         let manual = create(&world, json!({ "name": "Manual", "source_kind": "manual" })).await;
         for id in [&both, &hero, &with_parent, &without_parent, &unknown, &manual] {
             let game = game(&world, id).await;
-            let none = json!({ "url": null, "source": null });
+            let none = json!({ "url": null, "source": null, "custom_type": null });
             assert_eq!((&game["cover_image"], &game["header_image"]), (&none, &none));
         }
 
@@ -814,7 +816,7 @@ async fn a_link_that_cannot_be_stored_is_saved_with_a_warning() {
         assert_eq!(created["header_image"]["source"], "custom");
         assert_eq!(
             created["cover_image"],
-            json!({ "url": null, "source": null })
+            json!({ "url": null, "source": null, "custom_type": null })
         );
     })
     .await;
@@ -1131,7 +1133,7 @@ async fn images_of_changed_and_deleted_games_go_away() {
         let changed = patch(&world, &moved, json!({ "steam_app_id": 20 })).await;
         assert_eq!(
             changed["cover_image"],
-            json!({ "url": null, "source": null })
+            json!({ "url": null, "source": null, "custom_type": null })
         );
         let report = refresh(&world, &settings).await;
         assert_eq!((report.stored, report.removed), (1, 2), "{report}");
@@ -1187,6 +1189,454 @@ async fn adding_a_steam_game_starts_the_job() {
         }
         world.app.state.shutdown.cancel();
         scheduler.join().await;
+    })
+    .await;
+}
+
+const BOUNDARY: &str = "gw-test-boundary";
+
+/// A form with `fields` as (name, content); every file claims to be a PNG of a hostile name.
+fn form(fields: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, bytes) in fields {
+        body.extend_from_slice(
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"../../GWNAME.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    body
+}
+
+/// A form upload as an admin.
+async fn put_request(world: &World, id: &str, kind: &str, body: Body) -> Request<Body> {
+    let cookie = world.session_for(Who::Admin).await.unwrap();
+    let (mut parts, _) = Call::new(Method::PUT, &format!("{GAMES}/{id}/images/{kind}"))
+        .ip(82)
+        .cookie(&cookie)
+        .build()
+        .into_parts();
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        format!("multipart/form-data; boundary={BOUNDARY}")
+            .parse()
+            .unwrap(),
+    );
+    Request::from_parts(parts, body)
+}
+
+async fn put_form(world: &World, id: &str, kind: &str, body: Vec<u8>) -> (StatusCode, Value) {
+    let length = body.len();
+    let mut request = put_request(world, id, kind, Body::from(body)).await;
+    request
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, length.into());
+    let reply = world.app.send(request).await;
+    (reply.status, reply.body)
+}
+
+/// Upload an accepted picture and return the game.
+async fn upload(world: &World, id: &str, kind: &str, picture: &[u8]) -> Value {
+    let (status, body) = put_form(world, id, kind, form(&[("file", picture)])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+async fn reset(world: &World, id: &str, kind: &str) -> Value {
+    let path = format!("{GAMES}/{id}/images/{kind}");
+    send(world, Who::Admin, Method::DELETE, &path, None).await
+}
+
+async fn upload_count(world: &World) -> usize {
+    SqlGameImageRepo::new(world.app.db.clone())
+        .uploads()
+        .await
+        .unwrap()
+        .len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_and_a_link_replace_each_other() {
+    with_each_backend(|db, _| async move {
+        let (world, settings, stub) = rigged(db).await;
+        stock(&stub, 10);
+        let id = create(&world, steam_game("Swapped", 10)).await;
+        refresh(&world, &settings).await;
+        let default = game(&world, &id).await;
+        let link = format!("{ART}/mine.jpg");
+        stub.file(&link, Answer::Bytes(jpeg((30, 40), GREEN)));
+        let as_link = patch(&world, &id, json!({ "cover_image_url": link })).await;
+        assert_eq!(as_link["cover_image"]["custom_type"], "link");
+
+        let as_file = upload(
+            &world,
+            &id,
+            "cover",
+            &encoded((700, 70), BLUE, ImageFormat::WebP),
+        )
+        .await;
+        assert_eq!(
+            shown(&world, &as_file, "cover_image").await,
+            custom((600, 60), 2)
+        );
+        assert_eq!(as_file["cover_image"]["custom_type"], "file");
+        assert_eq!(as_file["cover_image_url"], "", "the link is gone");
+        assert_eq!(
+            as_file["header_image"], default["header_image"],
+            "one kind only"
+        );
+        assert_eq!(as_file, game(&world, &id).await);
+        assert!(as_file["updated_at"].as_str() > as_link["updated_at"].as_str());
+
+        // Another upload takes the place of the first under a new address.
+        let again = upload(
+            &world,
+            &id,
+            "cover",
+            &encoded((20, 30), RED, ImageFormat::Png),
+        )
+        .await;
+        assert_eq!(
+            shown(&world, &again, "cover_image").await,
+            custom((20, 30), 0)
+        );
+        assert_ne!(again["cover_image"]["url"], as_file["cover_image"]["url"]);
+        assert_eq!(upload_count(&world).await, 1);
+
+        // Saving other fields or an empty link leaves the file alone.
+        let kept = patch(&world, &id, json!({ "name": "New", "cover_image_url": "" })).await;
+        assert_eq!(kept["cover_image"], again["cover_image"]);
+
+        // A link takes over, even one that cannot be fetched.
+        let linked = patch(&world, &id, json!({ "cover_image_url": link })).await;
+        assert_eq!(linked["cover_image"], as_link["cover_image"]);
+        assert_eq!(upload_count(&world).await, 0);
+        upload(&world, &id, "cover", &jpeg((20, 30), RED)).await;
+        let missing = format!("{ART}/missing.jpg");
+        let broken = patch(&world, &id, json!({ "cover_image_url": missing })).await;
+        assert_eq!(broken["image_warnings"][0]["code"], "http_status");
+        assert_eq!(broken["cover_image"], default["cover_image"]);
+
+        // Reset removes whichever there is, at once and without a request.
+        stub.take_seen();
+        for file in [true, false] {
+            if file {
+                upload(&world, &id, "cover", &jpeg((20, 30), RED)).await;
+            } else {
+                patch(&world, &id, json!({ "cover_image_url": link })).await;
+                stub.take_seen();
+            }
+            for _ in 0..2 {
+                let back = reset(&world, &id, "cover").await;
+                assert_eq!(back["cover_image"], default["cover_image"]);
+                assert_eq!(back["cover_image_url"], "");
+            }
+        }
+        assert_eq!(stub.take_seen(), Vec::<String>::new());
+        assert_eq!(upload_count(&world).await, 0);
+
+        // Without an image from Steam there is none.
+        let manual = create(&world, json!({ "name": "Manual", "source_kind": "manual" })).await;
+        let view = upload(&world, &manual, "header", &jpeg((30, 20), GREEN)).await;
+        assert_eq!(
+            shown(&world, &view, "header_image").await,
+            custom((30, 20), 1)
+        );
+        let back = reset(&world, &manual, "header").await;
+        assert_eq!(
+            back["header_image"],
+            json!({ "url": null, "source": null, "custom_type": null })
+        );
+
+        let events = world.app.audit.events();
+        let logged: Vec<&str> = events
+            .iter()
+            .filter(|e| e.target == Some(("game", manual.clone())) && e.action == "game.update")
+            .map(|e| e.summary.as_str())
+            .collect();
+        assert_eq!(
+            logged,
+            [
+                "uploaded the header image of Manual",
+                "removed the header image set for Manual"
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_outlive_refreshes_imports_and_a_full_store() {
+    with_each_backend(|db, _| async move {
+        let (mut world, settings, stub) = rigged(db).await;
+        stock(&stub, 10);
+        let id = create(&world, steam_game("kept", 10)).await;
+        refresh(&world, &settings).await;
+        let default = game(&world, &id).await;
+
+        // Copies filled the store: a link finds no room, an upload does not need any.
+        let (_, images) = stubbed(world.app.dir.path()).await;
+        world.app.state.game_images = Arc::new(images.with_max_bytes(1));
+        let repo = SqlGameImageRepo::new(world.app.db.clone());
+        let used = repo.stored_bytes().await.unwrap();
+        let mine = upload(&world, &id, "cover", &jpeg((40, 60), BLUE)).await;
+        let own = custom((40, 60), 2);
+        assert_eq!(shown(&world, &mine, "cover_image").await, own);
+        assert_eq!(repo.stored_bytes().await.unwrap(), used);
+
+        // Nothing of the upload is among the files, and nothing there is needed for it.
+        std::fs::remove_dir_all(world.app.dir.path().join("game-images")).unwrap();
+        let other = format!("{ART}/other.jpg");
+        for days in [0, 31, 400] {
+            for cover in ["", other.as_str()] {
+                // The upstream catalogue ends in this importer too.
+                import(&world, &settings, &[bundle_game("kept", 10, cover, "")]).await;
+                refresh_at(&world.app, Some(&settings), in_days(days)).await;
+                let view = game(&world, &id).await;
+                assert_eq!(shown(&world, &view, "cover_image").await, own);
+                assert_eq!(view["cover_image_url"], "");
+            }
+        }
+        // An import that only offers another image changes nothing, so the game does not count
+        // as changed every day.
+        let before = stored(&world, &id).await;
+        import(&world, &settings, &[bundle_game("kept", 10, &other, "")]).await;
+        assert_eq!(stored(&world, &id).await, before);
+
+        let bundle = Exporter::new(world.app.db.clone())
+            .export(None)
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&bundle).unwrap();
+        assert!(text.contains("\"cover_image_url\":\"\""), "{text}");
+        assert!(!text.contains("/images/"), "{text}");
+
+        // Steam's copy was kept up to date behind it.
+        let (_, images) = stubbed(world.app.dir.path()).await;
+        world.app.state.game_images = Arc::new(images);
+        assert_eq!(
+            default["cover_image"],
+            reset(&world, &id, "cover").await["cover_image"]
+        );
+
+        upload(&world, &id, "header", &jpeg((40, 20), BLUE)).await;
+        send(
+            &world,
+            Who::Admin,
+            Method::DELETE,
+            &format!("{GAMES}/{id}"),
+            None,
+        )
+        .await;
+        assert_eq!(upload_count(&world).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_holds_the_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = auth_support::test_config(dir.path());
+    let db = gw_server::database::open(&config).await.unwrap();
+    let (world, _settings) = rig(db.clone()).await;
+    let id = create(&world, json!({ "name": "Saved", "source_kind": "manual" })).await;
+    upload(&world, &id, "cover", &jpeg((40, 60), BLUE)).await;
+    let file = dir.path().join("backup.sqlite3");
+    let access = PgAccess::new(&config.database_url(), None);
+    db_snapshot::take(&db, &file, &access).await.unwrap();
+
+    let url = format!("sqlite://{}", file.display());
+    let copy = SqlGameImageRepo::new(Db::connect(&DbConfig::new(url)).await.unwrap());
+    let [upload] = &copy.uploads().await.unwrap()[..] else {
+        panic!("one upload")
+    };
+    let bytes = copy
+        .upload_bytes(&id, "cover", &upload.sha256)
+        .await
+        .unwrap();
+    assert_eq!(looks(&bytes.unwrap()), ((40, 60), 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hostile_uploads_are_refused_and_change_nothing() {
+    with_each_backend(|db, _| async move {
+        let (world, _settings, _) = rigged(db).await;
+        let id = create(&world, json!({ "name": "Target", "source_kind": "manual" })).await;
+        let good = jpeg((20, 30), GREEN);
+        let before = upload(&world, &id, "cover", &good).await;
+
+        let mut long = good.clone();
+        long.resize(8 * 1024 * 1024 + 1, 0);
+        let cut = &encoded((40, 40), RED, ImageFormat::Png)[..60];
+        let wide = encoded((8200, 8), RED, ImageFormat::Png);
+        // 20 million pixels within the side limit, in a small file.
+        let mut bomb = Cursor::new(Vec::new());
+        DynamicImage::new_luma8(8000, 2500)
+            .write_to(&mut bomb, ImageFormat::Png)
+            .unwrap();
+        // Only the header is real: 60,000 pixels per side.
+        let mut claimed = encoded((10, 10), RED, ImageFormat::Png);
+        claimed[16..20].copy_from_slice(&60_000_u32.to_be_bytes());
+        claimed[20..24].copy_from_slice(&60_000_u32.to_be_bytes());
+        let script = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+        for (what, bytes, status, code) in [
+            ("svg", &script[..], 400, "not_an_image"),
+            (
+                "html",
+                b"<!doctype html><script>1</script>",
+                400,
+                "not_an_image",
+            ),
+            ("gif", b"GIF89a\x01\0\x01\0\0\0\0;", 400, "not_an_image"),
+            ("empty", b"", 400, "not_an_image"),
+            ("cut", cut, 400, "not_an_image"),
+            ("wide", &wide, 400, "too_many_pixels"),
+            ("bomb", bomb.get_ref(), 400, "too_many_pixels"),
+            ("long", &long, 413, "too_large"),
+        ] {
+            let (got, body) = put_form(&world, &id, "cover", form(&[("file", bytes)])).await;
+            assert_eq!(
+                (got.as_u16(), &body["code"]),
+                (status, &json!(code)),
+                "{what}: {body}"
+            );
+            assert_ne!(body["message"], "", "{what}");
+        }
+        let (status, _) = put_form(&world, &id, "cover", form(&[("file", &claimed)])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // The limit holds while reading, so a body of unknown length cannot pass it.
+        let chunks = form(&[("file", &long)])
+            .chunks(1 << 20)
+            .map(|chunk| Ok::<_, std::io::Error>(chunk.to_vec()))
+            .collect::<Vec<_>>();
+        let body = Body::from_stream(futures_util::stream::iter(chunks));
+        let request = put_request(&world, &id, "cover", body).await;
+        let reply = world.app.send(request).await;
+        assert_eq!(
+            (reply.status, &reply.body["code"]),
+            (StatusCode::PAYLOAD_TOO_LARGE, &json!("too_large"))
+        );
+        // Far too long is refused by its declared length alone.
+        long.resize(9 * 1024 * 1024, 0);
+        let (status, _) = put_form(&world, &id, "cover", form(&[("file", &long)])).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+        for (what, body) in [
+            ("no field", form(&[])),
+            ("another name", form(&[("image", &good)])),
+            ("two files", form(&[("file", &good), ("file", &good)])),
+            ("no form", b"plain".to_vec()),
+        ] {
+            let (status, body) = put_form(&world, &id, "cover", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body}");
+        }
+        assert_eq!(game(&world, &id).await, before);
+        assert_eq!(upload_count(&world).await, 1);
+
+        // Neither the name nor anything besides the pixels is stored.
+        let mut marked = good.clone();
+        let payload = b"Exif\0\0GWMARKER";
+        let mut exif = vec![0xFF, 0xE1];
+        exif.extend_from_slice(&u16::try_from(payload.len() + 2).unwrap().to_be_bytes());
+        exif.extend_from_slice(payload);
+        marked.splice(2..2, exif);
+        marked.extend_from_slice(b"GWMARKER<script>");
+        let view = upload(&world, &id, "cover", &marked).await;
+        assert!(!view.to_string().contains("GWNAME"));
+        let url = view["cover_image"]["url"].as_str().unwrap();
+        let (_, headers, bytes) = load(&world, url, None).await;
+        assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert!(!bytes.windows(8).any(|w| w == b"GWMARKER"));
+        assert_eq!(looks(&bytes), ((20, 30), 1));
+        let etag = headers[header::ETAG].to_str().unwrap();
+        assert_eq!(
+            load(&world, url, Some(etag)).await.0,
+            StatusCode::NOT_MODIFIED
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_catalogue_managers_change_images_and_never_across_sites() {
+    with_each_backend(|db, _| async move {
+        let (world, _settings, _) = rigged(db).await;
+        let id = create(
+            &world,
+            json!({ "name": "Guarded", "source_kind": "manual" }),
+        )
+        .await;
+        let before = upload(&world, &id, "cover", &jpeg((20, 30), GREEN)).await;
+        let leak = |path: String| -> &'static str { Box::leak(path.into_boxed_str()) };
+        let path = leak(format!("{GAMES}/{id}/images/cover"));
+        let row = |method, path, who, expect| case(method, path, who, Relation::Own, expect);
+        let mut cases = Vec::new();
+        for (who, expect) in [
+            (Who::Operator, StatusCode::FORBIDDEN),
+            (Who::Owner, StatusCode::FORBIDDEN),
+            (Who::Unrelated, StatusCode::FORBIDDEN),
+            (Who::ServiceAccount, StatusCode::FORBIDDEN),
+            (Who::Anonymous, StatusCode::UNAUTHORIZED),
+            (Who::Disabled, StatusCode::UNAUTHORIZED),
+            // The harness sends JSON, so an admin gets past the gate and is told to send a form.
+            (Who::Admin, StatusCode::BAD_REQUEST),
+        ] {
+            cases.push(row(Method::PUT, path, who, expect).with_body(|_| json!({})));
+            if who != Who::Admin {
+                cases.push(row(Method::DELETE, path, who, expect));
+            }
+        }
+        for path in [
+            format!("{GAMES}/{id}/images/hero"),
+            format!("{GAMES}/{id}/images/..%2Fcover"),
+            format!("{GAMES}/00000000-0000-7000-8000-00000000dead/images/cover"),
+        ] {
+            let path = leak(path);
+            for method in [Method::PUT, Method::DELETE] {
+                let missing = row(method, path, Who::Admin, StatusCode::NOT_FOUND);
+                cases.push(missing.with_body(|_| json!({})));
+            }
+        }
+        authz_cases(&world, &cases).await;
+
+        // A page of another site can send a form, but not the header, and its origin shows.
+        let body = || Body::from(form(&[("file", &jpeg((20, 30), RED))]));
+        for (remove, add) in [
+            (Some("x-gw-csrf"), None),
+            (None, Some((header::ORIGIN, "https://evil.example.test"))),
+            (
+                None,
+                Some(("sec-fetch-site".parse().unwrap(), "cross-site")),
+            ),
+        ] {
+            for method in [Method::PUT, Method::DELETE] {
+                let mut request = put_request(&world, &id, "cover", body()).await;
+                *request.method_mut() = method.clone();
+                if let Some(name) = remove {
+                    request.headers_mut().remove(name);
+                }
+                if let Some((name, value)) = &add {
+                    request
+                        .headers_mut()
+                        .insert(name.clone(), value.parse().unwrap());
+                }
+                let reply = world.app.send(request).await;
+                assert_eq!(
+                    reply.status,
+                    StatusCode::FORBIDDEN,
+                    "{method} {remove:?} {add:?}"
+                );
+            }
+        }
+        assert_eq!(game(&world, &id).await, before);
+        let back = reset(&world, &id, "cover").await;
+        assert_eq!(back["cover_image"]["url"], Value::Null);
     })
     .await;
 }

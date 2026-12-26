@@ -271,58 +271,65 @@ struct RequestLimits {
     settings: Option<Arc<Settings>>,
 }
 
-/// A route whose body limit is a runtime setting instead of `http.body_limit_bytes`.
+/// A route with a body limit of its own instead of `http.body_limit_bytes`.
 struct RouteBodyLimit {
     method: axum::http::Method,
     /// Path segments; `{}` matches any non-empty segment.
     path: &'static [&'static str],
-    setting: &'static str,
+    /// The runtime setting that holds the limit; `None` when it is always `default`.
+    setting: Option<&'static str>,
     default: i64,
 }
 
 /// Routes with a larger body limit. The handler reads the body with the default axum limit
 /// disabled, so the limit here is the only one; it never drops below the global limit.
-const ROUTE_BODY_LIMITS: [RouteBodyLimit; 6] = [
+const ROUTE_BODY_LIMITS: [RouteBodyLimit; 7] = [
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "profiles"],
-        setting: crate::catalogue::profiles::MAX_FILE_BYTES_SETTING,
+        setting: Some(crate::catalogue::profiles::MAX_FILE_BYTES_SETTING),
         default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "profiles", "preview"],
-        setting: crate::catalogue::profiles::MAX_FILE_BYTES_SETTING,
+        setting: Some(crate::catalogue::profiles::MAX_FILE_BYTES_SETTING),
         default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::PATCH,
         path: &["", "api", "v1", "profiles", "{}"],
-        setting: crate::catalogue::profiles::MAX_FILE_BYTES_SETTING,
+        setting: Some(crate::catalogue::profiles::MAX_FILE_BYTES_SETTING),
         default: crate::catalogue::profiles::DEFAULT_MAX_FILE_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "catalogue", "import"],
-        setting: crate::catalogue::export::MAX_IMPORT_SETTING,
+        setting: Some(crate::catalogue::export::MAX_IMPORT_SETTING),
         default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::POST,
         path: &["", "api", "v1", "portable", "import"],
-        setting: crate::catalogue::export::MAX_IMPORT_SETTING,
+        setting: Some(crate::catalogue::export::MAX_IMPORT_SETTING),
         default: crate::catalogue::export::DEFAULT_MAX_IMPORT_BYTES,
     },
     RouteBodyLimit {
         method: axum::http::Method::PUT,
         path: &["", "api", "v1", "me", "avatar"],
-        setting: crate::users::avatar::MAX_BYTES_SETTING,
+        setting: Some(crate::users::avatar::MAX_BYTES_SETTING),
         default: crate::users::avatar::DEFAULT_MAX_BYTES,
+    },
+    RouteBodyLimit {
+        method: axum::http::Method::PUT,
+        path: &["", "api", "v1", "games", "{}", "images", "{}"],
+        setting: None,
+        default: crate::api::game_images::MAX_BODY_BYTES,
     },
 ];
 
 impl RequestLimits {
-    /// The body limit of `request`: the setting of its [`ROUTE_BODY_LIMITS`] entry, but at least
+    /// The body limit of `request`: that of its [`ROUTE_BODY_LIMITS`] entry, but at least
     /// the global limit.
     fn body_for(&self, request: &Request) -> usize {
         let path: Vec<&str> = request.uri().path().split('/').collect();
@@ -343,7 +350,8 @@ impl RequestLimits {
         let bytes = self
             .settings
             .as_ref()
-            .and_then(|s| s.get::<i64>(entry.setting).ok())
+            .zip(entry.setting)
+            .and_then(|(settings, name)| settings.get::<i64>(name).ok())
             .unwrap_or(entry.default);
         usize::try_from(bytes).unwrap_or(usize::MAX).max(self.body)
     }

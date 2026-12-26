@@ -2,14 +2,14 @@
 //!
 //! Reading needs `game.view`, changing needs `game.manage`; both are global verbs. A game is
 //! installed from Steam or from files the owner supplies (manual); only Steam games need Steam
-//! ids. An image an admin sets is a link that must be `https` on a host of
-//! `ui.allowed_image_hosts`; the server fetches it once and serves its own copy.
+//! ids. An image link an admin sets must be `https` on a host of `ui.allowed_image_hosts`; the
+//! server fetches it once and serves its own copy. Files are uploaded in `game_images`.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use gw_db::DbError;
-use gw_db::repo::game_images::GameImageRow;
+use gw_db::repo::game_images::{GameImageRepo, SqlGameImageRepo};
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -25,7 +25,7 @@ use crate::catalogue::games::{
     GameUsages, ImagePolicy, Slug, clean_description, clean_name, list_from_json, list_json,
     store_url,
 };
-use crate::catalogue::images::ImageKind;
+use crate::catalogue::images::{ImageKind, StoredImages};
 use crate::catalogue::source::GameSource;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -92,9 +92,9 @@ pub struct GameView {
     /// Profile new servers start from.
     #[schema(required = true)]
     default_profile_id: Option<String>,
-    /// Cover image link an admin set; empty when none.
+    /// Cover image link an admin set; empty when none or when the image is an uploaded file.
     cover_image_url: String,
-    /// Header image link an admin set; empty when none.
+    /// Header image link an admin set; empty when none or when the image is an uploaded file.
     header_image_url: String,
     /// The tall image to show: the admin's, else the one from Steam.
     cover_image: GameImageView,
@@ -115,8 +115,8 @@ pub struct GameView {
 }
 
 impl GameView {
-    /// The view of `row` with its images among the stored copies in `images`.
-    pub fn new(row: GameRow, images: &[GameImageRow]) -> Self {
+    /// The view of `row` with its images among those in `images`.
+    pub fn new(row: GameRow, images: &StoredImages) -> Self {
         Self {
             cover_image: GameImageView::new(&row, ImageKind::Cover, images),
             header_image: GameImageView::new(&row, ImageKind::Header, images),
@@ -425,10 +425,10 @@ struct PatchGame {
     /// A Linux build exists.
     #[serde(default)]
     supports_linux: Option<bool>,
-    /// Cover image; empty clears it.
+    /// Cover image link. A link replaces an uploaded file; empty clears the link only.
     #[serde(default)]
     cover_image_url: Option<String>,
-    /// Header image; empty clears it.
+    /// Header image link. A link replaces an uploaded file; empty clears the link only.
     #[serde(default)]
     header_image_url: Option<String>,
     /// Store page; empty clears it.
@@ -537,10 +537,29 @@ async fn patch(
     }
     let steam_ids_changed = (row.steam_app_id, row.steam_server_app_id) != before;
     row.updated_at = timestamp(now());
+    let sent: Vec<ImageKind> = [
+        (ImageKind::Cover, body.cover_image_url.is_some()),
+        (ImageKind::Header, body.header_image_url.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(kind, sent)| sent.then_some(kind))
+    .collect();
     let (write, update) = (repo.clone(), row.clone());
-    db.tx(move |tx| Box::pin(async move { write.update_in(tx, &update).await }))
-        .await
-        .map_err(write_error)?;
+    let (images, linked) = (SqlGameImageRepo::new(db.clone()), sent.clone());
+    db.tx(move |tx| {
+        Box::pin(async move {
+            for kind in linked {
+                if !kind.link(&update).is_empty() {
+                    images
+                        .delete_upload_in(tx, &update.id, kind.as_str())
+                        .await?;
+                }
+            }
+            write.update_in(tx, &update).await
+        })
+    })
+    .await
+    .map_err(write_error)?;
     state.auth.audit(
         AuditEvent::new("game.update", audit_actor(&authz))
             .target("game", &row.id)
@@ -550,14 +569,6 @@ async fn patch(
     if steam_ids_changed {
         state.game_images.request_run();
     }
-    let links = [
-        (ImageKind::Cover, body.cover_image_url.is_some()),
-        (ImageKind::Header, body.header_image_url.is_some()),
-    ];
-    let sent: Vec<ImageKind> = links
-        .into_iter()
-        .filter_map(|(kind, sent)| sent.then_some(kind))
-        .collect();
     SavedGame::adopt(&state, find(&repo, &id).await?, &sent).await
 }
 

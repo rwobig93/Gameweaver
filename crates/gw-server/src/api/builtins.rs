@@ -16,6 +16,7 @@ use super::openapi::{Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::catalogue::builtin::{BuiltinGame, Builtins};
+use crate::catalogue::images::StoredImages;
 use crate::catalogue::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -160,5 +161,8 @@ async fn add(
             .ip(ip.addr)
             .summary(format!("added the built-in game {}", row.name)),
     );
-    Ok((StatusCode::CREATED, Json(GameView::new(row, &[]))))
+    Ok((
+        StatusCode::CREATED,
+        Json(GameView::new(row, &StoredImages::default())),
+    ))
 }

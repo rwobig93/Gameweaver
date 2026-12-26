@@ -1,9 +1,14 @@
 //! Game art: the server's own copies of the images of games.
 //!
-//! Every game with a Steam app id has the images of its store page by default; an admin's link
-//! on the game wins. Both are downloaded once, re-encoded and served by this server, so a
-//! browser never contacts another host. [`GameImages`] holds the store and the downloader,
-//! [`refresh`] brings the copies up to date and [`job`] runs that every day.
+//! Every game with a Steam app id has the images of its store page by default; an image an admin
+//! set wins, which is a link or an uploaded file. Steam's images and links are downloaded once,
+//! re-encoded and served by this server, so a browser never contacts another host.
+//! [`GameImages`] holds the store and the downloader, [`refresh`] brings the copies up to date
+//! and [`job`] runs that every day.
+//!
+//! An uploaded file goes through the same encoding, but it is data and not a copy: it is kept in
+//! the database, so backups include it, and neither the refresh nor the size limit of the store
+//! touches it. Its own bound is one image of at most [`MAX_UPLOAD_BYTES`] per game and kind.
 //!
 //! A copy belongs to an origin: the Steam app id or the link it was made for. When the game
 //! changes, the old copy no longer matches and is not shown, even before it is removed.
@@ -19,14 +24,16 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use gw_db::repo::game_images::{
-    GameImageRepo, GameImageRow, KIND_COVER, KIND_HEADER, SOURCE_CUSTOM, SOURCE_STEAM,
-    SqlGameImageRepo,
+    GameImageRepo, GameImageRow, GameImageUpload, KIND_COVER, KIND_HEADER, MAX_UPLOAD_BYTES,
+    SOURCE_CUSTOM, SOURCE_STEAM, SqlGameImageRepo,
 };
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::{Db, DbError};
 use jiff::Timestamp;
+use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::auth::hex;
 use crate::catalogue::steam;
 use crate::catalogue::steam::client::{SteamClient, SteamError};
 use crate::jobs::clock::stamp;
@@ -38,7 +45,8 @@ use store::ImageStore;
 
 /// Content type of every stored image.
 pub const CONTENT_TYPE: &str = "image/jpeg";
-/// Most bytes all copies may take together.
+/// Most bytes all copies may take together. Uploads do not count, so copies never keep an admin
+/// from uploading.
 pub const MAX_STORE_BYTES: u64 = 512 * 1024 * 1024;
 /// Time an admin waits for the images of the links they save.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -86,7 +94,7 @@ impl ImageKind {
     }
 
     /// The link an admin set on `game`; empty when there is none.
-    fn link(self, game: &GameRow) -> &str {
+    pub fn link(self, game: &GameRow) -> &str {
         match self {
             Self::Cover => &game.cover_image_url,
             Self::Header => &game.header_image_url,
@@ -98,7 +106,7 @@ impl ImageKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageSource {
-    /// The link an admin set.
+    /// The image an admin set, by link or as a file.
     Custom,
     /// The default from Steam.
     Steam,
@@ -129,17 +137,66 @@ impl ImageSource {
     }
 }
 
-/// The copy to show for `kind` of `game` among `rows`: the admin's image, else Steam's.
-pub fn effective<'a>(
-    game: &GameRow,
-    kind: ImageKind,
-    rows: &'a [GameImageRow],
-) -> Option<(ImageSource, &'a GameImageRow)> {
-    [ImageSource::Custom, ImageSource::Steam]
+/// How an admin set an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomType {
+    /// By a link; the server serves its copy.
+    Link,
+    /// By uploading a file.
+    File,
+}
+
+/// The image shown for a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown<'a> {
+    /// Where it comes from.
+    pub source: ImageSource,
+    /// How it was set when `source` is [`ImageSource::Custom`].
+    pub custom_type: Option<CustomType>,
+    /// Hash of its content.
+    pub sha256: &'a str,
+}
+
+/// What the server has stored for some games.
+#[derive(Debug, Default)]
+pub struct StoredImages {
+    copies: Vec<GameImageRow>,
+    uploads: Vec<GameImageUpload>,
+}
+
+impl StoredImages {
+    /// The images of the games with one of `ids`.
+    pub async fn load(db: &Db, ids: &[String]) -> Result<Self, DbError> {
+        let repo = SqlGameImageRepo::new(db.clone());
+        Ok(Self {
+            copies: repo.for_games(ids).await?,
+            uploads: repo.uploads_for(ids).await?,
+        })
+    }
+
+    /// The image to show for `kind` of `game`: the admin's file or link, else Steam's.
+    pub fn effective(&self, game: &GameRow, kind: ImageKind) -> Option<Shown<'_>> {
+        let upload = self
+            .uploads
+            .iter()
+            .find(|upload| upload.game_id == game.id && upload.kind == kind.as_str());
+        if let Some(upload) = upload {
+            return Some(Shown {
+                source: ImageSource::Custom,
+                custom_type: Some(CustomType::File),
+                sha256: &upload.sha256,
+            });
+        }
+        [
+            (ImageSource::Custom, Some(CustomType::Link)),
+            (ImageSource::Steam, None),
+        ]
         .into_iter()
-        .find_map(|source| {
+        .find_map(|(source, custom_type)| {
             let origin = source.origin(game, kind)?;
-            rows.iter()
+            self.copies
+                .iter()
                 .find(|row| {
                     row.game_id == game.id
                         && row.kind == kind.as_str()
@@ -147,8 +204,13 @@ pub fn effective<'a>(
                         && row.origin == origin
                         && !row.sha256.is_empty()
                 })
-                .map(|row| (source, row))
+                .map(|row| Shown {
+                    source,
+                    custom_type,
+                    sha256: &row.sha256,
+                })
         })
+    }
 }
 
 /// One image to fetch and what is already known about it.
@@ -376,15 +438,69 @@ impl GameImages {
                 ImageSource::Steam => self.fetcher.steam(url).await?,
             }
         };
+        self.render(bytes, target.kind, crop).await
+    }
+
+    async fn render(
+        &self,
+        bytes: Vec<u8>,
+        kind: ImageKind,
+        crop: bool,
+    ) -> Result<Vec<u8>, ImageError> {
         let _permit = self
             .rendering
             .acquire()
             .await
             .map_err(|_| ImageError::Storage)?;
-        let kind = target.kind;
         tokio::task::spawn_blocking(move || fetch::render(&bytes, kind, crop))
             .await
             .map_err(|_| ImageError::NotAnImage)?
+    }
+
+    /// Make the uploaded `bytes` the image of `kind` for a game, in place of an earlier upload or
+    /// a link. Only the re-encoded picture is stored. [`DbError::NotFound`] when the game is
+    /// unknown.
+    pub async fn upload(
+        &self,
+        db: &Db,
+        game_id: &str,
+        kind: ImageKind,
+        bytes: Vec<u8>,
+    ) -> Result<Result<(), ImageError>, DbError> {
+        let picture = match self.render(bytes, kind, false).await {
+            Ok(picture) if picture.len() <= MAX_UPLOAD_BYTES => picture,
+            Ok(_) => return Ok(Err(ImageError::TooLarge)),
+            Err(error) => return Ok(Err(error)),
+        };
+        let upload = GameImageUpload {
+            game_id: game_id.to_owned(),
+            kind: kind.as_str().to_owned(),
+            sha256: hex(&Sha256::digest(&picture)),
+            uploaded_at: stamp(Timestamp::now()),
+        };
+        let repo = SqlGameImageRepo::new(db.clone());
+        db.tx(move |tx| Box::pin(async move { repo.put_upload_in(tx, &upload, &picture).await }))
+            .await?;
+        Ok(Ok(()))
+    }
+
+    /// The bytes of `shown`, the image of `kind` for a game; `None` when they are gone.
+    pub async fn read(
+        &self,
+        db: &Db,
+        game_id: &str,
+        kind: ImageKind,
+        shown: Shown<'_>,
+    ) -> Result<Option<Vec<u8>>, DbError> {
+        if shown.custom_type == Some(CustomType::File) {
+            return SqlGameImageRepo::new(db.clone())
+                .upload_bytes(game_id, kind.as_str(), shown.sha256)
+                .await;
+        }
+        let (store, sha256) = (self.store.clone(), shown.sha256.to_owned());
+        Ok(tokio::task::spawn_blocking(move || store.read(&sha256))
+            .await
+            .unwrap_or_default())
     }
 
     /// Store what `fetched` holds and note the result in the database. A failure keeps the copy

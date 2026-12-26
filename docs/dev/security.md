@@ -150,16 +150,18 @@ Notification channels (`notifications/channels.rs`, `delivery.rs`, `webhook.rs`)
 
 ### Game images
 
-`catalogue/images/` fetches the images of games: the defaults from Steam, and the links that holders of `game.manage` set.
+`catalogue/images/` fetches the images of games: the defaults from Steam, and the links that holders of `game.manage` set. They can also upload a file (`api/game_images.rs`).
 
 - Every hop must be `https` without credentials or a port on an allowed host: Steam's image hosts for the defaults, `ui.allowed_image_hosts` for links. The guarded client follows no redirects by itself; `fetch.rs` follows at most 3 and applies the same rule to each
 - `net.allowed_private_hosts` applies to links only; the requests for the defaults never reach a private address
 - File names in Steam's answer are checked to stay below the folder of that app before they become an address
-- A download is limited to 8 MiB, 8192 pixels per side and 16 megapixels. The format is decided by the content (PNG, JPEG or WebP), and the size is checked before any pixel is decoded (`media.rs`, shared with avatars)
+- A download or an upload is limited to 8 MiB, 8192 pixels per side and 16 megapixels. The format is decided by the content (PNG, JPEG or WebP), never by a name or a declared type, and the size is checked before any pixel is decoded (`media.rs`, shared with avatars). Of an animated file only the first picture is kept
 - Every picture is encoded again as a JPEG, so metadata and trailing data are gone. The original bytes are never stored or served
 - Files are named by the SHA-256 of their content below `game-images` in the data directory; a name from the database is checked to be a hash before it becomes a path
-- All copies together take at most 512 MiB
-- The route needs `game.view`, like the game itself, and answers with a fixed content type and `nosniff`
+- All downloaded copies together take at most 512 MiB. Uploads are data and not cache: they are kept in the database (`game_image_uploads`), no job refreshes or removes them, they do not count against that limit, and their bound is one image of at most 4 MiB per game and kind
+- `GET` needs `game.view`, like the game itself, and answers with a fixed content type and `nosniff`. `PUT` and `DELETE` need `game.manage` and pass the same CSRF checks as every other change; the upload route is on the multipart list in `auth/csrf.rs`
+- The body of an upload is read after the permission check and counted while it is read (`api/upload.rs`, shared with avatars). The file name is never stored or logged
+- An upload and a link never apply together: setting one removes the other in the same transaction, and `GameRepo::update_in` drops a link that meets an upload
 
 ## Woven PKI
 
@@ -285,7 +287,7 @@ The catalogue reads input from Steam and its SteamCMD mirror, version-check host
 | Version-check and upstream fetches | `gw_common::net::NetClient` for every request: https only, connect-time address vetting, 3 redirects each re-checked, per-game `allowed_download_hosts`, 5 MiB response cap, query strings never in errors | `catalogue_security.rs` `version_check_*`, `redirects_to_internal_targets_are_refused`, `dns_rebinding_gets_no_second_chance`, `the_upstream_refuses_internal_urls` |
 | Bundles and portable documents | Size cap after decompression, strict parsing with unknown fields refused, per-game validation, `extra_args` stripped without `settings.manage`, one transaction | `catalogue_security.rs` `bundle_bombs_are_cut_off_at_the_cap`, `hostile_games_in_a_bundle_are_rejected_one_by_one` |
 | Uploads | Server-generated UUID paths, file name kept as cleaned metadata, cap enforced while streaming, one current file | `catalogue_security.rs` `upload_filenames_are_metadata_and_never_paths`, `concurrent_set_current_calls_never_leave_two_current_files` |
-| Authorization and CSRF | Every catalogue write is `game.manage` (profiles `profile.edit` or a grant); form content types and cross-site requests are refused; multipart only on the upload route | `catalogue_security.rs` `catalogue_routes_*`, `catalogue_writes_refuse_cross_site_form_posts`, `woven_downloads_are_denied_to_unrelated_hosts_and_games` |
+| Authorization and CSRF | Every catalogue write is `game.manage` (profiles `profile.edit` or a grant); form content types and cross-site requests are refused; multipart only on the upload routes | `catalogue_security.rs` `catalogue_routes_*`, `catalogue_writes_refuse_cross_site_form_posts`, `woven_downloads_are_denied_to_unrelated_hosts_and_games` |
 
 ### Fixed findings
 

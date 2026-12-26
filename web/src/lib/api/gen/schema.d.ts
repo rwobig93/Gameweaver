@@ -1036,9 +1036,21 @@ export interface paths {
 		 *     which is when the UI shows its placeholder.
 		 */
 		get: operations["games_image"];
-		put?: never;
+		/**
+		 * Upload the cover or header image of a game as `multipart/form-data` with one `file` field. It
+		 *     replaces an earlier upload and the link of the same kind. The picture is decoded and stored
+		 *     again as a JPEG without metadata, the cover at most 600 and the header at most 920 pixels
+		 *     wide; of an animated file only one still picture is kept. Larger than 8 MiB is 413
+		 *     `too_large`. Anything but PNG, JPEG or WebP (SVG included) is 400 `not_an_image`, and more
+		 *     than 8192 pixels per side or 16 megapixels is 400 `too_many_pixels`. Needs `game.manage`.
+		 */
+		put: operations["games_image_put"];
 		post?: never;
-		delete?: never;
+		/**
+		 * Remove the uploaded file or the link of an image, so the game shows the image from Steam again
+		 *     when there is one. Does nothing when the game has neither. Needs `game.manage`.
+		 */
+		delete: operations["games_image_delete"];
 		options?: never;
 		head?: never;
 		patch?: never;
@@ -4114,7 +4126,7 @@ export interface components {
 		};
 		/** @description Descriptive data of a bundled game. */
 		BundleMetadata: {
-			/** @description Cover image URL; empty when none. */
+			/** @description Cover image link; empty when none. An uploaded image is never in a bundle. */
 			cover_image_url?: string;
 			/** @description Free text. */
 			description?: string;
@@ -4122,7 +4134,7 @@ export interface components {
 			developers?: string[];
 			/** @description Genres. */
 			genres?: string[];
-			/** @description Header image URL; empty when none. */
+			/** @description Header image link; empty when none. An uploaded image is never in a bundle. */
 			header_image_url?: string;
 			/** @description Publishers. */
 			publishers?: string[];
@@ -4542,6 +4554,11 @@ export interface components {
 			/** @description Warning status colour. */
 			warning: string;
 		};
+		/**
+		 * @description How an admin set an image.
+		 * @enum {string}
+		 */
+		CustomType: "link" | "file";
 		/** @description The dashboard figures. */
 		DashboardSummary: {
 			/** @description Things that need action, most urgent first, at most 50. */
@@ -4829,11 +4846,20 @@ export interface components {
 			 */
 			schema_version: number;
 		};
+		/** @description A game image upload: one `file` field. */
+		GameImageUploadBody: {
+			/**
+			 * Format: binary
+			 * @description A PNG, JPEG or WebP image.
+			 */
+			file: string;
+		};
 		/**
 		 * @description The image shown for a game. When the game has a link of its own and `source` is not
 		 *     `custom`, the server has no copy of the image behind that link.
 		 */
 		GameImageView: {
+			custom_type: components["schemas"]["CustomType"] | null;
 			source: components["schemas"]["ImageSource"] | null;
 			/** @description Address of the image on this server; null when the game has none. */
 			url: string | null;
@@ -4861,7 +4887,7 @@ export interface components {
 		GameView: {
 			/** @description The tall image to show: the admin's, else the one from Steam. */
 			cover_image: components["schemas"]["GameImageView"];
-			/** @description Cover image link an admin set; empty when none. */
+			/** @description Cover image link an admin set; empty when none or when the image is an uploaded file. */
 			cover_image_url: string;
 			/** @description Creation time. */
 			created_at: string;
@@ -4875,7 +4901,7 @@ export interface components {
 			genres: string[];
 			/** @description The wide image to show: the admin's, else the one from Steam. */
 			header_image: components["schemas"]["GameImageView"];
-			/** @description Header image link an admin set; empty when none. */
+			/** @description Header image link an admin set; empty when none or when the image is an uploaded file. */
 			header_image_url: string;
 			/** @description Game id. */
 			id: string;
@@ -5598,7 +5624,7 @@ export interface components {
 			items: {
 				/** @description The tall image to show: the admin's, else the one from Steam. */
 				cover_image: components["schemas"]["GameImageView"];
-				/** @description Cover image link an admin set; empty when none. */
+				/** @description Cover image link an admin set; empty when none or when the image is an uploaded file. */
 				cover_image_url: string;
 				/** @description Creation time. */
 				created_at: string;
@@ -5612,7 +5638,7 @@ export interface components {
 				genres: string[];
 				/** @description The wide image to show: the admin's, else the one from Steam. */
 				header_image: components["schemas"]["GameImageView"];
-				/** @description Header image link an admin set; empty when none. */
+				/** @description Header image link an admin set; empty when none or when the image is an uploaded file. */
 				header_image_url: string;
 				/** @description Game id. */
 				id: string;
@@ -6390,7 +6416,7 @@ export interface components {
 		};
 		/** @description Fields to change; at least one. The source kind never changes. */
 		PatchGame: {
-			/** @description Cover image; empty clears it. */
+			/** @description Cover image link. A link replaces an uploaded file; empty clears the link only. */
 			cover_image_url?: string | null;
 			/** @description New description. */
 			description?: string | null;
@@ -6398,7 +6424,7 @@ export interface components {
 			developers?: string[] | null;
 			/** @description Replaces the genres. */
 			genres?: string[] | null;
-			/** @description Header image; empty clears it. */
+			/** @description Header image link. A link replaces an uploaded file; empty clears the link only. */
 			header_image_url?: string | null;
 			/** @description New name. */
 			name?: string | null;
@@ -11855,6 +11881,132 @@ export interface operations {
 					[name: string]: unknown;
 				};
 				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_image_put: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description `cover` or `header` */
+				kind: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"multipart/form-data": components["schemas"]["GameImageUploadBody"];
+			};
+		};
+		responses: {
+			/** @description The game with its new image */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Larger than 8 MiB */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_image_delete: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+				/** @description `cover` or `header` */
+				kind: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The game with the image it shows now */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["GameView"];
+				};
 			};
 			/** @description Authentication is required (`unauthorized`) */
 			401: {

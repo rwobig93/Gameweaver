@@ -27,6 +27,7 @@ const MULTIPART_PATHS: &[&str] = &[
     "/v1/games/{id}/files",
     "/v1/servers/{id}/files/upload",
     "/v1/me/avatar",
+    "/v1/games/{id}/images/{kind}",
 ];
 
 /// Whether `path` has the segments of `pattern`, `{...}` segments matching anything.

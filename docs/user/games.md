@@ -62,7 +62,7 @@ A game with servers cannot be deleted. Its versions, files and profiles go with 
 Each game has a cover (the tall picture on tiles) and a header (the wide picture on its page)
 
 - A game with a Steam app id shows the cover and header of its Steam store page by default. A game with only a server app id uses the game Steam names as its parent, when there is one
-- The Gameweaver server downloads each image once, shrinks it and serves its own copy. Browsers never contact Steam for images
+- The Gameweaver server keeps its own copy of each image, made smaller when needed. Browsers never contact Steam for images
 - A game without an image shows a default picture
 
 ### Use your own image
@@ -71,19 +71,22 @@ Each game has a cover (the tall picture on tiles) and a header (the wide picture
 2. Upload a file with **Upload image**, or enter an `https` link
 3. Choose **Save**
 
-- PNG, JPEG or WebP, at most 8 MiB, 8192 pixels per side and 16 megapixels
+- PNG, JPEG or WebP, at most 8 MiB, 8192 pixels per side and 16 megapixels. Of an animated picture only the first frame is kept
+- A cover is stored at most 600 pixels wide, a header at most 920. Location and camera data is removed
+- Each image is either a file or a link. Setting one replaces the other
 - A link must point at a host listed in **Allowed image hosts**. A private host also needs an entry in **Allowed private hosts**
 - If a link cannot be fetched, it is saved with a warning and the default stays. The server tries again on later days
 - Sync and imports never replace or remove your image
 - An export carries your links, not uploaded files
+- `gw-server backup` includes uploaded files
 
-To go back to the Steam image, choose **Use the Steam image**, or clear the link
+To go back to the Steam image, choose **Use the Steam image**. A game without one shows the default picture
 
 ### Control image downloads
 
 - **Steam images enabled** (setting `steam.images_enabled`, on by default): off stops all requests for default images and keeps the copies. Turn it off on a server without internet access. If you leave it on, one line a day in the server log is the only sign
-- The **Games images** job (`games.images`) runs every day, after a sync or an added game, and when the server starts. It checks a copy again after 30 days
-- The copies take at most 512 MiB. After that no more are added; games with servers come first
+- The **Games images** job (`games.images`) runs every day, after a sync, an import or an added game, and when the server starts. It checks a copy again after 30 days
+- Downloaded copies take at most 512 MiB. After that no more are added; games with servers come first. Uploaded files do not count
 - `gw-server backup` does not include downloaded copies. The server fetches them again after a restore
 - An upgrade removes the image links that an earlier Steam sync stored, because those images are now the default
 
