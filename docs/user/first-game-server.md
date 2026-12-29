@@ -16,7 +16,7 @@ Open **Servers** and choose **New server**, or **Create a server** on an empty d
 
 1. **Game** - search and pick one. Each entry shows the operating systems its server runs on, so pick the one for your host, such as **Killing Floor (Linux)**
 2. **Host** - pick one. A host that cannot take the game is grayed out with the reason, for example that the game does not run on its operating system. When no host can be chosen, the step says what to do
-3. **Profile and settings** - keep the game default or pick a shared profile. Set player limit and memory if the game asks. Less common settings are under **Advanced**
+3. **Profile and settings** - keep the game default or pick a shared profile. If the game asks for a player limit or memory, the fields are filled with suggested values that you can change
 4. **Credentials and ports** - enter the server name and passwords, choose whether it is private, and let Gameweaver assign ports or choose them yourself
 5. **Review** - check the summary, use **Edit** to change a step, accept the license agreement if the game has one, then choose **Create** or **Create and start**
 

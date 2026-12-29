@@ -39,7 +39,9 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 				variant="cards"
 				error={errors.gameId}
 				value={values.gameId}
-				onChange={(gameId) => change({ gameId, hostId: "", sharedProfileId: "", eulaAccepted: false })}
+				onChange={(gameId) =>
+					change({ gameId, hostId: "", sharedProfileId: "", eulaAccepted: false, maxPlayers: "", memoryMinMb: "", memoryMaxMb: "" })
+				}
 				options={shown.map((game) => ({
 					value: game.id,
 					label: (
@@ -108,7 +110,7 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 				inputMode="numeric"
 				autoComplete="off"
 				value={values[key]}
-				placeholder={String(setting.default)}
+				placeholder={setting.required ? undefined : String(setting.default)}
 				required={setting.required}
 				error={errors[key]}
 				hint={`Between ${setting.min} and ${setting.max}`}

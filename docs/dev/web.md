@@ -207,6 +207,7 @@ xterm.js has no nonce hook, so a per-response nonce does not fix it. The server 
 - TanStack Router 1.171.0 file routes under `src/routes/`, with `@tanstack/router-plugin` 1.170.1 (`autoCodeSplitting: true`) in `vite.config.ts`. The plugin writes `src/routeTree.gen.ts` on `vite dev` and `vite build`; the file is committed (`tsc` needs it) and excluded from Biome and ESLint. Zustand 5.1.0 holds shell UI state (`features/shell/uiStore.ts`; only the desktop nav state persists, under `gw.shell`).
 - `_authed.tsx` is the guard layout: `beforeLoad` loads `GET /api/v1/session` (cached 30 s in `SessionClient`) and redirects to `/login?return_to=<path>`. `cleanReturnTo` accepts only same-origin relative paths (it mirrors the server's `clean_return_to`); use it wherever a `return_to` is read or written. `_authed/$.tsx` is the catch-all, so unknown paths ask for sign-in first and 404 inside the shell.
 - `staticData.crumb` (a string or a function of the match) gives each route its breadcrumb and page title (`<page> - Gameweaver`). After a navigation `useRouteFocus` focuses the `<h1>` inside `<main id="main-content">`, or `<main>` itself. Pages that render outside the shell wrap content in `Main`.
+- The desktop navigation rail is sticky under the app bar, one viewport tall, and scrolls on its own when the entries do not fit
 - `app/nav.ts` is append-only: add `{id, label, icon, to, verb, bottom?}`. `verb` is a global verb (`null` for everyone); admins see every entry. `bottom: true` puts the entry in the bottom bar under 768px.
 - `RouteErrorBoundary` is the default error component. A chunk load failure reloads the page once per build id (`sessionStorage` key `gw.chunk-reload.<build id>`, `ChunkReloadGuard`); the second failure shows `ErrorState`. `app/buildId.ts` reads `VITE_GW_BUILD_ID` and falls back to `dev` until the build id is baked in.
 - `/__style` is `routes/[_]_style.tsx` (the `[_]` escape keeps the leading underscores from making it a pathless layout). In production the route only throws not-found and the preview import is removed from the bundle.
@@ -335,6 +336,7 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 - `schema.ts` holds the per-step zod rules; they mirror the server's validation, which stays the authority. The options come from `GET /api/v1/servers/create-options`: host eligibility with reasons, a read-only port preview from the allocator, required acceptances and the definition's settings
 - `useDraft.ts` (`DraftStore`) keeps the draft in `sessionStorage` under `gw.create-server.draft.<user id>`. The three passwords (`SecretField`) are never written to it
 - `WizardApi.create` sends the request with an `Idempotency-Key` header, so a retry after a lost answer returns the first result (the server replays for 10 minutes and answers 422 when the key is reused with another body)
+- Required settings are filled with the server's `default` as a real value when the options of the chosen game arrive; choosing another game resets them
 - `HostPicker` and `PortPreview` show why a host is not eligible and which ports the server would get
 
 ## Schedules tab

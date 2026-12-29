@@ -6,7 +6,18 @@ import { Alert, Button, EmptyState, ErrorState, Skeleton, useToast } from "@/com
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { type CreateBody, type PortRole, wizardApi } from "./api";
-import { EMPTY_VALUES, type FieldErrors, PORT_ROLES, STEP_LABELS, STEPS, type StepContext, type StepId, validateStep, type WizardValues } from "./schema";
+import {
+	EMPTY_VALUES,
+	type FieldErrors,
+	PORT_ROLES,
+	STEP_LABELS,
+	STEPS,
+	type StepContext,
+	type StepId,
+	settingKey,
+	validateStep,
+	type WizardValues,
+} from "./schema";
 import { AccessStep, GameStep, HostStep, ReviewStep, SettingsStep } from "./steps";
 import { useDraft } from "./useDraft";
 import classes from "./Wizard.module.css";
@@ -65,6 +76,20 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 		enabled: Boolean(values.gameId),
 		placeholderData: keepPreviousData,
 	});
+
+	// Required settings start as real values, once per answer so that a field the user clears stays empty
+	const settings = options.isPlaceholderData ? undefined : options.data?.settings;
+	const [filled, setFilled] = useState<typeof settings>(undefined);
+	if (settings !== filled) {
+		setFilled(settings);
+		const required = settings?.filter((setting) => setting.required) ?? [];
+		setValues((current) => ({
+			...current,
+			...Object.fromEntries(
+				required.filter((setting) => !current[settingKey(setting.name)]).map((setting) => [settingKey(setting.name), String(setting.default)]),
+			),
+		}));
+	}
 
 	const context = useMemo<StepContext>(
 		() => ({

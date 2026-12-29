@@ -192,7 +192,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             max: MEMORY_MB.1,
             default: 1024,
             required: true,
-            advanced: true,
+            advanced: false,
         });
     }
     out

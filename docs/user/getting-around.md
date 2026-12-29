@@ -4,7 +4,7 @@ Audience: people who use Gameweaver
 
 ## Find your way
 
-- Navigation is on the left. The menu button at the top widens it to show labels
+- Navigation is on the left and stays in view while you scroll. The menu button at the top widens it to show labels
 - The top bar has the notification bell, the refresh button, your token balance (when [currency](currency.md) is on) and your avatar
 - Breadcrumbs above each page link back up
 - You see only the entries you may use

@@ -356,3 +356,24 @@ async fn limits_are_required_validated_pushed_and_checked_against_the_host() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_options_ask_for_initial_memory_outside_the_advanced_settings() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let path = format!("{SERVERS}/create-options?game_id={GAME}");
+        let (status, options) = send(&world, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{options}");
+        let settings = options["settings"].as_array().unwrap();
+        for name in ["max_players", "memory_max_mb", "memory_min_mb"] {
+            let setting = settings
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is asked for: {options}"));
+            assert_eq!(setting["required"], true, "{setting}");
+            assert_eq!(setting["advanced"], false, "{setting}");
+        }
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}

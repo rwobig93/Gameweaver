@@ -53,6 +53,27 @@ test.describe("app shell", () => {
 		expect(await page.locator("nav[aria-label='Main']").evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(150);
 	});
 
+	test("the navigation rail stays in view while the page scrolls and scrolls itself on a short window", async ({ page }) => {
+		await signedIn(page);
+		await page.setViewportSize({ width: 1280, height: 300 });
+		await page.goto("/");
+		const rail = page.getByRole("navigation", { name: "Main" });
+		await expect(rail).toBeVisible();
+		// Taller than the window, whatever the page holds
+		await page.locator("#main-content").evaluate((main) => {
+			(main as HTMLElement).style.minHeight = "2000px";
+		});
+		await page.mouse.wheel(0, 1500);
+		await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+		const box = await rail.boundingBox();
+		expect(box?.y).toBe(48);
+		expect(box?.height).toBe(252);
+		const last = rail.getByRole("link").last();
+		await last.focus();
+		await expect(last).toBeInViewport({ ratio: 1 });
+		expect(await rail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+	});
+
 	test("the overlay navigation opens and closes with the keyboard at 375px", async ({ page }) => {
 		await signedIn(page);
 		await page.setViewportSize({ width: 375, height: 700 });

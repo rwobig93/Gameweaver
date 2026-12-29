@@ -29,6 +29,13 @@ const OPTIONS: CreateOptions = {
 };
 const CREATED = { server: { id: "s1", version: 1 }, activity_id: "a1" } as unknown as CreateAccepted;
 const PASSWORD = crypto.randomUUID();
+// No pause between events, and text is pasted: per-key typing made the long walks time out on a busy runner
+let user: ReturnType<typeof userEvent.setup>;
+
+async function enter(field: HTMLElement, text: string): Promise<void> {
+	await user.clear(field);
+	await user.paste(text);
+}
 
 function renderWizard() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -42,20 +49,21 @@ function renderWizard() {
 }
 
 async function next(): Promise<void> {
-	await userEvent.click(screen.getByRole("button", { name: "Next" }));
+	await user.click(screen.getByRole("button", { name: "Next" }));
 }
 
 async function toAccess(): Promise<void> {
-	await userEvent.click(await screen.findByRole("radio", { name: /Minecraft/ }));
+	await user.click(await screen.findByRole("radio", { name: /Minecraft/ }));
 	await next();
-	await userEvent.click(await screen.findByRole("radio", { name: /Alpha/ }));
+	await user.click(await screen.findByRole("radio", { name: /Alpha/ }));
 	await next();
-	await userEvent.type(await screen.findByLabelText(/Max players/), "16");
+	await enter(await screen.findByLabelText(/Max players/), "16");
 	await next();
 }
 
 describe("CreateWizard", () => {
 	beforeEach(() => {
+		user = userEvent.setup({ delay: null });
 		sessionStorage.clear();
 		push.mockReset();
 		vi.spyOn(wizardApi, "games").mockResolvedValue([GAME]);
@@ -75,7 +83,7 @@ describe("CreateWizard", () => {
 
 	it("shows an unavailable host with its reason and does not let it be selected", async () => {
 		renderWizard();
-		await userEvent.click(await screen.findByRole("radio", { name: /Minecraft/ }));
+		await user.click(await screen.findByRole("radio", { name: /Minecraft/ }));
 		await next();
 		const beta = await screen.findByRole("radio", { name: /Beta/ });
 		expect(beta).toBeDisabled();
@@ -93,7 +101,7 @@ describe("CreateWizard", () => {
 			],
 		});
 		const { container } = renderWizard();
-		await userEvent.click(await screen.findByRole("radio", { name: /Minecraft/ }));
+		await user.click(await screen.findByRole("radio", { name: /Minecraft/ }));
 		await next();
 		expect(await screen.findByRole("radio", { name: /Alpha/ })).toHaveAccessibleDescription("Minecraft does not run on Windows");
 		expect(screen.getByRole("radio", { name: /Beta/ })).toHaveAccessibleDescription("Minecraft needs Linux, and this host has not reported its system yet");
@@ -101,16 +109,40 @@ describe("CreateWizard", () => {
 		expect(await axeViolations(container)).toEqual([]);
 	});
 
+	it("fills the required settings with their defaults as values, with initial memory in view", async () => {
+		const memory = { unit: "MB", min: 64, max: 8192, required: true, advanced: false };
+		vi.spyOn(wizardApi, "options").mockResolvedValue({
+			...OPTIONS,
+			settings: [
+				...OPTIONS.settings,
+				{ ...memory, name: "memory_max_mb", label: "Memory limit", default: 2048 },
+				{ ...memory, name: "memory_min_mb", label: "Initial memory", default: 1024 },
+			],
+		});
+		renderWizard();
+		await user.click(await screen.findByRole("radio", { name: /Minecraft/ }));
+		await next();
+		await user.click(await screen.findByRole("radio", { name: /Alpha/ }));
+		await next();
+		expect(await screen.findByLabelText(/Max players/)).toHaveValue("20");
+		expect(screen.getByLabelText(/Memory limit/)).toHaveValue("2048");
+		expect(screen.getByLabelText(/Initial memory/)).toHaveValue("1024");
+		expect(screen.queryByText("Advanced")).not.toBeInTheDocument();
+		await user.clear(screen.getByLabelText(/Initial memory/));
+		await next();
+		expect(await screen.findByRole("alert")).toHaveTextContent("Enter initial memory");
+	});
+
 	it("walks every step and creates and starts the server", async () => {
 		const create = vi.spyOn(wizardApi, "create").mockResolvedValue(CREATED);
 		const start = vi.spyOn(wizardApi, "start").mockResolvedValue();
 		renderWizard();
 		await toAccess();
-		await userEvent.type(await screen.findByLabelText("Server name"), "  Survival ");
-		await userEvent.type(screen.getByLabelText("Join password"), PASSWORD);
+		await enter(await screen.findByLabelText("Server name"), "  Survival ");
+		await enter(screen.getByLabelText("Join password"), PASSWORD);
 		await next();
-		await userEvent.click(await screen.findByLabelText(/I accept the end user license agreement/));
-		await userEvent.click(screen.getByRole("button", { name: "Create and start" }));
+		await user.click(await screen.findByLabelText(/I accept the end user license agreement/));
+		await user.click(screen.getByRole("button", { name: "Create and start" }));
 		await waitFor(() => expect(push).toHaveBeenCalledWith("/servers/s1?tab=activity"));
 		expect(create).toHaveBeenCalledTimes(1);
 		const [body, key] = create.mock.calls[0] ?? [];
@@ -124,9 +156,9 @@ describe("CreateWizard", () => {
 		const create = vi.spyOn(wizardApi, "create").mockResolvedValue(CREATED);
 		renderWizard();
 		await toAccess();
-		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
+		await enter(await screen.findByLabelText("Server name"), "Survival");
 		await next();
-		await userEvent.click(await screen.findByRole("button", { name: "Create" }));
+		await user.click(await screen.findByRole("button", { name: "Create" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Accept the end user license agreement");
 		expect(create).not.toHaveBeenCalled();
 	});
@@ -136,11 +168,11 @@ describe("CreateWizard", () => {
 		const create = vi.spyOn(wizardApi, "create").mockReturnValue(new Promise((resolve) => (release = resolve)));
 		renderWizard();
 		await toAccess();
-		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
+		await enter(await screen.findByLabelText("Server name"), "Survival");
 		await next();
-		await userEvent.click(await screen.findByLabelText(/I accept the end user license agreement/));
+		await user.click(await screen.findByLabelText(/I accept the end user license agreement/));
 		const button = screen.getByRole("button", { name: "Create" });
-		await userEvent.dblClick(button);
+		await user.dblClick(button);
 		expect(create).toHaveBeenCalledTimes(1);
 		release(CREATED);
 		await waitFor(() => expect(push).toHaveBeenCalled());
@@ -149,8 +181,8 @@ describe("CreateWizard", () => {
 	it("restores the step and values after a refresh without the passwords", async () => {
 		const first = renderWizard();
 		await toAccess();
-		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
-		await userEvent.type(screen.getByLabelText("Join password"), PASSWORD);
+		await enter(await screen.findByLabelText("Server name"), "Survival");
+		await enter(screen.getByLabelText("Join password"), PASSWORD);
 		expect(JSON.stringify({ ...sessionStorage })).not.toContain(PASSWORD);
 		first.unmount();
 
@@ -165,10 +197,10 @@ describe("CreateWizard", () => {
 		vi.spyOn(wizardApi, "create").mockRejectedValue(new ApiError(409, "ports_exhausted", "no free ports are left", "r1"));
 		renderWizard();
 		await toAccess();
-		await userEvent.type(await screen.findByLabelText("Server name"), "Survival");
+		await enter(await screen.findByLabelText("Server name"), "Survival");
 		await next();
-		await userEvent.click(await screen.findByLabelText(/I accept the end user license agreement/));
-		await userEvent.click(screen.getByRole("button", { name: "Create" }));
+		await user.click(await screen.findByLabelText(/I accept the end user license agreement/));
+		await user.click(screen.getByRole("button", { name: "Create" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no free ports are left");
 		expect(screen.getByRole("button", { name: "Create" })).toBeEnabled();
 	});
