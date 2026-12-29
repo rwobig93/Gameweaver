@@ -10,7 +10,9 @@
 //!
 //! The first step must be the document's root element. Missing elements and attributes are
 //! created (an empty document gets an XML declaration and the new root). Elements with child
-//! elements cannot take character data; that is a conflict, never an overwrite.
+//! elements cannot take character data; that is a conflict, never an overwrite. A merge refuses
+//! items that set the text of an element and put another element into it, because the next apply
+//! would meet that conflict.
 //!
 //! The document is edited in place by byte range, so the declaration, comments, processing
 //! instructions, CDATA outside the edited elements, attribute order, quoting and whitespace of
@@ -19,12 +21,14 @@
 //! references) and written without escaping again.
 //!
 //! The engine refuses documents with a DTD, so no entity is ever declared or expanded, and
-//! limits depth and element count.
+//! limits depth and element count. A document with more than one byte order mark is refused, and
+//! so is a result the engine could not read again.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
-use super::{Format, FormatError, Mode, check_size, prepare};
+use super::{Format, FormatError, Mode, Overlap, Place, check_size, nested, prepare};
+use crate::model::{ConfigItem, ItemId};
 use crate::placeholders::RenderedItem;
 
 /// The XML engine.
@@ -47,19 +51,69 @@ impl Format for Xml {
             Some(rest) => (true, rest),
             None => (false, existing),
         };
+        // The XML reader drops a leading mark itself, which would shift every byte range.
+        if body.starts_with('\u{feff}') {
+            return Err(parse_error("more than one byte order mark"));
+        }
+        let targets = items
+            .iter()
+            .map(|item| Target::of(&item.id))
+            .collect::<Result<Vec<_>, _>>()?;
+        if mode == Mode::Merge {
+            check_repeatable(items, &targets)?;
+        }
         let mut text = body.to_owned();
-        for item in items {
-            let target = Target::of(item)?;
-            let value = checked_value(item, &target)?;
+        for (item, target) in items.iter().zip(&targets) {
+            let value = checked_value(item, target)?;
             let tree = Tree::parse(&text)?;
-            tree.edit(&mut text, &target, value, &item.id.to_string())?;
+            tree.edit(&mut text, target, value, &item.id.to_string())?;
             check_size(text.len())?;
         }
-        if items.is_empty() {
-            Tree::parse(&text)?;
-        }
-        Ok(if bom { format!("\u{feff}{text}") } else { text })
+        Tree::parse(&text)?;
+        let out = if bom { format!("\u{feff}{text}") } else { text };
+        check_size(out.len())?;
+        Ok(out)
     }
+}
+
+/// The places `targets` set, for [`nested`]: only an item without an attribute sets the text.
+fn places<'a>(targets: impl Iterator<Item = (usize, &'a Target)>) -> Vec<Place<'a>> {
+    targets
+        .map(|(index, target)| Place {
+            index,
+            steps: &target.steps,
+            whole: target.attr.is_none(),
+        })
+        .collect()
+}
+
+fn check_repeatable(items: &[RenderedItem], targets: &[Target]) -> Result<(), FormatError> {
+    match nested(&places(targets.iter().enumerate())).first() {
+        Some((_, high)) => Err(FormatError::Conflict {
+            item: items[high.index].id.to_string(),
+            reason: "another item puts an element into the one it sets the text of".to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// See [`super::overlaps`].
+pub(super) fn overlaps(items: &[ConfigItem]) -> Vec<Overlap> {
+    let targets: Vec<(usize, Target)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| Some((index, Target::of(&item.id()).ok()?)))
+        .collect();
+    nested(&places(targets.iter().map(|(i, t)| (*i, t))))
+        .into_iter()
+        .map(|(low, high)| Overlap {
+            item: low.index,
+            reason: format!(
+                "item `{}` sets the text of an element this item is in; a merge refuses both",
+                items[high.index].id()
+            ),
+        })
+        .collect()
 }
 
 /// A parsed locator.
@@ -69,15 +123,15 @@ struct Target {
 }
 
 impl Target {
-    fn of(item: &RenderedItem) -> Result<Self, FormatError> {
+    fn of(id: &ItemId) -> Result<Self, FormatError> {
         let bad = |reason: &str| FormatError::Locator {
-            item: item.id.to_string(),
+            item: id.to_string(),
             reason: reason.to_owned(),
         };
-        let joined = match (item.id.path.is_empty(), item.id.key.is_empty()) {
-            (_, true) => item.id.path.clone(),
-            (true, false) => item.id.key.clone(),
-            (false, false) => format!("{}/{}", item.id.path, item.id.key),
+        let joined = match (id.path.is_empty(), id.key.is_empty()) {
+            (_, true) => id.path.clone(),
+            (true, false) => id.key.clone(),
+            (false, false) => format!("{}/{}", id.path, id.key),
         };
         let joined = joined.strip_prefix('/').unwrap_or(&joined);
         let mut parts: Vec<&str> = joined.split('/').collect();

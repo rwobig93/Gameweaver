@@ -28,11 +28,32 @@ fn text(alphabet: &'static str) -> impl Strategy<Value = String> {
     .prop_map(|chars| chars.into_iter().collect())
 }
 
+/// The blanks `str::trim` removes, a byte order mark, and the characters that make a line a
+/// section, a comment, a pair or two lines.
+const INI_MARKS: &str = " \t\u{b}\u{c}\u{85}\u{a0}\u{2028}\u{3000}\u{feff};#[]\"=\r";
+
+/// A name of up to four characters that is mostly letters, so most items are not refused.
+fn ini_name(letters: &'static str) -> impl Strategy<Value = String> {
+    let letter = proptest::sample::select(letters.chars().collect::<Vec<_>>());
+    let mark = proptest::sample::select(INI_MARKS.chars().collect::<Vec<_>>());
+    proptest::collection::vec(prop_oneof![3 => letter, 1 => mark], 0..5)
+        .prop_map(|chars| chars.into_iter().collect())
+}
+
+/// `existing` behind up to two byte order marks; a file has at most one.
+fn with_marks(existing: impl Strategy<Value = String>) -> impl Strategy<Value = String> {
+    (
+        prop_oneof![4 => Just(0), 2 => Just(1), 1 => Just(2)],
+        existing,
+    )
+        .prop_map(|(marks, text)| "\u{feff}".repeat(marks) + &text)
+}
+
 fn ini_items() -> impl Strategy<Value = Vec<RenderedItem>> {
     let plain = proptest::collection::vec(
         (
-            "[A-Za-z]{0,3}",
-            "[A-Za-z+!.]{1,4}",
+            prop_oneof!["[A-Za-z]{0,3}", ini_name("sS")],
+            prop_oneof!["[A-Za-z+!.]{1,4}", ini_name("kK")],
             "[A-Za-z0-9=;# ]{0,6}",
             any::<bool>(),
         )
@@ -46,7 +67,12 @@ fn ini_items() -> impl Strategy<Value = Vec<RenderedItem>> {
 
 /// Sub-key and whole-tuple items on a few shared keys, with the delimiters of the tuple syntax.
 fn ini_tuple_items() -> impl Strategy<Value = Vec<RenderedItem>> {
-    let path = prop_oneof![3 => Just(String::new()), 3 => "[aAb]", 1 => "[a\"(),= ]{1,3}"];
+    let path = prop_oneof![
+        3 => Just(String::new()),
+        3 => "[aAb]",
+        1 => "[a\"(),= ]{1,3}",
+        1 => ini_name("aA"),
+    ];
     let value = prop_oneof![
         "[a1\"(),=\\\\ ]{0,6}",
         "\\((([aAb]=[1\" ]{0,2}|[x ]{0,1}),?){0,3}\\)",
@@ -58,53 +84,47 @@ fn ini_tuple_items() -> impl Strategy<Value = Vec<RenderedItem>> {
     )
 }
 
-/// `-` is left out: it appends to an array, so applying it twice appends twice by design.
-fn json_items() -> impl Strategy<Value = Vec<RenderedItem>> {
-    // Pointers none of which is a prefix of another, so no item can put a scalar in the way
-    // of a later one.
-    let pointers = ["/a/b", "/x/0", "/p", "/q/r", "/s~1t"];
-    let value = proptest::sample::select(
-        &[
-            "1",
-            "\"v\"",
-            "true",
-            "null",
-            "{}",
-            "[1,2]",
-            "{\"k\":1}",
-            "1.50",
-        ][..],
-    );
-    let nested =
-        proptest::collection::btree_map(0..pointers.len(), ("[a-z]{0,2}", value.clone()), 0..5)
-            .prop_map(move |map| {
-                map.into_iter()
-                    .map(|(i, (key, value))| {
-                        rendered(
-                            pointers[i].to_owned(),
-                            String::new(),
-                            key,
-                            value.to_owned(),
-                            false,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            });
-    let whole = value.prop_map(|value| {
-        vec![rendered(
-            String::new(),
-            String::new(),
-            String::new(),
-            value.to_owned(),
-            false,
-        )]
-    });
-    prop_oneof![4 => nested, 1 => whole]
+/// `depth` arrays inside each other.
+fn nested_arrays(depth: usize) -> String {
+    "[".repeat(depth) + &"]".repeat(depth)
 }
 
+/// Pointers of which some lead into the value of another, and values up to the depth limit.
+///
+/// `-` is left out: it appends to an array, so applying it twice appends twice by design.
+fn json_items() -> impl Strategy<Value = Vec<RenderedItem>> {
+    let pointer = prop_oneof![
+        8 => proptest::sample::select(
+            &["", "/a", "/a/b", "/a/b/c", "/x", "/x/0", "/x/1", "/p", "/q/r", "/s~1t"][..],
+        )
+        .prop_map(str::to_owned),
+        1 => (60_usize..66).prop_map(|tokens| "/a".repeat(tokens)),
+        1 => (60_usize..66).prop_map(|tokens| "/x".to_owned() + &"/0".repeat(tokens)),
+    ];
+    let value = prop_oneof![
+        8 => proptest::sample::select(
+            &["1", "\"v\"", "true", "null", "{}", "[]", "[1,2]", "{\"k\":1}", "{\"b\":{}}", "1.50"][..],
+        )
+        .prop_map(str::to_owned),
+        1 => (60_usize..68).prop_map(nested_arrays),
+        1 => (124_usize..130).prop_map(nested_arrays),
+    ];
+    let key = prop_oneof![3 => Just(String::new()), 1 => "[a-c]"];
+    proptest::collection::vec(
+        (pointer, key, value)
+            .prop_map(|(path, key, value)| rendered(path, String::new(), key, value, false)),
+        0..5,
+    )
+}
+
+/// Element paths of which some lead into the element another one sets the text of.
 fn xml_items() -> impl Strategy<Value = Vec<RenderedItem>> {
-    let path =
-        proptest::sample::select(&["a/b", "a/b[@x]", "a/c/@y", "a/c/d", "a[@z]", "a/e/f/g"][..]);
+    let path = proptest::sample::select(
+        &[
+            "a", "a/b", "a/b[@x]", "a/b/c", "a/b/c/@y", "a/c", "a/c/@y", "a/c/d", "a[@z]",
+            "a/e/f/g",
+        ][..],
+    );
     let value = proptest::sample::select(&["1", "x &amp; y", "&lt;t&gt;", "&#10;", ""][..]);
     proptest::collection::vec(
         (path, value).prop_map(|(path, value)| {
@@ -116,7 +136,7 @@ fn xml_items() -> impl Strategy<Value = Vec<RenderedItem>> {
                 false,
             )
         }),
-        0..6,
+        0..4,
     )
 }
 
@@ -177,34 +197,38 @@ fn assert_idempotent(
 
 proptest! {
     #[test]
-    fn ini_merge_is_idempotent(existing in prop_oneof![
+    fn ini_merge_is_idempotent(existing in with_marks(prop_oneof![
         text("[]=;#aAb+ \n\r"),
+        text("[sS]\nkK= \t\u{b}\u{85}\u{a0}\u{3000}\u{feff}\r"),
         text("[S]\nk=(aAb1\",) \\"),
         Just("[S]\nk=(a=1,b=\"x,y\")\n".to_owned()),
-    ], items in ini_items()) {
+    ]), items in ini_items()) {
         assert_idempotent(ContentType::Ini, &existing, &items)?;
     }
 
     #[test]
-    fn json_merge_is_idempotent(existing in prop_oneof![
+    fn json_merge_is_idempotent(existing in with_marks(prop_oneof![
         text("{}[]\":,01ab \n"),
+        Just(String::new()),
         Just("{\"a\":{\"b\":1},\"x\":[0]}".to_owned()),
         Just("{\"a\":[1],\"x\":{}}".to_owned()),
-    ], items in json_items()) {
+        (120_usize..130).prop_map(|depth| format!("{{\"x\":{}}}", nested_arrays(depth))),
+    ]), items in json_items()) {
         assert_idempotent(ContentType::Json, &existing, &items)?;
     }
 
     #[test]
-    fn xml_merge_is_idempotent(existing in prop_oneof![
+    fn xml_merge_is_idempotent(existing in with_marks(prop_oneof![
         text("<>/ab=\"'&;!-[]?cde\n"),
+        Just(String::new()),
         Just("<a><b x=\"1\"/><c>t</c></a>".to_owned()),
         Just("<?xml version=\"1.0\"?>\n<a z=\"0\"><!-- c --><b>1</b></a>".to_owned()),
-    ], items in xml_items()) {
+    ]), items in xml_items()) {
         assert_idempotent(ContentType::Xml, &existing, &items)?;
     }
 
     #[test]
-    fn raw_merge_is_idempotent(existing in text("ab \n\r"), items in raw_items()) {
+    fn raw_merge_is_idempotent(existing in with_marks(text("ab \n\r")), items in raw_items()) {
         assert_idempotent(ContentType::Raw, &existing, &items)?;
         if let Ok(merged) = formats::apply(ContentType::Raw, Some(&existing), &items, Mode::Merge) {
             let lines: Vec<&str> = merged.split(['\r', '\n']).collect();

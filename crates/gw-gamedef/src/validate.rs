@@ -9,6 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::formats;
 use crate::model::{
     ContentType, Definition, Interpreter, ItemPatch, LaunchStep, Os, PortRole, ProfileOverlay,
     QueryProtocol, ReadinessCheck, Resource, ResourceFile, ResourceType, SCHEMA_VERSION,
@@ -257,6 +258,8 @@ pub enum AdminReason {
 pub struct Validated {
     /// Reasons the document requires an admin; empty if any editor may write it.
     pub requires_admin: Vec<AdminReason>,
+    /// What a writer should be told about but that stops neither a write nor a start.
+    pub warnings: Vec<Issue>,
 }
 
 impl Validated {
@@ -269,6 +272,7 @@ impl Validated {
 #[derive(Default)]
 struct Collector {
     issues: Vec<Issue>,
+    warnings: Vec<Issue>,
     admin: Vec<AdminReason>,
 }
 
@@ -285,6 +289,7 @@ impl Collector {
         if self.issues.is_empty() {
             Ok(Validated {
                 requires_admin: self.admin,
+                warnings: self.warnings,
             })
         } else {
             Err(ValidationErrors {
@@ -614,6 +619,15 @@ fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
                 format!("item `{id}` repeats without duplicate_key on every entry"),
             );
         }
+    }
+    // Woven validates the stored definition before every start, so a set that only the next
+    // config apply refuses must not become an error here.
+    for overlap in formats::overlaps(res.content, &res.items) {
+        c.warnings.push(Issue {
+            location: format!("{loc}.items[{}]", overlap.item),
+            code: IssueCode::Conflict,
+            message: overlap.reason,
+        });
     }
 }
 

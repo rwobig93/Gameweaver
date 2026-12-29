@@ -1,10 +1,12 @@
 //! Path rules, launch and interpreter rules, admin flags, parsing and the JSON Schema export.
 
-#![allow(clippy::expect_used)]
+#![allow(clippy::expect_used, clippy::assert_is_empty)]
 
+use gw_gamedef::formats::{self, Mode};
 use gw_gamedef::{
-    AdminReason, Definition, IssueCode, ParseError, PathError, ProfileOverlay, definition_schema,
-    overlay_schema, validate_definition, validate_overlay, validate_relative_path,
+    AdminReason, ContentType, Definition, IssueCode, Os, ParseError, PathError, PlaceholderValues,
+    ProfileOverlay, build_launch, definition_schema, overlay_schema, render_resource,
+    validate_definition, validate_overlay, validate_relative_path,
 };
 
 #[test]
@@ -498,4 +500,89 @@ fn mod_specs_name_a_mod_root_and_a_real_workshop_app() {
             "{mods}: {found:?}"
         );
     }
+}
+
+fn config_definition(content: &str, items: &serde_json::Value) -> Definition {
+    serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "resources": [{
+            "key": "settings",
+            "kind": "config_file",
+            "content": content,
+            "path_linux": "settings.cfg",
+            "path_windows": "settings.cfg",
+            "load_existing": true,
+            "items": items,
+        }],
+        "launch": [{"key": "server", "executable": "bin/server"}],
+    }))
+    .expect("definition")
+}
+
+#[test]
+fn a_stored_profile_with_a_padded_section_starts_and_its_file_stops_growing() {
+    let def = config_definition(
+        "ini",
+        &serde_json::json!([{"category": " Server ", "key": "Motd", "value": "hi"}]),
+    );
+    let values = PlaceholderValues::default();
+    assert_eq!(
+        build_launch(&def, Os::Linux, &values)
+            .expect("starts")
+            .len(),
+        1
+    );
+
+    let items = render_resource(&def.resources[0], &values).expect("renders");
+    // What earlier versions left behind: the padded header, once per apply.
+    let mut file = "[ Server ]\nMotd=old\n\n[ Server ]\nMotd=old\n".to_owned();
+    for _ in 0..3 {
+        file = formats::apply(ContentType::Ini, Some(&file), &items, Mode::Merge).expect("applies");
+        assert_eq!(file, "[ Server ]\nMotd=hi\n\n[ Server ]\nMotd=hi\n");
+    }
+}
+
+#[test]
+fn items_in_each_others_way_warn_but_do_not_stop_a_start() {
+    let warned = |content: &str, items: serde_json::Value| {
+        let def = config_definition(content, &items);
+        assert!(build_launch(&def, Os::Linux, &PlaceholderValues::default()).is_ok());
+        validate_definition(&def)
+            .expect("valid")
+            .warnings
+            .into_iter()
+            .map(|w| w.location)
+            .collect::<Vec<_>>()
+    };
+    let json = |path: &str, value: &str| serde_json::json!({"path": path, "value": value});
+    let first = ["resources[0].items[0]"];
+    let second = ["resources[0].items[1]"];
+
+    assert_eq!(
+        warned("json", [json("/a/b", "1"), json("/a", "5")].into()),
+        first
+    );
+    assert_eq!(
+        warned("json", [json("/a/b", "1"), json("/a", "{}")].into()),
+        first
+    );
+    assert_eq!(
+        warned("json", [json("/a", "5"), json("/a/b", "1")].into()),
+        second
+    );
+    assert_eq!(
+        warned(
+            "json",
+            [json("/a", "{{gw.game_port}}"), json("/a/b", "1")].into()
+        ),
+        second
+    );
+    assert!(warned("json", [json("/a", "{}"), json("/a/b", "1")].into()).is_empty());
+    assert!(warned("json", [json("/a", "5"), json("/ab", "1")].into()).is_empty());
+
+    assert_eq!(
+        warned("xml", [json("a/b", "x"), json("a/b/c", "1")].into()),
+        second
+    );
+    assert!(warned("xml", [json("a/b", "x"), json("a/b/@c", "1")].into()).is_empty());
 }

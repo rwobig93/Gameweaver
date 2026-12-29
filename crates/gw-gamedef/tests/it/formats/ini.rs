@@ -235,3 +235,45 @@ fn a_palworld_option_tuple_keeps_nesting_and_quoted_commas() {
     );
     assert_eq!(merge(Ini, &merged, &items).unwrap(), merged);
 }
+
+#[test]
+fn a_padded_section_name_is_the_section_without_the_blanks() {
+    for name in [
+        "S ",
+        " S",
+        "S\t",
+        "S\u{b}",
+        "S\u{c}",
+        "S\u{85}",
+        "S\u{a0}",
+        "S\u{2028}",
+        "\u{3000}S",
+    ] {
+        let set = [item("", name, "k", "v")];
+        let first = merge(Ini, "[A]\nx=1\n", &set).unwrap();
+        assert_eq!(first, "[A]\nx=1\n\n[S]\nk=v\n", "{name:?}");
+        assert_eq!(merge(Ini, &first, &set).unwrap(), first, "{name:?}");
+        let merged = merge(Ini, "[ s ]\nk=old\n", &set).unwrap();
+        assert_eq!(merged, "[ s ]\nk=v\n", "{name:?}");
+    }
+    // Only the names differ, so both items set the same key and the last one counts.
+    let both = [item("", " S ", "k", "1"), item("", "S", "k", "2")];
+    assert_eq!(merge(Ini, "", &both).unwrap(), "[S]\nk=2\n");
+}
+
+#[test]
+fn a_blank_section_name_means_the_lines_before_the_first_section() {
+    let set = [item("", " \u{a0}", "k", "v")];
+    let first = merge(Ini, "a=1\n[S]\nk=x\n", &set).unwrap();
+    assert_eq!(first, "a=1\nk=v\n[S]\nk=x\n");
+    assert_eq!(merge(Ini, &first, &set).unwrap(), first);
+}
+
+#[test]
+fn a_section_that_is_there_twice_is_updated_and_kept() {
+    let existing = "[ S ]\nk=old\nmine=1\n\n[ S ]\nk=old\n";
+    let set = [item("", " S ", "k", "new")];
+    let first = merge(Ini, existing, &set).unwrap();
+    assert_eq!(first, "[ S ]\nk=new\nmine=1\n\n[ S ]\nk=new\n");
+    assert_eq!(merge(Ini, &first, &set).unwrap(), first);
+}

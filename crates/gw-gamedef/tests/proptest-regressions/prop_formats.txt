@@ -5,3 +5,6 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc ddfa39aa390f6f6a183c70efdc88998e3745b96cc534a6bfcdc967b5c5ecdfc5 # shrinks to existing = "\na\n\n\raaa", items = [RenderedItem { id: ItemId { path: "line:5", category: "", key: "" }, value: "<redacted>", duplicate_key: false }]
+cc 961755d40cb3eac09b10aaa55bf6cf2e24681f5f21f859ddc2f4f9107eb32414 # shrinks to existing = "", items = [RenderedItem { id: ItemId { path: "", category: " ", key: "." }, value: "<redacted>", duplicate_key: false }]
+cc ebcf4ce99948253cb432f0a6ffdbeb7ca3afe6c179dd8939c02fe3d3eccb857c # shrinks to existing = "", items = [RenderedItem { id: ItemId { path: "/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a", category: "", key: "" }, value: "<redacted>", duplicate_key: false }]
+cc 6b5e694bdeffd76d2159b193229bb5c74f5ac34968ebd143f59de022853777a1 # shrinks to existing = "\u{feff}\u{feff}", items = [RenderedItem { id: ItemId { path: "a", category: "", key: "" }, value: "<redacted>", duplicate_key: false }]

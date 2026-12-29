@@ -108,3 +108,36 @@ fn overwrite_and_empty_files_start_from_an_empty_object() {
     assert_eq!(out, "{\n  \"a\": 1\n}\n");
     assert_eq!(merge(Json, "  \n", &[]).unwrap(), "{}\n");
 }
+
+#[test]
+fn a_result_deeper_than_the_reader_accepts_is_refused() {
+    let nested = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);
+    let fits = [item("/a", "", "", &nested(127))];
+    let first = merge(Json, "", &fits).unwrap();
+    assert_eq!(merge(Json, &first, &fits).unwrap(), first);
+    assert!(matches!(
+        merge(Json, "", &[item("/a", "", "", &nested(128))]),
+        Err(FormatError::Value { .. })
+    ));
+}
+
+#[test]
+fn a_value_that_leaves_no_place_for_an_earlier_item_is_refused() {
+    let scalar_last = [item("/a/b", "", "", "1"), item("/a", "", "", "5")];
+    assert!(matches!(
+        merge(Json, "", &scalar_last),
+        Err(FormatError::Conflict { item, .. }) if item == "/a/b[]"
+    ));
+    // Every overwrite starts from an empty document, so the same set has one stable result.
+    let written = formats::apply(Json, None, &scalar_last, Mode::Overwrite).unwrap();
+    assert_eq!(written, "{\n  \"a\": 5\n}\n");
+
+    for repeatable in [
+        [item("/a", "", "", "{\"c\":2}"), item("/a/b", "", "", "1")],
+        [item("/a/b", "", "", "1"), item("/a", "", "", "{\"c\":2}")],
+        [item("/a/b", "", "", "1"), item("/a", "", "", "null")],
+    ] {
+        let first = merge(Json, "", &repeatable).unwrap();
+        assert_eq!(merge(Json, &first, &repeatable).unwrap(), first);
+    }
+}

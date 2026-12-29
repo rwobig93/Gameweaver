@@ -5,6 +5,8 @@
 //! unknown keys survive. Section and key names match without regard to case (Unreal reads them
 //! that way) and keep the casing the file already has.
 //!
+//! - Blanks around a section name are not part of it, in the file and in an item: `[ x ]` and
+//!   `[x]` are one section, and a blank name means the lines before the first section.
 //! - A key the file lacks is appended to its section; a missing section is appended to the file.
 //!   Keys before the first section belong to the empty category.
 //! - A non-duplicate item sets the value on every existing line of its key in the section.
@@ -77,6 +79,14 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
             reason: reason.to_owned(),
         };
         let ItemParts { category, key, sub } = ItemParts::of(item);
+        if category.contains(['[', ']', '\r', '\n']) {
+            return Err(locator_err(
+                "INI sections cannot contain brackets or line breaks",
+            ));
+        }
+        // A section name reads back without the blanks around it. Written with them it would never
+        // be found again and every apply would add the section once more.
+        let category = category.trim();
         let reads_back_as_other_line = key.starts_with(['[', ';', '#', '\u{feff}']);
         if key.is_empty()
             || key.contains(['=', '\r', '\n'])
@@ -85,11 +95,6 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
         {
             return Err(locator_err(
                 "INI keys are non-empty, without `=` or line breaks and do not start with `[`, `;`, `#` or a byte order mark",
-            ));
-        }
-        if category.contains(['[', ']', '\r', '\n']) {
-            return Err(locator_err(
-                "INI sections cannot contain brackets or line breaks",
             ));
         }
         if sub.contains(['=', ',', '(', ')', '"', '\r', '\n']) || sub.trim() != sub {

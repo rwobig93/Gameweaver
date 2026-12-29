@@ -120,3 +120,44 @@ fn bom_and_crlf_documents_keep_their_bytes() {
     let out = merge(Xml, doc, &[item("a/b", "", "", "2")]).unwrap();
     assert_eq!(out, "\u{feff}<a>\r\n  <b>2</b>\r\n</a>\r\n");
 }
+
+#[test]
+fn a_second_byte_order_mark_is_refused() {
+    let set = [item("a/b", "", "", "1")];
+    let two = "\u{feff}\u{feff}<a><b>0</b></a>";
+    assert!(matches!(
+        merge(Xml, two, &set),
+        Err(FormatError::Parse { .. })
+    ));
+    assert!(matches!(
+        merge(Xml, two, &[]),
+        Err(FormatError::Parse { .. })
+    ));
+    assert_eq!(
+        merge(Xml, "\u{feff}<a><b>0</b></a>", &set).unwrap(),
+        "\u{feff}<a><b>1</b></a>"
+    );
+}
+
+#[test]
+fn text_and_an_element_in_the_same_element_are_refused() {
+    for inner in ["a/b/c", "a/b/c[@x]", "a/b/c/d"] {
+        let set = [item("a/b", "", "", "x"), item(inner, "", "", "1")];
+        for existing in ["", "<a/>", "<a><b>y</b></a>"] {
+            assert!(
+                matches!(
+                    merge(Xml, existing, &set),
+                    Err(FormatError::Conflict { .. })
+                ),
+                "{inner} in {existing:?}"
+            );
+        }
+        // Every overwrite starts from an empty document and never meets its own result.
+        assert!(formats::apply(Xml, None, &set, Mode::Overwrite).is_ok());
+    }
+    let attribute = [item("a/b", "", "", "x"), item("a/b[@y]", "", "", "1")];
+    assert_eq!(
+        merge(Xml, "<a><b/></a>", &attribute).unwrap(),
+        "<a><b y=\"1\">x</b></a>"
+    );
+}

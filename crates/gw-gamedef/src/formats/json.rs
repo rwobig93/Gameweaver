@@ -5,13 +5,18 @@
 //! at the pointer. Missing objects along the pointer are created, `-` or an index equal to the
 //! array length appends to an array, and a scalar in the way is a conflict, never replaced.
 //!
+//! When a later item replaces a value that an earlier item sits in, a merge is refused unless the
+//! earlier item still fits into the new value, because the next apply starts from that file.
+//! A document nested deeper than the reader accepts is not written.
+//!
 //! The document is held as an ordered tree, so member order and numbers (`1.0`, `1e3`) of
 //! everything the items do not name are kept. The result is pretty-printed with 2-space indent
 //! and a final newline; string escapes may be normalized.
 
 use serde::de::IgnoredAny;
 
-use super::{Format, FormatError, Mode, check_size, prepare};
+use super::{Format, FormatError, Mode, Overlap, Place, check_size, nested, prepare};
+use crate::model::{ConfigItem, ItemId};
 use crate::placeholders::RenderedItem;
 
 /// The JSON engine.
@@ -45,14 +50,25 @@ impl Format for Json {
                 reason,
             })?
         };
+        let mut edits = Vec::with_capacity(items.len());
         for item in items {
             let id = item.id.to_string();
-            let tokens = pointer_tokens(item)?;
+            let tokens = pointer_tokens(&item.id)?;
             let value = parse_document(&item.value).map_err(|_| FormatError::Value {
                 item: id.clone(),
                 reason: "not a JSON value".to_owned(),
             })?;
-            set(&mut root, &tokens, value, &id)?;
+            if tokens.len() + value.depth() > MAX_DEPTH {
+                return Err(FormatError::Value {
+                    item: id,
+                    reason: "nested too deeply at this place".to_owned(),
+                });
+            }
+            set(&mut root, &tokens, value.clone(), &id)?;
+            edits.push((id, tokens, value));
+        }
+        if mode == Mode::Merge {
+            check_repeatable(&root, &edits)?;
         }
         let mut out = String::new();
         write_node(&root, 0, &mut out);
@@ -62,15 +78,97 @@ impl Format for Json {
     }
 }
 
-fn pointer_tokens(item: &RenderedItem) -> Result<Vec<String>, FormatError> {
+impl Node {
+    /// Levels of nesting, 1 for a scalar.
+    fn depth(&self) -> usize {
+        let below = match self {
+            Self::Array(elements) => elements.iter().map(Self::depth).max(),
+            Self::Object(members) => members.iter().map(|(_, m)| m.depth()).max(),
+            _ => None,
+        };
+        1 + below.unwrap_or(0)
+    }
+}
+
+/// Refuses items that the next apply could not set in `written`, the document they produced.
+fn check_repeatable(
+    written: &Node,
+    edits: &[(String, Vec<String>, Node)],
+) -> Result<(), FormatError> {
+    let places: Vec<Place<'_>> = edits
+        .iter()
+        .enumerate()
+        .map(|(index, (_, steps, _))| Place {
+            index,
+            steps,
+            whole: true,
+        })
+        .collect();
+    if nested(&places)
+        .iter()
+        .all(|(low, high)| high.index < low.index)
+    {
+        return Ok(());
+    }
+    let mut again = written.clone();
+    for (id, tokens, value) in edits {
+        set(&mut again, tokens, value.clone(), id).map_err(|_| FormatError::Conflict {
+            item: id.clone(),
+            reason: "another item replaces the value it sits in".to_owned(),
+        })?;
+    }
+    Ok(())
+}
+
+/// See [`super::overlaps`].
+pub(super) fn overlaps(items: &[ConfigItem]) -> Vec<Overlap> {
+    let pointers: Vec<(usize, Vec<String>)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| Some((index, pointer_tokens(&item.id()).ok()?)))
+        .collect();
+    let places: Vec<Place<'_>> = pointers
+        .iter()
+        .map(|(index, steps)| Place {
+            index: *index,
+            steps,
+            whole: true,
+        })
+        .collect();
+    nested(&places)
+        .into_iter()
+        .filter_map(|(low, high)| {
+            let upper = items[high.index].id();
+            let reason = if low.index < high.index {
+                format!("the later item `{upper}` replaces the value this item sits in")
+            } else if can_hold_items(items[high.index].value.as_str()) {
+                return None;
+            } else {
+                format!("item `{upper}` sets a value that cannot hold this item")
+            };
+            Some(Overlap {
+                item: low.index,
+                reason,
+            })
+        })
+        .collect()
+}
+
+/// Whether a value template is an object, an array or `null`. A leading `{{` is a placeholder.
+fn can_hold_items(template: &str) -> bool {
+    let value = template.trim_start();
+    value.starts_with(['{', '[', 'n']) && !value.starts_with("{{")
+}
+
+fn pointer_tokens(id: &ItemId) -> Result<Vec<String>, FormatError> {
     let bad = |reason: &str| FormatError::Locator {
-        item: item.id.to_string(),
+        item: id.to_string(),
         reason: reason.to_owned(),
     };
-    let mut pointer = item.id.path.clone();
-    if !item.id.key.is_empty() {
+    let mut pointer = id.path.clone();
+    if !id.key.is_empty() {
         pointer.push('/');
-        pointer.push_str(&item.id.key.replace('~', "~0").replace('/', "~1"));
+        pointer.push_str(&id.key.replace('~', "~0").replace('/', "~1"));
     }
     if pointer.is_empty() {
         return Ok(Vec::new());

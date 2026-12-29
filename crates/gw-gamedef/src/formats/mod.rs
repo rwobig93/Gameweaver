@@ -22,7 +22,9 @@ pub mod json;
 pub mod raw;
 pub mod xml;
 
-use crate::model::ContentType;
+use std::collections::HashMap;
+
+use crate::model::{ConfigItem, ContentType};
 use crate::placeholders::RenderedItem;
 
 /// Largest document the engine reads or produces, in bytes.
@@ -121,6 +123,57 @@ pub fn apply(
     format_for(content)
         .ok_or(FormatError::Unsupported(content))?
         .apply(existing, items, mode)
+}
+
+/// An item of a set whose place in the file lies below the place of another item of the set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Overlap {
+    /// Index of the item that sits below the other one.
+    pub item: usize,
+    /// What applying the set does with it.
+    pub reason: String,
+}
+
+/// The items of a resource that another item of the same resource gets in the way of.
+///
+/// These sets are refused when they are merged into a file and a second apply could not repeat
+/// the first, or the item never shows up in the file. Items with a locator the format refuses are
+/// left out.
+pub fn overlaps(content: ContentType, items: &[ConfigItem]) -> Vec<Overlap> {
+    match content {
+        ContentType::Json => json::overlaps(items),
+        ContentType::Xml => xml::overlaps(items),
+        _ => Vec::new(),
+    }
+}
+
+/// One place in a tree that an item sets.
+pub(crate) struct Place<'a> {
+    /// Index of the item.
+    pub index: usize,
+    /// Names from the root down.
+    pub steps: &'a [String],
+    /// Whether the item sets the whole value at `steps` and not only a part such as an attribute.
+    pub whole: bool,
+}
+
+/// Pairs of places where the first lies strictly below the second, which an item sets as a whole:
+/// one pair for each lower place, with the nearest upper one, and of equal ones the last.
+pub(crate) fn nested<'a>(places: &'a [Place<'a>]) -> Vec<(&'a Place<'a>, &'a Place<'a>)> {
+    let whole: HashMap<&[String], &Place<'_>> = places
+        .iter()
+        .filter(|p| p.whole)
+        .map(|p| (p.steps, p))
+        .collect();
+    places
+        .iter()
+        .filter_map(|low| {
+            (0..low.steps.len())
+                .rev()
+                .find_map(|len| whole.get(&low.steps[..len]))
+                .map(|high| (low, *high))
+        })
+        .collect()
 }
 
 /// Common input checks: size and item count, and the existing text to start from.
