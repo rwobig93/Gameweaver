@@ -41,7 +41,7 @@ variables:
   # ci/image-pins.env; refresh with scripts/ci/pin-images.sh (docs/dev/ci.md#image-pinning).
   # image-pins:begin (generated from ci/image-pins.env by scripts/ci/pin-images.sh)
   PIPELINE_IMAGE_DIGEST: registry.gitlab.wobig.tech/public-registry/pipeline-web:1.4.0@sha256:153a9f53de06f9c950d8b350426c8156894aba612ee561668f4dc50191652ed3
-  DIND_IMAGE: docker:29.5.2-dind@sha256:6b9cd914eb9c6b342c040a49a27a5eb3804453bae6ecc90f7ff96133595a95e8
+  DIND_IMAGE: docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   FUZZ_IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
   PLAYWRIGHT_IMAGE: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe

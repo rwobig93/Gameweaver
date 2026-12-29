@@ -25,7 +25,7 @@ Every exported function, component, hook, type and constant of `web/src` carries
 
 ## Why TypeScript 6
 
-typescript-eslint 8.76.0 declares the peer range `typescript >=4.8.4 <6.1.0`, so TypeScript stays on 6.0.x until typescript-eslint supports 7. `pnpm why typescript` must show only 6.0.x.
+The peer ranges of two tools exclude TypeScript 7: typescript-eslint declares `>=4.8.4 <6.1.0` (8.76.0 as pinned, and the latest 8.79.0) and openapi-typescript 7.13.0 declares `^5.x`. TypeScript stays on 6.0.x until both accept 7. `pnpm why typescript` must show only 6.0.x.
 
 ## Peer override
 
@@ -46,7 +46,7 @@ Configured in `web/pnpm-workspace.yaml` (pnpm 11+ names; `.npmrc` only carries r
 ## Pinned below latest
 
 - `@babel/core` and `@babel/runtime` 7.29.19, `@babel/plugin-transform-runtime` 7.29.18: the latest 7.29.20 was inside the release-age window; the plugin's peer range is `^7.29.0 || ^8.0.0-rc.1`
-- `typescript` is held at 6.0.3 although 7.0.2 exists (see above)
+- `typescript` is held at 6.0.3 although 7.1.2 exists (see above)
 
 ## Styling
 
