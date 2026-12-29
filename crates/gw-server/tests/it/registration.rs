@@ -6,9 +6,9 @@
 use crate::{auth_support, authz, harness, smtp};
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 use auth_support::{Call, Reply, password};
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case};
@@ -19,13 +19,16 @@ use gw_db::repo::secrets::SqlSecretRepo;
 use gw_db::repo::users::{SqlUserRepo, UserRepo, UserRow};
 use gw_server::auth::now;
 use gw_server::auth::password::MAX_PASSWORD_CHARS;
+use gw_server::auth::registration::Registrations;
 use gw_server::crypto::{self, KekLocator, SecretStore};
 use gw_server::email::{EmailService, OutboxOptions};
+use gw_server::error::ApiError;
 use gw_server::jobs::builtin::SessionCleanup;
 use gw_server::jobs::registry::JobDeps;
 use gw_server::jobs::{Job, JobContext, TokioClock};
 use gw_server::settings::{Settings, SettingsRegistry};
 use harness::with_each_backend;
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use smtp::{Behavior, FakeSmtp, Received};
 use tokio_util::sync::CancellationToken;
@@ -477,21 +480,26 @@ async fn a_taken_name_or_address_answers_alike_and_mails_no_existing_account() {
         assert_eq!(rig.mails().await.len(), 1);
         let before = rig.usernames().await;
 
-        let ask = |ip: u8, username: &'static str, email: &'static str| {
-            let (rig, secret) = (&rig, password());
-            async move {
-                let started = Instant::now();
-                let reply = rig.register(ip, username, email, &secret).await;
-                (reply, started.elapsed())
-            }
+        // The answer takes as long for a taken name because it is sent before any lookup:
+        // `request` is not async, so it has no way to wait for the database.
+        let _: fn(
+            &Registrations<'static>,
+            &str,
+            &str,
+            &SecretString,
+            IpAddr,
+        ) -> Result<(), ApiError> = Registrations::request;
+
+        let ask = async |ip: u8, username: &str, email: &str| {
+            rig.register(ip, username, email, &password()).await
         };
-        let (fresh, fresh_time) = ask(42, "fay", "fay@example.com").await;
-        let (taken_name, taken_time) = ask(43, "carol", "other@example.com").await;
-        let (taken_mail, _) = ask(44, "gina", "carol@example.com").await;
-        let (both, _) = ask(45, "Carol", "Carol@Example.com").await;
-        let (unconfirmed, _) = ask(46, "hank", "bob@example.com").await;
-        let (pending_mail, _) = ask(47, "iris", "dora@example.com").await;
-        let (pending_name, _) = ask(48, "dora", "jill@example.com").await;
+        let fresh = ask(42, "fay", "fay@example.com").await;
+        let taken_name = ask(43, "carol", "other@example.com").await;
+        let taken_mail = ask(44, "gina", "carol@example.com").await;
+        let both = ask(45, "Carol", "Carol@Example.com").await;
+        let unconfirmed = ask(46, "hank", "bob@example.com").await;
+        let pending_mail = ask(47, "iris", "dora@example.com").await;
+        let pending_name = ask(48, "dora", "jill@example.com").await;
         for reply in [
             &taken_name,
             &taken_mail,
@@ -504,10 +512,6 @@ async fn a_taken_name_or_address_answers_alike_and_mails_no_existing_account() {
             assert_eq!(reply.body, fresh.body);
         }
         assert_eq!(fresh.status, StatusCode::ACCEPTED);
-        assert!(
-            fresh_time.abs_diff(taken_time) < Duration::from_millis(250),
-            "{fresh_time:?} {taken_time:?}"
-        );
 
         // Only the free name and address got an account and an email.
         let mails = rig.mails().await;
