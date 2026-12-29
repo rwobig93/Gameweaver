@@ -7,6 +7,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod fuzz_corpus;
 mod lifecycle;
 mod prop_ipc;
 mod restart;

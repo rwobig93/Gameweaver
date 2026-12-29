@@ -4,6 +4,7 @@
 //! dependencies link once. Filter by module path, e.g. `cargo nextest run -p <crate> <module>::`.
 
 mod archive;
+mod fuzz_corpus;
 mod paths;
 mod prop_archive;
 mod prop_paths;

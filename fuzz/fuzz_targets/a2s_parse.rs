@@ -2,6 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| {
-    gw_query::fuzz::a2s_parse(data);
-});
+#[path = "../checks/a2s_parse.rs"]
+mod check;
+
+fuzz_target!(|data: &[u8]| check::check(data));

@@ -3,7 +3,8 @@
 #
 # Default (fast, run before every push; target 5 minutes or less with warm caches): checks only
 # what changed against the merge base with origin/develop, in an uncapped container using every
-# host core. Changed paths map to crates through cargo metadata.
+# host core. Changed paths map to crates through cargo metadata; the checks and seeds of the fuzz
+# targets (fuzz/checks/, fuzz/corpus/) map to the crates whose tests replay them.
 #   - cargo fmt --check of the changed crates (the whole workspace when rustfmt.toml or
 #     rust-toolchain.toml changed or a Rust file lies outside every crate)
 #   - clippy (all targets, -D warnings, --locked) for the changed crates; the whole workspace when
@@ -210,11 +211,25 @@ workspace_crates() {
         }' "$GW_ROOT"
 }
 
+# Prints the directories of the crates whose tests replay a changed fuzz check or seed: their
+# tests/it/fuzz_corpus.rs includes the check by its path.
+fuzz_replay_dirs() {
+    local file="$1" name test
+    case "$file" in
+        fuzz/checks/*.rs) name="$(basename "$file" .rs)" ;;
+        fuzz/corpus/*/*) name="${file#fuzz/corpus/}" name="${name%%/*}" ;;
+        *) return 0 ;;
+    esac
+    for test in crates/*/tests/it/fuzz_corpus.rs; do
+        if grep -qF "/fuzz/checks/$name.rs\"" "$test"; then echo "${test%/tests/it/fuzz_corpus.rs}"; fi
+    done
+}
+
 # Splits the changed files into the fast-mode scope: sets changed_crates (names), wide (1 when a
 # workspace-wide Rust file changed), manifests (1 when dependencies or deny rules may have
 # changed), rust, docs and web (1 when that area changed).
 classify_changes() {
-    local file name dir crate_list in_crate
+    local file name dir crate_list in_crate replay_dirs
     changed_crates=() wide=0 manifests=0 rust=0 docs=0 web=0 fmt_all=0
     crate_list="$(workspace_crates)"
     for file in "${changed[@]}"; do
@@ -232,8 +247,9 @@ classify_changes() {
             *.rs) rust=1 ;;
         esac
         in_crate=0
+        replay_dirs=" $(fuzz_replay_dirs "$file" | tr '\n' ' ')"
         while read -r name dir; do
-            if [[ "$file" == "$dir"/* ]]; then
+            if [[ "$file" == "$dir"/* ]] || [[ "$replay_dirs" == *" $dir "* ]]; then
                 rust=1 in_crate=1
                 [[ " ${changed_crates[*]-} " == *" $name "* ]] || changed_crates+=("$name")
             fi

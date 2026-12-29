@@ -2,6 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| {
-    gw_query::fuzz::slp_parse(data);
-});
+#[path = "../checks/slp_parse.rs"]
+mod check;
+
+fuzz_target!(|data: &[u8]| check::check(data));

@@ -5,6 +5,7 @@
 
 mod adversarial;
 mod download;
+mod fuzz_corpus;
 mod prop_manifest;
 mod records;
 mod swap;

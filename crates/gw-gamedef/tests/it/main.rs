@@ -5,6 +5,7 @@
 //! dependencies link once. Filter by module path, e.g. `cargo nextest run -p <crate> <module>::`.
 
 mod formats;
+mod fuzz_corpus;
 mod hostile_definitions;
 mod launch_steps;
 mod minecraft;

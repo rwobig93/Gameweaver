@@ -82,6 +82,7 @@ just ci-ready --full [--runs N] [--cpus N] [--memory SIZE] [--codegen] [--window
 | Root `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` or `.config/` | Clippy for the whole workspace; fmt for the whole workspace only when `rustfmt.toml` or `rust-toolchain.toml` changed; cargo-deny when a manifest, the lockfile or `deny.toml` changed. Tests run only for crates that changed themselves: a whole-workspace test run is far over the budget and the pipeline covers it |
 | Anything | The structure check (`check-structure.sh`) and the spelling check (`check-spelling.sh`), on the host |
 | Markdown, `docs/` or `web/` | The docs link check (`check-docs.sh`), on the host |
+| `fuzz/checks/` or `fuzz/corpus/` | The same as a change in the crates whose `fuzz_corpus::` tests replay that target; `fuzz/checks/replay.rs` counts for all of them |
 | A docs file a `docs_sync` test reads (`docs/dev/protocol.md`, `realtime.md`, `database.md`, `docs/user/configuration.md`, `permissions.md` for `gw-server`; `docs/dev/woven.md` for `gw-woven`) | That crate's `docs_sync` tests alone, unless the crate itself changed (its full test run covers them). Other docs changes build no test binary. The mapping is `docs_sync_files` in `ci-ready.sh`; keep it in step with the tests |
 | `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume); they run in the background while the Rust stages run, so a slow Rust stage cannot hide the web result |
 
@@ -220,11 +221,11 @@ async fn start_allow_deny_and_hide() {
 
 ## Windows packaging tests
 
-`just test-windows-packaging` runs `scripts/ci/test-windows-packaging.ps1` on Windows without elevation: the install script helpers, the zip packaging against a fake release and, when `openssl` is available, the pinned HTTPS client against a local TLS 1.3 server. The `test:windows-packaging` job runs it on merge requests and protected branches with `GW_REQUIRE_TLS_CASES=1`, so a runner without openssl fails the job instead of skipping the pinned client cases. See [windows-packaging.md](windows-packaging.md). Service registration, ACLs and real installs are owner checks because they need an elevated session.
+`just test-windows-packaging` runs `scripts/ci/test-windows-packaging.ps1` on Windows without elevation: the install script helpers, the zip packaging against a fake release and, when `openssl` is available, the pinned HTTPS client against a local TLS 1.3 server. The `test:windows-packaging` job runs it on merge requests and protected branches with `GW_REQUIRE_TLS_CASES=1`, so a runner without openssl fails the job instead of skipping the pinned client cases. See [windows-packaging.md](windows-packaging.md). Service registration, ACLs and real installs have no automated test because they need an elevated session.
 
 ## Linux packaging tests
 
-`scripts/ci/test-install-scripts.sh` tests `install.sh`, `uninstall.sh` and `package-tarball.sh` without root, systemd or a network (installs go under a prefix, the registry download is stubbed and server mode runs against a local `openssl s_server`). Run it on Ubuntu 24.04 (dash, mawk) as shown in [linux-packaging.md](linux-packaging.md#tests). The pipeline runs it as `test:install-scripts` in a pinned Ubuntu 24.04 container with openssl and curl installed and `GW_REQUIRE_TLS_CASES=1` (a missing tool fails the job instead of skipping the CA pinning cases). `scripts/ci/test-nfpm-packages.sh` runs as a chain of plain-container jobs: `test:nfpm-keys` (Fedora, throwaway rpm keys), `test:nfpm-build` (pipeline image, nfpm), `test:nfpm-deb` (Ubuntu) and `test:nfpm-rpm` (Fedora); the packages travel as 1 hour artifacts. `scripts/ci/tests/check-environment-scope.sh` (job `test:ci-script-fixtures`) breaks one rule of the production environment guard per case and expects the guard to refuse it. Real installs, updates and rollbacks are owner checks because they need root and systemd.
+`scripts/ci/test-install-scripts.sh` tests `install.sh`, `uninstall.sh` and `package-tarball.sh` without root, systemd or a network (installs go under a prefix, the registry download is stubbed and server mode runs against a local `openssl s_server`). Run it on Ubuntu 24.04 (dash, mawk) as shown in [linux-packaging.md](linux-packaging.md#tests). The pipeline runs it as `test:install-scripts` in a pinned Ubuntu 24.04 container with openssl and curl installed and `GW_REQUIRE_TLS_CASES=1` (a missing tool fails the job instead of skipping the CA pinning cases). `scripts/ci/test-nfpm-packages.sh` runs as a chain of plain-container jobs: `test:nfpm-keys` (Fedora, throwaway rpm keys), `test:nfpm-build` (pipeline image, nfpm), `test:nfpm-deb` (Ubuntu) and `test:nfpm-rpm` (Fedora); the packages travel as 1 hour artifacts. `scripts/ci/tests/check-environment-scope.sh` (job `test:ci-script-fixtures`) breaks one rule of the production environment guard per case and expects the guard to refuse it. Real installs, updates and rollbacks have no automated test because they need root and systemd.
 
 `scripts/ci/tests/publish-release.sh` and `scripts/ci/tests/github.sh` (job `release:test-publish`) test the release scripts without a network beyond 127.0.0.1 and with throwaway keys and tokens:
 
@@ -285,7 +286,7 @@ When you add a command kind, topic, setting, verb, table or handler, add its row
 
 ## Fuzzing and property tests
 
-Parsers and validators that take untrusted input are covered twice: property tests that run with every `test:rust`, and cargo-fuzz targets that run on the schedule. Both assert intent where an oracle exists (round trips, confinement, rejection of hostile input, idempotence) and not only that nothing panics.
+Parsers and validators that take untrusted input are covered by property tests, which run with every `test:rust`, and by cargo-fuzz targets, which run on the schedule. The committed seeds of the fuzz targets are replayed with every `test:rust` too. Both assert intent where an oracle exists (round trips, confinement, rejection of hostile input, idempotence) and not only that nothing panics.
 
 | Target | Property tests | Fuzz targets |
 | --- | --- | --- |
@@ -293,7 +294,7 @@ Parsers and validators that take untrusted input are covered twice: property tes
 | Runtime IPC frames (`gw-shim::protocol`, used by Woven and the shim) | `gw-shim` `prop_ipc::` (round trip, truncation, size cap, handshake proofs) | `shim_ipc_frame` |
 | Definitions, overlays, layer resolution (`gw-gamedef`) | `prop_definitions::` (confined paths in validated documents, highest layer wins) | `gamedef_parse_validate` |
 | Placeholders (`gw-gamedef`) | `placeholders::` (escaping per format) | `placeholder_render` |
-| INI, XML, JSON and raw merge (`gw-gamedef`) | `prop_formats::` (applying twice equals applying once) | `config_merge` |
+| INI, XML, JSON and raw merge (`gw-gamedef`) | `prop_formats::` (applying twice equals applying once, for names with blanks and byte order marks, deep JSON and items in each other's way) | `config_merge` |
 | `validate_relative`, `Confined` (`gw-common`) | `prop_paths::` (oracle on accepted paths, nothing created outside a root with a planted link) | `paths_validate` |
 | Archive extraction (`gw-common`) | `prop_archive::` (entry names confined, nothing left behind on failure) | `archive_extract` |
 | Update manifest, `keys.json`, signatures (`gw-update`, `gw-verify`) | `gw-update` `prop_manifest::`, `gw-verify` `prop_signature::` (no unsigned input is trusted, the checker agrees with the library) | `manifest_parse`, `update_verify` |
@@ -302,6 +303,19 @@ Parsers and validators that take untrusted input are covered twice: property tes
 | A2S and Minecraft query replies (`gw-query`) | `prop_parsers::` | `a2s_parse`, `slp_parse` |
 
 Run the property tests of a crate with `cargo nextest run -p <crate> prop_`. proptest keeps a failing case in a `*.proptest-regressions` file next to the test; commit it together with the fix.
+
+### Replay of the fuzz seeds
+
+The check of each fuzz target is a function in `fuzz/checks/<target>.rs`. Two callers include that file by path:
+
+- The target in `fuzz/fuzz_targets/<target>.rs`, which feeds it generated input
+- The `fuzz_corpus::` tests of the crate that owns the parser, which feed it every file in `fuzz/corpus/<target>/` on the normal toolchain and on every host
+
+A fixed crash therefore cannot come back unnoticed once its input is a seed. Run the replay of a crate with `cargo nextest run -p <crate> fuzz_corpus::`. `just ci-ready` maps a change in `fuzz/checks/` or `fuzz/corpus/` to the crates that replay it; in the pipeline `test:rust` always runs every crate.
+
+A build with the `test-keys` feature trusts the keys that signed the `update_verify` seeds. The replay in `gw-update` then checks that no changed content passes; the fuzz target, built with the release keys, checks that nothing passes.
+
+### Fuzz targets
 
 The fuzz targets live in `fuzz/`, a separate cargo workspace (the root workspace excludes it) because libFuzzer needs a nightly toolchain. `fuzz/rust-toolchain.toml` pins the nightly, `fuzz/Cargo.lock` the dependencies and `scripts/ci/fuzz.sh` the cargo-fuzz version.
 
@@ -313,9 +327,9 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 
 - Seeds are committed in `fuzz/corpus/<target>/` (small files built from the test fixtures); a run writes new inputs to `fuzz/work/`, which is not committed. Add a seed when a target needs a shape it cannot reach on its own.
 - The run uses the address sanitizer and needs a glibc host with a C++ compiler: libFuzzer crashes on musl, so `fuzz.sh` refuses to run on the default pipeline image or on Alpine. The pipeline job uses `FUZZ_IMAGE`; locally use a Linux or WSL host with `build-essential`, or `docker run --rm -it -v "$PWD":/src -w /src rust:1.100.1-bookworm bash scripts/ci/fuzz.sh run csr_parse`.
-- `fuzz:run` runs every target for 120 s on the scheduled pipeline, fails on the first crash and keeps `fuzz/artifacts/` for a week. Fuzz artifacts can hold hostile input: do not commit them. Minimize a crash with `cargo fuzz tmin`, fix the code and add the minimized input as a regression case in a unit or property test of the owning crate.
+- `fuzz:run` runs every target for 120 s on the scheduled pipeline, goes on after a crash, fails at the end with the names of the failed targets and keeps `fuzz/artifacts/` for a week. Fuzz artifacts can hold hostile input: do not commit them. Minimize a crash with `cargo fuzz tmin`, fix the code and add the minimized input as a seed in `fuzz/corpus/<target>/`, where the replay test picks it up.
 - `gw-update` has a `fuzzing` feature that exposes the unsigned manifest parser to the targets and property tests. It is enabled only through a dev-dependency and the fuzz crate, and `scripts/ci/assert-release-features.sh` fails a dist build that enables it.
-- A new parser of untrusted input needs a property test, and a fuzz target when it can run on arbitrary bytes: add `fuzz/fuzz_targets/<name>.rs`, a `[[bin]]` entry in `fuzz/Cargo.toml` and seeds.
+- A new parser of untrusted input needs a property test, and a fuzz target when it can run on arbitrary bytes: add the check in `fuzz/checks/<name>.rs`, the target in `fuzz/fuzz_targets/<name>.rs`, a `[[bin]]` entry in `fuzz/Cargo.toml`, seeds, and a test in the crate's `tests/it/fuzz_corpus.rs`.
 
 ## Pipeline jobs
 

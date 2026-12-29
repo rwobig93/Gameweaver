@@ -8,7 +8,8 @@
 #   build   compiles the targets without running them
 #   run     runs each target for FUZZ_SECONDS (default 120) starting from the committed seeds in
 #           fuzz/corpus/<target>; new inputs go to fuzz/work/corpus/<target> (not committed) and a
-#           crash is written to fuzz/artifacts/<target>/. The first crash stops the run and fails.
+#           crash is written to fuzz/artifacts/<target>/. A failed target does not stop the others: the
+#           run goes on, names every failed target at the end and exits with 1.
 #
 # Environment: FUZZ_SECONDS (time per target), FUZZ_SANITIZER (default `address`), CARGO_FUZZ_VERSION
 # (installed with --locked when the `cargo fuzz` subcommand is missing or another version). The
@@ -96,7 +97,8 @@ build_targets() {
 }
 
 run_targets() {
-    local target san work failed=0
+    local target san work
+    local -a failed=()
     san="$(sanitizer)"
     cd "$FUZZ_DIR"
     while IFS= read -r target; do
@@ -107,11 +109,13 @@ run_targets() {
             -max_total_time="$FUZZ_SECONDS" -max_len="$MAX_LEN" -rss_limit_mb="$RSS_LIMIT_MB" -timeout=10; then
             log_error "$target failed; artifacts are in fuzz/artifacts/$target/"
             log_error "reproduce: scripts/ci/fuzz.sh repro $target fuzz/artifacts/$target/<file>"
-            failed=1
-            break
+            failed+=("$target")
         fi
     done < <(resolve_targets "$@")
-    return "$failed"
+    if ((${#failed[@]})); then
+        log_error "failed targets: ${failed[*]}"
+        return 1
+    fi
 }
 
 repro_target() {

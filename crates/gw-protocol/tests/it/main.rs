@@ -4,5 +4,6 @@
 //! dependencies link once. Filter by module path, e.g. `cargo nextest run -p <crate> <module>::`.
 
 mod console;
+mod fuzz_corpus;
 mod launch;
 mod roundtrip;
