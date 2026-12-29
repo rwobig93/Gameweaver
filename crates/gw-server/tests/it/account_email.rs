@@ -5,9 +5,10 @@
 
 use crate::{auth_support, authz, harness, smtp};
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use auth_support::{Call, Reply, password};
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case};
@@ -16,10 +17,11 @@ use gw_db::Db;
 use gw_db::repo::roles::{ADMIN_ROLE_ID, OPERATOR_ROLE_ID, RoleRepo, SqlRoleRepo, VIEWER_ROLE_ID};
 use gw_db::repo::secrets::SqlSecretRepo;
 use gw_db::repo::users::{ResetTokenRow, SqlUserRepo, UserRepo, UserRow};
-use gw_server::auth::password_reset::EMAILED_RESET_TTL;
+use gw_server::auth::password_reset::{EMAILED_RESET_TTL, PasswordResets};
 use gw_server::auth::{OpaqueToken, now, timestamp};
 use gw_server::crypto::{self, KekLocator, SecretStore};
 use gw_server::email::{EmailService, OutboxOptions};
+use gw_server::error::ApiError;
 use gw_server::rbac::catalog::Verb;
 use gw_server::settings::{Settings, SettingsRegistry};
 use harness::with_each_backend;
@@ -290,30 +292,24 @@ async fn forgot_answers_alike_and_mails_only_a_verified_enabled_account() {
             .await
             .unwrap();
 
-        let timed = |ip: u8, email: &'static str| {
-            let rig = &rig;
-            async move {
-                let started = Instant::now();
-                let reply = rig
-                    .post("/api/v1/auth/forgot", ip, json!({ "email": email }))
-                    .await;
-                (reply, started.elapsed())
-            }
+        // The answer takes as long for an unknown address because it is sent before any lookup:
+        // `request` is not async, so it has no way to wait for the database.
+        let _: fn(&PasswordResets<'static>, &str, IpAddr) -> Result<(), ApiError> =
+            PasswordResets::request;
+
+        let forgot = async |ip: u8, email: &str| {
+            rig.post("/api/v1/auth/forgot", ip, json!({ "email": email }))
+                .await
         };
-        let (known, known_time) = timed(11, "alice@example.com").await;
-        let (unknown, unknown_time) = timed(12, "nobody@example.com").await;
-        let (unverified, _) = timed(13, "bob@example.com").await;
-        let (disabled, _) = timed(14, "carol@example.com").await;
-        let (shouting, _) = timed(15, "  ALICE@Example.com ").await;
+        let known = forgot(11, "alice@example.com").await;
+        let unknown = forgot(12, "nobody@example.com").await;
+        let unverified = forgot(13, "bob@example.com").await;
+        let disabled = forgot(14, "carol@example.com").await;
+        let shouting = forgot(15, "  ALICE@Example.com ").await;
         for reply in [&known, &unknown, &unverified, &disabled, &shouting] {
             assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
             assert_eq!(reply.body, known.body);
         }
-        let gap = known_time.abs_diff(unknown_time);
-        assert!(
-            gap < Duration::from_millis(250),
-            "{known_time:?} {unknown_time:?}"
-        );
 
         let mails = rig.mails().await;
         // The two requests for alice (one in other letters) are the only ones that send.

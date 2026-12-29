@@ -139,14 +139,19 @@ async fn connections_beyond_the_established_limit_are_dropped_and_slots_are_reus
         )
         .await;
 
-        let mut held = handshake(port, &config).await.unwrap();
         // The handshake completes on the client before the server decides; the server then
-        // drops the connection that has no slot.
+        // drops the connection that has no slot. Which of the two gets the slot is open, because
+        // each is served by its own task.
+        let mut held = handshake(port, &config).await.unwrap();
         let mut refused = handshake(port, &config).await.unwrap();
-        assert!(
-            ended_by_server(&mut refused).await,
-            "a second established connection was kept"
-        );
+        let (ended, first_ended) = tokio::select! {
+            ended = ended_by_server(&mut refused) => (ended, false),
+            ended = ended_by_server(&mut held) => (ended, true),
+        };
+        assert!(ended, "a second established connection was kept");
+        if first_ended {
+            std::mem::swap(&mut held, &mut refused);
+        }
         assert!(
             answer(&mut held).await.starts_with("HTTP/1.1 4"),
             "the connection within the limit stopped working"
