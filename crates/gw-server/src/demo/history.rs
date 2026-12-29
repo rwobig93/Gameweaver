@@ -562,7 +562,10 @@ impl<'a> History<'a> {
                 outcome: entry.outcome.to_owned(),
                 ip: Some(entry.ip.to_owned()),
                 request_id: None,
-                summary: entry.summary.to_owned(),
+                summary: match entry.setting {
+                    Some((key, ..)) => format!("changed setting {key}"),
+                    None => entry.summary.to_owned(),
+                },
                 changes: entry.setting.map(|(_, before, after)| {
                     format!(r#"{{"value":{{"before":{before},"after":{after}}}}}"#)
                 }),
