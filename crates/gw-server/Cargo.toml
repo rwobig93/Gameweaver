@@ -79,6 +79,9 @@ sd-notify.workspace = true
 gw-common.workspace = true
 windows-service.workspace = true
 
+[build-dependencies]
+winresource.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 # Swaps in the test-only release keys so the signed fixtures verify.

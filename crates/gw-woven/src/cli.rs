@@ -11,11 +11,22 @@ use clap::{Args, Parser, Subcommand};
 use crate::config::{ConfigSource, WovenConfig};
 use crate::conn::client::{self, ConnState, StatusRecord};
 use crate::conn::enroll::{Enrollment, Token, TokenSource};
+use crate::conn::tls::Validity;
 use crate::conn::{Identity, ListenerHttp, format_utc, renew, tls, unix_secs};
 use crate::keystore::{Keystore, KeystoreStatus, Principal};
 use crate::paths::WovenPaths;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Parts of TLS error texts that a certificate's dates cause: our own verification of a
+/// certificate, and the alert of a server that refuses the client certificate.
+const TLS_TIME_ERRORS: [&str; 5] = [
+    "certificate expired",
+    "certificate not valid yet",
+    "invalid peer certificate: Expired",
+    "invalid peer certificate: NotValidYet",
+    "CertificateExpired",
+];
 
 /// Gameweaver Woven host service.
 #[derive(Debug, Parser)]
@@ -172,10 +183,63 @@ impl Report {
     }
 }
 
+/// Judges certificate dates and TLS failures by the host clock, which may itself be wrong.
+struct ClockCheck {
+    now: SystemTime,
+}
+
+impl ClockCheck {
+    fn hint(&self) -> String {
+        let command = if cfg!(windows) {
+            "w32tm /query /status"
+        } else {
+            "timedatectl status"
+        };
+        format!(
+            "the host clock may be wrong (it reads {}); check it with `{command}`",
+            format_utc(unix_secs(self.now))
+        )
+    }
+
+    /// `error`, followed by the hint when certificate dates caused it.
+    fn explain(&self, error: String) -> String {
+        if TLS_TIME_ERRORS.iter().any(|part| error.contains(part)) {
+            format!("{error}; {}", self.hint())
+        } else {
+            error
+        }
+    }
+
+    /// Whether the client certificate is inside its validity window.
+    fn certificate(&self, validity: &Validity) -> Result<String, String> {
+        let until = format_utc(unix_secs(validity.not_after));
+        if self.now < validity.not_before {
+            Err(format!(
+                "not valid before {}; {}",
+                format_utc(unix_secs(validity.not_before)),
+                self.hint()
+            ))
+        } else if self.now < validity.not_after {
+            Ok(format!(
+                "valid until {until}; renewal due from {}",
+                format_utc(unix_secs(renew::due_at(validity)))
+            ))
+        } else {
+            Err(format!(
+                "expired {until}; {}; if the clock is right, enroll the host again with a new token",
+                self.hint()
+            ))
+        }
+    }
+}
+
 /// `diagnose`: paths, configuration, identity protection and server reachability. Prints
 /// fingerprints and paths only; key material is never read into the output.
 fn diagnose(location: &LocationArgs) -> anyhow::Result<()> {
     let mut report = Report::default();
+    let clock = ClockCheck {
+        now: SystemTime::now(),
+    };
     Report::line(
         "version",
         format_args!(
@@ -242,8 +306,10 @@ fn diagnose(location: &LocationArgs) -> anyhow::Result<()> {
 
     match (&keystore, status) {
         (Ok(store), Ok(KeystoreStatus::Enrolled)) => match Identity::load(store) {
-            Ok(identity) => diagnose_identity(&mut report, &identity, config.as_ref()),
-            Err(error) => report.check("client certificate", Err(error.to_string())),
+            Ok(identity) => diagnose_identity(&mut report, &identity, config.as_ref(), &clock),
+            Err(error) => {
+                report.check("client certificate", Err(clock.explain(error.to_string())));
+            }
         },
         _ => match config.as_ref().and_then(|c| c.server_url.as_deref()) {
             Some(url) => report.check("server reachable", probe(url)),
@@ -253,7 +319,11 @@ fn diagnose(location: &LocationArgs) -> anyhow::Result<()> {
             ),
         },
     }
-    diagnose_connection(&mut report, &paths.state_dir.join(client::STATUS_FILE_NAME));
+    diagnose_connection(
+        &mut report,
+        &paths.state_dir.join(client::STATUS_FILE_NAME),
+        &clock,
+    );
 
     if report.failures > 0 {
         bail!("{} check(s) failed", report.failures);
@@ -262,7 +332,12 @@ fn diagnose(location: &LocationArgs) -> anyhow::Result<()> {
 }
 
 /// The enrolled server, the certificate's validity and whether the server accepts it.
-fn diagnose_identity(report: &mut Report, identity: &Identity, config: Option<&WovenConfig>) {
+fn diagnose_identity(
+    report: &mut Report,
+    identity: &Identity,
+    config: Option<&WovenConfig>,
+    clock: &ClockCheck,
+) {
     Report::line("enrolled server", &identity.server.server_url);
     Report::line("host id", &identity.server.host_id);
     if let Some(configured) = config.and_then(|c| c.server_url.as_deref())
@@ -273,25 +348,11 @@ fn diagnose_identity(report: &mut Report, identity: &Identity, config: Option<&W
             "woven.toml server_url differs from the enrolled server; Woven uses the enrolled server",
         );
     }
-    let validity = identity.validity;
-    let until = format_utc(unix_secs(validity.not_after));
-    if SystemTime::now() < validity.not_after {
-        report.check(
-            "client certificate",
-            Ok(format!(
-                "valid until {until}; renewal due from {}",
-                format_utc(unix_secs(renew::due_at(&validity)))
-            )),
-        );
-    } else {
-        report.check(
-            "client certificate",
-            Err(format!(
-                "expired {until}; enroll the host again with a new token"
-            )),
-        );
-    }
-    report.check("server accepts this host", probe_identity(identity));
+    report.check("client certificate", clock.certificate(&identity.validity));
+    report.check(
+        "server accepts this host",
+        probe_identity(identity).map_err(|error| clock.explain(error)),
+    );
 }
 
 /// TLS with the stored bundle and client certificate, then a request the listener answers
@@ -327,7 +388,7 @@ fn probe_identity(identity: &Identity) -> Result<String, String> {
 }
 
 /// The state the service last recorded for its connection.
-fn diagnose_connection(report: &mut Report, status_file: &Path) {
+fn diagnose_connection(report: &mut Report, status_file: &Path, clock: &ClockCheck) {
     let Some(record) = StatusRecord::read(status_file) else {
         Report::line(
             "connection",
@@ -364,7 +425,7 @@ fn diagnose_connection(report: &mut Report, status_file: &Path) {
         }
         ConnState::Stopped => Ok(format!("service stopped at {since}")),
     };
-    report.check("connection", result);
+    report.check("connection", result.map_err(|error| clock.explain(error)));
 }
 
 /// `enroll`: read the token, enroll over the pinned CA and store the identity.
@@ -441,9 +502,69 @@ fn host_port(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::UNIX_EPOCH;
+
     use clap::CommandFactory;
+    use rustls::pki_types::UnixTime;
+    use rustls::{CertificateError, Error as TlsFailure};
 
     use super::*;
+
+    /// 2027-01-15 08:00:00 UTC.
+    const NOW_SECS: u64 = 1_800_000_000;
+    const DAY: Duration = Duration::from_hours(24);
+    const HINT: &str = "the host clock may be wrong (it reads 2027-01-15 08:00:00 UTC)";
+
+    fn clock() -> ClockCheck {
+        ClockCheck {
+            now: UNIX_EPOCH + Duration::from_secs(NOW_SECS),
+        }
+    }
+
+    #[test]
+    fn certificate_outside_its_dates_points_at_the_clock() {
+        let clock = clock();
+        let window = |not_before, not_after| Validity {
+            not_before,
+            not_after,
+        };
+        let valid = clock.certificate(&window(clock.now - DAY, clock.now + DAY));
+        assert!(valid.is_ok_and(|text| !text.contains("clock")));
+
+        for validity in [
+            window(clock.now + DAY, clock.now + DAY * 90),
+            window(clock.now - DAY * 90, clock.now - DAY),
+        ] {
+            let text = clock.certificate(&validity).err().unwrap_or_default();
+            assert!(text.contains(HINT), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_tls_time_failures_get_the_clock_hint() {
+        let clock = clock();
+        let at = |secs| UnixTime::since_unix_epoch(Duration::from_secs(secs));
+        for error in [
+            CertificateError::Expired,
+            CertificateError::NotValidYet,
+            CertificateError::ExpiredContext {
+                time: at(NOW_SECS),
+                not_after: at(NOW_SECS - 1),
+            },
+            CertificateError::NotValidYetContext {
+                time: at(NOW_SECS),
+                not_before: at(NOW_SECS + 1),
+            },
+        ] {
+            let text = clock.explain(TlsFailure::InvalidCertificate(error).to_string());
+            assert!(text.contains(HINT), "{text}");
+        }
+        let alert = TlsFailure::AlertReceived(rustls::AlertDescription::CertificateExpired);
+        assert!(clock.explain(alert.to_string()).contains(HINT));
+
+        let other = TlsFailure::InvalidCertificate(CertificateError::UnknownIssuer).to_string();
+        assert_eq!(clock.explain(other.clone()), other);
+    }
 
     #[test]
     fn cli_definition_is_valid() {

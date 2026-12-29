@@ -48,7 +48,7 @@ tar.workspace = true
 zstd.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["fs", "process", "system"] }
+rustix = { workspace = true, features = ["fs", "process", "system", "termios"] }
 sd-notify.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -63,11 +63,18 @@ windows-sys = { workspace = true, features = [
   "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
+  "Win32_System_Console",
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+winresource.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
 
 [dev-dependencies]
 axum.workspace = true

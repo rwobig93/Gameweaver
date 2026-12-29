@@ -61,6 +61,10 @@ The `unused_workspace_dependencies = "allow"` override was removed from `Cargo.t
 
 `THIRD_PARTY_LICENSES.md` is generated for every release and shipped in every package ([release-builds.md](release-builds.md#third-party-licenses)). `packaging/licenses/about.toml` lists the same licenses as the `deny.toml` allow list and the generator fails when the two differ, so a new allowed license is added in both files in one change. `packaging/licenses/policy.json` holds the licenses only the web packages use (Unlicense, OFL-1.1); a dual-licensed web package passes when one alternative is accepted. A new license with no accepted alternative fails `package:licenses` instead of being left out of the file. Run `bash scripts/ci/licenses.sh --out temp/THIRD_PARTY_LICENSES.md` to check a dependency change locally (it installs `web/node_modules`).
 
+### Windows program icon
+
+`winresource` (MIT, pinned 0.1.34, checked on 2026-12-29) is a build dependency of gw-server and gw-woven that puts `assets/brand/gameweaver-transparent.ico` and version information into the Windows binaries. Its default `toml` feature is off, so it adds only `version_check`, which is already in the tree. It has no build script and needs no bypass. It runs `rc.exe` from the Windows SDK, and the build scripts call it only when the target is Windows.
+
 ## Web: `web/pnpm-workspace.yaml`
 
 | Setting | Value | Effect |
