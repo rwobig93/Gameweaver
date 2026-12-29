@@ -299,7 +299,6 @@ test.describe("documentation screenshots", () => {
 		await next.click();
 		await page.getByRole("textbox", { name: "Max players" }).fill("12");
 		await page.getByRole("textbox", { name: "Memory limit" }).fill("4096");
-		await page.getByText("Advanced", { exact: true }).click();
 		await page.getByRole("textbox", { name: "Initial memory" }).fill("1024");
 		await next.click();
 		await page.getByRole("textbox", { name: "Server name" }).fill("Weekend Build");
