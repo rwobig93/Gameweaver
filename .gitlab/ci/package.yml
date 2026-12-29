@@ -678,7 +678,8 @@ test:install-scripts:
   script:
     - bash scripts/ci/test-install-scripts.sh
 
-# Fixture tests of CI guard scripts (the production environment scope guard, the spelling check).
+# Fixture tests of CI guard scripts (the production environment scope guard, the spelling check,
+# the container rescan).
 test:ci-script-fixtures:
   extends: [.package-test]
   needs: []
@@ -686,6 +687,7 @@ test:ci-script-fixtures:
   script:
     - bash scripts/ci/tests/check-environment-scope.sh
     - bash scripts/ci/tests/check-spelling.sh
+    - bash scripts/ci/tests/container-scan.sh
     - node --test scripts/ci/tests/steam-server-list.mjs
 
 # The four jobs below form one chain: throwaway rpm signing keys (Fedora has gpg), the packages
