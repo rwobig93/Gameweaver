@@ -12,5 +12,6 @@ describe("KitGallery", () => {
 		await userEvent.setup().click(screen.getByRole("button", { name: "Tabs and select" }));
 		expect(screen.getByRole("tablist", { name: "Sample tabs" })).toBeInTheDocument();
 		expect(await axeViolations()).toEqual([]);
-	});
+		// axe walks every shared component twice, the longest test of the suite
+	}, 60_000);
 });
