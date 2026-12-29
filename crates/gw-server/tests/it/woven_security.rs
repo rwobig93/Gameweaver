@@ -373,7 +373,15 @@ async fn disabling_a_host_ends_its_session_within_a_second_and_bars_reconnects()
         assert!(took <= Duration::from_secs(1), "closed after {took:?}");
         assert!(rejected, "no reject revoked before the close");
         assert_eq!(close, (Some(1008), "host revoked".to_owned()));
-        assert!(!rig.hub().is_online(&host.host_id));
+        // Another task than the one that sends the close frame drops the session from the registry.
+        let hub = rig.hub();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while hub.is_online(&host.host_id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the closed session stayed registered");
 
         let mut again = FakeWoven::dial(rig.port, &host).await.unwrap();
         assert_eq!(
