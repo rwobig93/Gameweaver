@@ -150,7 +150,7 @@ Buttons you may not use are hidden. Each action needs a permission on the server
 
 ## API
 
-Send `POST /api/v1/servers` with `name`, `host_id`, `game_id` and optionally `shared_profile_id`, `is_private`, `eula_accepted`, `max_players`, `memory_min_mb`, `memory_max_mb`, `password`, `admin_password` and `rcon_password`. Add an `Idempotency-Key` header to make a retry safe: a repeat within 10 minutes creates nothing new. `GET /api/v1/servers/create-options?game_id=<id>&host_id=<id>` shows where a game can be created and why not
+Send `POST /api/v1/servers` with `name`, `host_id`, `game_id` and optionally `shared_profile_id`, `is_private`, `eula_accepted`, `max_players`, `memory_min_mb`, `memory_max_mb`, `password`, `admin_password` and `rcon_password`. Add an `Idempotency-Key` header to make a retry safe: a repeat within 10 minutes creates nothing new. `GET /api/v1/servers/create-options?game_id=<id>&host_id=<id>` (and `shared_profile_id`) shows where a game can be created and why not
 
 Actions answer `202` with an `activity_id`. See [activity](activity.md)
 

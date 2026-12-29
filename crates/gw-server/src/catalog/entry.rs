@@ -315,6 +315,17 @@ impl Rename {
     }
 }
 
+/// What became of an element of an older version of an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// It is there, under this name.
+    Present(Element),
+    /// It was removed on purpose.
+    Removed,
+    /// The records do not say.
+    Unknown,
+}
+
 /// Everything an entry ever renamed or removed. Records stay, because a server may skip
 /// many versions of an entry.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
@@ -336,6 +347,11 @@ impl Changes {
     /// Whether `element` is one of `present`, was removed on purpose, or leads there
     /// through the renames.
     pub fn accounts_for(&self, element: &Element, present: &HashSet<Element>) -> bool {
+        self.destination(element, present) != Destination::Unknown
+    }
+
+    /// Where `element` is among `present`, following the renames.
+    pub fn destination(&self, element: &Element, present: &HashSet<Element>) -> Destination {
         let renamed = |old: &Element| {
             self.renamed
                 .iter()
@@ -346,21 +362,23 @@ impl Changes {
         // Every step uses a record, so more steps than records mean a cycle.
         for _ in 0..=self.renamed.len() * 2 {
             let parent = current.parent();
-            if present.contains(&current)
-                || self.removed.contains(&current)
+            if present.contains(&current) {
+                return Destination::Present(current);
+            }
+            if self.removed.contains(&current)
                 || parent.as_ref().is_some_and(|p| self.removed.contains(p))
             {
-                return true;
+                return Destination::Removed;
             }
             current = match renamed(&current) {
                 Some(next) => next,
                 None => match parent.as_ref().and_then(renamed) {
                     Some(next) => current.moved_to(next),
-                    None => return false,
+                    None => return Destination::Unknown,
                 },
             };
         }
-        false
+        Destination::Unknown
     }
 
     fn check(&self, definition: &Definition, problems: &mut Vec<String>) {

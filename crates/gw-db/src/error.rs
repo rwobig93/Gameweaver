@@ -14,6 +14,9 @@ pub enum DbError {
     /// A game would lose a system that hosts of its servers run (HTTP 409).
     #[error("the game has servers on {0} hosts")]
     SystemInUse(&'static str),
+    /// The default profile of a game that a catalog manages cannot be written here (HTTP 409).
+    #[error("the game is linked to a catalog")]
+    GameLinked,
     /// The addressed row does not exist.
     #[error("row not found")]
     NotFound,

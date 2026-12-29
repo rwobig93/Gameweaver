@@ -10,7 +10,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use gw_db::repo::game_images::{GameImageRepo, SqlGameImageRepo};
-use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::games::{GameManager, GameRepo, GameRow, SqlGameRepo};
 use gw_db::{Db, DbError};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -25,6 +25,7 @@ use crate::catalog::images::fetch::{ImageError, MAX_DOWNLOAD_BYTES};
 use crate::catalog::images::{
     self, CustomType, ImageKind, ImageSource, LinkProblem, Shown, StoredImages,
 };
+use crate::catalog::link::Links;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -162,9 +163,13 @@ pub async fn with_images(db: &Db, games: Vec<GameRow>) -> Result<Vec<GameView>, 
     let stored = StoredImages::load(db, &ids)
         .await
         .map_err(ApiError::internal)?;
+    let mut managers = Links::managers(db).await?;
     Ok(games
         .into_iter()
-        .map(|game| GameView::new(game, &stored))
+        .map(|game| {
+            let manager = managers.remove(&game.id).unwrap_or_else(GameManager::local);
+            GameView::new(game, &stored, manager)
+        })
         .collect())
 }
 

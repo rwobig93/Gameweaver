@@ -4,6 +4,7 @@ import { Section, Stack } from "@/components/layout";
 import { Alert, Button, ErrorState, Skeleton, Switch, Text, TextField, useToast } from "@/components/ui";
 import { ConfigEditor } from "@/features/profiles/ConfigEditor";
 import { DefinitionEdit } from "@/features/profiles/definition";
+import { ProfileWarnings } from "@/features/profiles/ProfileWarnings";
 import { SecretField } from "@/features/wizard/SecretField";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -155,6 +156,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 								</ul>
 							</Alert>
 						) : null}
+						<ProfileWarnings resolve={config.data.resolved.warnings} overlaps={config.data.warnings} />
 						{draft.overlayUnavailable ? (
 							<Alert tone="warning">The server&apos;s own overrides could not be loaded, so values cannot be edited here.</Alert>
 						) : null}

@@ -80,6 +80,14 @@ impl ServerService {
             if !Self::has_files(&fresh) {
                 return Ok(());
             }
+            // Values such as ports belong to configuration files the host does not get either.
+            if self
+                .host_state(&fresh)
+                .await
+                .is_ok_and(|state| state.update_needed())
+            {
+                return Ok(());
+            }
             let kind = self.launch_kind_of(&fresh).await?;
             self.commands()
                 .enqueue(NewCommand::new(fresh.host_id.clone(), kind, actor))

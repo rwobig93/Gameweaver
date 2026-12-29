@@ -3304,6 +3304,270 @@
 				]
 			}
 		},
+		"/api/v1/games/{id}/catalog-link": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Link a game to its catalog entry. The entry's definition becomes the default profile, which\nis read only from then on. What the old default profile said differently moves to a new\nshared profile for the servers that have none, and into the existing shared profiles of the\ngame. Needs `game.manage`, and `settings.manage` when the differences hold a part only an\nadmin may write.",
+				"operationId": "games_catalog_link",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CatalogLinkRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"description": "What changed",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CatalogLinkView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			},
+			"delete": {
+				"tags": ["games"],
+				"summary": "Unlink a game from the catalog. Its default profile stays as it is and can be edited again;\nit gets no more catalog updates. Needs `game.manage`.",
+				"operationId": "games_catalog_unlink",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"description": "The game is local"
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/catalog-link/preview": {
+			"get": {
+				"tags": ["games"],
+				"summary": "What linking a game to its catalog entry would do. Nothing is written. 404 when the catalog\nhas no entry for the game. Needs `game.manage`.",
+				"operationId": "games_catalog_link_preview",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "entry_id",
+						"in": "query",
+						"description": "Catalog entry; by default the one with the game's Steam server app or slug.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "What would change",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CatalogLinkView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/games/{id}/currency-cost": {
 			"get": {
 				"tags": ["currency"],
@@ -3627,7 +3891,7 @@
 		"/api/v1/games/{id}/discovery/{report_id}/accept": {
 			"post": {
 				"tags": ["games"],
-				"summary": "Add the chosen suggestions to the game's default profile and mark the report accepted.\nSend the profile's version as `expected_version`; a stale version gets 412\n`version_conflict`. Needs `game.manage`.",
+				"summary": "Add the chosen suggestions to a profile and mark the report accepted. They go to the\n`shared_profile_id` when given, else to the game's default profile, or for a game that\nfollows a catalog to the scanned server's own profile. Send the profile's version as\n`expected_version`; a stale version gets 412 `version_conflict`. Needs `game.manage`; for a\nshared or a server's profile also the right to edit it and `settings.manage`.",
 				"operationId": "game_discovery_accept",
 				"parameters": [
 					{
@@ -3661,7 +3925,7 @@
 				},
 				"responses": {
 					"200": {
-						"description": "The default profile was changed",
+						"description": "The profile was changed",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3721,7 +3985,7 @@
 						}
 					},
 					"412": {
-						"description": "The default profile changed since the given version (`version_conflict`)",
+						"description": "The profile changed since the given version (`version_conflict`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3824,7 +4088,7 @@
 		"/api/v1/games/{id}/discovery/{report_id}/preview": {
 			"post": {
 				"tags": ["games"],
-				"summary": "Show what accepting the chosen suggestions would add to the default profile, without\nchanging anything. Needs `game.manage`.",
+				"summary": "Show what accepting the chosen suggestions would add, and to which profile, without changing\nanything. Needs what accepting needs.",
 				"operationId": "game_discovery_preview",
 				"parameters": [
 					{
@@ -10892,6 +11156,15 @@
 						"name": "host_id",
 						"in": "query",
 						"description": "The host to preview ports on.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "shared_profile_id",
+						"in": "query",
+						"description": "The shared profile the new server will use; it can change the ports and settings.",
 						"required": false,
 						"schema": {
 							"type": "string"
@@ -19167,6 +19440,96 @@
 					}
 				}
 			},
+			"CatalogLinkRequest": {
+				"type": "object",
+				"description": "What to link to.",
+				"required": ["entry_id", "default_version"],
+				"properties": {
+					"default_version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "`default_version` from the preview; 409 when the default profile changed since."
+					},
+					"entry_id": {
+						"type": "string",
+						"description": "Entry from the preview."
+					}
+				},
+				"additionalProperties": false
+			},
+			"CatalogLinkView": {
+				"type": "object",
+				"description": "What linking a game does.",
+				"required": [
+					"entry_id",
+					"entry_name",
+					"default_version",
+					"moved",
+					"admin_reasons",
+					"shared_profile_id",
+					"servers",
+					"servers_assigned",
+					"profiles_changed",
+					"servers_with_new_issues",
+					"not_moved"
+				],
+				"properties": {
+					"admin_reasons": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Why moving them needs `settings.manage`; empty when it does not."
+					},
+					"default_version": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Version of the default profile this describes; 0 when the game has none."
+					},
+					"entry_id": {
+						"type": "string",
+						"description": "Id of the catalog entry."
+					},
+					"entry_name": {
+						"type": "string",
+						"description": "Name of the game in the catalog."
+					},
+					"moved": {
+						"description": "The local differences, as the document of the new shared profile; null when there are\nnone."
+					},
+					"not_moved": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/NotMovedView"
+						},
+						"description": "Differences that are lost."
+					},
+					"profiles_changed": {
+						"type": "integer",
+						"description": "Existing shared and server profiles that change so their servers keep their\nconfiguration.",
+						"minimum": 0
+					},
+					"servers": {
+						"type": "integer",
+						"description": "Servers of the game.",
+						"minimum": 0
+					},
+					"servers_assigned": {
+						"type": "integer",
+						"description": "Servers without a shared profile, which get the new one.",
+						"minimum": 0
+					},
+					"servers_with_new_issues": {
+						"type": "integer",
+						"description": "Servers whose configuration gets problems it did not have before.",
+						"minimum": 0
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "The new shared profile; null before linking and when there are no differences."
+					}
+				}
+			},
 			"CatalogVerb": {
 				"type": "object",
 				"description": "One verb of the catalog.",
@@ -19348,7 +19711,7 @@
 					"expected_version": {
 						"type": ["integer", "null"],
 						"format": "int64",
-						"description": "The default profile's version you read; required to accept."
+						"description": "The version of the profile from the preview; required to accept."
 					},
 					"launch": {
 						"oneOf": [
@@ -19360,6 +19723,10 @@
 								"type": "null"
 							}
 						]
+					},
+					"shared_profile_id": {
+						"type": ["string", "null"],
+						"description": "The shared profile to add them to. When absent they go to the default profile, or for a\ngame that follows a catalog to the own profile of the scanned server."
 					}
 				},
 				"additionalProperties": false
@@ -20099,8 +20466,8 @@
 			},
 			"DiscoveryDiff": {
 				"type": "object",
-				"description": "What accepting would add to the default profile.",
-				"required": ["profile_version", "launch", "resources"],
+				"description": "What accepting would add to a profile.",
+				"required": ["profile_id", "profile_kind", "profile_version", "launch", "resources"],
 				"properties": {
 					"launch": {
 						"oneOf": [
@@ -20113,10 +20480,18 @@
 							}
 						]
 					},
+					"profile_id": {
+						"type": "string",
+						"description": "The profile that changes."
+					},
+					"profile_kind": {
+						"type": "string",
+						"description": "Its kind: `default`, `shared` or `server`."
+					},
 					"profile_version": {
 						"type": "integer",
 						"format": "int64",
-						"description": "The default profile's current version."
+						"description": "Its current version."
 					},
 					"resources": {
 						"type": "array",
@@ -20187,7 +20562,7 @@
 			"EffectiveConfigView": {
 				"type": "object",
 				"description": "The effective configuration of a server.",
-				"required": ["server_id", "game_id", "shared_profile_id", "resolved", "issues"],
+				"required": ["server_id", "game_id", "shared_profile_id", "resolved", "issues", "warnings", "update_needed"],
 				"properties": {
 					"game_id": {
 						"type": "string",
@@ -20211,6 +20586,17 @@
 					"shared_profile_id": {
 						"type": ["string", "null"],
 						"description": "The shared profile applied, if any."
+					},
+					"update_needed": {
+						"type": "boolean",
+						"description": "The profile changed a part of the definition that reaches the host with an install or\nupdate only, so the server still runs with its previous profile as a whole. Update the\nserver to apply it."
+					},
+					"warnings": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/IssueView"
+						},
+						"description": "Config items that stand in each other's way, so the next config apply may refuse one of\nthem. Unlike an issue they stop nothing."
 					}
 				}
 			},
@@ -20643,10 +21029,16 @@
 					"developers",
 					"publishers",
 					"genres",
+					"managed_by",
+					"catalog_entry_id",
 					"created_at",
 					"updated_at"
 				],
 				"properties": {
+					"catalog_entry_id": {
+						"type": ["string", "null"],
+						"description": "The catalog entry the game follows; null for a local game."
+					},
 					"cover_image": {
 						"$ref": "#/components/schemas/GameImageView",
 						"description": "The tall image to show: the admin's, else the one from Steam."
@@ -20700,6 +21092,10 @@
 					"latest_version_checked_at": {
 						"type": ["string", "null"],
 						"description": "When the newest version was last checked."
+					},
+					"managed_by": {
+						"type": "string",
+						"description": "Who writes the default profile: `local` (this instance, so it can be edited), `catalog`\nor `upstream` (read only here)."
 					},
 					"name": {
 						"type": "string",
@@ -22155,10 +22551,16 @@
 								"developers",
 								"publishers",
 								"genres",
+								"managed_by",
+								"catalog_entry_id",
 								"created_at",
 								"updated_at"
 							],
 							"properties": {
+								"catalog_entry_id": {
+									"type": ["string", "null"],
+									"description": "The catalog entry the game follows; null for a local game."
+								},
 								"cover_image": {
 									"$ref": "#/components/schemas/GameImageView",
 									"description": "The tall image to show: the admin's, else the one from Steam."
@@ -22212,6 +22614,10 @@
 								"latest_version_checked_at": {
 									"type": ["string", "null"],
 									"description": "When the newest version was last checked."
+								},
+								"managed_by": {
+									"type": "string",
+									"description": "Who writes the default profile: `local` (this instance, so it can be edited), `catalog`\nor `upstream` (read only here)."
 								},
 								"name": {
 									"type": "string",
@@ -23383,6 +23789,21 @@
 				},
 				"additionalProperties": false
 			},
+			"NotMovedView": {
+				"type": "object",
+				"description": "A local difference that no profile can keep.",
+				"required": ["location", "message"],
+				"properties": {
+					"location": {
+						"type": "string",
+						"description": "Where it is, for example `resources.world.path_linux`."
+					},
+					"message": {
+						"type": "string",
+						"description": "What applies instead."
+					}
+				}
+			},
 			"NotificationChannelKind": {
 				"type": "string",
 				"description": "The kind of destination.",
@@ -24365,7 +24786,7 @@
 			"PreviewView": {
 				"type": "object",
 				"description": "The effective configuration.",
-				"required": ["game_id", "shared_profile_id", "resolved", "issues"],
+				"required": ["game_id", "shared_profile_id", "resolved", "issues", "warnings"],
 				"properties": {
 					"game_id": {
 						"type": "string",
@@ -24385,6 +24806,13 @@
 					"shared_profile_id": {
 						"type": ["string", "null"],
 						"description": "The shared profile applied, if any."
+					},
+					"warnings": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/IssueView"
+						},
+						"description": "Config items that stand in each other's way, so the next config apply may refuse one of\nthem. They block nothing."
 					}
 				}
 			},
@@ -24571,7 +24999,8 @@
 					"version",
 					"definition",
 					"created_at",
-					"updated_at"
+					"updated_at",
+					"warnings"
 				],
 				"properties": {
 					"allow_auto_delete": {
@@ -24627,6 +25056,13 @@
 						"type": "integer",
 						"format": "int64",
 						"description": "Version for `If-Match`; also the `ETag` of the profile."
+					},
+					"warnings": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/IssueView"
+						},
+						"description": "Config items that stand in each other's way, so the next config apply may refuse one of\nthem. They do not stop a save. Empty in the answer to a version conflict."
 					}
 				}
 			},

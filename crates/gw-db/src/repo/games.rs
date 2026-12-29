@@ -52,6 +52,45 @@ pub struct GameRow {
     pub genres: String,
 }
 
+/// The game and its default profile belong to this instance.
+pub const MANAGED_LOCAL: &str = "local";
+/// The game follows an entry of the game catalog.
+pub const MANAGED_CATALOG: &str = "catalog";
+/// The game follows the upstream of `catalog.upstream_url`.
+pub const MANAGED_UPSTREAM: &str = "upstream";
+
+/// Who writes a game's default profile.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct GameManager {
+    /// [`MANAGED_LOCAL`], [`MANAGED_CATALOG`] or [`MANAGED_UPSTREAM`].
+    pub managed_by: String,
+    /// Entry the game follows; null for a local game.
+    pub catalog_entry_id: Option<String>,
+}
+
+impl GameManager {
+    /// A game that belongs to this instance.
+    pub fn local() -> Self {
+        Self {
+            managed_by: MANAGED_LOCAL.to_owned(),
+            catalog_entry_id: None,
+        }
+    }
+
+    /// A game that follows `entry_id` of `managed_by`.
+    pub fn linked(managed_by: &str, entry_id: &str) -> Self {
+        Self {
+            managed_by: managed_by.to_owned(),
+            catalog_entry_id: Some(entry_id.to_owned()),
+        }
+    }
+
+    /// Whether the default profile belongs to a catalog.
+    pub fn is_linked(&self) -> bool {
+        self.managed_by != MANAGED_LOCAL
+    }
+}
+
 /// One row of `game_versions`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct GameVersionRow {
@@ -145,6 +184,25 @@ pub trait GameRepo: Send + Sync {
         &self,
         query: &GameQuery,
     ) -> impl Future<Output = Result<(Vec<GameRow>, u64), DbError>> + Send;
+    /// Who manages a game; [`DbError::NotFound`] when the id is unknown.
+    fn manager(&self, id: &str) -> impl Future<Output = Result<GameManager, DbError>> + Send;
+    /// Who manages a game, which cannot change until `tx` ends.
+    fn manager_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<GameManager, DbError>> + Send;
+    /// The linked games with their managers, by game id.
+    fn linked(&self) -> impl Future<Output = Result<Vec<(String, GameManager)>, DbError>> + Send;
+    /// Change who manages a game. [`DbError::NotFound`] when the id is unknown,
+    /// [`DbError::Conflict`] when another game follows the entry.
+    fn set_manager_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        manager: &GameManager,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Every pair of a game and the operating system of a host that has servers of it.
     fn systems_in_use(&self)
     -> impl Future<Output = Result<Vec<(String, String)>, DbError>> + Send;
@@ -234,6 +292,13 @@ mod sql {
         columns!(),
         " FROM games g JOIN game_metadata m ON m.game_id = g.id WHERE g.id = $1"
     );
+    pub const MANAGER: &str = "SELECT managed_by, catalog_entry_id FROM games WHERE id = $1";
+    pub const MANAGER_PG: &str =
+        "SELECT managed_by, catalog_entry_id FROM games WHERE id = $1 FOR UPDATE";
+    pub const LINKED: &str = "SELECT id, managed_by, catalog_entry_id FROM games \
+        WHERE managed_by <> 'local' ORDER BY id";
+    pub const SET_MANAGER: &str = "UPDATE games SET managed_by = $2, catalog_entry_id = $3, \
+        updated_at = $4 WHERE id = $1";
     pub const DELETE: &str = "DELETE FROM games WHERE id = $1";
     pub const VERSIONS: &str = "SELECT id, game_id, version, build_id, detected_at, source, \
         notes, is_current FROM game_versions WHERE game_id = $1 \
@@ -447,6 +512,77 @@ impl GameRepo for SqlGameRepo {
             Db::Postgres(p) => run!(&p.pool),
         };
         Ok((rows, u64::try_from(total).unwrap_or(0)))
+    }
+
+    async fn manager(&self, id: &str) -> Result<GameManager, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(sql::MANAGER)
+                    .bind(id)
+                    .fetch_one(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_as(sql::MANAGER)
+                    .bind(id)
+                    .fetch_one(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn manager_in(&self, tx: &mut Tx, id: &str) -> Result<GameManager, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query_as(sql::MANAGER).bind(id).fetch_one(c).await?,
+            TxConn::Postgres(c) => {
+                sqlx::query_as(sql::MANAGER_PG)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+        })
+    }
+
+    async fn linked(&self) -> Result<Vec<(String, GameManager)>, DbError> {
+        let rows: Vec<(String, String, Option<String>)> = match &self.db {
+            Db::Sqlite(p) => sqlx::query_as(sql::LINKED).fetch_all(&p.reader).await?,
+            Db::Postgres(p) => sqlx::query_as(sql::LINKED).fetch_all(&p.pool).await?,
+        };
+        Ok(rows
+            .into_iter()
+            .map(|(id, managed_by, catalog_entry_id)| {
+                let manager = GameManager {
+                    managed_by,
+                    catalog_entry_id,
+                };
+                (id, manager)
+            })
+            .collect())
+    }
+
+    async fn set_manager_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        manager: &GameManager,
+        at: &str,
+    ) -> Result<(), DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::SET_MANAGER)
+                    .bind(id)
+                    .bind(&manager.managed_by)
+                    .bind(&manager.catalog_entry_id)
+                    .bind(at)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        one(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
     }
 
     async fn systems_in_use(&self) -> Result<Vec<(String, String)>, DbError> {

@@ -11,12 +11,14 @@ use axum::extract::{Query, State};
 use gw_db::DbError;
 use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
-use gw_gamedef::{Definition, Placeholder};
+use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
+use gw_gamedef::{Definition, Placeholder, ProfileOverlay};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::openapi::{BadRequest, NotFound, Unauthorized};
 use crate::app::AppState;
+use crate::catalog::profiles::ProfileLayers;
 use crate::catalog::systems::Systems;
 use crate::currency::Currency;
 use crate::error::ApiError;
@@ -43,12 +45,19 @@ pub fn routes() -> Routes {
 /// Which game and host to describe.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the names of the query parameters"
+)]
 struct OptionsQuery {
     /// The game of the new server.
     game_id: String,
     /// The host to preview ports on.
     #[serde(default)]
     host_id: Option<String>,
+    /// The shared profile the new server will use; it can change the ports and settings.
+    #[serde(default)]
+    shared_profile_id: Option<String>,
 }
 
 /// A host and whether the game can be created on it.
@@ -257,7 +266,28 @@ async fn options(
             DbError::NotFound => ApiError::not_found("no such game"),
             other => ApiError::internal(other),
         })?;
-    let definition = default_definition(&db, &game.id).await?;
+    let definition = match &query.shared_profile_id {
+        None => default_definition(&db, &game.id).await?,
+        Some(id) => {
+            let shared = state
+                .servers()?
+                .shared_profile(&authz, &game.id, id)
+                .await?;
+            let default = SqlProfileRepo::new(db.clone())
+                .default_for_game(&game.id)
+                .await
+                .map_err(ApiError::internal)?;
+            match default {
+                Some(default) => Some(
+                    ProfileLayers::parse(&default, Some(&shared))?
+                        .effective(&ProfileOverlay::default())
+                        .resolved
+                        .to_definition(),
+                ),
+                None => None,
+            }
+        }
+    };
     let woven = state.woven()?;
     let currency = Currency::of(&state)?;
     let creator = authz.account_id().map(str::to_owned);

@@ -4,9 +4,9 @@
 
 use gw_gamedef::formats::{self, Mode};
 use gw_gamedef::{
-    AdminReason, ContentType, Definition, IssueCode, Os, ParseError, PathError, PlaceholderValues,
-    ProfileOverlay, build_launch, definition_schema, overlay_schema, render_resource,
-    validate_definition, validate_overlay, validate_relative_path,
+    AdminKind, AdminReason, ContentType, Definition, IssueCode, Os, ParseError, PathError,
+    PlaceholderValues, ProfileOverlay, build_launch, definition_schema, overlay_schema,
+    render_resource, validate_definition, validate_overlay, validate_relative_path,
 };
 
 #[test]
@@ -342,7 +342,9 @@ fn parsing_reports_paths_unknown_fields_and_versions() {
         .unwrap_err();
     match err {
         ParseError::Json { path, .. } => assert_eq!(path, "resources[0].items[0].value"),
-        ParseError::SchemaVersion { .. } => panic!("wrong error"),
+        ParseError::SchemaVersion { .. } | ParseError::OverlaySchemaVersion { .. } => {
+            panic!("wrong error")
+        }
     }
     assert!(matches!(
         Definition::from_json(r#"{ "schema_version": 1, "shell": "sh" }"#),
@@ -585,4 +587,165 @@ fn items_in_each_others_way_warn_but_do_not_stop_a_start() {
         second
     );
     assert!(warned("xml", [json("a/b", "x"), json("a/b/@c", "1")].into()).is_empty());
+}
+
+fn overlay_result(json: &str) -> Result<gw_gamedef::Validated, Vec<IssueCode>> {
+    let overlay = ProfileOverlay::from_json(json).expect("overlay parses");
+    validate_overlay(&overlay).map_err(|e| e.issues.into_iter().map(|i| i.code).collect())
+}
+
+/// One overlay for each kind of patch that needs an admin. The match makes a new kind fail to
+/// compile until it has a sample here.
+fn admin_sample(kind: AdminKind) -> (u16, &'static str) {
+    match kind {
+        AdminKind::ExtraArgs => (1, r#""launch": [{ "step": "s", "extra_args": ["-x"] }]"#),
+        AdminKind::NewResource => (
+            1,
+            r#""resources": [{ "key": "n", "define": { "kind": "config_file", "content": "raw", "path_linux": "n" } }]"#,
+        ),
+        AdminKind::ResourcePath => (2, r#""resources": [{ "key": "n", "path_linux": "n" }]"#),
+        AdminKind::NewStep => (
+            2,
+            r#""launch": [{ "step": "s", "define": { "executable": "x" } }]"#,
+        ),
+        AdminKind::RemovedStep => (2, r#""launch": [{ "step": "s", "remove": true }]"#),
+        AdminKind::Program => (
+            2,
+            r#""launch": [{ "step": "s", "program": { "executable": "x" } }]"#,
+        ),
+        AdminKind::Arguments => (2, r#""launch": [{ "step": "s", "args": [] }]"#),
+        AdminKind::Environment => (2, r#""launch": [{ "step": "s", "env": { "A": null } }]"#),
+        AdminKind::Stop => (2, r#""stop": { "method": "signal" }"#),
+        AdminKind::Backup => (2, r#""backup": {}"#),
+    }
+}
+
+#[test]
+fn every_admin_patch_is_reported_and_marks_its_schema_version() {
+    for kind in AdminKind::ALL {
+        let (version, body) = admin_sample(kind);
+        let json = format!(r#"{{ "schema_version": {version}, {body} }}"#);
+        let kinds: Vec<_> = overlay_result(&json)
+            .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"))
+            .requires_admin
+            .iter()
+            .map(gw_gamedef::AdminReason::kind)
+            .collect();
+        assert_eq!(kinds, [kind]);
+        assert_eq!(kind.is_strict(), version == 2, "{kind:?}");
+        if version == 2 {
+            let older = format!(r#"{{ "schema_version": 1, {body} }}"#);
+            assert_eq!(
+                overlay_result(&older).expect_err("too old"),
+                [IssueCode::SchemaVersion],
+                "{kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn query_checks_and_timeouts_are_open_to_every_editor() {
+    for body in [
+        r#""query": { "protocol": "none", "port_role": "game" }"#,
+        r#""readiness": { "checks": [{ "type": "log_regex", "pattern": "ready" }] }"#,
+        r#""stop": { "graceful_timeout_secs": 60 }"#,
+    ] {
+        let json = format!(r#"{{ "schema_version": 2, {body} }}"#);
+        assert!(
+            !overlay_result(&json).expect("valid").requires_admin(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn hostile_process_patches_are_refused() {
+    for (body, code) in [
+        (
+            r#""resources": [{ "key": "n", "path_linux": "../x" }]"#,
+            IssueCode::InvalidPath,
+        ),
+        (
+            r#""resources": [{ "key": "n", "path_windows": "C:/x" }]"#,
+            IssueCode::InvalidPath,
+        ),
+        (
+            r#""resources": [{ "key": "n", "remove": true, "path_linux": "x" }]"#,
+            IssueCode::Conflict,
+        ),
+        (
+            r#""launch": [{ "step": "s", "program": { "executable": "/bin/sh" } }]"#,
+            IssueCode::InvalidPath,
+        ),
+        (
+            r#""launch": [{ "step": "s", "program": { "executable": "run.sh", "interpreter": "java" } }]"#,
+            IssueCode::Launch,
+        ),
+        (
+            r#""launch": [{ "step": "s", "program": { "executable": "a.jar", "interpreter": "java", "interpreter_args": ["-javaagent:x"] } }]"#,
+            IssueCode::Launch,
+        ),
+        (
+            r#""launch": [{ "step": "s", "define": { "executable": "a/../../b" } }]"#,
+            IssueCode::InvalidPath,
+        ),
+        (
+            r#""launch": [{ "step": "s", "define": { "executable": "b" }, "args": ["x"] }]"#,
+            IssueCode::Conflict,
+        ),
+        (
+            r#""launch": [{ "step": "s", "remove": true, "options": { "log": true } }]"#,
+            IssueCode::Conflict,
+        ),
+        (
+            r#""launch": [{ "step": "s", "env": { "LD_PRELOAD": "x" } }]"#,
+            IssueCode::Env,
+        ),
+        (
+            r#""launch": [{ "step": "s", "env": { "GW_TOKEN": null } }]"#,
+            IssueCode::Env,
+        ),
+        (r#""stop": { "command": "quit" }"#, IssueCode::InvalidValue),
+        (r#""stop": { "method": "stdin" }"#, IssueCode::InvalidValue),
+        (
+            r#""stop": { "method": "stdin", "command": "a\nb" }"#,
+            IssueCode::InvalidValue,
+        ),
+        (
+            r#""stop": { "graceful_timeout_secs": 0 }"#,
+            IssueCode::InvalidValue,
+        ),
+        (
+            r#""readiness": { "checks": [{ "type": "log_regex", "pattern": "(" }] }"#,
+            IssueCode::InvalidValue,
+        ),
+        (
+            r#""backup": { "exclude_globs": ["/etc"] }"#,
+            IssueCode::InvalidValue,
+        ),
+    ] {
+        let json = format!(r#"{{ "schema_version": 2, {body} }}"#);
+        let codes = overlay_result(&json).expect_err(body);
+        assert!(codes.contains(&code), "{body}: {codes:?}");
+    }
+}
+
+#[test]
+fn an_admin_patch_may_stay_but_not_change_or_vanish() {
+    for kind in AdminKind::ALL {
+        let (version, body) = admin_sample(kind);
+        let stored =
+            ProfileOverlay::from_json(&format!(r#"{{ "schema_version": {version}, {body} }}"#))
+                .expect("parses");
+        let mut edited = stored.clone();
+        edited.readiness = Some(gw_gamedef::ReadinessPatch {
+            stall_timeout_secs: Some(600),
+            checks: None,
+        });
+        assert_eq!(edited.admin_changes(Some(&stored)), [], "{kind:?}");
+        assert_eq!(edited.admin_changes(None).len(), 1, "{kind:?}");
+        let gone = ProfileOverlay::default().admin_changes(Some(&stored));
+        assert_eq!(!gone.is_empty(), kind.is_strict(), "{kind:?}");
+    }
 }

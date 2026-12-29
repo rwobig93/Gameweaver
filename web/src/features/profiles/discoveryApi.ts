@@ -58,7 +58,7 @@ export class DiscoveryApi {
 		);
 	}
 
-	/** Adds the picks to the default profile as it was at `profileVersion`; a stale version answers `version_conflict`. */
+	/** Adds the picks to the profile the preview named as it was at `profileVersion`; a stale version answers `version_conflict`. */
 	public async accept(gameId: string, reportId: string, picks: Picks, profileVersion: number): Promise<void> {
 		unwrap(
 			await api.POST("/api/v1/games/{id}/discovery/{report_id}/accept", {

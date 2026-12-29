@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::formats;
 use crate::model::{
-    ContentType, Definition, Interpreter, ItemPatch, LaunchStep, Os, PortRole, ProfileOverlay,
-    QueryProtocol, ReadinessCheck, Resource, ResourceFile, ResourceType, SCHEMA_VERSION,
-    StopMethod,
+    ContentType, Definition, Interpreter, ItemPatch, LaunchPatch, LaunchStep,
+    OVERLAY_SCHEMA_VERSION, Os, PortRole, ProfileOverlay, QueryProtocol, ReadinessCheck, Resource,
+    ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StepDefinition, StopMethod,
+    StopPatch,
 };
 use crate::placeholders::{Escape, Segment, Template};
 
+pub use crate::admin::AdminReason;
 pub use gw_common::paths::{MAX_PATH_BYTES, MAX_PATH_DEPTH};
 /// Maximum resources per definition or overlay.
 pub const MAX_RESOURCES: usize = 512;
@@ -33,6 +35,8 @@ pub const MAX_ARGS: usize = 256;
 pub const MAX_OPTIONS: usize = 64;
 /// Maximum environment variables per launch step.
 pub const MAX_ENV: usize = 64;
+/// Maximum readiness checks.
+pub const MAX_READINESS_CHECKS: usize = 8;
 /// Maximum length of keys and item locators in bytes.
 pub const MAX_KEY_BYTES: usize = 256;
 /// Maximum length of a stop command in bytes.
@@ -235,22 +239,6 @@ impl fmt::Display for Issue {
 pub struct ValidationErrors {
     /// All issues, in document order.
     pub issues: Vec<Issue>,
-}
-
-/// Why a document needs an admin to write it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reason", rename_all = "snake_case")]
-pub enum AdminReason {
-    /// Free-form extra args on a launch step.
-    ExtraArgs {
-        /// Launch step key.
-        step: String,
-    },
-    /// An overlay defines a resource the game default does not have.
-    NewResource {
-        /// Resource key.
-        key: String,
-    },
 }
 
 /// Outcome of a successful validation.
@@ -481,7 +469,17 @@ fn check_mods(c: &mut Collector, def: &Definition) {
 /// also validate the resolved definition with [`validate_definition`].
 pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, ValidationErrors> {
     let mut c = Collector::default();
-    c.schema_version(overlay.schema_version);
+    let required = overlay.required_version();
+    if !(required..=OVERLAY_SCHEMA_VERSION).contains(&overlay.schema_version) {
+        c.push(
+            "schema_version",
+            IssueCode::SchemaVersion,
+            format!(
+                "unsupported schema_version {}; this overlay needs {required}",
+                overlay.schema_version
+            ),
+        );
+    }
 
     if c.count("resources", overlay.resources.len(), MAX_RESOURCES) {
         let mut keys = BTreeSet::new();
@@ -495,7 +493,8 @@ pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, Validatio
                     format!("resource `{}` is patched twice", patch.key),
                 );
             }
-            if patch.remove && (patch.define.is_some() || !patch.items.is_empty()) {
+            let moved = patch.path_windows.is_some() || patch.path_linux.is_some();
+            if patch.remove && (patch.define.is_some() || moved || !patch.items.is_empty()) {
                 c.push(
                     &loc,
                     IssueCode::Conflict,
@@ -503,11 +502,9 @@ pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, Validatio
                 );
             }
             if let Some(file) = &patch.define {
-                c.admin.push(AdminReason::NewResource {
-                    key: patch.key.clone(),
-                });
                 check_resource_file(&mut c, &loc, file);
             }
+            check_path_patch(&mut c, &loc, patch);
             let escape = patch
                 .define
                 .as_ref()
@@ -547,27 +544,131 @@ pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, Validatio
                     c.key(&format!("{loc}.options.{key}"), key);
                 }
             }
+            // The step's interpreter is unknown here; the batch rules are the stricter superset
+            // and are re-checked on the resolved definition.
             if let Some(extra) = &patch.extra_args {
-                if c.count(&format!("{loc}.extra_args"), extra.len(), MAX_ARGS) {
-                    for (j, arg) in extra.iter().enumerate() {
-                        // The step's interpreter is unknown here; the batch rules are the
-                        // stricter superset and are re-checked on the resolved definition.
-                        c.template(&format!("{loc}.extra_args[{j}]"), arg, Escape::Arg);
-                    }
-                }
-                if !extra.is_empty() {
-                    c.admin.push(AdminReason::ExtraArgs {
-                        step: patch.step.clone(),
-                    });
-                }
+                check_args(&mut c, &format!("{loc}.extra_args"), extra, Escape::Arg);
             }
+            check_process_patch(&mut c, &loc, patch);
         }
     }
 
-    if let Some(stall) = overlay.readiness.and_then(|r| r.stall_timeout_secs) {
-        check_stall_timeout(&mut c, "readiness.stall_timeout_secs", stall);
+    if let Some(readiness) = &overlay.readiness {
+        if let Some(stall) = readiness.stall_timeout_secs {
+            check_stall_timeout(&mut c, "readiness.stall_timeout_secs", stall);
+        }
+        if let Some(checks) = &readiness.checks {
+            check_readiness_checks(&mut c, checks);
+        }
     }
+    if let Some(stop) = &overlay.stop {
+        check_stop_patch(&mut c, stop);
+    }
+    if let Some(backup) = &overlay.backup {
+        for (location, message) in backup.limits() {
+            c.push(location, IssueCode::InvalidValue, message);
+        }
+    }
+    c.admin = overlay
+        .admin_patches()
+        .into_iter()
+        .map(|patch| patch.reason)
+        .collect();
     c.finish()
+}
+
+/// The replaced paths of a resource patch.
+fn check_path_patch(c: &mut Collector, loc: &str, patch: &ResourcePatch) {
+    if let Some(p) = &patch.path_windows {
+        c.path(&format!("{loc}.path_windows"), p);
+    }
+    if let Some(p) = &patch.path_linux {
+        c.path(&format!("{loc}.path_linux"), p);
+    }
+    if patch.define.is_some() && (patch.path_windows.is_some() || patch.path_linux.is_some()) {
+        c.push(
+            loc,
+            IssueCode::Conflict,
+            "a new resource names its paths in `define`",
+        );
+    }
+}
+
+/// The parts of a launch patch that change the process: a new or removed step, the program, the
+/// arguments and the environment.
+fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
+    let LaunchPatch {
+        step,
+        remove,
+        define,
+        program,
+        args,
+        env,
+        options,
+        extra_args,
+        primary,
+    } = patch;
+    let replaces = program.is_some() || args.is_some() || !env.is_empty();
+    let adjusts = !options.is_empty() || extra_args.is_some() || primary.is_some();
+    if *remove && (define.is_some() || replaces || adjusts) {
+        c.push(
+            loc,
+            IssueCode::Conflict,
+            "a removed step cannot also be defined or patched",
+        );
+    }
+    if define.is_some() && replaces {
+        c.push(
+            loc,
+            IssueCode::Conflict,
+            "a new step names its program, arguments and environment in `define`",
+        );
+    }
+    if let Some(define) = define {
+        check_launch_step(c, &format!("{loc}.define"), &define.to_step(step.clone()));
+    }
+    if let Some(program) = program {
+        // Which systems the step runs on is only known in the resolved definition.
+        let step = StepDefinition {
+            os: program.interpreter.and_then(Interpreter::only_os),
+            executable: program.executable.clone(),
+            interpreter: program.interpreter,
+            interpreter_args: program.interpreter_args.clone(),
+            args: Vec::new(),
+            priority: 0,
+            env: BTreeMap::new(),
+            options: Vec::new(),
+        }
+        .to_step(step.clone());
+        check_launch_step(c, &format!("{loc}.program"), &step);
+    }
+    if let Some(args) = args {
+        check_args(c, &format!("{loc}.args"), args, Escape::Arg);
+    }
+    if c.count(&format!("{loc}.env"), env.len(), MAX_ENV) {
+        for (name, value) in env {
+            let eloc = format!("{loc}.env.{name}");
+            check_env_name(c, &eloc, name);
+            if let Some(value) = value {
+                c.template(&eloc, value, Escape::Env);
+            }
+        }
+    }
+}
+
+fn check_stop_patch(c: &mut Collector, stop: &StopPatch) {
+    match stop.method {
+        Some(method) => check_stop_method(c, method, stop.command.as_deref()),
+        None if stop.command.is_some() => c.push(
+            "stop.command",
+            IssueCode::InvalidValue,
+            "a stop command needs its method",
+        ),
+        None => {}
+    }
+    if let Some(secs) = stop.graceful_timeout_secs {
+        check_graceful_timeout(c, secs);
+    }
 }
 
 fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
@@ -993,9 +1094,8 @@ fn fold_case(path: &str, os: Os) -> String {
     }
 }
 
-fn check_runtime_specs(c: &mut Collector, def: &Definition) {
-    let stop = &def.stop;
-    match (stop.method, &stop.command) {
+fn check_stop_method(c: &mut Collector, method: StopMethod, command: Option<&str>) {
+    match (method, command) {
         (StopMethod::Signal, Some(_)) => {
             c.push(
                 "stop.command",
@@ -1022,13 +1122,21 @@ fn check_runtime_specs(c: &mut Collector, def: &Definition) {
         }
         (StopMethod::Signal, None) => {}
     }
-    if !(1..=3600).contains(&stop.graceful_timeout_secs) {
+}
+
+fn check_graceful_timeout(c: &mut Collector, secs: u32) {
+    if !(1..=3600).contains(&secs) {
         c.push(
             "stop.graceful_timeout_secs",
             IssueCode::InvalidValue,
             "must be 1 to 3600 seconds",
         );
     }
+}
+
+fn check_runtime_specs(c: &mut Collector, def: &Definition) {
+    check_stop_method(c, def.stop.method, def.stop.command.as_deref());
+    check_graceful_timeout(c, def.stop.graceful_timeout_secs);
 
     let mut roles = BTreeMap::new();
     if c.count("ports.ports", def.ports.ports.len(), 16) {
@@ -1093,7 +1201,7 @@ fn check_runtime_specs(c: &mut Collector, def: &Definition) {
         "readiness.stall_timeout_secs",
         def.readiness.stall_timeout_secs,
     );
-    if c.count("readiness.checks", def.readiness.checks.len(), 8) {
+    if check_readiness_checks(c, &def.readiness.checks) {
         for (i, check) in def.readiness.checks.iter().enumerate() {
             let loc = format!("readiness.checks[{i}]");
             match check {
@@ -1113,11 +1221,23 @@ fn check_runtime_specs(c: &mut Collector, def: &Definition) {
                         "a query check needs a query spec",
                     );
                 }
-                ReadinessCheck::LogRegex { pattern } => check_regex(c, &loc, pattern),
                 _ => {}
             }
         }
     }
+}
+
+/// The count of readiness checks and their patterns; whether the count is within bounds.
+fn check_readiness_checks(c: &mut Collector, checks: &[ReadinessCheck]) -> bool {
+    if !c.count("readiness.checks", checks.len(), MAX_READINESS_CHECKS) {
+        return false;
+    }
+    for (i, check) in checks.iter().enumerate() {
+        if let ReadinessCheck::LogRegex { pattern } = check {
+            check_regex(c, &format!("readiness.checks[{i}]"), pattern);
+        }
+    }
+    true
 }
 
 fn check_stall_timeout(c: &mut Collector, loc: &str, secs: u32) {

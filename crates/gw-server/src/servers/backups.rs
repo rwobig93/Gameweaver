@@ -27,7 +27,9 @@ use gw_db::repo::game_servers::{GameServerRepo, GameServerRow};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_db::{Db, DbError};
 use gw_gamedef::backup::BackupSpec;
-use gw_protocol::backup::{BackupPlan, BackupSkipped, MAX_BACKUP_CHUNK_BYTES, Quiesce, QuiesceVia};
+use gw_protocol::backup::{
+    BackupPlan, BackupSkipped, MAX_BACKUP_CHUNK_BYTES, MAX_BACKUP_INCLUDES, Quiesce, QuiesceVia,
+};
 use gw_protocol::browser::NotificationLevel;
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
@@ -260,8 +262,24 @@ impl BackupService {
                 "the host has not reported its operating system yet",
             )
         })?;
-        let effective = servers.effective_config(row).await?;
-        let plan = plan_of(&effective.resolved.to_definition(), os);
+        let state = servers.host_state(row).await?;
+        let mut definition = state.effective.resolved.to_definition();
+        let mut plan = plan_of(&definition, os);
+        if state.update_needed() {
+            // The host still uses the paths from before the change; a path without files is
+            // left out of the archive.
+            for res in &mut definition.resources {
+                if let Some(inherited) = state.game_default.resource(&res.key) {
+                    res.path_windows.clone_from(&inherited.path_windows);
+                    res.path_linux.clone_from(&inherited.path_linux);
+                }
+            }
+            for path in plan_of(&definition, os).include {
+                if !plan.include.contains(&path) && plan.include.len() < MAX_BACKUP_INCLUDES {
+                    plan.include.push(path);
+                }
+            }
+        }
         if plan.include.is_empty() {
             return Err(coded(
                 StatusCode::CONFLICT,

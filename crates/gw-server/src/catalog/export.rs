@@ -15,7 +15,9 @@ use std::io::Read;
 
 use gw_db::Db;
 use gw_db::repo::game_images::{GameImageRepo, KIND_COVER, KIND_HEADER, SqlGameImageRepo};
-use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
+use gw_db::repo::games::{
+    GameManager, GameQuery, GameRepo, GameRow, GameSort, MANAGED_UPSTREAM, SqlGameRepo,
+};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
 };
@@ -25,6 +27,7 @@ use utoipa::ToSchema;
 
 use super::checks::{CheckedGame, GameDraft};
 use super::games::{ImagePolicy, Slug, is_steam_default, list_from_json};
+use super::link::Links;
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
 use super::source::GameSource;
 use super::systems::{Systems, in_use_reason, system_in_use};
@@ -463,6 +466,8 @@ pub(super) struct Index {
     uploads: HashSet<(String, String)>,
     /// Game id and system of the hosts that have servers.
     in_use: HashSet<(String, String)>,
+    /// Managers of the linked games by game id.
+    managers: BTreeMap<String, GameManager>,
     by_slug: HashMap<String, usize>,
     by_server: HashMap<i64, Vec<usize>>,
     by_app: HashMap<i64, Vec<usize>>,
@@ -474,6 +479,7 @@ impl Index {
             rows: Vec::new(),
             uploads: HashSet::new(),
             in_use: HashSet::new(),
+            managers: BTreeMap::new(),
             by_slug: HashMap::new(),
             by_server: HashMap::new(),
             by_app: HashMap::new(),
@@ -565,6 +571,7 @@ pub struct Importer {
     rules: ProfileRules,
     allow_extra_args: bool,
     legacy: bool,
+    upstream: bool,
 }
 
 impl Importer {
@@ -577,6 +584,27 @@ impl Importer {
             rules,
             allow_extra_args,
             legacy: false,
+            upstream: false,
+        }
+    }
+
+    /// Import on behalf of `catalog.upstream`: new games follow it, and only games that do
+    /// change. Without it only local games change.
+    #[must_use]
+    pub fn upstream(mut self) -> Self {
+        self.upstream = true;
+        self
+    }
+
+    /// Why this importer may not write a game that `manager` manages.
+    fn foreign(&self, manager: &GameManager) -> Option<&'static str> {
+        match (self.upstream, manager.managed_by.as_str()) {
+            (true, MANAGED_UPSTREAM) => None,
+            (true, _) => Some("the game here does not follow this upstream"),
+            (false, _) if manager.is_linked() => {
+                Some("the game follows a catalog, which writes it; unlink it first")
+            }
+            (false, _) => None,
         }
     }
 
@@ -624,6 +652,7 @@ impl Importer {
             .map_err(ApiError::internal)?
             .into_iter()
             .collect();
+        index.managers = Links::managers(&self.db).await?;
         let mut report = ImportReport {
             dry_run,
             ..ImportReport::default()
@@ -692,25 +721,45 @@ impl Importer {
             SqlGameRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
         );
+        let upstream = self.upstream;
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
                     for plan in &plans {
-                        let (row, profile, is_new) = match plan {
-                            Plan::New(row, profile) => (row, profile, true),
-                            Plan::Update(row, profile) => (row, profile, false),
-                        };
-                        if is_new {
-                            games.create_in(tx, row).await?;
-                        } else {
-                            games.update_in(tx, row).await?;
-                        }
-                        match profile {
-                            Some(ProfileWrite::Create(p)) => profiles.create_in(tx, p).await?,
-                            Some(ProfileWrite::Update(p, version)) => {
-                                profiles.update_in(tx, p, *version).await?;
+                        let profile = match plan {
+                            Plan::New(row, profile) => {
+                                games.create_in(tx, row).await?;
+                                if upstream {
+                                    let manager = GameManager::linked(MANAGED_UPSTREAM, &row.slug);
+                                    games
+                                        .set_manager_in(tx, &row.id, &manager, &row.updated_at)
+                                        .await?;
+                                }
+                                profile
                             }
-                            None => {}
+                            Plan::Update(row, profile) => {
+                                // Someone may have linked or unlinked it since it was judged.
+                                let manager = games.manager_in(tx, &row.id).await?;
+                                if (manager.managed_by == MANAGED_UPSTREAM) != upstream {
+                                    return Err(gw_db::DbError::Conflict);
+                                }
+                                games.update_in(tx, row).await?;
+                                profile
+                            }
+                        };
+                        let (document, version) = match profile {
+                            Some(ProfileWrite::Create(p)) => (p, None),
+                            Some(ProfileWrite::Update(p, version)) => (p, Some(*version)),
+                            None => continue,
+                        };
+                        match version {
+                            _ if upstream => {
+                                profiles
+                                    .write_managed_default_in(tx, document, version)
+                                    .await?;
+                            }
+                            None => profiles.create_in(tx, document).await?,
+                            Some(version) => profiles.update_in(tx, document, version).await?,
                         }
                     }
                     Ok(())
@@ -718,7 +767,9 @@ impl Importer {
             })
             .await
             .map_err(|e| match e {
-                gw_db::DbError::Conflict | gw_db::DbError::VersionConflict => {
+                gw_db::DbError::Conflict
+                | gw_db::DbError::VersionConflict
+                | gw_db::DbError::GameLinked => {
                     ApiError::Conflict("the catalog changed during the import; try again".into())
                 }
                 gw_db::DbError::SystemInUse(system) => system_in_use(system),
@@ -782,6 +833,19 @@ impl Importer {
             }
         };
         let existing = existing_at.map(|at| index.rows[at].clone());
+        let foreign = match &existing {
+            Some(existing) => {
+                let manager = index.managers.get(&existing.id);
+                self.foreign(manager.unwrap_or(&GameManager::local()))
+            }
+            None => (self.upstream
+                && index.managers.values().any(|m| {
+                    m.managed_by == MANAGED_UPSTREAM
+                        && m.catalog_entry_id.as_ref() == Some(&game.slug)
+                }))
+            .then_some("slug: another game here follows this entry"),
+        };
+        problems.extend(foreign.map(str::to_owned));
         if let Some(existing) = &existing
             && Some(existing.source_kind.as_str()) != source.map(GameSource::as_str)
         {

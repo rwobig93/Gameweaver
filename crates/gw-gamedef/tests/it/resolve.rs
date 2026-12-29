@@ -286,3 +286,134 @@ fn resolution_round_trips_through_json() {
     let back: Resolved = serde_json::from_str(&json).expect("deserializes");
     assert_eq!(back, resolved);
 }
+
+fn overlay(json: &str) -> ProfileOverlay {
+    ProfileOverlay::from_json(json).expect("overlay parses")
+}
+
+/// Every patch of schema version 2 at once.
+fn process_overlay() -> ProfileOverlay {
+    overlay(
+        r#"{
+            "schema_version": 2,
+            "resources": [{ "key": "game-ini", "path_linux": "Other/Game.ini" }],
+            "launch": [
+                {
+                    "step": "server",
+                    "program": { "executable": "bin/other" },
+                    "args": ["-custom"],
+                    "env": { "MODE": "fast" },
+                    "options": { "pve": true }
+                },
+                {
+                    "step": "helper",
+                    "define": { "executable": "bin/helper", "options": [{ "key": "x", "args": ["-x"] }] },
+                    "options": { "x": true }
+                }
+            ],
+            "stop": { "method": "stdin", "command": "quit" },
+            "readiness": { "checks": [{ "type": "port", "role": "game" }] },
+            "query": { "protocol": "a2s", "port_role": "game" },
+            "backup": { "include": ["game-ini"] }
+        }"#,
+    )
+}
+
+#[test]
+fn process_patches_replace_their_part_with_provenance() {
+    let patched = process_overlay();
+    validate_overlay(&patched).expect("valid");
+    let resolved = resolve(&game_default(), Some(&patched), &ProfileOverlay::default());
+    assert_eq!(resolved.warnings, []);
+    let step = &resolved.launch[0];
+    assert_eq!(step.step.executable, "bin/other");
+    assert_eq!(step.step.args.len(), 1);
+    assert_eq!(step.provenance, Layer::GameDefault);
+    assert_eq!(step.program_provenance, Layer::SharedProfile);
+    assert_eq!(step.args_provenance, Layer::SharedProfile);
+    assert_eq!(step.env_provenance["MODE"], Layer::SharedProfile);
+    let helper = &resolved.launch[1];
+    assert_eq!(helper.provenance, Layer::SharedProfile);
+    assert!(helper.step.options[0].enabled);
+    assert_eq!(resolved.stop.command.as_deref(), Some("quit"));
+    assert_eq!(resolved.stop.graceful_timeout_secs, 60);
+    assert_eq!(resolved.stop_method_provenance, Layer::SharedProfile);
+    assert_eq!(resolved.stop_timeout_provenance, Layer::GameDefault);
+    assert_eq!(resolved.readiness_checks_provenance, Layer::SharedProfile);
+    assert_eq!(resolved.query_provenance, Layer::SharedProfile);
+    assert_eq!(resolved.backup_provenance, Layer::SharedProfile);
+    let ini = &resolved.resources[0];
+    assert_eq!(ini.path_linux.as_deref(), Some("Other/Game.ini"));
+    assert_eq!(ini.path_linux_provenance, Layer::SharedProfile);
+    assert_eq!(ini.path_windows_provenance, Layer::GameDefault);
+    validate_definition(&resolved.to_definition()).expect("resolved definition is valid");
+}
+
+#[test]
+fn the_server_layer_wins_over_the_shared_one_part_by_part() {
+    let own = overlay(
+        r#"{ "schema_version": 2, "launch": [
+            { "step": "server", "args": ["-mine"], "env": { "MODE": null } },
+            { "step": "helper", "remove": true }
+        ], "stop": { "graceful_timeout_secs": 90 } }"#,
+    );
+    let resolved = resolve(&game_default(), Some(&process_overlay()), &own);
+    let step = &resolved.launch[0];
+    assert_eq!(step.step.args[0].as_str(), "-mine");
+    assert_eq!(step.args_provenance, Layer::ServerOverride);
+    assert_eq!(step.step.executable, "bin/other");
+    assert!(step.step.env.is_empty() && step.env_provenance.is_empty());
+    assert_eq!(resolved.launch.len(), 1);
+    assert_eq!(resolved.step_removals.len(), 1);
+    assert_eq!(resolved.stop.graceful_timeout_secs, 90);
+    assert_eq!(resolved.stop.command.as_deref(), Some("quit"));
+}
+
+#[test]
+fn patches_that_lost_their_target_are_dropped_with_warnings() {
+    let mut default = game_default();
+    default.launch.clear();
+    default.resources.clear();
+    default.ports.ports.clear();
+    let resolved = resolve(&default, None, &process_overlay());
+    let codes: Vec<_> = resolved.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(
+        codes,
+        [
+            WarningCode::UnknownResource,
+            WarningCode::UnknownStep,
+            WarningCode::UnknownPort,
+            WarningCode::UnknownPort,
+            WarningCode::UnknownResource,
+        ]
+    );
+    validate_definition(&resolved.to_definition()).expect("what remains is valid");
+}
+
+#[test]
+fn a_query_check_without_a_query_is_dropped() {
+    let mut default = game_default();
+    default.query = Some(gw_gamedef::QuerySpec {
+        protocol: gw_gamedef::QueryProtocol::A2s,
+        port_role: gw_gamedef::PortRole::Game,
+    });
+    default.readiness.checks = vec![gw_gamedef::ReadinessCheck::Query];
+    let off =
+        overlay(r#"{ "schema_version": 2, "query": { "protocol": "none", "port_role": "game" } }"#);
+    let resolved = resolve(&default, None, &off);
+    assert_eq!(resolved.warnings[0].code, WarningCode::CheckWithoutQuery);
+    validate_definition(&resolved.to_definition()).expect("valid without the check");
+}
+
+#[test]
+fn a_defined_step_stays_when_the_default_gets_one_with_its_key() {
+    let mut default = game_default();
+    let mut added = default.launch[0].clone();
+    added.key = "helper".into();
+    default.launch.push(added);
+    let resolved = resolve(&default, None, &process_overlay());
+    let helper = &resolved.launch[1];
+    assert_eq!(helper.step.executable, "bin/helper");
+    assert_eq!(helper.provenance, Layer::ServerOverride);
+    assert_eq!(resolved.warnings[0].code, WarningCode::StepReplaced);
+}

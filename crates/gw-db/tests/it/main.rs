@@ -33,6 +33,7 @@ mod mods_repo;
 mod notifications_repo;
 mod port_allocations_repo;
 mod preferences_repo;
+mod profile_layers;
 mod profiles_repo;
 mod roles_repo;
 mod secrets_repo;

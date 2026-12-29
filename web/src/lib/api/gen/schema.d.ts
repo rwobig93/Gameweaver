@@ -846,6 +846,53 @@ export interface paths {
 		patch: operations["games_patch"];
 		trace?: never;
 	};
+	"/api/v1/games/{id}/catalog-link": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Link a game to its catalog entry. The entry's definition becomes the default profile, which
+		 *     is read only from then on. What the old default profile said differently moves to a new
+		 *     shared profile for the servers that have none, and into the existing shared profiles of the
+		 *     game. Needs `game.manage`, and `settings.manage` when the differences hold a part only an
+		 *     admin may write.
+		 */
+		post: operations["games_catalog_link"];
+		/**
+		 * Unlink a game from the catalog. Its default profile stays as it is and can be edited again;
+		 *     it gets no more catalog updates. Needs `game.manage`.
+		 */
+		delete: operations["games_catalog_unlink"];
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/catalog-link/preview": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * What linking a game to its catalog entry would do. Nothing is written. 404 when the catalog
+		 *     has no entry for the game. Needs `game.manage`.
+		 */
+		get: operations["games_catalog_link_preview"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/games/{id}/currency-cost": {
 		parameters: {
 			query?: never;
@@ -915,9 +962,11 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Add the chosen suggestions to the game's default profile and mark the report accepted.
-		 *     Send the profile's version as `expected_version`; a stale version gets 412
-		 *     `version_conflict`. Needs `game.manage`.
+		 * Add the chosen suggestions to a profile and mark the report accepted. They go to the
+		 *     `shared_profile_id` when given, else to the game's default profile, or for a game that
+		 *     follows a catalog to the scanned server's own profile. Send the profile's version as
+		 *     `expected_version`; a stale version gets 412 `version_conflict`. Needs `game.manage`; for a
+		 *     shared or a server's profile also the right to edit it and `settings.manage`.
 		 */
 		post: operations["game_discovery_accept"];
 		delete?: never;
@@ -953,8 +1002,8 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Show what accepting the chosen suggestions would add to the default profile, without
-		 *     changing anything. Needs `game.manage`.
+		 * Show what accepting the chosen suggestions would add, and to which profile, without changing
+		 *     anything. Needs what accepting needs.
 		 */
 		post: operations["game_discovery_preview"];
 		delete?: never;
@@ -4160,6 +4209,50 @@ export interface components {
 			profile: string[];
 			server: string[];
 		};
+		/** @description What to link to. */
+		CatalogLinkRequest: {
+			/**
+			 * Format: int64
+			 * @description `default_version` from the preview; 409 when the default profile changed since.
+			 */
+			default_version: number;
+			/** @description Entry from the preview. */
+			entry_id: string;
+		};
+		/** @description What linking a game does. */
+		CatalogLinkView: {
+			/** @description Why moving them needs `settings.manage`; empty when it does not. */
+			admin_reasons: string[];
+			/**
+			 * Format: int64
+			 * @description Version of the default profile this describes; 0 when the game has none.
+			 */
+			default_version: number;
+			/** @description Id of the catalog entry. */
+			entry_id: string;
+			/** @description Name of the game in the catalog. */
+			entry_name: string;
+			/**
+			 * @description The local differences, as the document of the new shared profile; null when there are
+			 *     none.
+			 */
+			moved: unknown;
+			/** @description Differences that are lost. */
+			not_moved: components["schemas"]["NotMovedView"][];
+			/**
+			 * @description Existing shared and server profiles that change so their servers keep their
+			 *     configuration.
+			 */
+			profiles_changed: number;
+			/** @description Servers of the game. */
+			servers: number;
+			/** @description Servers without a shared profile, which get the new one. */
+			servers_assigned: number;
+			/** @description Servers whose configuration gets problems it did not have before. */
+			servers_with_new_issues: number;
+			/** @description The new shared profile; null before linking and when there are no differences. */
+			shared_profile_id: string | null;
+		};
 		/** @description One verb of the catalog. */
 		CatalogVerb: {
 			description: string;
@@ -4240,10 +4333,15 @@ export interface components {
 			configs?: components["schemas"]["ConfigBody"][];
 			/**
 			 * Format: int64
-			 * @description The default profile's version you read; required to accept.
+			 * @description The version of the profile from the preview; required to accept.
 			 */
 			expected_version?: number | null;
 			launch?: components["schemas"]["LaunchBody"] | null;
+			/**
+			 * @description The shared profile to add them to. When absent they go to the default profile, or for a
+			 *     game that follows a catalog to the own profile of the scanned server.
+			 */
+			shared_profile_id?: string | null;
 		};
 		/** @description Options of a clone. */
 		CloneProfile: {
@@ -4625,12 +4723,16 @@ export interface components {
 		 * @enum {string}
 		 */
 		Direction: "download" | "upload";
-		/** @description What accepting would add to the default profile. */
+		/** @description What accepting would add to a profile. */
 		DiscoveryDiff: {
 			launch: components["schemas"]["LaunchDiff"] | null;
+			/** @description The profile that changes. */
+			profile_id: string;
+			/** @description Its kind: `default`, `shared` or `server`. */
+			profile_kind: string;
 			/**
 			 * Format: int64
-			 * @description The default profile's current version.
+			 * @description Its current version.
 			 */
 			profile_version: number;
 			/** @description The resources to add. */
@@ -4680,6 +4782,17 @@ export interface components {
 			server_id: string;
 			/** @description The shared profile applied, if any. */
 			shared_profile_id: string | null;
+			/**
+			 * @description The profile changed a part of the definition that reaches the host with an install or
+			 *     update only, so the server still runs with its previous profile as a whole. Update the
+			 *     server to apply it.
+			 */
+			update_needed: boolean;
+			/**
+			 * @description Config items that stand in each other's way, so the next config apply may refuse one of
+			 *     them. Unlike an issue they stop nothing.
+			 */
+			warnings: components["schemas"]["IssueView"][];
 		};
 		/** @description Body of `POST /api/v1/auth/forgot` and `POST /api/v1/auth/verify-email/resend`. */
 		EmailRequest: {
@@ -4888,6 +5001,8 @@ export interface components {
 		};
 		/** @description A game. */
 		GameView: {
+			/** @description The catalog entry the game follows; null for a local game. */
+			catalog_entry_id: string | null;
 			/** @description The tall image to show: the admin's, else the one from Steam. */
 			cover_image: components["schemas"]["GameImageView"];
 			/** @description Cover image link an admin set; empty when none or when the image is an uploaded file. */
@@ -4912,6 +5027,11 @@ export interface components {
 			latest_version: string;
 			/** @description When the newest version was last checked. */
 			latest_version_checked_at: string | null;
+			/**
+			 * @description Who writes the default profile: `local` (this instance, so it can be edited), `catalog`
+			 *     or `upstream` (read only here).
+			 */
+			managed_by: string;
 			/** @description Name shown in the UI. */
 			name: string;
 			/** @description Publishers. */
@@ -5648,6 +5768,8 @@ export interface components {
 		ListPage_GameView: {
 			/** @description The items of this page. */
 			items: {
+				/** @description The catalog entry the game follows; null for a local game. */
+				catalog_entry_id: string | null;
 				/** @description The tall image to show: the admin's, else the one from Steam. */
 				cover_image: components["schemas"]["GameImageView"];
 				/** @description Cover image link an admin set; empty when none or when the image is an uploaded file. */
@@ -5672,6 +5794,11 @@ export interface components {
 				latest_version: string;
 				/** @description When the newest version was last checked. */
 				latest_version_checked_at: string | null;
+				/**
+				 * @description Who writes the default profile: `local` (this instance, so it can be edited), `catalog`
+				 *     or `upstream` (read only here).
+				 */
+				managed_by: string;
 				/** @description Name shown in the UI. */
 				name: string;
 				/** @description Publishers. */
@@ -6285,6 +6412,13 @@ export interface components {
 			/** @description Verbs the token may use; each must be held by the account the token acts as. */
 			scopes: string[];
 		};
+		/** @description A local difference that no profile can keep. */
+		NotMovedView: {
+			/** @description Where it is, for example `resources.world.path_linux`. */
+			location: string;
+			/** @description What applies instead. */
+			message: string;
+		};
 		/**
 		 * @description The kind of destination.
 		 * @enum {string}
@@ -6828,6 +6962,11 @@ export interface components {
 			resolved: Record<string, never>;
 			/** @description The shared profile applied, if any. */
 			shared_profile_id: string | null;
+			/**
+			 * @description Config items that stand in each other's way, so the next config apply may refuse one of
+			 *     them. They block nothing.
+			 */
+			warnings: components["schemas"]["IssueView"][];
 		};
 		/** @description The outcome of one panel probe. */
 		ProbeReport: {
@@ -6951,6 +7090,11 @@ export interface components {
 			 * @description Version for `If-Match`; also the `ETag` of the profile.
 			 */
 			version: number;
+			/**
+			 * @description Config items that stand in each other's way, so the next config apply may refuse one of
+			 *     them. They do not stop a save. Empty in the answer to a version conflict.
+			 */
+			warnings: components["schemas"]["IssueView"][];
 		};
 		/** @description Body with an authenticator code or a recovery code. */
 		ProofRequest: {
@@ -11151,6 +11295,206 @@ export interface operations {
 			};
 		};
 	};
+	games_catalog_link: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["CatalogLinkRequest"];
+			};
+		};
+		responses: {
+			/** @description What changed */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CatalogLinkView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_catalog_unlink: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The game is local */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_catalog_link_preview: {
+		parameters: {
+			query?: {
+				/** @description Catalog entry; by default the one with the game's Steam server app or slug. */
+				entry_id?: string;
+			};
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description What would change */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CatalogLinkView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	games_currency_cost: {
 		parameters: {
 			query?: never;
@@ -11404,7 +11748,7 @@ export interface operations {
 			};
 		};
 		responses: {
-			/** @description The default profile was changed */
+			/** @description The profile was changed */
 			200: {
 				headers: {
 					[name: string]: unknown;
@@ -11458,7 +11802,7 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
-			/** @description The default profile changed since the given version (`version_conflict`) */
+			/** @description The profile changed since the given version (`version_conflict`) */
 			412: {
 				headers: {
 					[name: string]: unknown;
@@ -16790,6 +17134,8 @@ export interface operations {
 				game_id: string;
 				/** @description The host to preview ports on. */
 				host_id?: string;
+				/** @description The shared profile the new server will use; it can change the ports and settings. */
+				shared_profile_id?: string;
 			};
 			header?: never;
 			path?: never;

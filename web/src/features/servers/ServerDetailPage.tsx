@@ -223,6 +223,11 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 			{hostOffline ? (
 				<Alert tone="warning">The host is {hostData.status}. Commands wait until it reconnects, and the state shown may be out of date.</Alert>
 			) : null}
+			{config.data?.update_needed ? (
+				<Alert tone="warning" role="note">
+					The profile changed how this server starts. It keeps running with its previous settings until you stop and update it.
+				</Alert>
+			) : null}
 			{draft.editing ? (
 				<FloatingToolbar label="Server actions">
 					<Button

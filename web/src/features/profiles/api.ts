@@ -12,6 +12,7 @@ export type ImportEntry = components["schemas"]["ImportEntry"];
 export interface ProfilePreview {
 	resolved: Resolved;
 	issues: components["schemas"]["IssueView"][];
+	warnings: components["schemas"]["IssueView"][];
 }
 
 export interface ProfileChanges {
@@ -65,7 +66,7 @@ export class ProfilesApi {
 	/** The game's default profile with `sharedProfileId` applied, with the layer that set each value. */
 	public async preview(gameId: string, sharedProfileId: string | null): Promise<ProfilePreview> {
 		const view = unwrap(await api.POST("/api/v1/profiles/preview", { body: { game_id: gameId, shared_profile_id: sharedProfileId } }));
-		return { resolved: view.resolved as unknown as Resolved, issues: view.issues };
+		return { resolved: view.resolved as unknown as Resolved, issues: view.issues, warnings: view.warnings };
 	}
 
 	public async exportProfile(id: string): Promise<{ filename: string; document: unknown }> {

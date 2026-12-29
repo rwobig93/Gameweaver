@@ -326,6 +326,7 @@ impl UpstreamSync {
         let bundle = RawBundle::parse(&body.body, self.cap() as u64)
             .map_err(|e| UpstreamError::Refused(e.to_string()))?;
         Importer::from_settings(self.db.clone(), self.settings.as_deref(), false)
+            .upstream()
             .import(bundle, false)
             .await
             .map_err(|e| UpstreamError::Refused(e.to_string()))

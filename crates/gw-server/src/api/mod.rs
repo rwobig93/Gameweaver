@@ -12,6 +12,7 @@ pub mod auth;
 pub mod backups;
 pub mod builtins;
 pub mod catalog_export;
+pub mod catalog_link;
 pub mod console;
 pub mod currency;
 pub mod dashboard;
@@ -93,6 +94,7 @@ pub fn router() -> Routes {
         .merge(steam::routes())
         .merge(catalog_export::routes())
         .merge(builtins::routes())
+        .merge(catalog_link::routes())
         .merge(portable::routes())
         .merge(servers::routes())
         .merge(server_create_options::routes())

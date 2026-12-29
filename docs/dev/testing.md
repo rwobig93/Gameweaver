@@ -292,7 +292,7 @@ Parsers and validators that take untrusted input are covered by property tests, 
 | --- | --- | --- |
 | Woven frames (`gw-protocol`) | `gw-protocol` `roundtrip::` (round trips, arbitrary text) | `protocol_decode` |
 | Runtime IPC frames (`gw-shim::protocol`, used by Woven and the shim) | `gw-shim` `prop_ipc::` (round trip, truncation, size cap, handshake proofs) | `shim_ipc_frame` |
-| Definitions, overlays, layer resolution (`gw-gamedef`) | `prop_definitions::` (confined paths in validated documents, highest layer wins) | `gamedef_parse_validate` |
+| Definitions, overlays, layer resolution (`gw-gamedef`) | `prop_definitions::` (confined paths in validated documents, highest layer wins), `prop_layers::` (an overlay between two definitions restores the second, folded overlays resolve like two layers) | `gamedef_parse_validate` |
 | Placeholders (`gw-gamedef`) | `placeholders::` (escaping per format) | `placeholder_render` |
 | INI, XML, JSON and raw merge (`gw-gamedef`) | `prop_formats::` (applying twice equals applying once, for names with blanks and byte order marks, deep JSON and items in each other's way) | `config_merge` |
 | `validate_relative`, `Confined` (`gw-common`) | `prop_paths::` (oracle on accepted paths, nothing created outside a root with a planted link) | `paths_validate` |

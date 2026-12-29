@@ -131,13 +131,15 @@ Steam games with a server are checked every 15 minutes, and owners are notified 
 
 One Gameweaver can run the Steam sync and feed others. A shared bundle holds game details and default profiles, not servers, hosts, files or secrets
 
-To let others read yours without an account, turn on **Public catalog export**. Imports keep your own images and, unless you may manage settings, remove extra launch arguments
+To let others read yours without an account, turn on **Public catalog export**. Imports keep your own images, leave games alone that follow a catalog and, unless you may manage settings, remove extra launch arguments
 
 ### Follow an upstream catalog
 
 1. Open **Admin > Settings**
 2. Set **Upstream catalog URL** (`https` only). It is imported daily
 3. To check signatures, set **Upstream catalog public key**, a minisign key. A bad signature imports nothing and notifies admins
+
+The import adds new games and updates the ones it added. Games you made, or that were here before the update that introduced this rule, stay as they are
 
 A private upstream host must be in **Allowed private hosts**
 

@@ -22,7 +22,7 @@ use axum::routing::post;
 use axum::{Extension, Json, Router};
 use gw_db::DbError;
 use gw_db::repo::commands::{ACTIVE, CommandRepo, CommandRow, SqlCommandRepo};
-use gw_db::repo::game_servers::GameServerRow;
+use gw_db::repo::game_servers::{GameServerRepo, GameServerRow};
 use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::steam_accounts::{SqlSteamAccountRepo, SteamAccountRepo, SteamAccountRow};
 use gw_protocol::command::Sensitive;
@@ -696,11 +696,34 @@ pub async fn resolve_source(
             login
         }
     };
-    let definition = match service.effective_config(&server).await {
-        Ok(effective) if effective.issues.is_empty() => {
-            serde_json::to_value(effective.resolved.to_definition()).ok()
+    // Without a definition the host keeps the one it has.
+    let definition = match service.host_state(&server).await {
+        Ok(state) if !state.effective.issues.is_empty() => None,
+        Ok(state) if ServerService::check_replaceable(&server, &state).is_err() => {
+            tracing::warn!(
+                server = %server.id,
+                "the server should be running, so its new definition waits for an update while \
+                 it is stopped"
+            );
+            None
         }
-        Ok(_) => None,
+        Ok(state) => {
+            let (repo, id, command) = (
+                service.repo().clone(),
+                server.id.clone(),
+                command_id.to_string(),
+            );
+            service
+                .db
+                .tx(move |tx| {
+                    Box::pin(
+                        async move { repo.profile_sent_in(tx, &id, &command, &state.hash).await },
+                    )
+                })
+                .await
+                .map_err(ApiError::internal)?;
+            serde_json::to_value(state.effective.resolved.to_definition()).ok()
+        }
         Err(error) => {
             tracing::warn!(%error, server = %server.id, "no definition for the Steam install");
             None

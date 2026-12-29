@@ -561,6 +561,21 @@ pub static EXPECTED: &[Row] = &[
     ),
     route(
         Method::GET,
+        "/api/v1/games/{id}/catalog-link/preview",
+        Need::Global(&["game.manage"]),
+    ),
+    route(
+        Method::POST,
+        "/api/v1/games/{id}/catalog-link",
+        Need::Global(&["game.manage"]),
+    ),
+    route(
+        Method::DELETE,
+        "/api/v1/games/{id}/catalog-link",
+        Need::Global(&["game.manage"]),
+    ),
+    route(
+        Method::GET,
         "/api/v1/games/{id}/discovery",
         Need::Global(&["game.manage"]),
     ),

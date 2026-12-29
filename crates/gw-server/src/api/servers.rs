@@ -36,6 +36,7 @@ use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::Rbac;
 use crate::rbac::{Authz, Policy, Routes, Verb};
+use crate::servers::ServerService;
 use crate::servers::create::CreateRequest;
 use crate::servers::limits::ServerLimits;
 use crate::servers::service::{
@@ -1150,6 +1151,13 @@ pub struct EffectiveConfigView {
     resolved: Value,
     /// Problems with the overlays or the resolved definition; empty when it is valid.
     issues: Vec<IssueView>,
+    /// Config items that stand in each other's way, so the next config apply may refuse one of
+    /// them. Unlike an issue they stop nothing.
+    warnings: Vec<IssueView>,
+    /// The profile changed a part of the definition that reaches the host with an install or
+    /// update only, so the server still runs with its previous profile as a whole. Update the
+    /// server to apply it.
+    update_needed: bool,
 }
 
 /// The server's effective configuration: the game default, its shared profile and its
@@ -1176,8 +1184,16 @@ async fn effective_config(
 ) -> Result<Json<EffectiveConfigView>, ApiError> {
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, VIEW).await?;
-    let effective = servers.effective_config(&row).await?;
+    let state = servers.host_state(&row).await?;
+    let update_needed = ServerService::has_files(&row) && state.update_needed();
+    let effective = state.effective;
     Ok(Json(EffectiveConfigView {
+        update_needed,
+        warnings: effective
+            .warnings
+            .into_iter()
+            .map(IssueView::from)
+            .collect(),
         server_id: row.id,
         game_id: row.game_id,
         shared_profile_id: row.shared_profile_id,

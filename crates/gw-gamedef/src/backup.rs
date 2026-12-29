@@ -122,15 +122,25 @@ impl BackupSpec {
         let Some(spec) = &def.backup else {
             return Vec::new();
         };
+        let mut out = spec.limits();
+        for key in &spec.include {
+            if def.resource(key).is_none() {
+                out.push((
+                    "backup.include".to_owned(),
+                    format!("no resource has the key `{key}`"),
+                ));
+            }
+        }
+        out
+    }
+
+    /// Problems of the spec on its own, as (location, message).
+    pub fn limits(&self) -> Vec<(String, String)> {
+        let spec = self;
         let mut out = Vec::new();
         let mut push = |at: &str, message: String| out.push((format!("backup.{at}"), message));
         if spec.include.len() > MAX_BACKUP_INCLUDES {
             push("include", format!("at most {MAX_BACKUP_INCLUDES} keys"));
-        }
-        for key in &spec.include {
-            if def.resource(key).is_none() {
-                push("include", format!("no resource has the key `{key}`"));
-            }
         }
         if spec.exclude_globs.len() > MAX_BACKUP_EXCLUDES {
             push(

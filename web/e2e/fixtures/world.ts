@@ -106,6 +106,8 @@ export class World {
 
 	public makeGame(name: string, id: string = IDS.game): Game {
 		return {
+			catalog_entry_id: null,
+			managed_by: "local",
 			cover_image: { custom_type: null, source: null, url: null },
 			cover_image_url: "",
 			created_at: NOW,
@@ -226,7 +228,15 @@ export class World {
 			},
 		}));
 		this.route("GET", /^\/servers\/([^/]+)\/effective-config$/, (_, m) => ({
-			json: { game_id: IDS.game, issues: [], resolved: { resources: [], launch: [] }, server_id: m[1], shared_profile_id: null },
+			json: {
+				game_id: IDS.game,
+				issues: [],
+				warnings: [],
+				update_needed: false,
+				resolved: { resources: [], launch: [] },
+				server_id: m[1],
+				shared_profile_id: null,
+			},
 		}));
 		this.route("GET", /^\/servers\/([^/]+)\/(activity|backups|schedules|mods)$/, () => ({ json: page1([]) }));
 		this.route("GET", /^\/activity$/, () => ({ json: page1([]) }));

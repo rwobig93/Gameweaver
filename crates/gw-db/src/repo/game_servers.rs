@@ -100,6 +100,23 @@ pub struct GameServerRow {
     pub updated_at: String,
 }
 
+/// Hash of a server whose host may hold any version of its profile, because an install or update
+/// failed half way. No profile has it.
+pub const HOST_PROFILE_UNKNOWN: &str = "?";
+
+/// Which launch, path, stop, readiness and query patches the host has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct HostProfile {
+    /// Hash of the patches in the definition the host holds; empty for none.
+    pub host_profile_hash: String,
+    /// Hash of the patches in the definition last handed to the host.
+    pub sent_profile_hash: String,
+    /// The command that carries that definition, until it finished.
+    pub sent_profile_command_id: Option<String>,
+    /// The host got the server's configuration files and launch values at least once.
+    pub host_configured: bool,
+}
+
 /// Which sealed password column a write targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretColumn {
@@ -327,6 +344,59 @@ pub trait GameServerRepo: Send + Sync {
     ) -> impl Future<Output = Result<Option<GameServerRow>, DbError>> + Send;
     /// Servers whose deletion waits for a command.
     fn deleting(&self) -> impl Future<Output = Result<Vec<GameServerRow>, DbError>> + Send;
+    /// Every server of a game, which cannot change until `tx` ends.
+    fn of_game_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Vec<GameServerRow>, DbError>> + Send;
+    /// Let a server without a shared profile inherit from `profile_id` and bump the version;
+    /// [`DbError::NotFound`] when it has one.
+    fn set_shared_profile_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        profile_id: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Which patches the host of a server has; [`DbError::NotFound`] when unknown.
+    fn host_profile(&self, id: &str) -> impl Future<Output = Result<HostProfile, DbError>> + Send;
+    /// [`Self::host_profile`] inside `tx`.
+    fn host_profile_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<HostProfile, DbError>> + Send;
+    /// Replace what is known about the patches the host has.
+    fn set_host_profile_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        profile: &HostProfile,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record that `command_id` carries a definition with the patches of `hash`.
+    fn profile_sent_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        command_id: &str,
+        hash: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The host gets the server's configuration files and launch values.
+    fn set_configured_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// `command_id` finished: the host has what it carried, or after a failure perhaps not. Does
+    /// nothing for a command that carried no definition.
+    fn profile_settled(
+        &self,
+        command_id: &str,
+        succeeded: bool,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The commands that carry a definition and are not known to have finished.
+    fn profiles_in_transit(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
     /// Delete a server; [`DbError::NotFound`] when unknown.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Ids of the games at least one server runs.
@@ -406,6 +476,31 @@ mod sql {
         columns!(),
         " FROM game_servers WHERE delete_command_id IS NOT NULL ORDER BY id"
     );
+    pub const OF_GAME: &str = concat!(
+        "SELECT ",
+        columns!(),
+        " FROM game_servers WHERE game_id = $1 ORDER BY id"
+    );
+    pub const OF_GAME_PG: &str = concat!(
+        "SELECT ",
+        columns!(),
+        " FROM game_servers WHERE game_id = $1 ORDER BY id FOR UPDATE"
+    );
+    pub const SET_SHARED: &str = "UPDATE game_servers SET shared_profile_id = $2, \
+        updated_at = $3, version = version + 1 WHERE id = $1 AND shared_profile_id IS NULL";
+    pub const HOST_PROFILE: &str = "SELECT host_profile_hash, sent_profile_hash, \
+        sent_profile_command_id, host_configured FROM game_servers WHERE id = $1";
+    pub const SET_CONFIGURED: &str =
+        "UPDATE game_servers SET host_configured = TRUE WHERE id = $1 AND NOT host_configured";
+    pub const SET_HOST_PROFILE: &str = "UPDATE game_servers SET host_profile_hash = $2, \
+        sent_profile_hash = $3, sent_profile_command_id = $4, host_configured = $5 WHERE id = $1";
+    pub const PROFILE_SENT: &str = "UPDATE game_servers SET sent_profile_hash = $2, \
+        sent_profile_command_id = $3 WHERE id = $1";
+    pub const PROFILE_SETTLED: &str = "UPDATE game_servers SET host_profile_hash = CASE \
+        WHEN $2 OR host_profile_hash = sent_profile_hash THEN sent_profile_hash ELSE $3 END, \
+        sent_profile_command_id = NULL WHERE sent_profile_command_id = $1";
+    pub const PROFILES_IN_TRANSIT: &str = "SELECT sent_profile_command_id FROM game_servers \
+        WHERE sent_profile_command_id IS NOT NULL ORDER BY sent_profile_command_id";
     pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1";
     pub const PLACEMENT_SQLITE: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
         FROM games g JOIN hosts h ON h.id = $2 WHERE g.id = $1";
@@ -664,6 +759,114 @@ impl GameServerRepo for SqlGameServerRepo {
             .execute(pool)
             .await?
             .rows_affected()))
+    }
+
+    async fn of_game_in(&self, tx: &mut Tx, game_id: &str) -> Result<Vec<GameServerRow>, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_as(sql::OF_GAME)
+                    .bind(game_id)
+                    .fetch_all(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query_as(sql::OF_GAME_PG)
+                    .bind(game_id)
+                    .fetch_all(c)
+                    .await?
+            }
+        })
+    }
+
+    async fn set_shared_profile_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        profile_id: &str,
+        at: &str,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::SET_SHARED)
+            .bind(id)
+            .bind(profile_id)
+            .bind(at)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn host_profile(&self, id: &str) -> Result<HostProfile, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_as(sql::HOST_PROFILE)
+            .bind(id)
+            .fetch_one(pool)
+            .await?))
+    }
+
+    async fn host_profile_in(&self, tx: &mut Tx, id: &str) -> Result<HostProfile, DbError> {
+        Ok(in_tx!(tx, |c| sqlx::query_as(sql::HOST_PROFILE)
+            .bind(id)
+            .fetch_one(c)
+            .await?))
+    }
+
+    async fn set_host_profile_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        profile: &HostProfile,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::SET_HOST_PROFILE)
+            .bind(id)
+            .bind(&profile.host_profile_hash)
+            .bind(&profile.sent_profile_hash)
+            .bind(&profile.sent_profile_command_id)
+            .bind(profile.host_configured)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn profile_sent_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        command_id: &str,
+        hash: &str,
+    ) -> Result<(), DbError> {
+        one(in_tx!(tx, |c| sqlx::query(sql::PROFILE_SENT)
+            .bind(id)
+            .bind(hash)
+            .bind(command_id)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn set_configured_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
+        in_tx!(tx, |c| sqlx::query(sql::SET_CONFIGURED)
+            .bind(id)
+            .execute(c)
+            .await?
+            .rows_affected());
+        Ok(())
+    }
+
+    async fn profile_settled(&self, command_id: &str, succeeded: bool) -> Result<(), DbError> {
+        on_writer!(&self.db, |pool| sqlx::query(sql::PROFILE_SETTLED)
+            .bind(command_id)
+            .bind(succeeded)
+            .bind(HOST_PROFILE_UNKNOWN)
+            .execute(pool)
+            .await?
+            .rows_affected());
+        Ok(())
+    }
+
+    async fn profiles_in_transit(&self) -> Result<Vec<String>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_scalar(
+            sql::PROFILES_IN_TRANSIT
+        )
+        .fetch_all(pool)
+        .await?))
     }
 
     async fn set_degraded_steps(&self, id: &str, steps: &[String]) -> Result<(), DbError> {

@@ -67,6 +67,8 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 		launch: launch ? { path: launch.path, key: launch.key.trim(), args: cleanArguments(launch.args) } : null,
 		configs: Object.values(configs).map((pick) => ({ ...pick, key: pick.key.trim() })),
 	});
+	// The default profile of a game that follows a catalog is read only, so the server's own profile takes the picks.
+	const target = diff?.profile_kind === "server" ? "the server's own profile" : "the default profile";
 	const nothingPicked = launch === null && Object.keys(configs).length === 0;
 
 	const fail = (title: string) => (error: unknown) => {
@@ -74,7 +76,7 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 		const stale = error instanceof ApiError && error.code === "version_conflict";
 		toast({
 			title,
-			description: stale ? "The default profile changed since this page loaded; reload and review again." : described.message,
+			description: stale ? "The profile changed since this page loaded; reload and review again." : described.message,
 			tone: "error",
 			...(described.requestId ? { copyText: described.requestId } : {}),
 		});
@@ -89,10 +91,10 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 		onError: fail("These choices cannot be added"),
 	});
 	const accept = useMutation({
-		mutationFn: () => discoveryApi.accept(gameId, report.id, picks(), profileVersion ?? 0),
+		mutationFn: () => discoveryApi.accept(gameId, report.id, picks(), diff?.profile_version ?? 0),
 		onSuccess: () => {
 			setDiff(null);
-			toast({ title: "Added to the default profile", tone: "success" });
+			toast({ title: `Added to ${target}`, tone: "success" });
 			onChanged();
 		},
 		onError: fail("Could not add the suggestions"),
@@ -229,7 +231,7 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 						setDiff(null);
 					}
 				}}
-				title="Add to the default profile"
+				title={`Add to ${target}`}
 				description="Nothing is changed until you confirm. These additions are the only changes."
 				footer={
 					<>
@@ -237,7 +239,7 @@ function ReportReview({ gameId, report, profileVersion, canPickLaunch, disabled,
 							<Button intent="neutral">Cancel</Button>
 						</DialogClose>
 						<Button variant="filled" pending={accept.isPending} onClick={() => accept.mutate()}>
-							Add to default profile
+							{diff?.profile_kind === "server" ? "Add to the server's profile" : "Add to default profile"}
 						</Button>
 					</>
 				}

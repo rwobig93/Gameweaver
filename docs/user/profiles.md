@@ -6,7 +6,7 @@ A profile is a named set of settings for one game. A server combines up to three
 
 | Layer | What it is | Who changes it |
 | --- | --- | --- |
-| Game default | The full definition of the game's files, start steps and ports | `game.manage` |
+| Game default | The full definition of the game's files, start steps and ports | `game.manage`; nobody while the game [follows the catalog](#games-that-follow-the-catalog) |
 | Shared profile | Optional changes that many servers can use | `profile.edit` on the profile |
 | Server override | Changes for one server | Whoever may edit the server |
 
@@ -44,6 +44,34 @@ A game can have up to 4 steps per operating system. They stop in reverse order
 
 The **Expert** tab of a default profile adds and removes managed files with **Add resource**, and has an editor for the whole document. Choose **Apply JSON to the draft**, then **Save**
 
+For changes the other tabs do not offer, such as another program, arguments, environment variables or stop command for one group of servers, edit the document of a shared profile. The format is in [game definitions](../dev/game-definitions.md#layering). These changes need `settings.manage`
+
+## Games that follow the catalog
+
+The default profile of a game that follows the catalog is read only: the catalog writes it. A catalog update changes a setting only on servers where neither the server nor its shared profile sets it
+
+To change such a game:
+
+- For one server, change the setting on the server's **Configuration** tab
+- For several servers, create a shared profile and pick it on each server
+- To edit the default profile itself, unlink the game. It then gets no more catalog updates
+
+Linking and unlinking work through the [API](#api). When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. The preview lists what cannot move, such as changed ports
+
+## Warnings
+
+A profile page and the **Configuration** tab of a server list changes that do not do what they say, for example for a start step the game no longer has, or two settings of a file that stand in each other's way. Warnings do not stop a save or a start
+
+## When a server needs an update
+
+Another program, argument, environment variable, start step, file path, stop command, ready check or query reaches a server only when it is updated. Until then the server keeps running, and starting, with all of its previous settings, and its page says so
+
+1. Stop the server
+2. Choose **Update**
+3. Start it
+
+Changing a path does not move the files that are at the old one
+
 ## Import and export
 
 On the **Import and export** tab:
@@ -65,6 +93,8 @@ A game without a start step cannot start. After the first install, the host scan
 2. Find **Install discovery**. To scan again, pick a server and choose **Scan for suggestions**
 3. Pick the **Start-up executable** and configuration files. Adjust the arguments
 4. Choose **Review changes**, then **Add to default profile**
+
+For a game that follows the catalog, the suggestions go to the own profile of the scanned server
 
 **Dismiss** drops a report. Check the game's documentation for the arguments a dedicated server needs
 
@@ -93,7 +123,8 @@ The conversion is a best effort. The report lists what was dropped or changed
 ## Limits
 
 - A profile document is limited by **Largest profile file (bytes)**, 10 MiB by default
-- Extra launch arguments and new resources in a shared profile need `settings.manage`
+- In a shared or server profile, these need `settings.manage`: extra launch arguments, new resources, and any change of a program, arguments, environment variables, start steps, file paths, the stop command or what a backup includes
+- Without it you can still change the rest of a profile that holds them, and you cannot give a server a shared profile that changes how it starts
 
 ## API
 
@@ -107,6 +138,7 @@ The conversion is a best effort. The report lists what was dropped or changed
 | `GET /api/v1/games/export.csv` | Game list as CSV |
 | `POST /api/v1/portable/import` | Import a profile, game, bundle or original export; `?dry_run=true` |
 | `GET /api/v1/games/{id}/discovery`, `POST .../discovery/scan` | Discovery reports; then `.../{report_id}/preview`, `accept` or `dismiss` |
+| `GET /api/v1/games/{id}/catalog-link/preview`, `POST` and `DELETE /api/v1/games/{id}/catalog-link` | See what linking a game to the catalog does, link it (`entry_id` and `default_version` from the preview) and unlink it |
 
 The format of profile documents is in [game definitions](../dev/game-definitions.md)
 

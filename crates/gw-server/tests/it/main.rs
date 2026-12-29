@@ -67,6 +67,7 @@ mod notification_producers;
 mod notifications_api;
 mod oidc_api;
 mod portable_api;
+mod profile_layers_api;
 mod profiles_api;
 mod prop_client_ip;
 mod prop_csr;

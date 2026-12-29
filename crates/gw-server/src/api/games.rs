@@ -10,7 +10,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use gw_db::DbError;
 use gw_db::repo::game_images::{GameImageRepo, SqlGameImageRepo};
-use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo};
+use gw_db::repo::games::{
+    GameManager, GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
@@ -109,6 +111,12 @@ pub struct GameView {
     publishers: Vec<String>,
     /// Genres.
     genres: Vec<String>,
+    /// Who writes the default profile: `local` (this instance, so it can be edited), `catalog`
+    /// or `upstream` (read only here).
+    managed_by: String,
+    /// The catalog entry the game follows; null for a local game.
+    #[schema(required = true)]
+    catalog_entry_id: Option<String>,
     /// Creation time.
     created_at: String,
     /// Last change.
@@ -116,9 +124,11 @@ pub struct GameView {
 }
 
 impl GameView {
-    /// The view of `row` with its images among those in `images`.
-    pub fn new(row: GameRow, images: &StoredImages) -> Self {
+    /// The view of `row`, which `manager` manages, with its images among those in `images`.
+    pub fn new(row: GameRow, images: &StoredImages, manager: GameManager) -> Self {
         Self {
+            managed_by: manager.managed_by,
+            catalog_entry_id: manager.catalog_entry_id,
             cover_image: GameImageView::new(&row, ImageKind::Cover, images),
             header_image: GameImageView::new(&row, ImageKind::Header, images),
             source_kind: GameSource::parse(&row.source_kind).map_or("manual", GameSource::as_str),

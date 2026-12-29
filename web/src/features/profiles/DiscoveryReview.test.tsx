@@ -44,6 +44,8 @@ describe("DiscoveryReview", () => {
 	it("applies nothing until the picks are reviewed and confirmed", async () => {
 		vi.spyOn(discoveryApi, "overview").mockResolvedValue(overview());
 		const preview = vi.spyOn(discoveryApi, "preview").mockResolvedValue({
+			profile_id: "p1",
+			profile_kind: "default",
 			profile_version: 4,
 			launch: { key: "server", os: "windows", executable: "GameServer.exe", interpreter: null, args: ["-log"] },
 			resources: [{ key: "cfg_config_server_ini", path: "Config/server.ini", content: "ini" }],
@@ -75,7 +77,13 @@ describe("DiscoveryReview", () => {
 
 	it("keeps an argument with spaces as one argument and drops blank ones", async () => {
 		vi.spyOn(discoveryApi, "overview").mockResolvedValue(overview());
-		const preview = vi.spyOn(discoveryApi, "preview").mockResolvedValue({ profile_version: 4, launch: null, resources: [] });
+		const preview = vi.spyOn(discoveryApi, "preview").mockResolvedValue({
+			profile_id: "p1",
+			profile_kind: "default",
+			profile_version: 4,
+			launch: null,
+			resources: [],
+		});
 		await renderWithApp(<DiscoveryReview gameId="g1" />);
 		await userEvent.click(await screen.findByRole("radio", { name: /GameServer\.exe/ }));
 		const add = screen.getByRole("button", { name: "Add argument" });
@@ -87,6 +95,24 @@ describe("DiscoveryReview", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Remove argument 3" }));
 		await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
 		expect(preview.mock.calls[0]?.[2].launch?.args).toEqual(["-name=My Server"]);
+	});
+
+	it("adds to the server's own profile when the game follows a catalog", async () => {
+		vi.spyOn(discoveryApi, "overview").mockResolvedValue(overview());
+		vi.spyOn(discoveryApi, "preview").mockResolvedValue({
+			profile_id: "p9",
+			profile_kind: "server",
+			profile_version: 7,
+			launch: null,
+			resources: [],
+		});
+		const accept = vi.spyOn(discoveryApi, "accept").mockResolvedValue();
+		await renderWithApp(<DiscoveryReview gameId="g1" />);
+		await userEvent.click(await screen.findByRole("radio", { name: /GameServer\.exe/ }));
+		await userEvent.click(screen.getByRole("button", { name: "Review changes" }));
+		const dialog = await screen.findByRole("dialog", { name: "Add to the server's own profile" });
+		await userEvent.click(within(dialog).getByRole("button", { name: "Add to the server's profile" }));
+		await waitFor(() => expect(accept.mock.calls[0]?.[3]).toBe(7));
 	});
 
 	it("dismisses a report without touching the profile", async () => {

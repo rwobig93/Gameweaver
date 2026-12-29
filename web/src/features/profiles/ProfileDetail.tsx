@@ -16,6 +16,7 @@ import { DiscoveryReview } from "./DiscoveryReview";
 import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type Overlay, parseIssue, type Resolved } from "./definition";
 import { ImportExportDialog } from "./ImportExportDialog";
 import classes from "./ProfileDetail.module.css";
+import { ProfileWarnings } from "./ProfileWarnings";
 import { RawFileEditor } from "./RawFileEditor";
 import { ResourceList } from "./ResourceList";
 import { StartupEditor, StartupOptions } from "./StartupEditor";
@@ -374,6 +375,7 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 					{problem.requestId ? <div>Request id: {problem.requestId}</div> : null}
 				</Alert>
 			) : null}
+			<ProfileWarnings resolve={resolved?.warnings} overlaps={profile.warnings} />
 			<Tabs
 				label="Profile sections"
 				value={tab}

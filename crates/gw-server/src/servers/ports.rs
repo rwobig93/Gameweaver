@@ -25,9 +25,11 @@ use axum::http::StatusCode;
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, Ports};
 use gw_db::repo::hosts::{HostTelemetryRepo, HostTelemetryRow, SqlHostRepo};
 use gw_db::repo::port_allocations::{PortAllocation, PortAllocationRepo, SqlPortAllocationRepo};
-use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
+use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_db::{Db, DbError, Tx};
-use gw_gamedef::{Definition, PortProtocol, PortRole, PortSpec, QueryProtocol, QuerySpec};
+use gw_gamedef::{
+    Definition, PortProtocol, PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec,
+};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
 use gw_protocol::launch::{PortState, PortTransport};
@@ -37,9 +39,10 @@ use uuid::Uuid;
 
 use super::create::{CreateContext, CreateEffect, HookError, HookFuture, ORDER_PORT_ALLOCATION};
 use super::events;
-use super::service::{PatchOutcome, ServerService, scope_of};
+use super::service::{NO_DEFAULT_PROFILE, PatchOutcome, ServerService, scope_of};
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
+use crate::catalog::profiles::ProfileLayers;
 use crate::error::ApiError;
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authz, Verb};
@@ -550,31 +553,29 @@ fn db_error(error: DbError) -> ApiError {
     ApiError::internal(error)
 }
 
-/// The layout of the game `game_id`, from its default profile.
-async fn layout_of(db: &Db, game_id: &str) -> Result<Option<Layout>, ApiError> {
-    let profile = SqlProfileRepo::new(db.clone())
-        .default_for_game(game_id)
+/// The layout of a new `server`, from its game's default profile and its shared profile. Read
+/// inside `tx`, so a create holding a connection needs no second one.
+async fn layout_in(
+    tx: &mut Tx,
+    db: &Db,
+    server: &GameServerRow,
+) -> Result<Option<Layout>, ApiError> {
+    let profiles = SqlProfileRepo::new(db.clone());
+    let Some(default) = profiles
+        .default_for_game_in(tx, &server.game_id)
         .await
-        .map_err(db_error)?;
-    layout_from(profile)
-}
-
-/// [`layout_of`] read inside `tx`, so a create holding a connection needs no second one.
-async fn layout_in(tx: &mut Tx, db: &Db, game_id: &str) -> Result<Option<Layout>, ApiError> {
-    let profile = SqlProfileRepo::new(db.clone())
-        .default_for_game_in(tx, game_id)
-        .await
-        .map_err(db_error)?;
-    layout_from(profile)
-}
-
-fn layout_from(profile: Option<ProfileRow>) -> Result<Option<Layout>, ApiError> {
-    let Some(profile) = profile else {
+        .map_err(db_error)?
+    else {
         return Ok(None);
     };
-    let definition = Definition::from_json(&profile.definition_json)
+    let shared = match &server.shared_profile_id {
+        Some(id) => Some(profiles.get_in(tx, id).await.map_err(db_error)?),
+        None => None,
+    };
+    let layers = ProfileLayers::parse(&default, shared.as_ref())
         .map_err(|_| ApiError::Conflict("the game definition cannot be read".into()))?;
-    Ok(Layout::of(&definition)?)
+    let effective = layers.effective(&ProfileOverlay::default());
+    Ok(Layout::of(&effective.resolved.to_definition())?)
 }
 
 async fn ranges_of(db: &Db, host_id: &str) -> Result<PortRanges, ApiError> {
@@ -616,7 +617,7 @@ impl PortAllocator {
     }
 
     async fn allocate_in(&self, tx: &mut Tx, server: &GameServerRow) -> Result<(), HookError> {
-        let Some(layout) = layout_in(tx, &self.db, &server.game_id)
+        let Some(layout) = layout_in(tx, &self.db, server)
             .await
             .map_err(HookError::Reject)?
         else {
@@ -849,6 +850,16 @@ async fn probe_port(
 }
 
 impl ServerService {
+    /// The port layout of `row`, from its effective configuration; `None` when its game needs no
+    /// ports or has no default profile.
+    async fn port_layout(&self, row: &GameServerRow) -> Result<Option<Layout>, ApiError> {
+        match self.effective_config(row).await {
+            Ok(effective) => Ok(Layout::of(&effective.resolved.to_definition())?),
+            Err(ApiError::Coded { code, .. }) if code == NO_DEFAULT_PROFILE => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Move `row` to the ports in `requested` (by role; roles left out keep their port) when
     /// its version is still `expected`.
     pub async fn change_ports(
@@ -870,7 +881,22 @@ impl ServerService {
                 message: "the server is being deleted".into(),
             });
         }
-        let layout = layout_of(&self.db, &row.game_id).await?.ok_or_else(|| {
+        // The host would keep the old ports, which another server could get meanwhile.
+        if Self::has_files(row)
+            && self
+                .host_state(row)
+                .await
+                .is_ok_and(|state| state.update_needed() && state.host.host_configured)
+        {
+            return Err(ApiError::Coded {
+                status: StatusCode::CONFLICT,
+                code: "profile_update_needed",
+                message: "the server's profile changed how it starts; update the server, then \
+                          change its ports"
+                    .into(),
+            });
+        }
+        let layout = self.port_layout(row).await?.ok_or_else(|| {
             ApiError::from(invalid("port_role_unknown", "the game needs no ports"))
         })?;
         let ranges = ranges_of(&self.db, &row.host_id).await?;
@@ -998,7 +1024,7 @@ impl ServerService {
             .as_deref()
             .and_then(|s| s.get::<bool>(PROBE_SETTING).ok())
             .unwrap_or(false);
-        let layout = layout_of(&self.db, &row.game_id).await.ok().flatten();
+        let layout = self.port_layout(row).await.ok().flatten();
         let query = layout
             .as_ref()
             .and_then(|l| l.query)

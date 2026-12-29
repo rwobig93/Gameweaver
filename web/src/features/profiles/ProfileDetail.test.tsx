@@ -40,6 +40,7 @@ function profile(overrides: Partial<Profile> = {}): Profile {
 		schema_version: 1,
 		updated_at: "2026-01-01T00:00:00Z",
 		version: 3,
+		warnings: [],
 		...overrides,
 	};
 }
@@ -123,6 +124,7 @@ describe("ProfileDetail", () => {
 		vi.spyOn(profilesApi, "get").mockResolvedValue(shared);
 		vi.spyOn(profilesApi, "preview").mockResolvedValue({
 			issues: [],
+			warnings: [],
 			resolved: {
 				resources: [
 					{
@@ -143,5 +145,12 @@ describe("ProfileDetail", () => {
 		expect(screen.getByText("Shared")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(JSON.stringify(save.mock.calls[0]?.[1].document)).toContain('"value":"hello!"');
+	});
+
+	it("lists the warnings of the profile", async () => {
+		const warnings = [{ location: "resources.cfg", code: "overlap", message: "/a holds /a/b" }];
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile({ warnings }));
+		await renderDetail();
+		expect(await screen.findByText("/a holds /a/b")).toBeInTheDocument();
 	});
 });

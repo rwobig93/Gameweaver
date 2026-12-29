@@ -12,5 +12,6 @@ mod minecraft;
 mod placeholders;
 mod prop_definitions;
 mod prop_formats;
+mod prop_layers;
 mod resolve;
 mod validate;

@@ -1,6 +1,6 @@
 //! Install discovery under `/api/v1/games/{id}/discovery`: the executable and configuration
 //! suggestions found in an installed server's directory, and accepting them into the game's
-//! default profile.
+//! default profile, the scanned server's own profile or a shared one.
 //!
 //! Everything needs the global `game.manage`, because it edits the catalog; a scan of one
 //! server also needs `server.view` on it. A scan is read-only on the host. Nothing is applied
@@ -16,11 +16,13 @@ use gw_db::repo::discovery_reports::{
     DiscoveryReportRepo, DiscoveryReportRow, STATE_ACCEPTED, STATE_DISMISSED, STATE_PENDING,
     SqlDiscoveryReportRepo,
 };
+use gw_db::repo::game_servers::GameServerRow;
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
-use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
+use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_gamedef::{ContentType, Definition, Os};
 use gw_protocol::command::CommandKind;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -30,14 +32,17 @@ use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
 use crate::catalog::discovery::{
-    ApplyError, Choices, ConfigChoice, LaunchChoice, Scanned, analyze, apply, files_of,
+    ApplyError, Choices, ConfigChoice, LaunchChoice, Scanned, analyze, apply, as_overlay, files_of,
     launch_missing_for, os_of,
 };
-use crate::catalog::profiles::ProfileRules;
+use crate::catalog::profiles::{
+    ProfileLayers, ProfileRules, authorize_overlay, game_linked, stored_overlay,
+};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::audit_actor;
-use crate::rbac::{Authz, Policy, Routes, Verb};
+use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
+use crate::servers::service::{PatchOutcome, ServerPatch};
 use crate::woven::commands::{CommandActor, NewCommand};
 
 /// The operations of this module, merged into the API document by `openapi::document`.
@@ -428,7 +433,11 @@ pub struct ChoicesBody {
     /// The configuration resources to add.
     #[serde(default)]
     configs: Vec<ConfigBody>,
-    /// The default profile's version you read; required to accept.
+    /// The shared profile to add them to. When absent they go to the default profile, or for a
+    /// game that follows a catalog to the own profile of the scanned server.
+    #[serde(default)]
+    shared_profile_id: Option<String>,
+    /// The version of the profile from the preview; required to accept.
     #[serde(default)]
     expected_version: Option<i64>,
 }
@@ -492,10 +501,14 @@ pub struct ResourceDiff {
     content: String,
 }
 
-/// What accepting would add to the default profile.
+/// What accepting would add to a profile.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DiscoveryDiff {
-    /// The default profile's current version.
+    /// The profile that changes.
+    profile_id: String,
+    /// Its kind: `default`, `shared` or `server`.
+    profile_kind: String,
+    /// Its current version.
     profile_version: i64,
     /// The launch step to add.
     #[schema(required = true)]
@@ -511,17 +524,61 @@ fn apply_error(error: ApplyError) -> ApiError {
     }
 }
 
-/// The report, its default profile and the new definition `body` makes of it.
+/// The report, the profile that takes the choices and what `body` makes of it.
 struct Planned {
     game: GameRow,
     report: DiscoveryReportRow,
-    default: ProfileRow,
+    target: ProfileRow,
+    /// The server whose own profile `target` is.
+    server: Option<GameServerRow>,
+    /// The definition `target` resolves to now and with the choices.
+    before: Definition,
     next: Definition,
+    /// The new document of `target`.
+    document: Value,
     os: Os,
+}
+
+/// The profile that takes the choices, the server it belongs to and the layers it stands on.
+async fn target_of(
+    state: &AppState,
+    authz: &Authz,
+    game: &GameRow,
+    report: &DiscoveryReportRow,
+    default: ProfileRow,
+    shared_profile_id: Option<&str>,
+) -> Result<(ProfileRow, Option<GameServerRow>), ApiError> {
+    let servers = state.servers()?;
+    if let Some(id) = shared_profile_id {
+        let shared = servers.shared_profile(authz, &game.id, id).await?;
+        authz.authorize(Verb::ProfileEdit, Some(&Scope::profile(shared.id.clone())))?;
+        return Ok((shared, None));
+    }
+    let games = SqlGameRepo::new(state.db()?.clone());
+    let manager = games.manager(&game.id).await.map_err(ApiError::internal)?;
+    if !manager.is_linked() {
+        return Ok((default, None));
+    }
+    let server_id = report.server_id.as_deref().ok_or_else(|| ApiError::Coded {
+        status: StatusCode::CONFLICT,
+        code: "game_linked",
+        message: "the game follows a catalog and the scanned server is gone; choose a shared \
+                  profile"
+            .into(),
+    })?;
+    let server = servers
+        .authorized(authz, server_id, &[Verb::ServerEdit])
+        .await?;
+    let own = SqlProfileRepo::new(state.db()?.clone())
+        .get(&server.override_profile_id)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok((own, Some(server)))
 }
 
 async fn plan(
     state: &AppState,
+    authz: &Authz,
     id: &str,
     report_id: &str,
     body: &ChoicesBody,
@@ -540,26 +597,60 @@ async fn plan(
     let default = default_profile(state, &game.id).await?.ok_or_else(|| {
         ApiError::Conflict("the game has no default profile; create it first".into())
     })?;
-    let current = Definition::from_json(&default.definition_json)
-        .map_err(|e| ApiError::internal(anyhow::anyhow!("stored default profile: {e}")))?;
+    let rules = ProfileRules::from_settings(state.settings()?)?;
+    let base = ProfileLayers::parse(&default, None)?;
+    let (target, server) = target_of(
+        state,
+        authz,
+        &game,
+        &report,
+        default,
+        body.shared_profile_id.as_deref(),
+    )
+    .await?;
+    let stored = match target.kind.as_str() {
+        KIND_DEFAULT => None,
+        _ => Some(stored_overlay(&target)?),
+    };
+    let current = match (&stored, &server) {
+        (None, _) => base.game_default.clone(),
+        (Some(_), Some(server)) => {
+            let effective = state.servers()?.effective_config(server).await?;
+            effective.resolved.to_definition()
+        }
+        (Some(shared), None) => base.effective(shared).resolved.to_definition(),
+    };
     let scanned = Scanned {
         files: files_of(&report),
         os,
     };
     let next = apply(&current, &game.name, &scanned, &body.choices()?).map_err(apply_error)?;
-    let rules = ProfileRules::from_settings(state.settings()?)?;
-    let document = serde_json::to_value(&next).map_err(ApiError::internal)?;
-    rules.check_default(&document)?;
+    let whole = serde_json::to_value(&next).map_err(ApiError::internal)?;
+    rules.check_default(&whole)?;
+    let document = match &stored {
+        None => whole,
+        Some(stored) => {
+            let overlay = as_overlay(stored, &current, &next).map_err(apply_error)?;
+            authorize_overlay(authz, &overlay, Some(stored))?;
+            let document = serde_json::to_value(&overlay).map_err(ApiError::internal)?;
+            rules.parse_overlay(&document)?;
+            document
+        }
+    };
     Ok(Planned {
         game,
         report,
-        default,
+        target,
+        server,
+        before: current,
         next,
+        document,
         os,
     })
 }
 
-fn diff_of(planned: &Planned, before: &Definition) -> DiscoveryDiff {
+fn diff_of(planned: &Planned) -> DiscoveryDiff {
+    let before = &planned.before;
     let launch = planned
         .next
         .launch
@@ -574,7 +665,9 @@ fn diff_of(planned: &Planned, before: &Definition) -> DiscoveryDiff {
         })
         .next();
     DiscoveryDiff {
-        profile_version: planned.default.version,
+        profile_id: planned.target.id.clone(),
+        profile_kind: planned.target.kind.clone(),
+        profile_version: planned.target.version,
         launch,
         resources: planned
             .next
@@ -590,8 +683,8 @@ fn diff_of(planned: &Planned, before: &Definition) -> DiscoveryDiff {
     }
 }
 
-/// Show what accepting the chosen suggestions would add to the default profile, without
-/// changing anything. Needs `game.manage`.
+/// Show what accepting the chosen suggestions would add, and to which profile, without changing
+/// anything. Needs what accepting needs.
 #[utoipa::path(
     post,
     path = "/api/v1/games/{id}/discovery/{report_id}/preview",
@@ -614,27 +707,28 @@ fn diff_of(planned: &Planned, before: &Definition) -> DiscoveryDiff {
 )]
 async fn preview(
     State(state): State<AppState>,
+    authz: Authz,
     Path((id, report_id)): Path<(String, String)>,
     JsonBody(body): JsonBody<ChoicesBody>,
 ) -> Result<Json<DiscoveryDiff>, ApiError> {
-    let planned = plan(&state, &id, &report_id, &body).await?;
-    let before = Definition::from_json(&planned.default.definition_json)
-        .map_err(|e| ApiError::internal(anyhow::anyhow!("stored default profile: {e}")))?;
-    Ok(Json(diff_of(&planned, &before)))
+    let planned = plan(&state, &authz, &id, &report_id, &body).await?;
+    Ok(Json(diff_of(&planned)))
 }
 
-/// The default profile after an acceptance.
+/// The profile after an acceptance.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Accepted {
-    /// The default profile.
+    /// The profile that changed.
     profile_id: String,
     /// Its new version.
     profile_version: i64,
 }
 
-/// Add the chosen suggestions to the game's default profile and mark the report accepted.
-/// Send the profile's version as `expected_version`; a stale version gets 412
-/// `version_conflict`. Needs `game.manage`.
+/// Add the chosen suggestions to a profile and mark the report accepted. They go to the
+/// `shared_profile_id` when given, else to the game's default profile, or for a game that
+/// follows a catalog to the scanned server's own profile. Send the profile's version as
+/// `expected_version`; a stale version gets 412 `version_conflict`. Needs `game.manage`; for a
+/// shared or a server's profile also the right to edit it and `settings.manage`.
 #[utoipa::path(
     post,
     path = "/api/v1/games/{id}/discovery/{report_id}/accept",
@@ -647,13 +741,13 @@ pub struct Accepted {
     ),
     request_body = ChoicesBody,
     responses(
-        (status = 200, description = "The default profile was changed", body = Accepted),
+        (status = 200, description = "The profile was changed", body = Accepted),
         BadRequest,
         Unauthorized,
         Forbidden,
         NotFound,
         Conflict,
-        (status = 412, description = "The default profile changed since the given version (`version_conflict`)", body = super::openapi::ApiErrorBody),
+        (status = 412, description = "The profile changed since the given version (`version_conflict`)", body = super::openapi::ApiErrorBody),
     ),
 )]
 async fn accept(
@@ -665,52 +759,70 @@ async fn accept(
 ) -> Result<Json<Accepted>, ApiError> {
     let Some(expected) = body.expected_version else {
         return Err(ApiError::Validation(
-            "expected_version: send the default profile's version".into(),
+            "expected_version: send the profile's version from the preview".into(),
         ));
     };
-    let planned = plan(&state, &id, &report_id, &body).await?;
+    let planned = plan(&state, &authz, &id, &report_id, &body).await?;
     let conflict = || ApiError::Coded {
         status: StatusCode::PRECONDITION_FAILED,
         code: "version_conflict",
-        message: "the default profile changed since it was read".into(),
+        message: "the profile changed since it was read".into(),
     };
-    if planned.default.version != expected {
+    if planned.target.version != expected {
         return Err(conflict());
     }
     let rules = ProfileRules::from_settings(state.settings()?)?;
-    let document = serde_json::to_value(&planned.next).map_err(ApiError::internal)?;
-    let checked = rules.check_default(&document)?;
     let at = timestamp(now());
-    let mut next = planned.default.clone();
-    next.definition_json = checked.json;
-    next.schema_version = checked.schema_version;
-    next.updated_at = at.clone();
     let db = state.db()?.clone();
-    let profiles = SqlProfileRepo::new(db.clone());
-    let write = profiles.clone();
-    let update = next.clone();
-    db.tx(move |tx| Box::pin(async move { write.update_in(tx, &update, expected).await }))
-        .await
-        .map_err(|e| match e {
-            DbError::VersionConflict => conflict(),
-            DbError::NotFound => ApiError::not_found("no such profile"),
-            other => ApiError::internal(other),
-        })?;
+    if let Some(server) = &planned.server {
+        let patch = ServerPatch {
+            override_document: Some(planned.document.clone()),
+            ..ServerPatch::default()
+        };
+        let outcome = state
+            .servers()?
+            .update(&authz, server, patch, server.version, rules, ip.addr)
+            .await?;
+        if matches!(outcome, PatchOutcome::Stale(_)) {
+            return Err(conflict());
+        }
+    } else {
+        let mut next = planned.target.clone();
+        if next.kind == KIND_DEFAULT {
+            let checked = rules.check_default(&planned.document)?;
+            (next.definition_json, next.schema_version) = (checked.json, checked.schema_version);
+        } else {
+            let overlay = rules.parse_overlay(&planned.document)?;
+            next.definition_json = serde_json::to_string(&overlay).map_err(ApiError::internal)?;
+            next.schema_version = i64::from(overlay.schema_version);
+        }
+        next.updated_at.clone_from(&at);
+        let write = SqlProfileRepo::new(db.clone());
+        db.tx(move |tx| Box::pin(async move { write.update_in(tx, &next, expected).await }))
+            .await
+            .map_err(|e| match e {
+                DbError::VersionConflict => conflict(),
+                DbError::NotFound => ApiError::not_found("no such profile"),
+                DbError::GameLinked => game_linked(),
+                other => ApiError::internal(other),
+            })?;
+    }
     SqlDiscoveryReportRepo::new(db)
         .resolve(&planned.report.id, STATE_ACCEPTED, authz.account_id(), &at)
         .await
         .map_err(ApiError::internal)?;
     state.auth.audit(
         AuditEvent::new("discovery.accept", audit_actor(&authz))
-            .target("profile", &planned.default.id)
+            .target("profile", &planned.target.id)
             .ip(ip.addr)
             .summary(format!(
-                "added discovered resources to the default profile of {}",
+                "added discovered resources to a {} profile of {}",
+                planned.target.kind,
                 crate::audit::summary::label(&planned.game.name)
             )),
     );
     Ok(Json(Accepted {
-        profile_id: planned.default.id,
+        profile_id: planned.target.id,
         profile_version: expected + 1,
     }))
 }

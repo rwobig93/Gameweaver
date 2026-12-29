@@ -9,6 +9,7 @@ pub mod create;
 pub mod desired_state;
 pub mod events;
 pub mod files;
+pub mod host_profile;
 pub mod idempotency;
 pub mod install_plan;
 pub mod launch_drift;

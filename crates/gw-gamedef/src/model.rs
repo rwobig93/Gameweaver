@@ -1,9 +1,9 @@
 //! Definition model: resources, config items, launch steps, runtime specs and profile overlays.
 //!
 //! A [`Definition`] is the full game default layer, written by users who may manage games. A
-//! [`ProfileOverlay`] is a shared or per-server profile layer: it can only patch config items,
-//! toggle launch options the definition declares, set free-form extra args (admin only) and
-//! define new resources (admin only). It can never change an executable or interpreter.
+//! [`ProfileOverlay`] is a shared or per-server profile layer that stores differences only.
+//! Patches that choose what runs on the host, where files go or what a backup holds need an
+//! admin; [`crate::admin`] names them.
 
 use std::collections::BTreeMap;
 
@@ -13,8 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::placeholders::{Placeholder, Template};
 
-/// Current schema version of definitions and overlays.
+/// Schema version of definitions, and the lowest one of overlays.
 pub const SCHEMA_VERSION: u16 = 1;
+/// Highest schema version of overlays. Version 2 added patches for launch steps, resource
+/// paths, stop, readiness checks, query and backup.
+pub const OVERLAY_SCHEMA_VERSION: u16 = 2;
 
 /// Target operating system of a path or launch step.
 #[derive(
@@ -618,7 +621,8 @@ impl PortSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileOverlay {
-    /// Schema version; must equal [`SCHEMA_VERSION`].
+    /// Schema version, [`SCHEMA_VERSION`] to [`OVERLAY_SCHEMA_VERSION`]; at least
+    /// [`ProfileOverlay::required_version`].
     pub schema_version: u16,
     /// Resource patches, applied in order.
     #[serde(default)]
@@ -629,6 +633,15 @@ pub struct ProfileOverlay {
     /// Readiness patch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness: Option<ReadinessPatch>,
+    /// Changes how the server is stopped (the method and its command require an admin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StopPatch>,
+    /// Replaces the query spec; protocol `none` switches the query off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<QuerySpec>,
+    /// Replaces the backup spec (requires an admin); an empty one means the default content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<crate::backup::BackupSpec>,
 }
 
 impl Default for ProfileOverlay {
@@ -638,6 +651,9 @@ impl Default for ProfileOverlay {
             resources: Vec::new(),
             launch: Vec::new(),
             readiness: None,
+            stop: None,
+            query: None,
+            backup: None,
         }
     }
 }
@@ -646,13 +662,62 @@ impl ProfileOverlay {
     /// Parses an overlay from JSON, reporting the JSON path of the first error.
     pub fn from_json(json: &str) -> Result<Self, ParseError> {
         let overlay: Self = parse_json(json)?;
-        check_schema_version(overlay.schema_version)?;
+        if !(SCHEMA_VERSION..=OVERLAY_SCHEMA_VERSION).contains(&overlay.schema_version) {
+            return Err(ParseError::OverlaySchemaVersion {
+                found: overlay.schema_version,
+            });
+        }
         Ok(overlay)
+    }
+
+    /// The lowest schema version that can express this overlay.
+    pub fn required_version(&self) -> u16 {
+        let newer = self.stop.is_some()
+            || self.query.is_some()
+            || self.backup.is_some()
+            || self.readiness.as_ref().is_some_and(|r| r.checks.is_some())
+            || self
+                .resources
+                .iter()
+                .any(|r| r.path_windows.is_some() || r.path_linux.is_some())
+            || self.launch.iter().any(LaunchPatch::changes_process);
+        if newer {
+            OVERLAY_SCHEMA_VERSION
+        } else {
+            SCHEMA_VERSION
+        }
+    }
+
+    /// The overlay marked with the lowest schema version that can express it, so an overlay
+    /// without newer patches stays readable for older releases.
+    #[must_use]
+    pub fn normalized(mut self) -> Self {
+        self.schema_version = self.required_version();
+        self
+    }
+
+    /// Whether the overlay changes nothing.
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            schema_version: _,
+            resources,
+            launch,
+            readiness,
+            stop,
+            query,
+            backup,
+        } = self;
+        resources.is_empty()
+            && launch.is_empty()
+            && readiness.is_none()
+            && stop.is_none()
+            && query.is_none()
+            && backup.is_none()
     }
 }
 
 /// Changes to one resource in an overlay.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResourcePatch {
     /// Key of the inherited resource, or of the new resource for `define`.
@@ -663,6 +728,12 @@ pub struct ResourcePatch {
     /// Defines a new resource (requires an admin).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub define: Option<ResourceFile>,
+    /// Replaces the path on Windows hosts (requires an admin). Files are not moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_windows: Option<String>,
+    /// Replaces the path on Linux hosts (requires an admin). Files are not moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_linux: Option<String>,
     /// Item patches, applied in order.
     #[serde(default)]
     pub items: Vec<ItemPatch>,
@@ -671,7 +742,7 @@ pub struct ResourcePatch {
 /// A change to one config item (or one duplicate-key group).
 ///
 /// Patches with the same identity in one resource patch replace the whole inherited group.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ItemPatch {
     /// Format-specific locator.
@@ -709,11 +780,26 @@ impl ItemPatch {
 }
 
 /// Changes to one launch step in an overlay.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchPatch {
-    /// Key of the launch step.
+    /// Key of the inherited launch step, or of the new step for `define`.
     pub step: String,
+    /// Delete marker: removes the inherited step (requires an admin).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub remove: bool,
+    /// Defines a step (requires an admin). An inherited step with the same key is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub define: Option<Box<StepDefinition>>,
+    /// Replaces the program with its interpreter and interpreter options (requires an admin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<ProgramPatch>,
+    /// Replaces the arguments (requires an admin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<Template>>,
+    /// Sets environment variables, or removes inherited ones with `null` (requires an admin).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, Option<Template>>,
     /// Option key to enabled state.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, bool>,
@@ -725,13 +811,142 @@ pub struct LaunchPatch {
     pub primary: Option<bool>,
 }
 
+impl LaunchPatch {
+    /// Whether the patch changes the process itself: anything but options, extra arguments and
+    /// the primary flag.
+    pub fn changes_process(&self) -> bool {
+        self.remove
+            || self.define.is_some()
+            || self.program.is_some()
+            || self.args.is_some()
+            || !self.env.is_empty()
+    }
+}
+
+/// A launch step an overlay adds. Extra arguments and the primary flag are fields of the patch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StepDefinition {
+    /// Restrict the step to one OS; `None` runs on both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<Os>,
+    /// Relative path inside the install dir: the program, or the script or jar for an interpreter.
+    pub executable: String,
+    /// Allowlisted interpreter that runs `executable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpreter: Option<Interpreter>,
+    /// Interpreter options before the script (JVM options for `java` only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interpreter_args: Vec<Template>,
+    /// Arguments; each renders to exactly one argv element.
+    #[serde(default)]
+    pub args: Vec<Template>,
+    /// Lower priorities start first; equal priorities keep declaration order.
+    #[serde(default)]
+    pub priority: u16,
+    /// Extra environment variables for the process.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, Template>,
+    /// Allowlisted optional arguments that later layers may toggle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<LaunchOption>,
+}
+
+impl StepDefinition {
+    /// The definition part of `step`.
+    pub fn of(step: &LaunchStep) -> Self {
+        let LaunchStep {
+            key: _,
+            os,
+            executable,
+            interpreter,
+            interpreter_args,
+            args,
+            priority,
+            env,
+            options,
+            extra_args: _,
+            primary: _,
+        } = step.clone();
+        Self {
+            os,
+            executable,
+            interpreter,
+            interpreter_args,
+            args,
+            priority,
+            env,
+            options,
+        }
+    }
+
+    /// The launch step this defines under `key`.
+    pub fn to_step(&self, key: impl Into<String>) -> LaunchStep {
+        let Self {
+            os,
+            executable,
+            interpreter,
+            interpreter_args,
+            args,
+            priority,
+            env,
+            options,
+        } = self.clone();
+        LaunchStep {
+            key: key.into(),
+            os,
+            executable,
+            interpreter,
+            interpreter_args,
+            args,
+            priority,
+            env,
+            options,
+            extra_args: Vec::new(),
+            primary: None,
+        }
+    }
+}
+
+/// The program of a launch step. Its parts depend on each other, so a patch names them all.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProgramPatch {
+    /// Relative path inside the install dir: the program, or the script or jar for an interpreter.
+    pub executable: String,
+    /// Allowlisted interpreter that runs `executable`; none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpreter: Option<Interpreter>,
+    /// Interpreter options before the script (JVM options for `java` only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interpreter_args: Vec<Template>,
+}
+
+/// Changes to the stop spec in an overlay.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopPatch {
+    /// Replaces the stop method together with its command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<StopMethod>,
+    /// Single-line command of the new `stdin` or `rcon` method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Overrides the seconds to wait before killing the process tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graceful_timeout_secs: Option<u32>,
+}
+
 /// Changes to the readiness spec in an overlay.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadinessPatch {
     /// Overrides the stall timeout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stall_timeout_secs: Option<u32>,
+    /// Replaces the readiness signals; an empty list means ready once the process runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Vec<ReadinessCheck>>,
 }
 
 /// A JSON parse failure with the path of the offending value.
@@ -748,6 +963,14 @@ pub enum ParseError {
     /// The schema version is not supported.
     #[error("unsupported schema_version {found}; expected {SCHEMA_VERSION}")]
     SchemaVersion {
+        /// Version found in the input.
+        found: u16,
+    },
+    /// The schema version of an overlay is not supported.
+    #[error(
+        "unsupported schema_version {found}; expected {SCHEMA_VERSION} to {OVERLAY_SCHEMA_VERSION}"
+    )]
+    OverlaySchemaVersion {
         /// Version found in the input.
         found: u16,
     },

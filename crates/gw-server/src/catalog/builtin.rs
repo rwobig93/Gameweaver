@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use super::entry::{CheckedEntry, Entry};
 pub use super::entry::{Eula, GameInfo};
+use super::link::LinkTarget;
 use super::manual::version_check::CheckSetup;
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, ProfileRules};
 use super::source::GameSource;
@@ -83,6 +84,16 @@ impl BuiltinGame {
     /// The version check the game is added with.
     pub fn version_check(&self) -> &CheckSetup {
         &self.check
+    }
+
+    /// The document.
+    pub fn entry(&self) -> &Entry {
+        &self.entry
+    }
+
+    /// The entry as a target a game can be linked to.
+    pub fn link_target(&self) -> LinkTarget {
+        LinkTarget::catalog(&self.entry, &self.checked)
     }
 
     /// The definition of the default profile.

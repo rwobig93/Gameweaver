@@ -125,7 +125,15 @@ export class Showcase {
 			updated_at: AT,
 		});
 		world.route("POST", /^\/profiles\/preview$/, () => ({
-			json: { game_id: IDS.game, issues: [], resolved: { resources: [], launch: [] }, server_id: null, shared_profile_id: null },
+			json: {
+				game_id: IDS.game,
+				issues: [],
+				warnings: [],
+				update_needed: false,
+				resolved: { resources: [], launch: [] },
+				server_id: null,
+				shared_profile_id: null,
+			},
 		}));
 	}
 

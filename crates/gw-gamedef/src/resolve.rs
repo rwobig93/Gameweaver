@@ -5,12 +5,15 @@
 //! Resolution never fails: patches that point at something a lower layer no longer has are
 //! skipped and reported as warnings, so a changed game default cannot stop a server.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchStep, ModSpec, PortSpec,
-    ProfileOverlay, QuerySpec, ReadinessSpec, Requirements, Resource, ResourceType, StopSpec,
+    ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep, ModSpec,
+    PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessSpec,
+    Requirements, Resource, ResourceType, StopMethod, StopSpec,
 };
 
 /// The layer a value came from.
@@ -55,6 +58,10 @@ pub struct ResolvedResource {
     pub restart_required: bool,
     /// Layer that defined the resource.
     pub provenance: Layer,
+    /// Layer that set the Windows path.
+    pub path_windows_provenance: Layer,
+    /// Layer that set the Linux path.
+    pub path_linux_provenance: Layer,
     /// Effective items.
     pub items: Vec<ResolvedItem>,
 }
@@ -70,6 +77,8 @@ impl ResolvedResource {
             load_existing: res.load_existing,
             restart_required: res.restart_required,
             provenance: layer,
+            path_windows_provenance: layer,
+            path_linux_provenance: layer,
             items: res
                 .items
                 .iter()
@@ -108,12 +117,85 @@ pub struct OptionProvenance {
 /// A launch step with provenance for overlay-controlled parts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResolvedLaunchStep {
-    /// Effective step (options toggled, extra args replaced).
+    /// Effective step.
     pub step: LaunchStep,
+    /// Layer that defined the step.
+    pub provenance: Layer,
+    /// Layer that set the program, its interpreter and the interpreter options.
+    pub program_provenance: Layer,
+    /// Layer that set the arguments.
+    pub args_provenance: Layer,
+    /// Layer that set each environment variable.
+    pub env_provenance: BTreeMap<String, Layer>,
     /// Provenance of each option's enabled state, in option order.
     pub options: Vec<OptionProvenance>,
     /// Layer that set the extra args.
     pub extra_args_provenance: Layer,
+}
+
+impl ResolvedLaunchStep {
+    fn new(step: LaunchStep, layer: Layer) -> Self {
+        Self {
+            provenance: layer,
+            program_provenance: layer,
+            args_provenance: layer,
+            env_provenance: step.env.keys().map(|name| (name.clone(), layer)).collect(),
+            options: step
+                .options
+                .iter()
+                .map(|o| OptionProvenance {
+                    key: o.key.clone(),
+                    provenance: layer,
+                })
+                .collect(),
+            extra_args_provenance: layer,
+            step,
+        }
+    }
+
+    /// Applies everything but `remove` and `define`; returns the options the step lacks.
+    fn patch(&mut self, patch: &LaunchPatch, layer: Layer) -> Vec<String> {
+        if let Some(program) = &patch.program {
+            self.step.executable.clone_from(&program.executable);
+            self.step.interpreter = program.interpreter;
+            self.step
+                .interpreter_args
+                .clone_from(&program.interpreter_args);
+            self.program_provenance = layer;
+        }
+        if let Some(args) = &patch.args {
+            self.step.args.clone_from(args);
+            self.args_provenance = layer;
+        }
+        for (name, value) in &patch.env {
+            if let Some(value) = value {
+                self.step.env.insert(name.clone(), value.clone());
+                self.env_provenance.insert(name.clone(), layer);
+            } else {
+                self.step.env.remove(name);
+                self.env_provenance.remove(name);
+            }
+        }
+        let mut unknown = Vec::new();
+        for (key, enabled) in &patch.options {
+            let option = self.step.options.iter_mut().find(|o| &o.key == key);
+            let source = self.options.iter_mut().find(|o| &o.key == key);
+            if let (Some(option), Some(source)) = (option, source) {
+                option.enabled = *enabled;
+                source.provenance = layer;
+            } else {
+                unknown.push(format!("{}.{key}", patch.step));
+            }
+        }
+        if let Some(extra) = &patch.extra_args {
+            self.step.extra_args.clone_from(extra);
+            self.extra_args_provenance = layer;
+        }
+        if let Some(primary) = patch.primary {
+            self.step.primary = Some(primary);
+        }
+        unknown
+    }
 }
 
 /// Something a layer removed, kept so previews can show it.
@@ -127,7 +209,16 @@ pub struct Removal {
     pub by: Layer,
 }
 
-/// Kind of a skipped patch.
+/// A launch step a layer removed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StepRemoval {
+    /// Launch step key.
+    pub step: String,
+    /// Layer that removed it.
+    pub by: Layer,
+}
+
+/// Kind of a [`ResolveWarning`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WarningCode {
@@ -139,13 +230,19 @@ pub enum WarningCode {
     RedefineIgnored,
     /// An item patch has neither a value nor `remove`.
     MissingValue,
-    /// The patched launch step does not exist.
+    /// The patched or removed launch step does not exist.
     UnknownStep,
     /// The toggled launch option does not exist.
     UnknownOption,
+    /// A `define` names a launch step that already exists; the definition replaced it.
+    StepReplaced,
+    /// A readiness check or query names a port role the game does not have.
+    UnknownPort,
+    /// A query check without a query; the check was dropped.
+    CheckWithoutQuery,
 }
 
-/// A patch that resolution skipped.
+/// A patch that resolution skipped, or one that hides something of a lower layer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResolveWarning {
     /// Layer of the patch.
@@ -165,14 +262,22 @@ pub struct Resolved {
     pub resources: Vec<ResolvedResource>,
     /// Effective launch steps.
     pub launch: Vec<ResolvedLaunchStep>,
-    /// Stop spec (game default only).
+    /// Effective stop spec.
     pub stop: StopSpec,
+    /// Layer that set the stop method and its command.
+    pub stop_method_provenance: Layer,
+    /// Layer that set the graceful stop timeout.
+    pub stop_timeout_provenance: Layer,
     /// Effective readiness spec.
     pub readiness: ReadinessSpec,
     /// Layer that set the stall timeout.
     pub stall_timeout_provenance: Layer,
-    /// Query spec (game default only).
+    /// Layer that set the readiness checks.
+    pub readiness_checks_provenance: Layer,
+    /// Effective query spec.
     pub query: Option<QuerySpec>,
+    /// Layer that set the query spec.
+    pub query_provenance: Layer,
     /// Port spec (game default only).
     pub ports: PortSpec,
     /// Host prerequisites (game default only).
@@ -181,11 +286,15 @@ pub struct Resolved {
     /// Mod support (game default only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mods: Option<ModSpec>,
-    /// Backup spec (game default only).
+    /// Effective backup spec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::BackupSpec>,
-    /// What later layers removed.
+    /// Layer that set the backup spec.
+    pub backup_provenance: Layer,
+    /// Resources and items that later layers removed.
     pub removals: Vec<Removal>,
+    /// Launch steps that later layers removed.
+    pub step_removals: Vec<StepRemoval>,
     /// Patches that were skipped.
     pub warnings: Vec<ResolveWarning>,
 }
@@ -213,6 +322,7 @@ impl Resolved {
 }
 
 /// Resolves the effective definition: game default, then shared profile, then server override.
+#[allow(clippy::too_many_lines)] // One literal with a provenance per field.
 pub fn resolve(
     game_default: &Definition,
     shared_profile: Option<&ProfileOverlay>,
@@ -229,34 +339,30 @@ pub fn resolve(
         launch: game_default
             .launch
             .iter()
-            .map(|step| ResolvedLaunchStep {
-                step: step.clone(),
-                options: step
-                    .options
-                    .iter()
-                    .map(|o| OptionProvenance {
-                        key: o.key.clone(),
-                        provenance: base,
-                    })
-                    .collect(),
-                extra_args_provenance: base,
-            })
+            .map(|step| ResolvedLaunchStep::new(step.clone(), base))
             .collect(),
         stop: game_default.stop.clone(),
+        stop_method_provenance: base,
+        stop_timeout_provenance: base,
         readiness: game_default.readiness.clone(),
         stall_timeout_provenance: base,
+        readiness_checks_provenance: base,
         query: game_default.query,
+        query_provenance: base,
         ports: game_default.ports.clone(),
         requires: game_default.requires,
         mods: game_default.mods.clone(),
         backup: game_default.backup.clone(),
+        backup_provenance: base,
         removals: Vec::new(),
+        step_removals: Vec::new(),
         warnings: Vec::new(),
     };
     if let Some(shared) = shared_profile {
         apply_overlay(&mut out, shared, Layer::SharedProfile);
     }
     apply_overlay(&mut out, server_override, Layer::ServerOverride);
+    out.drop_dangling();
     out
 }
 
@@ -293,46 +399,140 @@ fn apply_overlay(out: &mut Resolved, overlay: &ProfileOverlay, layer: Layer) {
                 continue;
             }
         };
+        let resource = &mut out.resources[index];
+        if let Some(path) = &patch.path_windows {
+            resource.path_windows = Some(path.clone());
+            resource.path_windows_provenance = layer;
+        }
+        if let Some(path) = &patch.path_linux {
+            resource.path_linux = Some(path.clone());
+            resource.path_linux_provenance = layer;
+        }
         let (removals, warnings) = apply_items(&mut out.resources[index], &patch.items, layer);
         out.removals.extend(removals);
         out.warnings.extend(warnings);
     }
 
     for patch in &overlay.launch {
-        let Some(step) = out.launch.iter_mut().find(|s| s.step.key == patch.step) else {
-            out.warn(layer, WarningCode::UnknownStep, &patch.step);
-            continue;
-        };
-        let mut unknown = Vec::new();
-        for (key, enabled) in &patch.options {
-            let option = step.step.options.iter_mut().find(|o| &o.key == key);
-            let source = step.options.iter_mut().find(|o| &o.key == key);
-            if let (Some(option), Some(source)) = (option, source) {
-                option.enabled = *enabled;
-                source.provenance = layer;
-            } else {
-                unknown.push(format!("{}.{key}", patch.step));
-            }
-        }
-        if let Some(extra) = &patch.extra_args {
-            step.step.extra_args.clone_from(extra);
-            step.extra_args_provenance = layer;
-        }
-        if let Some(primary) = patch.primary {
-            step.step.primary = Some(primary);
-        }
-        for target in unknown {
-            out.warn(layer, WarningCode::UnknownOption, &target);
-        }
+        apply_launch(out, patch, layer);
     }
 
-    if let Some(secs) = overlay.readiness.and_then(|r| r.stall_timeout_secs) {
-        out.readiness.stall_timeout_secs = secs;
-        out.stall_timeout_provenance = layer;
+    if let Some(readiness) = &overlay.readiness {
+        if let Some(secs) = readiness.stall_timeout_secs {
+            out.readiness.stall_timeout_secs = secs;
+            out.stall_timeout_provenance = layer;
+        }
+        if let Some(checks) = &readiness.checks {
+            let (known, unknown) = checks.iter().cloned().partition(|check| match check {
+                ReadinessCheck::Port { role } => out.has_port(*role),
+                _ => true,
+            });
+            out.readiness.checks = known;
+            out.readiness_checks_provenance = layer;
+            let unknown: Vec<ReadinessCheck> = unknown;
+            for _ in unknown {
+                out.warn(layer, WarningCode::UnknownPort, "readiness.checks");
+            }
+        }
+    }
+    if let Some(stop) = &overlay.stop {
+        if let Some(method) = stop.method {
+            out.stop.method = method;
+            // The command belongs to the method, so the inherited one goes with it.
+            out.stop.command = stop
+                .command
+                .clone()
+                .filter(|_| method != StopMethod::Signal);
+            out.stop_method_provenance = layer;
+        }
+        if let Some(secs) = stop.graceful_timeout_secs {
+            out.stop.graceful_timeout_secs = secs;
+            out.stop_timeout_provenance = layer;
+        }
+    }
+    if let Some(query) = overlay.query {
+        if query.protocol == QueryProtocol::None || out.has_port(query.port_role) {
+            out.query = Some(query);
+            out.query_provenance = layer;
+        } else {
+            out.warn(layer, WarningCode::UnknownPort, "query");
+        }
+    }
+    if let Some(backup) = &overlay.backup {
+        out.backup = Some(backup.clone());
+        out.backup_provenance = layer;
+    }
+}
+
+fn apply_launch(out: &mut Resolved, patch: &LaunchPatch, layer: Layer) {
+    let mut index = out.launch.iter().position(|s| s.step.key == patch.step);
+    if patch.remove {
+        if let Some(i) = index {
+            out.launch.remove(i);
+            out.step_removals.push(StepRemoval {
+                step: patch.step.clone(),
+                by: layer,
+            });
+        } else {
+            out.warn(layer, WarningCode::UnknownStep, &patch.step);
+        }
+        return;
+    }
+    if let Some(define) = &patch.define {
+        let step = ResolvedLaunchStep::new(define.to_step(patch.step.clone()), layer);
+        if let Some(i) = index {
+            // A program an admin chose stays the one that runs, also when a lower layer gets
+            // a step with the same key later.
+            out.launch[i] = step;
+            out.warn(layer, WarningCode::StepReplaced, &patch.step);
+        } else {
+            out.launch.push(step);
+            index = Some(out.launch.len() - 1);
+        }
+    }
+    let Some(i) = index else {
+        out.warn(layer, WarningCode::UnknownStep, &patch.step);
+        return;
+    };
+    for target in out.launch[i].patch(patch, layer) {
+        out.warn(layer, WarningCode::UnknownOption, &target);
     }
 }
 
 impl Resolved {
+    /// No layer changes the ports, so the game default's are final.
+    fn has_port(&self, role: PortRole) -> bool {
+        self.ports.ports.iter().any(|p| p.role == role)
+    }
+
+    /// Drops what a later layer refers to and no layer has any more. References of the game
+    /// default stay, so validation reports them.
+    fn drop_dangling(&mut self) {
+        let base = Layer::GameDefault;
+        let layer = self.query_provenance.max(self.readiness_checks_provenance);
+        let has_query = self
+            .query
+            .is_some_and(|q| q.protocol != QueryProtocol::None);
+        let checks = &mut self.readiness.checks;
+        if layer != base && !has_query && checks.contains(&ReadinessCheck::Query) {
+            checks.retain(|check| *check != ReadinessCheck::Query);
+            self.warn(layer, WarningCode::CheckWithoutQuery, "readiness.checks");
+        }
+        let layer = self.backup_provenance;
+        if layer != base
+            && let Some(backup) = &mut self.backup
+        {
+            let known = |key: &String| self.resources.iter().any(|r| r.key == *key);
+            let (keep, unknown): (Vec<_>, Vec<_>) = std::mem::take(&mut backup.include)
+                .into_iter()
+                .partition(known);
+            backup.include = keep;
+            for key in unknown {
+                self.warn(layer, WarningCode::UnknownResource, &key);
+            }
+        }
+    }
+
     fn warn(&mut self, layer: Layer, code: WarningCode, target: &str) {
         self.warnings.push(ResolveWarning {
             layer,

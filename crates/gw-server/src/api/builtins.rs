@@ -7,7 +7,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use gw_db::repo::games::{GameQuery, GameRepo, GameSort, SqlGameRepo};
+use gw_db::repo::games::{GameManager, GameQuery, GameRepo, GameSort, SqlGameRepo};
 use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 
@@ -75,7 +75,7 @@ impl BuiltinView {
     }
 }
 
-fn builtins() -> Result<Builtins, ApiError> {
+pub(super) fn builtins() -> Result<Builtins, ApiError> {
     Builtins::load().map_err(ApiError::internal)
 }
 
@@ -162,6 +162,10 @@ async fn add(
     );
     Ok((
         StatusCode::CREATED,
-        Json(GameView::new(row, &StoredImages::default())),
+        Json(GameView::new(
+            row,
+            &StoredImages::default(),
+            GameManager::local(),
+        )),
     ))
 }

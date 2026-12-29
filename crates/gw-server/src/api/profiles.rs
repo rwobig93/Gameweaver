@@ -21,7 +21,7 @@ use gw_db::repo::profiles::{
     KIND_DEFAULT, KIND_SHARED, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort,
     ProfileSummaryRow, SqlProfileRepo,
 };
-use gw_gamedef::Issue;
+use gw_gamedef::{Issue, ProfileOverlay};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::{OpenApi, ToSchema};
@@ -32,7 +32,10 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
-use crate::catalog::profiles::{ProfileKind, ProfileLayers, ProfileRules, ProfileUsages};
+use crate::catalog::profiles::{
+    Checked, ProfileKind, ProfileLayers, ProfileRules, ProfileUsages, authorize_overlay,
+    game_linked, stored_overlay,
+};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::manage::{audit_actor, grant_owner_in};
@@ -165,9 +168,34 @@ pub struct ProfileView {
     created_at: String,
     /// Last change.
     updated_at: String,
+    /// Config items that stand in each other's way, so the next config apply may refuse one of
+    /// them. They do not stop a save. Empty in the answer to a version conflict.
+    warnings: Vec<IssueView>,
 }
 
-fn view(row: ProfileRow) -> Result<ProfileView, ApiError> {
+fn views(issues: Vec<Issue>) -> Vec<IssueView> {
+    issues.into_iter().map(IssueView::from).collect()
+}
+
+/// What the stored document of `row` has to warn about.
+async fn stored_warnings(repo: &SqlProfileRepo, row: &ProfileRow) -> Result<Vec<Issue>, ApiError> {
+    let Some(default) = repo
+        .default_for_game(&row.game_id)
+        .await
+        .map_err(ApiError::internal)?
+    else {
+        return Ok(Vec::new());
+    };
+    let overlay = if row.kind == KIND_DEFAULT {
+        ProfileOverlay::default()
+    } else {
+        stored_overlay(row)?
+    };
+    let layers = ProfileLayers::parse(&default, None)?;
+    Ok(layers.effective(&overlay).warnings)
+}
+
+fn view(row: ProfileRow, warnings: Vec<Issue>) -> Result<ProfileView, ApiError> {
     let definition = serde_json::from_str(&row.definition_json)
         .map_err(|e| ApiError::internal(anyhow::anyhow!("stored profile {}: {e}", row.id)))?;
     Ok(ProfileView {
@@ -184,6 +212,7 @@ fn view(row: ProfileRow) -> Result<ProfileView, ApiError> {
         definition,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        warnings: views(warnings),
     })
 }
 
@@ -192,9 +221,13 @@ fn etag(version: i64) -> HeaderValue {
 }
 
 /// A profile response with its `ETag`.
-fn with_etag(status: StatusCode, row: ProfileRow) -> Result<Response, ApiError> {
+fn with_etag(
+    status: StatusCode,
+    row: ProfileRow,
+    warnings: Vec<Issue>,
+) -> Result<Response, ApiError> {
     let version = row.version;
-    let mut response = (status, Json(view(row)?)).into_response();
+    let mut response = (status, Json(view(row, warnings)?)).into_response();
     response.headers_mut().insert(ETAG, etag(version));
     Ok(response)
 }
@@ -217,7 +250,7 @@ fn stale(current: ProfileRow) -> Result<Response, ApiError> {
         Json(ProfileConflict {
             code: "version_conflict",
             message: "the profile changed since it was read; the current profile is attached",
-            current: view(current)?,
+            current: view(current, Vec::new())?,
         }),
     )
         .into_response();
@@ -263,21 +296,6 @@ fn authorize_edit(authz: &Authz, row: &ProfileRow) -> Result<(), ApiError> {
     } else {
         authz.authorize(Verb::ProfileEdit, Some(&Scope::profile(row.id.clone())))
     }
-}
-
-/// Free-form extra arguments and new resources in an overlay need `settings.manage`.
-fn require_admin(authz: &Authz, requires_admin: bool) -> Result<(), ApiError> {
-    if requires_admin {
-        authz
-            .authorize(Verb::SettingsManage, None)
-            .map_err(|_| {
-                ApiError::Forbidden(
-                    "free-form extra arguments and new resources in a profile need the `settings.manage` permission"
-                        .into(),
-                )
-            })?;
-    }
-    Ok(())
 }
 
 async fn game_default(repo: &SqlProfileRepo, game_id: &str) -> Result<ProfileRow, ApiError> {
@@ -370,8 +388,9 @@ async fn get_one(
     authz: Authz,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (_, row) = find_visible(&state, &authz, &id).await?;
-    with_etag(StatusCode::OK, row)
+    let (repo, row) = find_visible(&state, &authz, &id).await?;
+    let warnings = stored_warnings(&repo, &row).await?;
+    with_etag(StatusCode::OK, row, warnings)
 }
 
 /// A profile to add.
@@ -454,11 +473,10 @@ async fn create(
     } else {
         let default = game_default(&repo, &body.game_id).await?;
         let layers = ProfileLayers::parse(&default, None)?;
-        rules.check_overlay(&layers.game_default, &body.definition)?
+        let checked = rules.check_overlay(&layers.game_default, &body.definition)?;
+        authorize_overlay(&authz, &checked.overlay, None)?;
+        checked.document
     };
-    if kind == ProfileKind::Shared {
-        require_admin(&authz, checked.requires_admin)?;
-    }
     let at = timestamp(now());
     let owner = (kind == ProfileKind::Shared)
         .then(|| authz.account_id().map(str::to_owned))
@@ -489,7 +507,7 @@ async fn create(
                 crate::audit::summary::label(&row.name)
             )),
     );
-    with_etag(StatusCode::CREATED, row)
+    with_etag(StatusCode::CREATED, row, checked.warnings)
 }
 
 /// Insert `row`; the owner, if any, becomes the profile's owner in the same transaction.
@@ -522,6 +540,7 @@ async fn insert(
             ApiError::Conflict("the game already has a default profile".into())
         }
         DbError::Conflict => ApiError::Conflict("the profile conflicts with existing data".into()),
+        DbError::GameLinked => game_linked(),
         other => ApiError::internal(other),
     })?;
     state.rbac.cache.invalidate(&Invalidation::All);
@@ -642,16 +661,16 @@ async fn patch(
     }
     if let Some(document) = &body.definition {
         let rules = ProfileRules::from_settings(state.settings()?)?;
-        let checked = if row.kind == KIND_DEFAULT {
+        let checked: Checked = if row.kind == KIND_DEFAULT {
             rules.check_default(document)?
         } else {
             let default = game_default(&repo, &row.game_id).await?;
             let layers = ProfileLayers::parse(&default, None)?;
-            rules.check_overlay(&layers.game_default, document)?
+            let checked = rules.check_overlay(&layers.game_default, document)?;
+            // The version check below makes `row` the document this one replaces.
+            authorize_overlay(&authz, &checked.overlay, Some(&stored_overlay(&row)?))?;
+            checked.document
         };
-        if row.kind != KIND_DEFAULT {
-            require_admin(&authz, checked.requires_admin)?;
-        }
         next.definition_json = checked.json;
         next.schema_version = checked.schema_version;
     }
@@ -665,6 +684,7 @@ async fn patch(
         Ok(()) => {}
         Err(DbError::VersionConflict) => return stale(find(&repo, &row.id).await?),
         Err(DbError::NotFound) => return Err(ApiError::not_found("no such profile")),
+        Err(DbError::GameLinked) => return Err(game_linked()),
         Err(other) => return Err(ApiError::internal(other)),
     }
     state.auth.audit(
@@ -684,7 +704,9 @@ async fn patch(
                 ],
             )),
     );
-    with_etag(StatusCode::OK, find(&repo, &row.id).await?)
+    let saved = find(&repo, &row.id).await?;
+    let warnings = stored_warnings(&repo, &saved).await?;
+    with_etag(StatusCode::OK, saved, warnings)
 }
 
 /// Remove a profile. Refused with 409 `profile_in_use` while servers use it. Needs
@@ -736,6 +758,7 @@ async fn delete(
     .await
     .map_err(|e| match e {
         DbError::NotFound => ApiError::not_found("no such profile"),
+        DbError::GameLinked => game_linked(),
         other => ApiError::internal(other),
     })?;
     state.rbac.cache.invalidate(&Invalidation::All);
@@ -809,7 +832,8 @@ async fn clone(
     let default = game_default(&repo, &source.game_id).await?;
     let layers = ProfileLayers::parse(&default, None)?;
     let checked = rules.check_overlay(&layers.game_default, &document)?;
-    require_admin(&authz, checked.requires_admin)?;
+    authorize_overlay(&authz, &checked.overlay, None)?;
+    let checked = checked.document;
     let owner = authz.account_id().map(str::to_owned);
     let at = timestamp(now());
     let row = ProfileRow {
@@ -838,7 +862,7 @@ async fn clone(
                 crate::audit::summary::label(&row.name)
             )),
     );
-    with_etag(StatusCode::CREATED, row)
+    with_etag(StatusCode::CREATED, row, checked.warnings)
 }
 
 /// What to resolve.
@@ -896,6 +920,9 @@ pub struct PreviewView {
     resolved: Value,
     /// Problems with the overlays or the resolved definition; empty when it is valid.
     issues: Vec<IssueView>,
+    /// Config items that stand in each other's way, so the next config apply may refuse one of
+    /// them. They block nothing.
+    warnings: Vec<IssueView>,
 }
 
 /// Resolve a game default, an optional shared profile and a server override into the
@@ -951,13 +978,14 @@ async fn preview(
         .server_override
         .filter(|v| !v.is_null())
         .unwrap_or_else(|| json!({ "schema_version": gw_gamedef::SCHEMA_VERSION }));
-    let (server_override, _) = rules.parse_overlay(&document)?;
+    let server_override = rules.parse_overlay(&document)?;
     let effective = layers.effective(&server_override);
     Ok(Json(PreviewView {
         game_id: body.game_id,
         shared_profile_id: body.shared_profile_id,
         resolved: serde_json::to_value(&effective.resolved).map_err(ApiError::internal)?,
-        issues: effective.issues.into_iter().map(IssueView::from).collect(),
+        issues: views(effective.issues),
+        warnings: views(effective.warnings),
     }))
 }
 

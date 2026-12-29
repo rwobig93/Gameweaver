@@ -33,7 +33,7 @@ use super::export::{
 use super::games::{ImagePolicy, list_from_json};
 use super::legacy_import::{LegacyConverter, is_legacy};
 use super::profiles::{
-    DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileLayers, ProfileRules,
+    DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileLayers, ProfileRules, check_admin_only,
 };
 use super::{DEFAULT_IMAGE_HOSTS, IMAGE_HOSTS_SETTING};
 use crate::auth::{now, timestamp};
@@ -507,7 +507,7 @@ impl Portable {
 
     /// Validate `doc` and, unless `dry_run`, write it. The caller's rights decide what is
     /// allowed: games, default profiles and bundles need `game.manage`, shared profiles
-    /// `profile.edit` (and `settings.manage` for free-form arguments and new resources).
+    /// `profile.edit` (and `settings.manage` for the patches only an admin may write).
     pub async fn import(
         &self,
         doc: PortableDoc,
@@ -631,13 +631,10 @@ impl Portable {
         let checked = self
             .rules()
             .check_overlay(&layers.game_default, &parts.definition)?;
-        if checked.requires_admin && !caller.manage_settings {
-            return Err(ApiError::Forbidden(
-                "free-form extra arguments and new resources in a profile need the \
-                 `settings.manage` permission"
-                    .into(),
-            ));
-        }
+        check_admin_only(&checked.overlay.admin_changes(None), || {
+            caller.manage_settings
+        })?;
+        let checked = checked.document;
         let at = timestamp(now());
         let owner = caller.account_id.clone();
         let row = ProfileRow {

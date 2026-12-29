@@ -5,6 +5,10 @@
 //! overlays on top of it. Every document is parsed and validated here before it is stored,
 //! and the size limit `profiles.max_file_bytes` applies to the stored document and to the
 //! content of raw file resources.
+//!
+//! The patches of an overlay that choose what runs on the host, which files it touches or what a
+//! backup holds need `settings.manage`. Every route that stores an overlay calls
+//! [`authorize_overlay`], and every route that gives one to a server [`authorize_assign`].
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -17,7 +21,7 @@ use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::{Db, DbError};
 use gw_gamedef::{
-    ContentType, Definition, Issue, Layer, ProfileOverlay, Resolved, ValidationErrors,
+    AdminReason, ContentType, Definition, Issue, Layer, ProfileOverlay, Resolved, ValidationErrors,
     validate_definition, validate_overlay,
 };
 use serde::Serialize;
@@ -28,7 +32,7 @@ use crate::error::ApiError;
 use crate::jobs::clock::stamp;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule, registry::JobDeps};
 use crate::rbac::scope::{EntityLookup, LookupFuture};
-use crate::rbac::{Scope, ScopeKind};
+use crate::rbac::{Authz, Scope, ScopeKind, Verb};
 use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 
 /// Setting holding the largest profile document, and the largest raw file resource, in bytes.
@@ -103,8 +107,86 @@ pub struct Checked {
     pub json: String,
     /// Schema version of the document.
     pub schema_version: i64,
-    /// Whether writing it needs an admin (free-form extra args, new resources).
-    pub requires_admin: bool,
+    /// What the writer should know about but that does not stop the write.
+    pub warnings: Vec<Issue>,
+}
+
+/// A validated overlay ready to store, once [`authorize_overlay`] passed.
+#[derive(Debug, Clone)]
+pub struct CheckedOverlay {
+    /// The overlay, marked with the lowest schema version that can express it.
+    pub overlay: ProfileOverlay,
+    /// The document to store.
+    pub document: Checked,
+}
+
+/// Refuse the parts of an overlay that only an admin may write or remove. `reasons` comes from
+/// [`ProfileOverlay::admin_changes`] or [`ProfileOverlay::admin_only_to_assign`].
+pub fn check_admin_only(
+    reasons: &[AdminReason],
+    is_admin: impl FnOnce() -> bool,
+) -> Result<(), ApiError> {
+    if reasons.is_empty() || is_admin() {
+        return Ok(());
+    }
+    let mut shown: Vec<String> = reasons
+        .iter()
+        .take(ISSUES_SHOWN)
+        .map(ToString::to_string)
+        .collect();
+    if reasons.len() > ISSUES_SHOWN {
+        shown.push(format!("{} more", reasons.len() - ISSUES_SHOWN));
+    }
+    Err(ApiError::Forbidden(format!(
+        "this part of a profile needs the `settings.manage` permission: {}",
+        shown.join(", ")
+    )))
+}
+
+fn holds_settings(authz: &Authz) -> bool {
+    authz.authorize(Verb::SettingsManage, None).is_ok()
+}
+
+/// Refuse to store `overlay` in place of `stored` when it changes a part only an admin may
+/// change. What an admin wrote before may stay as it is, so every editor can still change the
+/// rest of the profile.
+pub fn authorize_overlay(
+    authz: &Authz,
+    overlay: &ProfileOverlay,
+    stored: Option<&ProfileOverlay>,
+) -> Result<(), ApiError> {
+    check_admin_only(&overlay.admin_changes(stored), || holds_settings(authz))
+}
+
+/// Refuse to let a server inherit from `profile` when it holds a part only an admin may give to
+/// a server.
+pub fn authorize_assign(authz: &Authz, profile: &ProfileRow) -> Result<(), ApiError> {
+    check_admin_only(&stored_overlay(profile)?.admin_only_to_assign(), || {
+        holds_settings(authz)
+    })
+}
+
+/// The overlay of a stored `shared` or `server` profile. One that no longer parses is an
+/// internal error: writes validate it.
+pub fn stored_overlay(row: &ProfileRow) -> Result<ProfileOverlay, ApiError> {
+    ProfileOverlay::from_json(&row.definition_json).map_err(|e| {
+        ApiError::internal(anyhow::anyhow!(
+            "stored {} profile {}: {e}",
+            row.kind,
+            row.id
+        ))
+    })
+}
+
+/// The answer to a write of the default profile of a linked game.
+pub fn game_linked() -> ApiError {
+    ApiError::Coded {
+        status: StatusCode::CONFLICT,
+        code: "game_linked",
+        message: "the game follows a catalog, which writes its default profile; change the \
+                  setting for one server, make a shared profile, or unlink the game first"
+            .into(),
+    }
 }
 
 /// The size limit and the validation every profile write goes through.
@@ -207,7 +289,7 @@ impl ProfileRules {
         Ok(Checked {
             json: serde_json::to_string(&definition).map_err(ApiError::internal)?,
             schema_version: i64::from(definition.schema_version),
-            requires_admin: validated.requires_admin(),
+            warnings: validated.warnings,
         })
     }
 
@@ -217,26 +299,27 @@ impl ProfileRules {
         &self,
         game_default: &Definition,
         document: &Value,
-    ) -> Result<Checked, ApiError> {
-        let (overlay, requires_admin) = self.parse_overlay(document)?;
+    ) -> Result<CheckedOverlay, ApiError> {
+        let overlay = self.parse_overlay(document)?;
         let resolved =
             gw_gamedef::resolve(game_default, Some(&overlay), &ProfileOverlay::default());
-        validate_definition(&resolved.to_definition()).map_err(|e| invalid(&e))?;
+        let validated = validate_definition(&resolved.to_definition()).map_err(|e| invalid(&e))?;
         self.check_raw(&resolved, true)?;
-        Ok(Checked {
+        let document = Checked {
             json: serde_json::to_string(&overlay).map_err(ApiError::internal)?,
             schema_version: i64::from(overlay.schema_version),
-            requires_admin,
-        })
+            warnings: validated.warnings,
+        };
+        Ok(CheckedOverlay { overlay, document })
     }
 
-    /// Parse an overlay and validate it on its own; the flag tells whether it needs an admin.
-    pub fn parse_overlay(&self, document: &Value) -> Result<(ProfileOverlay, bool), ApiError> {
+    /// Parse an overlay, validate it on its own and mark it with the schema version it needs.
+    pub fn parse_overlay(&self, document: &Value) -> Result<ProfileOverlay, ApiError> {
         let text = self.text_of("the profile", document)?;
         let overlay =
             ProfileOverlay::from_json(&text).map_err(|e| ApiError::Validation(e.to_string()))?;
-        let validated = validate_overlay(&overlay).map_err(|e| invalid(&e))?;
-        Ok((overlay, validated.requires_admin()))
+        validate_overlay(&overlay).map_err(|e| invalid(&e))?;
+        Ok(overlay.normalized())
     }
 }
 
@@ -245,12 +328,15 @@ impl ProfileRules {
 ///
 /// Values are templates: placeholders such as `{{gw.password}}` stay as text, so no secret
 /// value can appear.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct EffectiveConfig {
     /// The resolved definition with provenance per resource, item, option and step.
     pub resolved: Resolved,
-    /// Problems found in the overlays or the resolved definition; empty when it is valid.
+    /// Problems found in the overlays or the resolved definition; empty when it is valid. An
+    /// issue blocks saves and installs.
     pub issues: Vec<Issue>,
+    /// Config items that stand in each other's way; they block nothing.
+    pub warnings: Vec<Issue>,
 }
 
 impl EffectiveConfig {
@@ -267,10 +353,18 @@ impl EffectiveConfig {
                 issues.extend(e.issues);
             }
         }
-        if let Err(e) = validate_definition(&resolved.to_definition()) {
-            issues.extend(e.issues);
+        let warnings = match validate_definition(&resolved.to_definition()) {
+            Ok(validated) => validated.warnings,
+            Err(e) => {
+                issues.extend(e.issues);
+                Vec::new()
+            }
+        };
+        Self {
+            resolved,
+            issues,
+            warnings,
         }
-        Self { resolved, issues }
     }
 }
 
@@ -290,10 +384,7 @@ impl ProfileLayers {
         Ok(Self {
             game_default: Definition::from_json(&default.definition_json)
                 .map_err(|e| ApiError::internal(anyhow::anyhow!("stored default profile: {e}")))?,
-            shared: shared
-                .map(|row| ProfileOverlay::from_json(&row.definition_json))
-                .transpose()
-                .map_err(|e| ApiError::internal(anyhow::anyhow!("stored shared profile: {e}")))?,
+            shared: shared.map(stored_overlay).transpose()?,
         })
     }
 

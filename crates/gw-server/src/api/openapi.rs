@@ -58,6 +58,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     doc.merge(super::steam::Doc::openapi());
     doc.merge(super::catalog_export::Doc::openapi());
     doc.merge(super::builtins::Doc::openapi());
+    doc.merge(super::catalog_link::Doc::openapi());
     doc.merge(super::portable::Doc::openapi());
     doc.merge(super::servers::Doc::openapi());
     doc.merge(super::server_create_options::Doc::openapi());

@@ -5,11 +5,15 @@
 //! - [`placeholders`]: `{{gw.<name>}}` templates and per-format escaping.
 //! - [`formats`]: the INI, XML, JSON and raw config merge engine.
 //! - [`launch`]: argv construction for launch steps; no shell is ever involved.
+//! - [`admin`]: the overlay patches only an admin may write.
+//! - [`diff`]: the overlay that turns one definition into another.
 //! - [`validate`]: path, launch, interpreter and template rules plus admin-only flags.
 //!
 //! The crate performs no IO.
 
+pub mod admin;
 pub mod backup;
+pub mod diff;
 pub mod formats;
 pub mod launch;
 pub mod model;
@@ -17,16 +21,18 @@ pub mod placeholders;
 pub mod resolve;
 pub mod validate;
 
+pub use admin::{AdminKind, AdminPatch, AdminReason};
+pub use diff::{Difference, Kept, overlay_between};
 pub use launch::{
     LaunchCommand, LaunchError, Program, build_launch, launch_order, primary_index, primary_step,
     secondary_steps,
 };
 pub use model::{
     ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch, LaunchOption, LaunchPatch,
-    LaunchStep, ModFileLayout, ModSpec, Os, ParseError, PortOffset, PortProtocol, PortRequirement,
-    PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch,
-    ReadinessSpec, Requirements, Resource, ResourceFile, ResourcePatch, ResourceType,
-    SCHEMA_VERSION, StopMethod, StopSpec,
+    LaunchStep, ModFileLayout, ModSpec, OVERLAY_SCHEMA_VERSION, Os, ParseError, PortOffset,
+    PortProtocol, PortRequirement, PortRole, PortSpec, ProfileOverlay, ProgramPatch, QueryProtocol,
+    QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec, Requirements, Resource, ResourceFile,
+    ResourcePatch, ResourceType, SCHEMA_VERSION, StepDefinition, StopMethod, StopPatch, StopSpec,
 };
 pub use placeholders::{
     Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,
@@ -34,7 +40,7 @@ pub use placeholders::{
 };
 pub use resolve::{Layer, Resolved, ResolvedItem, ResolvedLaunchStep, ResolvedResource, resolve};
 pub use validate::{
-    AdminReason, Issue, IssueCode, PathError, Validated, ValidationErrors, validate_definition,
+    Issue, IssueCode, PathError, Validated, ValidationErrors, validate_definition,
     validate_overlay, validate_relative_path,
 };
 

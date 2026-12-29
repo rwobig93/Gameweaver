@@ -131,6 +131,8 @@ function stub(current: Server, extra: { activities?: Activity[] } = {}) {
 		shared_profile_id: null,
 		resolved: { resources: [], launch: [] },
 		issues: [],
+		warnings: [],
+		update_needed: false,
 	} as EffectiveConfig);
 	vi.spyOn(serversApi, "activity").mockResolvedValue({ items: extra.activities ?? [], total: 0, page: 1, per_page: 50 } as never);
 	vi.spyOn(hostsApi, "get").mockResolvedValue({

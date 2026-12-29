@@ -225,6 +225,7 @@ async fn notify_failure(service: &ServerService, row: &GameServerRow, exit_code:
 
 /// A command finished: settle the deletion that waited for it, if any.
 async fn on_finished(service: &ServerService, done: &Finished) {
+    settle_profile(service, &done.command_id, done.state).await;
     match service.repo.by_delete_command(&done.command_id).await {
         Ok(Some(row)) => settle(service, &row, done.state).await,
         Ok(None) => {}
@@ -234,9 +235,39 @@ async fn on_finished(service: &ServerService, done: &Finished) {
     }
 }
 
-/// Settle every deletion whose uninstall already finished, for results missed while this
-/// task was behind or not running.
+/// Record what the host holds after `command` finished, when it carried a definition.
+async fn settle_profile(service: &ServerService, command: &str, state: &str) {
+    let succeeded = state == states::SUCCEEDED;
+    if let Err(error) = service.repo.profile_settled(command, succeeded).await {
+        tracing::warn!(%error, %command, "cannot record the definition a host holds");
+    }
+}
+
+/// [`settle_profile`] for every command that finished unseen.
+async fn sweep_profiles(service: &ServerService) {
+    let commands = match service.repo.profiles_in_transit().await {
+        Ok(commands) => commands,
+        Err(error) => {
+            tracing::warn!(%error, "cannot list the definitions on their way to hosts");
+            return;
+        }
+    };
+    for command in commands {
+        match service.commands().repo().get(&command).await {
+            Ok(Some(found)) if states::OPEN.contains(&found.state.as_str()) => {}
+            Ok(Some(found)) => settle_profile(service, &command, &found.state).await,
+            Ok(None) => settle_profile(service, &command, states::EXPIRED).await,
+            Err(error) => {
+                tracing::warn!(%error, %command, "cannot read an install or update");
+            }
+        }
+    }
+}
+
+/// Settle every deletion whose uninstall already finished and every definition whose install or
+/// update did, for results missed while this task was behind or not running.
 async fn sweep(service: &ServerService) {
+    sweep_profiles(service).await;
     let pending = match service.repo.deleting().await {
         Ok(rows) => rows,
         Err(error) => {

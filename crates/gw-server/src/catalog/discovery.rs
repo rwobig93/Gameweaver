@@ -20,9 +20,9 @@ use gw_db::repo::discovery_reports::{
 };
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
-use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_gamedef::{
-    ContentType, Definition, Interpreter, LaunchStep, Os, Resource, ResourceType, Template,
+    ContentType, Definition, Interpreter, LaunchPatch, LaunchStep, Os, ProfileOverlay, Resource,
+    ResourceFile, ResourcePatch, ResourceType, StepDefinition, Template,
 };
 use gw_protocol::command::CommandKind;
 use gw_protocol::discovery::{
@@ -498,6 +498,46 @@ pub fn apply(
     Ok(next)
 }
 
+/// `stored` with the parts `next` has behind those of `before`, the definition it resolves to.
+/// [`ApplyError::Conflict`] when the profile already patches one of their keys.
+pub fn as_overlay(
+    stored: &ProfileOverlay,
+    before: &Definition,
+    next: &Definition,
+) -> Result<ProfileOverlay, ApplyError> {
+    let taken =
+        |key: &str| ApplyError::Conflict(format!("the profile already has a patch for `{key}`"));
+    let mut overlay = stored.clone();
+    for step in next.launch.iter().skip(before.launch.len()) {
+        if stored.launch.iter().any(|p| p.step == step.key) {
+            return Err(taken(&step.key));
+        }
+        overlay.launch.push(LaunchPatch {
+            step: step.key.clone(),
+            define: Some(Box::new(StepDefinition::of(step))),
+            ..LaunchPatch::default()
+        });
+    }
+    for res in next.resources.iter().skip(before.resources.len()) {
+        if stored.resources.iter().any(|p| p.key == res.key) {
+            return Err(taken(&res.key));
+        }
+        overlay.resources.push(ResourcePatch {
+            key: res.key.clone(),
+            define: Some(ResourceFile {
+                kind: res.kind,
+                content: res.content,
+                path_windows: res.path_windows.clone(),
+                path_linux: res.path_linux.clone(),
+                load_existing: res.load_existing,
+                restart_required: res.restart_required,
+            }),
+            ..ResourcePatch::default()
+        });
+    }
+    Ok(overlay.normalized())
+}
+
 /// The OSes of `supported` the definition has no applicable launch step for.
 pub fn launch_missing_for(default: &Definition, windows: bool, linux: bool) -> Vec<&'static str> {
     [
@@ -604,27 +644,24 @@ async fn on_finished(state: &AppState, db: &Db, done: &Finished) -> anyhow::Resu
     }
 }
 
-/// Queue a scan of `server_id` when its game's default profile has no launch step for the
-/// host's OS.
+/// Queue a scan of `server_id` when its configuration has no launch step for the host's OS.
 async fn queue_scan(state: &AppState, db: &Db, server_id: &str) -> anyhow::Result<()> {
     let server = SqlGameServerRepo::new(db.clone()).get(server_id).await?;
     let host = SqlHostRepo::new(db.clone()).get(&server.host_id).await?;
     let Some(os) = os_of(&host.os) else {
         return Ok(());
     };
-    let Some(default) = SqlProfileRepo::new(db.clone())
-        .default_for_game(&server.game_id)
-        .await?
-    else {
+    let Some(servers) = &state.servers else {
         return Ok(());
     };
-    let Ok(definition) = Definition::from_json(&default.definition_json) else {
+    let Ok(effective) = servers.effective_config(&server).await else {
         return Ok(());
     };
-    if definition
+    if effective
+        .resolved
         .launch
         .iter()
-        .any(|s| s.os.is_none_or(|o| o == os))
+        .any(|s| s.step.os.is_none_or(|o| o == os))
     {
         return Ok(());
     }

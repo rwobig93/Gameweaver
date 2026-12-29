@@ -78,6 +78,8 @@ export interface ItemPatch {
 export interface ResourcePatch {
 	key: string;
 	remove?: boolean;
+	path_windows?: string | null;
+	path_linux?: string | null;
 	define?: Omit<Resource, "key" | "items">;
 	items: ItemPatch[];
 }
@@ -111,9 +113,17 @@ export interface ResolvedLaunchStep {
 	extra_args_provenance: Layer;
 }
 
+/** A change of a layer that found nothing to apply to or hides something of a lower layer. */
+export interface ResolveWarning {
+	layer: Layer;
+	code: string;
+	target: string;
+}
+
 export interface Resolved {
 	resources: ResolvedResource[];
 	launch: ResolvedLaunchStep[];
+	warnings?: ResolveWarning[];
 }
 
 /** One editable setting as the Config tab shows it. */
@@ -251,7 +261,13 @@ export const DefinitionEdit = {
 						? resource
 						: { ...resource, items: resource.items.filter((existing) => DefinitionEdit.rowId(resource.key, existing) !== row.id) },
 				)
-				.filter((resource) => resource.items.length > 0 || resource.remove === true || resource.define !== undefined),
+				.filter(
+					(resource) =>
+						resource.items.length > 0 ||
+						resource.remove === true ||
+						resource.define !== undefined ||
+						Boolean(resource.path_windows || resource.path_linux),
+				),
 		};
 	},
 

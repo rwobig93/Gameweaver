@@ -25,7 +25,7 @@ use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError};
-use gw_gamedef::{Definition, ProfileOverlay};
+use gw_gamedef::ProfileOverlay;
 use gw_protocol::command::{CommandKind, ConfigScope, DesiredServer};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
@@ -46,7 +46,8 @@ use crate::catalog::games::{GameUsage, GameUsages, UsageFuture as GameUsageFutur
 use crate::catalog::manual::version_check::{Fetcher, ManualUrlSource};
 use crate::catalog::profiles::{
     DEFAULT_MAX_FILE_BYTES, EffectiveConfig, ProfileLayers, ProfileRules, ProfileUsage,
-    ProfileUsages, UsageFuture as ProfileUsageFuture,
+    ProfileUsages, UsageFuture as ProfileUsageFuture, authorize_assign, authorize_overlay,
+    stored_overlay,
 };
 use crate::catalog::source::{GameSource, VersionSources};
 use crate::catalog::steam::version_job::{
@@ -70,6 +71,8 @@ use crate::woven::downloads::{DownloadGate, DownloadGates, GateFuture};
 pub const SECRET_TABLE: &str = "game_servers";
 /// Longest server name, in characters.
 pub const MAX_NAME: usize = 64;
+/// Error code of a game without a default profile.
+pub(super) const NO_DEFAULT_PROFILE: &str = "no_default_profile";
 /// Longest password, in characters.
 pub const MAX_PASSWORD: usize = 128;
 /// Length of a generated RCON password.
@@ -359,7 +362,11 @@ fn db_error(error: DbError) -> ApiError {
     }
 }
 
-fn coded(status: StatusCode, code: &'static str, message: impl Into<String>) -> ApiError {
+pub(super) fn coded(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> ApiError {
     ApiError::Coded {
         status,
         code,
@@ -393,17 +400,6 @@ pub fn has_direct_grant(authz: &Authz, row: &GameServerRow) -> bool {
             .is_some_and(|verbs| verbs.contains(&Verb::ServerView))
     };
     views(scope.key()) || scope.host_key().is_some_and(|host| views(&host))
-}
-
-/// Seconds a stop of `game_id` waits for a clean exit, from the game's default definition.
-async fn stop_timeout(db: &Db, game_id: &str) -> Result<u32, ApiError> {
-    let default = SqlProfileRepo::new(db.clone())
-        .default_for_game(game_id)
-        .await
-        .map_err(ApiError::internal)?;
-    Ok(default
-        .and_then(|row| Definition::from_json(&row.definition_json).ok())
-        .map_or(DEFAULT_STOP_SECS, |d| d.stop.graceful_timeout_secs))
 }
 
 /// A sealed password row and the column it goes in.
@@ -597,8 +593,20 @@ impl ServerService {
             })
     }
 
+    /// Seconds a stop of `row` waits for a clean exit, from its effective configuration. A
+    /// profile that cannot be read must not keep a server from being stopped or deleted.
+    async fn stop_timeout(&self, row: &GameServerRow) -> u32 {
+        match self.effective_config(row).await {
+            Ok(effective) => effective.resolved.stop.graceful_timeout_secs,
+            Err(error) => {
+                tracing::warn!(%error, server = %row.id, "no stop timeout; using the default");
+                DEFAULT_STOP_SECS
+            }
+        }
+    }
+
     /// A shared profile of `game_id` the caller can see.
-    async fn shared_profile(
+    pub(crate) async fn shared_profile(
         &self,
         authz: &Authz,
         game_id: &str,
@@ -671,12 +679,12 @@ impl ServerService {
         {
             return Err(coded(
                 StatusCode::CONFLICT,
-                "no_default_profile",
+                NO_DEFAULT_PROFILE,
                 "the game has no default profile yet",
             ));
         }
         if let Some(shared) = &request.shared_profile_id {
-            self.shared_profile(authz, &game.id, shared).await?;
+            authorize_assign(authz, &self.shared_profile(authz, &game.id, shared).await?)?;
         }
         let Some(owner) = authz.account_id().map(str::to_owned) else {
             return Err(ApiError::Forbidden(
@@ -753,18 +761,22 @@ impl ServerService {
             created_at: at.clone(),
             updated_at: at,
         };
-        let manual = {
-            let overlay = ProfileOverlay::from_json(&override_profile.definition_json)
-                .map_err(|e| ApiError::internal(anyhow::anyhow!("new server profile: {e}")))?;
-            let effective = self.layers(&row).await?.effective(&overlay);
+        let (manual, profile_hash) = {
+            let layers = self.layers(&row).await?;
+            let effective = layers.effective(&stored_overlay(&override_profile)?);
             request
                 .limits
                 .require(&effective.resolved.to_definition())?;
             let os = host_os(&host.os).ok_or_else(|| {
                 ApiError::internal(anyhow::anyhow!("host os {} is not known", host.os))
             })?;
-            install_plan::manual_plan(&self.db, &game, &row, os, &effective).await?
+            (
+                install_plan::manual_plan(&self.db, &game, &row, os, &effective).await?,
+                layers.process_hash(&effective),
+            )
         };
+        // A Steam install asks for its definition when it runs; the hash is recorded then.
+        let sent = manual.is_some().then_some(profile_hash);
         let install = self.commands().prepare(NewCommand::new(
             host.id.clone(),
             CommandKind::ServerInstall {
@@ -822,6 +834,10 @@ impl ServerService {
                         .await
                         .map_err(&stash)?;
                     commands.insert_in(tx, &prepared).await?;
+                    if let Some(hash) = &sent {
+                        repo.profile_sent_in(tx, &insert.id, &prepared.row().id, hash)
+                            .await?;
+                    }
                     Ok(None)
                 })
             })
@@ -876,7 +892,7 @@ impl ServerService {
 
     /// Whether the host holds the server's files: configuration can only be written once the
     /// install finished, and not while the server is being removed.
-    pub(super) fn has_files(row: &GameServerRow) -> bool {
+    pub(crate) fn has_files(row: &GameServerRow) -> bool {
         row.delete_requested_at.is_none()
             && !matches!(
                 row.actual_state.as_str(),
@@ -939,12 +955,20 @@ impl ServerService {
         ))?))
     }
 
-    /// The manual install plan of `row`, or `None` when its game installs through Steam.
+    /// The manual install plan of `row` with the hash of the profile parts it carries, or
+    /// `None` when its game installs through Steam.
     async fn install_plan(
         &self,
         row: &GameServerRow,
-    ) -> Result<Option<gw_protocol::install::ManualInstallPlan>, ApiError> {
+    ) -> Result<Option<(gw_protocol::install::ManualInstallPlan, String)>, ApiError> {
         let game = self.game(&row.game_id).await?;
+        let state = match self.host_state(row).await {
+            Ok(state) => state,
+            // Steam installs work without a definition.
+            Err(_) if !install_plan::is_manual(&game) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Self::check_replaceable(row, &state)?;
         if !install_plan::is_manual(&game) {
             return Ok(None);
         }
@@ -956,8 +980,11 @@ impl ServerService {
                 "the host has not reported its operating system yet; wait until it connects",
             )
         })?;
-        let effective = self.effective_config(row).await?;
-        install_plan::manual_plan(&self.db, &game, row, os, &effective).await
+        Ok(
+            install_plan::manual_plan(&self.db, &game, row, os, &state.effective)
+                .await?
+                .map(|plan| (plan, state.hash)),
+        )
     }
 
     /// Refuse a rollback of a server that cannot have files kept by a manual install.
@@ -1020,26 +1047,26 @@ impl ServerService {
             ));
         }
         let server_id = server_uuid(&row.id)?;
+        let current = if matches!(action, ServerAction::Start | ServerAction::Restart)
+            && Self::has_files(row)
+        {
+            self.config_for_start(row).await?
+        } else {
+            None
+        };
+        let configured = current.is_some();
         // Prepared first so its id sorts before the action's: a server's commands run in id
-        // order and the game must start with the configuration it will read.
-        let config = if matches!(action, ServerAction::Start | ServerAction::Restart)
-            && Self::has_files(row)
-        {
-            let effective = self.effective_config(row).await?;
-            self.config_command(actor.clone(), row, &effective, row.config_revision)
-                .await?
-        } else {
-            None
+        // order and the game must start with the configuration it will read. The host starts the
+        // game with the values it holds, so they are brought up to date right before a start.
+        let (config, launch) = match current {
+            Some(effective) => (
+                self.config_command(actor.clone(), row, &effective, row.config_revision)
+                    .await?,
+                Some(self.launch_command(actor.clone(), row).await?),
+            ),
+            None => (None, None),
         };
-        // The host starts the game with the values it holds, so they are brought up to date
-        // right before every start.
-        let launch = if matches!(action, ServerAction::Start | ServerAction::Restart)
-            && Self::has_files(row)
-        {
-            Some(self.launch_command(actor.clone(), row).await?)
-        } else {
-            None
-        };
+        let mut sent = None;
         let kind = match action {
             ServerAction::Install => {
                 let (game, host) = (
@@ -1047,19 +1074,25 @@ impl ServerService {
                     self.host(&row.host_id).await?,
                 );
                 Systems::of(&game).check_host(&game.name, &host.os)?;
+                let (plan, hash) = self.install_plan(row).await?.unzip();
+                sent = hash;
                 CommandKind::ServerInstall {
                     server_id,
                     game_id: row.game_id.clone(),
                     branch: None,
-                    manual: self.install_plan(row).await?.map(Box::new),
+                    manual: plan.map(Box::new),
                 }
             }
-            ServerAction::Update { validate } => CommandKind::ServerUpdate {
-                server_id,
-                branch: None,
-                validate,
-                manual: self.install_plan(row).await?.map(Box::new),
-            },
+            ServerAction::Update { validate } => {
+                let (plan, hash) = self.install_plan(row).await?.unzip();
+                sent = hash;
+                CommandKind::ServerUpdate {
+                    server_id,
+                    branch: None,
+                    validate,
+                    manual: plan.map(Box::new),
+                }
+            }
             ServerAction::Rollback => {
                 self.check_rollback(row).await?;
                 CommandKind::ServerRollback { server_id }
@@ -1067,11 +1100,11 @@ impl ServerService {
             ServerAction::Start => CommandKind::ServerStart { server_id },
             ServerAction::Stop => CommandKind::ServerStop {
                 server_id,
-                graceful_timeout_secs: stop_timeout(&self.db, &row.game_id).await?,
+                graceful_timeout_secs: self.stop_timeout(row).await,
             },
             ServerAction::Restart => CommandKind::ServerRestart {
                 server_id,
-                graceful_timeout_secs: stop_timeout(&self.db, &row.game_id).await?,
+                graceful_timeout_secs: self.stop_timeout(row).await,
             },
             ServerAction::Kill => CommandKind::ServerKill { server_id },
         };
@@ -1107,7 +1140,15 @@ impl ServerService {
                     if let Some(values) = &values {
                         commands.insert_in(tx, values).await?;
                     }
-                    commands.insert_in(tx, &insert).await
+                    commands.insert_in(tx, &insert).await?;
+                    if configured {
+                        repo.set_configured_in(tx, &id).await?;
+                    }
+                    if let Some(hash) = &sent {
+                        repo.profile_sent_in(tx, &id, &insert.row().id, hash)
+                            .await?;
+                    }
+                    Ok(())
                 })
             })
             .await
@@ -1186,7 +1227,7 @@ impl ServerService {
             row.host_id.clone(),
             CommandKind::ServerStop {
                 server_id,
-                graceful_timeout_secs: stop_timeout(&self.db, &row.game_id).await?,
+                graceful_timeout_secs: self.stop_timeout(row).await,
             },
             actor.clone(),
         ))?;
@@ -1316,8 +1357,11 @@ impl ServerService {
             next.name = clean_name(name)?;
         }
         if let Some(shared) = &patch.shared_profile_id {
-            if let Some(id) = shared {
-                self.shared_profile(authz, &row.game_id, id).await?;
+            // Sending the current profile again is no assignment.
+            if let Some(id) = shared
+                && row.shared_profile_id.as_ref() != Some(id)
+            {
+                authorize_assign(authz, &self.shared_profile(authz, &row.game_id, id).await?)?;
             }
             next.shared_profile_id.clone_from(shared);
         }
@@ -1370,19 +1414,13 @@ impl ServerService {
         let mut new_overlay = None;
         let new_override = match &patch.override_document {
             Some(document) => {
-                let (overlay, requires_admin) = rules.parse_overlay(document)?;
-                if requires_admin {
-                    authz.authorize(Verb::SettingsManage, None).map_err(|_| {
-                        ApiError::Forbidden(
-                            "free-form extra arguments and new resources need the `settings.manage` permission"
-                                .into(),
-                        )
-                    })?;
-                }
+                let overlay = rules.parse_overlay(document)?;
                 let current = profiles
                     .get(&row.override_profile_id)
                     .await
                     .map_err(ApiError::internal)?;
+                // The write below fails when `current` is no longer the stored version.
+                authorize_overlay(authz, &overlay, Some(&stored_overlay(&current)?))?;
                 let effective = self.layers(&next).await?.effective(&overlay);
                 if let Some(issue) = effective.issues.first() {
                     return Err(ApiError::Validation(format!(
@@ -1492,8 +1530,9 @@ impl ServerService {
     }
 
     /// The `config_apply` for a changed configuration of `next`, built from the new override
-    /// `overlay` (the stored one when `None`). Failures are logged, without values, and
-    /// answer `None`.
+    /// `overlay` (the stored one when `None`). `None` when the host keeps the whole old profile
+    /// until its next update; see [`super::host_profile`]. Failures are logged, without values,
+    /// and answer `None` too.
     pub(super) async fn pushed_config(
         &self,
         authz: &Authz,
@@ -1506,21 +1545,15 @@ impl ServerService {
             let overlay = if let Some(overlay) = overlay {
                 overlay
             } else {
-                let stored = SqlProfileRepo::new(self.db.clone())
-                    .get(&next.override_profile_id)
-                    .await
-                    .map_err(ApiError::internal)?;
-                ProfileOverlay::from_json(&stored.definition_json).map_err(|e| {
-                    ApiError::internal(anyhow::anyhow!("stored server profile: {e}"))
-                })?
+                self.own_overlay(next).await?
             };
-            self.config_command(
-                CommandActor::of(authz),
-                next,
-                &layers.effective(&overlay),
-                revision,
-            )
-            .await
+            let effective = layers.effective(&overlay);
+            let state = self.host_state_of(next, &layers, effective).await?;
+            if state.update_needed() {
+                return Ok(None);
+            }
+            self.config_command(CommandActor::of(authz), next, &state.effective, revision)
+                .await
         }
         .await;
         match built {
@@ -1542,7 +1575,7 @@ impl ServerService {
             .ok_or_else(|| {
                 coded(
                     StatusCode::CONFLICT,
-                    "no_default_profile",
+                    NO_DEFAULT_PROFILE,
                     "the game has no default profile",
                 )
             })?;
@@ -1556,14 +1589,26 @@ impl ServerService {
     /// The effective configuration of `row`: game default, shared profile, then its override.
     /// Values stay templates, so no password appears.
     pub async fn effective_config(&self, row: &GameServerRow) -> Result<EffectiveConfig, ApiError> {
+        Ok(self.layered_config(row).await?.1)
+    }
+
+    /// [`Self::effective_config`] with the layers below the server's override.
+    pub(super) async fn layered_config(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<(ProfileLayers, EffectiveConfig), ApiError> {
         let layers = self.layers(row).await?;
+        let effective = layers.effective(&self.own_overlay(row).await?);
+        Ok((layers, effective))
+    }
+
+    /// The server's own override.
+    async fn own_overlay(&self, row: &GameServerRow) -> Result<ProfileOverlay, ApiError> {
         let stored = SqlProfileRepo::new(self.db.clone())
             .get(&row.override_profile_id)
             .await
             .map_err(ApiError::internal)?;
-        let overlay = ProfileOverlay::from_json(&stored.definition_json)
-            .map_err(|e| ApiError::internal(anyhow::anyhow!("stored server profile: {e}")))?;
-        Ok(layers.effective(&overlay))
+        stored_overlay(&stored)
     }
 
     /// Set or clear (`None`) a write-only password of `row`; the old sealed row is removed.

@@ -3,7 +3,9 @@
 //! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. `definition_json`
 //! holds a definition for the `default` kind and an overlay for the others; this layer stores
 //! it as given and the API validates it. A game has at most one `default` profile, and
-//! `games.default_profile_id` follows it.
+//! `games.default_profile_id` follows it. The default profile of a game that a catalog manages is
+//! written through [`ProfileRepo::write_managed_default_in`] only; every other write of it fails
+//! with [`DbError::GameLinked`].
 
 use std::future::Future;
 
@@ -126,7 +128,7 @@ pub struct ProfileQuery {
 pub trait ProfileRepo: Send + Sync {
     /// Insert a profile. A `default` profile also becomes the game's `default_profile_id`.
     /// [`DbError::Conflict`] when the id exists, the game does not, or the game already has a
-    /// default profile.
+    /// default profile, [`DbError::GameLinked`] for the default of a linked game.
     fn create_in(
         &self,
         tx: &mut Tx,
@@ -134,15 +136,38 @@ pub trait ProfileRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Replace name, auto-delete flag, origin, review mark, document, schema version and update
     /// time of the profile when its version is `expected_version`, and bump the version;
-    /// [`DbError::VersionConflict`] otherwise.
+    /// [`DbError::VersionConflict`] otherwise. [`DbError::GameLinked`] for the default of a
+    /// linked game.
     fn update_in(
         &self,
         tx: &mut Tx,
         profile: &ProfileRow,
         expected_version: i64,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Write the default profile of a game on behalf of its manager: insert it when the game has
+    /// none (`expected_version` is `None`), otherwise like [`Self::update_in`]. The caller has
+    /// checked with [`GameRepo::manager_in`](super::games::GameRepo::manager_in) that it manages
+    /// the game.
+    fn write_managed_default_in(
+        &self,
+        tx: &mut Tx,
+        profile: &ProfileRow,
+        expected_version: Option<i64>,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The `shared` and `server` profiles of a game inside `tx`, with their documents.
+    fn overlays_of_game_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Vec<ProfileRow>, DbError>> + Send;
     /// One profile; [`DbError::NotFound`] when the id is unknown.
     fn get(&self, id: &str) -> impl Future<Output = Result<ProfileRow, DbError>> + Send;
+    /// One profile inside `tx`.
+    fn get_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<ProfileRow, DbError>> + Send;
     /// The default profile of a game, if it has one.
     fn default_for_game(
         &self,
@@ -160,7 +185,8 @@ pub trait ProfileRepo: Send + Sync {
         query: &ProfileQuery,
     ) -> impl Future<Output = Result<Vec<ProfileSummaryRow>, DbError>> + Send;
     /// Delete a profile; the game's `default_profile_id` is cleared when it pointed here.
-    /// [`DbError::NotFound`] when unknown.
+    /// [`DbError::NotFound`] when unknown, [`DbError::GameLinked`] for the default of a linked
+    /// game.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Ids of shared profiles that allow auto-delete and were last changed before `cutoff`,
     /// oldest first, at most `limit`.
@@ -202,6 +228,16 @@ mod sql {
         "definition_json, schema_version, version, created_at, updated_at FROM profiles ",
         "WHERE game_id = $1 AND kind = 'default'"
     );
+    pub const OVERLAYS_OF_GAME: &str = concat!(
+        "SELECT id, game_id, kind, name, owner_id, allow_auto_delete, origin, review_required, ",
+        "definition_json, schema_version, version, created_at, updated_at FROM profiles ",
+        "WHERE game_id = $1 AND kind <> 'default' ORDER BY id"
+    );
+    pub const GAME_LOCAL: &str = "SELECT managed_by = 'local' FROM games WHERE id = $1";
+    /// The lock keeps the game from being linked before this write commits.
+    pub const GAME_LOCAL_PG: &str =
+        "SELECT managed_by = 'local' FROM games WHERE id = $1 FOR UPDATE";
+    pub const DEFAULT_OF: &str = "SELECT game_id FROM profiles WHERE id = $1 AND kind = 'default'";
     pub const DELETE: &str = "DELETE FROM profiles WHERE id = $1";
     pub const STALE: &str = "SELECT id FROM profiles WHERE kind = 'shared' \
         AND allow_auto_delete AND updated_at < $1 ORDER BY updated_at, id LIMIT $2";
@@ -253,8 +289,46 @@ fn one(affected: u64) -> Result<(), DbError> {
     }
 }
 
-impl ProfileRepo for SqlProfileRepo {
-    async fn create_in(&self, tx: &mut Tx, p: &ProfileRow) -> Result<(), DbError> {
+/// [`DbError::GameLinked`] when a catalog manages the game. An unknown game passes: the write
+/// itself reports it.
+async fn check_local(tx: &mut Tx, game_id: &str) -> Result<(), DbError> {
+    macro_rules! run {
+        ($c:expr, $sql:expr) => {
+            sqlx::query_scalar::<_, bool>($sql)
+                .bind(game_id)
+                .fetch_optional($c)
+                .await?
+        };
+    }
+    let local = match tx.conn() {
+        TxConn::Sqlite(c) => run!(c, sql::GAME_LOCAL),
+        TxConn::Postgres(c) => run!(c, sql::GAME_LOCAL_PG),
+    };
+    if local == Some(false) {
+        Err(DbError::GameLinked)
+    } else {
+        Ok(())
+    }
+}
+
+/// The game whose default profile `id` is, if it is one.
+async fn default_of(tx: &mut Tx, id: &str) -> Result<Option<String>, DbError> {
+    macro_rules! run {
+        ($c:expr) => {
+            sqlx::query_scalar(sql::DEFAULT_OF)
+                .bind(id)
+                .fetch_optional($c)
+                .await?
+        };
+    }
+    Ok(match tx.conn() {
+        TxConn::Sqlite(c) => run!(c),
+        TxConn::Postgres(c) => run!(c),
+    })
+}
+
+impl SqlProfileRepo {
+    async fn insert(tx: &mut Tx, p: &ProfileRow) -> Result<(), DbError> {
         macro_rules! run {
             ($c:expr) => {{
                 sqlx::query(sql::INSERT)
@@ -289,12 +363,7 @@ impl ProfileRepo for SqlProfileRepo {
         Ok(())
     }
 
-    async fn update_in(
-        &self,
-        tx: &mut Tx,
-        p: &ProfileRow,
-        expected_version: i64,
-    ) -> Result<(), DbError> {
+    async fn update(tx: &mut Tx, p: &ProfileRow, expected_version: i64) -> Result<(), DbError> {
         macro_rules! run {
             ($c:expr) => {
                 sqlx::query(sql::UPDATE)
@@ -318,6 +387,58 @@ impl ProfileRepo for SqlProfileRepo {
         };
         DbError::expect_version_match(affected)
     }
+}
+
+impl ProfileRepo for SqlProfileRepo {
+    async fn create_in(&self, tx: &mut Tx, p: &ProfileRow) -> Result<(), DbError> {
+        if p.kind == KIND_DEFAULT {
+            check_local(tx, &p.game_id).await?;
+        }
+        Self::insert(tx, p).await
+    }
+
+    async fn update_in(
+        &self,
+        tx: &mut Tx,
+        p: &ProfileRow,
+        expected_version: i64,
+    ) -> Result<(), DbError> {
+        if let Some(game) = default_of(tx, &p.id).await? {
+            check_local(tx, &game).await?;
+        }
+        Self::update(tx, p, expected_version).await
+    }
+
+    async fn write_managed_default_in(
+        &self,
+        tx: &mut Tx,
+        p: &ProfileRow,
+        expected_version: Option<i64>,
+    ) -> Result<(), DbError> {
+        match expected_version {
+            Some(version) => Self::update(tx, p, version).await,
+            None => Self::insert(tx, p).await,
+        }
+    }
+
+    async fn overlays_of_game_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> Result<Vec<ProfileRow>, DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query_as(sql::OVERLAYS_OF_GAME)
+                    .bind(game_id)
+                    .fetch_all($c)
+                    .await?
+            };
+        }
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
+    }
 
     async fn get(&self, id: &str) -> Result<ProfileRow, DbError> {
         Ok(match &self.db {
@@ -328,6 +449,13 @@ impl ProfileRepo for SqlProfileRepo {
                     .await?
             }
             Db::Postgres(p) => sqlx::query_as(sql::GET).bind(id).fetch_one(&p.pool).await?,
+        })
+    }
+
+    async fn get_in(&self, tx: &mut Tx, id: &str) -> Result<ProfileRow, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query_as(sql::GET).bind(id).fetch_one(c).await?,
+            TxConn::Postgres(c) => sqlx::query_as(sql::GET).bind(id).fetch_one(c).await?,
         })
     }
 
@@ -395,6 +523,9 @@ impl ProfileRepo for SqlProfileRepo {
     }
 
     async fn delete_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
+        if let Some(game) = default_of(tx, id).await? {
+            check_local(tx, &game).await?;
+        }
         macro_rules! run {
             ($c:expr) => {
                 sqlx::query(sql::DELETE)

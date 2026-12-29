@@ -419,12 +419,10 @@ fn raw_args_need_an_admin_in_definitions_and_overlays() {
 }
 
 #[test]
-fn overlays_cannot_carry_launch_commands() {
+fn overlays_have_no_fields_beside_their_patches() {
     for field in [
         "executable",
         "interpreter",
-        "args",
-        "env",
         "interpreter_args",
         "os",
         "priority",
@@ -435,8 +433,8 @@ fn overlays_cannot_carry_launch_commands() {
             "overlay field {field} parsed"
         );
     }
-    for field in ["launch", "stop", "ports", "query"] {
-        let doc = json!({ "schema_version": 1, field: {} });
+    for field in ["launch", "ports", "requires", "mods"] {
+        let doc = json!({ "schema_version": 2, field: {} });
         assert!(
             ProfileOverlay::from_json(&doc.to_string()).is_err(),
             "overlay top-level field {field} parsed"
