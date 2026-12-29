@@ -185,7 +185,7 @@ Profiles live in the `profiles` table: one `default` row per game (partial uniqu
 
 ## Built-in games
 
-`crates/gw-server/catalog/builtin/*.json` are compiled in and loaded by `crates/gw-server/src/catalog/builtin.rs` (`Builtins::load`). Each document holds `game` metadata, a `definition` (the default profile), a `version_check` (manual game source) and `eula` (the license a user must accept; never accepted automatically). `Builtins::add` writes the game, its default profile and an enabled version check with auto fetch in one transaction, using the same `ProfileRules` and `CheckSetup` validation as the routes. Nothing is created at startup.
+`crates/gw-server/catalog/builtin/*.json` are compiled in and loaded by `crates/gw-server/src/catalog/builtin.rs` (`Builtins::load`). Each document is a catalog entry (see [Entry format](#entry-format)) and passes the same rules. `Builtins::add` writes the game, its default profile and an enabled version check with auto fetch in one transaction, using the same `ProfileRules` as the routes. Nothing is created at startup.
 
 `minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the built-in document only.
 
@@ -236,6 +236,111 @@ The community copy lacks some apps. Now and then run the script with `--fill-gap
 The mirror knows nothing about some apps that SteamCMD still installs. `app_info_print <id>` in SteamCMD shows their files.
 
 It stops without writing when more than 5 % of the entries would disappear; `--force` overrides that. Its tests: `just test-steam-servers`.
+
+## Catalog repository
+
+The game catalog is a repository of JSON documents. `gw-server catalog` works on a checkout of it and needs no configuration, data directory, database or network. `crates/gw-server/src/catalog/entry.rs` holds the entry format and its rules, `repository.rs` the layout, index, schemas and comparison, `checks.rs` the field checks that the catalog importer also uses, and `cli_catalog.rs` the commands.
+
+### Layout
+
+```text
+catalog.json                 {"format": "gameweaver-catalog-repository", "schema_version": 1, "min_server_version": "0.3.0"}
+games/<slug>/game.json       one entry
+games/<slug>/README.md       sources of the defaults, known limits (optional)
+steam/servers.json           the list of Steam servers, checked like the compiled-in one
+steam/overrides.json         JSON
+schemas/*.json               written by `catalog schema`
+scripts/, docs/, keys/, .github/, .gitlab/          not interpreted
+README.md, CONTRIBUTING.md, LICENSE, dot files      not interpreted
+index.json, index.json.minisig2                     published branch only
+```
+
+Anything else is refused, as are links, special files and names that are not valid relative paths. `.git` is skipped. Limits: 1 MiB per `game.json`, 16 KiB for `catalog.json`, 4 MiB for any other file, 64 MiB and 20,000 files and directories in total.
+
+### Entry format
+
+An entry is the same document as a built-in game. Unknown fields are refused.
+
+| Field | Content |
+| --- | --- |
+| `id` | Slug; equals `game.slug` and the folder name |
+| `game` | `slug`, `name`, `description`, `supports_windows`, `supports_linux`, `store_url`, `developers`, `publishers`, `genres`, optional `cover_image_url` and `header_image_url` |
+| `steam_app_id`, `steam_server_app_id` | Optional. With a server app id the entry is a Steam game, else a manual one |
+| `eula` | Optional `url` and `placeholder` (`eula_accepted`) |
+| `version_check` | Optional, manual games only: `allowed_download_hosts`, `auto_fetch` (default false) and `config` |
+| `tested` | List of `{game_version, os, date}` (`os` is `windows` or `linux`, `date` is `YYYY-MM-DD`). Empty means untested |
+| `paths_revision` | Number, default 0; raised when save or backup paths change |
+| `changes` | `renamed` and `removed` records, see [Changes to an entry](#changes-to-an-entry) |
+| `definition` | The [definition](#schema) of the default profile |
+
+```json
+{
+  "id": "example-game",
+  "game": {
+    "slug": "example-game",
+    "name": "Example Game",
+    "description": "Dedicated server of Example Game.",
+    "supports_windows": false,
+    "supports_linux": true,
+    "store_url": "https://store.steampowered.com/app/100/",
+    "developers": ["Example Studio"],
+    "publishers": [],
+    "genres": ["Survival"]
+  },
+  "steam_app_id": 100,
+  "steam_server_app_id": 101,
+  "tested": [],
+  "definition": {
+    "schema_version": 1,
+    "launch": [{ "key": "server", "executable": "server.x86_64" }]
+  }
+}
+```
+
+An entry passes the checks an import applies (name, slug, description, image hosts, store address, lists, Steam ids, systems, definition). Images may only be on the Steam image hosts. Catalog entries also follow stricter rules, because they update without an admin looking:
+
+- The version check URL, the license URL, the store page and images are `https`
+- No `extra_args` in any launch step
+- `auto_fetch` needs `download_url_selector` and `hash_selector`, so only where the vendor publishes a hash
+
+The index holds the lowest server and Woven version of each entry: 0.3.0 and 0.1.0, raised by the features in `FEATURES` (`entry.rs`). A change to the format that an older server or Woven cannot read adds a row there.
+
+### Changes to an entry
+
+Servers keep their own settings by key, so a resource, config item, launch step or launch option never just disappears. The entry records it, and records stay in later versions because a server may skip versions:
+
+```json
+"changes": {
+  "renamed": [
+    { "type": "resource", "key": "server-settings", "renamed_from": "settings" },
+    { "type": "item", "resource": "server-settings", "item": { "key": "server-port" }, "renamed_from": { "key": "port" } },
+    { "type": "step", "key": "server", "renamed_from": "main" },
+    { "type": "option", "step": "server", "key": "crossplay", "renamed_from": "cross" }
+  ],
+  "removed": [
+    { "type": "resource", "key": "old-log" },
+    { "type": "item", "resource": "server-settings", "item": { "category": "Server", "key": "old" } },
+    { "type": "option", "step": "server", "key": "legacy" }
+  ]
+}
+```
+
+An item is named by `path`, `category` and `key`; absent parts are empty. `resource` and `step` are the names after any rename of the resource or step. Items and options of a renamed or removed parent need no records of their own.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `gw-server catalog validate <dir> [--format text\|json]` | Checks the layout and every file |
+| `gw-server catalog schema <dir>` | Writes `schemas/{catalog,game,index}.schema.json` |
+| `gw-server catalog index <dir> --sequence <n> --created-at <rfc3339> --commit <id>` | Validates, then writes `index.json` |
+| `gw-server catalog compare <old> <new> [--format text\|json]` | Validates `<new>` and checks the step from `<old>` |
+
+A finding is printed as `file: message` without control or format characters. The exit code is 0 without findings, 1 with findings or when a command fails, and 2 for wrong arguments. `--format json` prints `{"ok": false, "entries": 1, "problems": [{"file": "...", "message": "..."}]}`.
+
+`compare` fails when an entry is gone (matched by server app id, then slug), its server app id changes, an element is gone without a record, an earlier record is dropped, or the save or backup paths (`save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`) change without a higher `paths_revision`.
+
+The index lists every file except itself and its signature with size and SHA-256, ordered by path, and each entry's lowest versions. The sequence, time and commit come from the arguments, so the same input gives the same bytes. The command does not sign: the pipeline does.
 
 ## Catalog bundles
 

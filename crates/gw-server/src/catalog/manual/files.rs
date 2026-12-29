@@ -74,7 +74,15 @@ impl FileFormat {
 /// Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no
 /// defense against a malicious mirror.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+    schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum HashAlgo {

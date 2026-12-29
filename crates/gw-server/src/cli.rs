@@ -60,6 +60,12 @@ pub enum Command {
         #[command(subcommand)]
         action: crate::cli_ip_rules::IpRulesAction,
     },
+    /// Check, describe and index a catalog repository; needs no configuration or database.
+    Catalog {
+        /// The catalog action.
+        #[command(subcommand)]
+        action: crate::cli_catalog::CatalogAction,
+    },
     /// Back up the database to a file; works while the server runs.
     Backup(crate::updates::backup::BackupArgs),
     /// Restore a backup written by `backup`; stop the server first.

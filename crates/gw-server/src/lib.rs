@@ -7,6 +7,7 @@ pub mod auth;
 pub mod catalog;
 pub mod cli;
 pub mod cli_admin;
+pub mod cli_catalog;
 pub mod cli_ip_rules;
 pub mod client_ip;
 pub mod config;

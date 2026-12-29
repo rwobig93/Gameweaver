@@ -23,10 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use super::games::{
-    ImagePolicy, Slug, clean_description, clean_name, is_steam_default, list_from_json, list_json,
-    store_url,
-};
+use super::checks::{CheckedGame, GameDraft};
+use super::games::{ImagePolicy, Slug, is_steam_default, list_from_json};
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
 use super::source::GameSource;
 use super::systems::{Systems, in_use_reason, system_in_use};
@@ -735,46 +733,33 @@ impl Importer {
         game: &BundleGame,
         index: &mut Index,
     ) -> Result<(Plan, ImportEntry), Vec<String>> {
-        let mut problems = Vec::new();
-        let mut note = |result: Result<String, String>| match result {
-            Ok(value) => value,
-            Err(reason) => {
-                problems.push(reason);
-                String::new()
-            }
-        };
-        let name = note(clean_name(&game.name));
-        let slug = note(Slug::check(&game.slug));
-        let description = note(clean_description(&game.metadata.description));
-        // The Steam images are the default anyway; only links somebody chose are taken.
-        let link = |what: &str, url: &str| {
-            if is_steam_default(url, &[game.steam_app_id, game.steam_server_app_id]) {
-                Ok(String::new())
-            } else {
-                self.images.image(what, url)
-            }
-        };
-        let cover = note(link("cover_image_url", &game.metadata.cover_image_url));
-        let header = note(link("header_image_url", &game.metadata.header_image_url));
-        let store = note(store_url(&game.metadata.store_url));
-        let developers = note(list_json("developers", &game.metadata.developers));
-        let publishers = note(list_json("publishers", &game.metadata.publishers));
-        let genres = note(list_json("genres", &game.metadata.genres));
-        let source = GameSource::parse(&game.source_kind);
-        if source.is_none() {
-            problems.push("source_kind: must be steam or manual".into());
+        let CheckedGame {
+            name,
+            slug,
+            description,
+            cover_image_url: cover,
+            header_image_url: header,
+            store_url: store,
+            developers,
+            publishers,
+            genres,
+            source,
+            mut problems,
+        } = GameDraft {
+            name: &game.name,
+            slug: &game.slug,
+            description: &game.metadata.description,
+            source_kind: &game.source_kind,
+            steam_app_id: game.steam_app_id,
+            steam_server_app_id: game.steam_server_app_id,
+            cover_image_url: &game.metadata.cover_image_url,
+            header_image_url: &game.metadata.header_image_url,
+            store_url: &game.metadata.store_url,
+            developers: &game.metadata.developers,
+            publishers: &game.metadata.publishers,
+            genres: &game.metadata.genres,
         }
-        for (what, id) in [
-            ("steam_app_id", game.steam_app_id),
-            ("steam_server_app_id", game.steam_server_app_id),
-        ] {
-            if id.is_some_and(|id| id < 1) {
-                problems.push(format!("{what}: must be a positive number"));
-            }
-        }
-        if source == Some(GameSource::Steam) && game.steam_server_app_id.is_none() {
-            problems.push("steam_server_app_id: required for a Steam game".into());
-        }
+        .check(&self.images);
 
         let mut warnings = Vec::new();
         let mut definition = game.default_profile.clone();

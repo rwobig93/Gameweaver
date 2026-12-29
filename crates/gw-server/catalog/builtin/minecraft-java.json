@@ -22,7 +22,9 @@
     "url": "https://www.minecraft.net/en-us/eula",
     "placeholder": "eula_accepted"
   },
+  "tested": [],
   "version_check": {
+    "auto_fetch": true,
     "allowed_download_hosts": [
       "launchermeta.mojang.com",
       "piston-meta.mojang.com",

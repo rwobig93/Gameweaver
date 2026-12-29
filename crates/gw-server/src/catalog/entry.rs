@@ -1,0 +1,653 @@
+//! A catalog entry: the one document type of built-in games and of `games/<slug>/game.json`
+//! in the catalog repository.
+//!
+//! Entries update on every server without an admin looking at them, so their rules are
+//! stricter than those of an admin: `https` only, no free-form extra arguments, and a file
+//! is only downloaded automatically when the vendor publishes its hash.
+
+use std::collections::{BTreeSet, HashSet};
+
+use gw_gamedef::{Definition, ItemId, Os};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
+
+use super::checks::{CheckedGame, GameDraft};
+use super::games::{ImagePolicy, store_url};
+use super::manual::version_check::{CheckSetup, VersionCheckConfig};
+use super::profiles::ProfileRules;
+use super::source::GameSource;
+use super::systems::Systems;
+
+/// The first release that reads catalog entries.
+pub const BASE_SERVER_VERSION: &str = "0.3.0";
+/// The oldest Woven that runs a definition of schema version 1.
+pub const BASE_WOVEN_VERSION: &str = "0.1.0";
+/// The only license placeholder a definition can render.
+const EULA_PLACEHOLDER: &str = "eula_accepted";
+const MAX_TESTED: usize = 32;
+const MAX_TESTED_VERSION: usize = 100;
+const MAX_CHANGES: usize = 1000;
+const MAX_KEY: usize = 256;
+
+/// Something an entry uses that older releases cannot handle.
+struct Feature {
+    used: fn(&Entry) -> bool,
+    server: &'static str,
+    woven: &'static str,
+}
+
+/// Features newer than the base versions. A change to the format that an older server or
+/// Woven cannot read adds its row here.
+const FEATURES: &[Feature] = &[];
+
+/// Catalog metadata of a game.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameInfo {
+    /// Unique URL-safe name the game gets in the catalog.
+    pub slug: String,
+    /// Name shown in the UI.
+    pub name: String,
+    /// Free text.
+    pub description: String,
+    /// A Windows build exists.
+    pub supports_windows: bool,
+    /// A Linux build exists.
+    pub supports_linux: bool,
+    /// Store or project page.
+    pub store_url: String,
+    /// Developers.
+    pub developers: Vec<String>,
+    /// Publishers.
+    pub publishers: Vec<String>,
+    /// Genres.
+    pub genres: Vec<String>,
+    /// Cover image link on a Steam image host.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover_image_url: String,
+    /// Header image link on a Steam image host.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub header_image_url: String,
+}
+
+/// A license agreement a user must accept explicitly; it is never accepted automatically.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Eula {
+    /// Where the agreement is published.
+    pub url: String,
+    /// The definition placeholder that renders the acceptance (`true` or `false`).
+    pub placeholder: String,
+}
+
+/// How new versions of the server files are found.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCheck {
+    /// Hosts every request and redirect must stay within.
+    pub allowed_download_hosts: Vec<String>,
+    /// A new file is downloaded and stored; only where the vendor publishes its hash.
+    #[serde(default)]
+    pub auto_fetch: bool,
+    /// What to fetch.
+    pub config: VersionCheckConfig,
+}
+
+/// A combination somebody ran the entry on.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Tested {
+    /// Version of the game.
+    pub game_version: String,
+    /// Operating system of the host.
+    pub os: Os,
+    /// Day of the test, `YYYY-MM-DD`.
+    pub date: String,
+}
+
+/// The identity of a config item; absent parts are empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ItemRef {
+    /// Format-specific locator.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    /// INI section.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    /// Key inside the section or path.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+}
+
+impl From<ItemId> for ItemRef {
+    fn from(id: ItemId) -> Self {
+        Self {
+            path: id.path,
+            category: id.category,
+            key: id.key,
+        }
+    }
+}
+
+/// A part of a definition that servers may have their own settings for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Element {
+    /// A resource.
+    Resource {
+        /// Resource key.
+        key: String,
+    },
+    /// A config item.
+    Item {
+        /// Key of its resource.
+        resource: String,
+        /// Its identity.
+        item: ItemRef,
+    },
+    /// A launch step.
+    Step {
+        /// Step key.
+        key: String,
+    },
+    /// A launch option.
+    Option {
+        /// Key of its step.
+        step: String,
+        /// Option key.
+        key: String,
+    },
+}
+
+impl Element {
+    /// Every element of `definition`.
+    pub fn all(definition: &Definition) -> HashSet<Self> {
+        let mut all = HashSet::new();
+        for resource in &definition.resources {
+            all.insert(Self::Resource {
+                key: resource.key.clone(),
+            });
+            all.extend(resource.items.iter().map(|item| Self::Item {
+                resource: resource.key.clone(),
+                item: item.id().into(),
+            }));
+        }
+        for step in &definition.launch {
+            all.insert(Self::Step {
+                key: step.key.clone(),
+            });
+            all.extend(step.options.iter().map(|option| Self::Option {
+                step: step.key.clone(),
+                key: option.key.clone(),
+            }));
+        }
+        all
+    }
+
+    fn parent(&self) -> Option<Self> {
+        match self {
+            Self::Item { resource, .. } => Some(Self::Resource {
+                key: resource.clone(),
+            }),
+            Self::Option { step, .. } => Some(Self::Step { key: step.clone() }),
+            Self::Resource { .. } | Self::Step { .. } => None,
+        }
+    }
+
+    /// This child below `parent`, the new name of its parent.
+    fn moved_to(&self, parent: Self) -> Self {
+        match (self, parent) {
+            (Self::Item { item, .. }, Self::Resource { key }) => Self::Item {
+                resource: key,
+                item: item.clone(),
+            },
+            (Self::Option { key, .. }, Self::Step { key: step }) => Self::Option {
+                step,
+                key: key.clone(),
+            },
+            _ => self.clone(),
+        }
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        match self {
+            Self::Resource { key } | Self::Step { key } => vec![key],
+            Self::Option { step, key } => vec![step, key],
+            Self::Item { resource, item } => {
+                let name = if item.key.is_empty() {
+                    &item.path
+                } else {
+                    &item.key
+                };
+                vec![resource, name]
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Element {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resource { key } => write!(f, "resource `{key}`"),
+            Self::Item { resource, item } => write!(
+                f,
+                "item `{}[{}]{}` of resource `{resource}`",
+                item.path, item.category, item.key
+            ),
+            Self::Step { key } => write!(f, "launch step `{key}`"),
+            Self::Option { step, key } => write!(f, "option `{key}` of launch step `{step}`"),
+        }
+    }
+}
+
+/// A renamed element; servers move their own settings from the old name to the new one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Rename {
+    /// A renamed resource.
+    Resource {
+        /// New key.
+        key: String,
+        /// Old key.
+        renamed_from: String,
+    },
+    /// A renamed config item.
+    Item {
+        /// Key of its resource, after any rename of the resource.
+        resource: String,
+        /// New identity.
+        item: ItemRef,
+        /// Old identity.
+        renamed_from: ItemRef,
+    },
+    /// A renamed launch step.
+    Step {
+        /// New key.
+        key: String,
+        /// Old key.
+        renamed_from: String,
+    },
+    /// A renamed launch option.
+    Option {
+        /// Key of its step, after any rename of the step.
+        step: String,
+        /// New key.
+        key: String,
+        /// Old key.
+        renamed_from: String,
+    },
+}
+
+impl Rename {
+    /// The element before the rename.
+    pub fn old(&self) -> Element {
+        match self.clone() {
+            Self::Resource { renamed_from, .. } => Element::Resource { key: renamed_from },
+            Self::Item {
+                resource,
+                renamed_from,
+                ..
+            } => Element::Item {
+                resource,
+                item: renamed_from,
+            },
+            Self::Step { renamed_from, .. } => Element::Step { key: renamed_from },
+            Self::Option {
+                step, renamed_from, ..
+            } => Element::Option {
+                step,
+                key: renamed_from,
+            },
+        }
+    }
+
+    /// The element after the rename.
+    pub fn new_name(&self) -> Element {
+        match self.clone() {
+            Self::Resource { key, .. } => Element::Resource { key },
+            Self::Item { resource, item, .. } => Element::Item { resource, item },
+            Self::Step { key, .. } => Element::Step { key },
+            Self::Option { step, key, .. } => Element::Option { step, key },
+        }
+    }
+}
+
+/// Everything an entry ever renamed or removed. Records stay, because a server may skip
+/// many versions of an entry.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    /// Renamed elements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renamed: Vec<Rename>,
+    /// Elements removed on purpose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Element>,
+}
+
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.renamed.is_empty() && self.removed.is_empty()
+    }
+
+    /// Whether `element` is one of `present`, was removed on purpose, or leads there
+    /// through the renames.
+    pub fn accounts_for(&self, element: &Element, present: &HashSet<Element>) -> bool {
+        let renamed = |old: &Element| {
+            self.renamed
+                .iter()
+                .find(|r| r.old() == *old)
+                .map(Rename::new_name)
+        };
+        let mut current = element.clone();
+        // Every step uses a record, so more steps than records mean a cycle.
+        for _ in 0..=self.renamed.len() * 2 {
+            let parent = current.parent();
+            if present.contains(&current)
+                || self.removed.contains(&current)
+                || parent.as_ref().is_some_and(|p| self.removed.contains(p))
+            {
+                return true;
+            }
+            current = match renamed(&current) {
+                Some(next) => next,
+                None => match parent.as_ref().and_then(renamed) {
+                    Some(next) => current.moved_to(next),
+                    None => return false,
+                },
+            };
+        }
+        false
+    }
+
+    fn check(&self, definition: &Definition, problems: &mut Vec<String>) {
+        if self.renamed.len() + self.removed.len() > MAX_CHANGES {
+            problems.push(format!("changes: at most {MAX_CHANGES} records"));
+            return;
+        }
+        let present = Element::all(definition);
+        let bad_key = |element: &Element| {
+            element
+                .keys()
+                .iter()
+                .any(|k| k.is_empty() || k.len() > MAX_KEY || k.chars().any(char::is_control))
+        };
+        let mut old_names = HashSet::new();
+        for rename in &self.renamed {
+            let (old, new) = (rename.old(), rename.new_name());
+            if bad_key(&old) || bad_key(&new) {
+                problems.push("changes.renamed: a key is empty or unusable".into());
+            } else if present.contains(&old) {
+                problems.push(format!("changes.renamed: the old {old} still exists"));
+            } else if !old_names.insert(old.clone()) {
+                problems.push(format!("changes.renamed: {old} is renamed twice"));
+            } else if !self.accounts_for(&new, &present) {
+                problems.push(format!("changes.renamed: {new} does not exist"));
+            }
+        }
+        for element in &self.removed {
+            if bad_key(element) {
+                problems.push("changes.removed: a key is empty or unusable".into());
+            } else if present.contains(element) {
+                problems.push(format!("changes.removed: {element} still exists"));
+            }
+        }
+    }
+}
+
+/// The document of one game.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    /// Stable id; equal to the slug and to the name of the entry's folder.
+    pub id: String,
+    /// Catalog metadata.
+    pub game: GameInfo,
+    /// Steam app id of the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_app_id: Option<i64>,
+    /// Steam app id of the dedicated server; an entry with one is a Steam game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_server_app_id: Option<i64>,
+    /// License agreement the user must accept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eula: Option<Eula>,
+    /// Version check of a game that does not come from Steam.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_check: Option<EntryCheck>,
+    /// Where the entry was tried; empty means untested.
+    #[serde(default)]
+    pub tested: Vec<Tested>,
+    /// Raised by every change of the save or backup paths; such an update waits for an admin.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paths_revision: u32,
+    /// Renamed and removed parts of the definition.
+    #[serde(default, skip_serializing_if = "Changes::is_empty")]
+    pub changes: Changes,
+    /// The definition of the default profile.
+    #[schemars(with = "Definition")]
+    pub definition: Value,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+/// An entry that passed every rule.
+#[derive(Debug, Clone)]
+pub struct CheckedEntry {
+    /// The cleaned descriptive fields.
+    pub game: CheckedGame,
+    /// The parsed definition.
+    pub definition: Definition,
+    /// The version check, normalized.
+    pub version_check: Option<CheckSetup>,
+}
+
+impl Entry {
+    /// `steam` when the entry names a dedicated server app, else `manual`.
+    pub const fn source(&self) -> GameSource {
+        if self.steam_server_app_id.is_some() {
+            GameSource::Steam
+        } else {
+            GameSource::Manual
+        }
+    }
+
+    /// The descriptive fields, as the importer's checks take them.
+    fn draft(&self) -> GameDraft<'_> {
+        let game = &self.game;
+        GameDraft {
+            name: &game.name,
+            slug: &game.slug,
+            description: &game.description,
+            source_kind: self.source().as_str(),
+            steam_app_id: self.steam_app_id,
+            steam_server_app_id: self.steam_server_app_id,
+            cover_image_url: &game.cover_image_url,
+            header_image_url: &game.header_image_url,
+            store_url: &game.store_url,
+            developers: &game.developers,
+            publishers: &game.publishers,
+            genres: &game.genres,
+        }
+    }
+
+    /// The lowest server and Woven version that can use this entry.
+    pub fn minimum_versions(&self) -> (semver::Version, semver::Version) {
+        let parse = |text: &str| {
+            semver::Version::parse(text).unwrap_or_else(|_| semver::Version::new(u64::MAX, 0, 0))
+        };
+        FEATURES.iter().filter(|f| (f.used)(self)).fold(
+            (parse(BASE_SERVER_VERSION), parse(BASE_WOVEN_VERSION)),
+            |(server, woven), f| (server.max(parse(f.server)), woven.max(parse(f.woven))),
+        )
+    }
+
+    /// Check every rule of an entry; all problems are reported, each starting with its field.
+    pub fn check(&self, rules: &ProfileRules) -> Result<CheckedEntry, Vec<String>> {
+        let mut game = self.draft().check(&ImagePolicy::steam());
+        let mut problems = std::mem::take(&mut game.problems);
+        if self.id != self.game.slug {
+            problems.push("id: must equal game.slug".into());
+        }
+        let systems = Systems {
+            windows: self.game.supports_windows,
+            linux: self.game.supports_linux,
+        };
+        if let Err(reason) = systems.check() {
+            problems.push(format!("game: {reason}"));
+        }
+        if let Some(eula) = &self.eula {
+            if eula.url.is_empty() || store_url(&eula.url).is_err() {
+                problems.push("eula.url: must be an https URL without credentials or port".into());
+            }
+            if eula.placeholder != EULA_PLACEHOLDER {
+                problems.push(format!("eula.placeholder: must be {EULA_PLACEHOLDER}"));
+            }
+        }
+        let version_check = self.check_version_check(&mut problems);
+        self.check_tested(systems, &mut problems);
+        let definition = match rules.check_default(&self.definition) {
+            Ok(checked) => Definition::from_json(&checked.json)
+                .map_err(|e| problems.push(format!("definition: {e}")))
+                .ok(),
+            Err(error) => {
+                problems.push(format!("definition: {error}"));
+                None
+            }
+        };
+        if let Some(definition) = &definition {
+            for step in definition
+                .launch
+                .iter()
+                .filter(|s| !s.extra_args.is_empty())
+            {
+                problems.push(format!(
+                    "definition: launch step `{}`: extra_args are not allowed in the catalog",
+                    step.key
+                ));
+            }
+            self.changes.check(definition, &mut problems);
+        }
+        match definition {
+            Some(definition) if problems.is_empty() => Ok(CheckedEntry {
+                game,
+                definition,
+                version_check,
+            }),
+            _ => Err(problems),
+        }
+    }
+
+    fn check_version_check(&self, problems: &mut Vec<String>) -> Option<CheckSetup> {
+        let check = self.version_check.as_ref()?;
+        if self.source() == GameSource::Steam {
+            problems.push("version_check: a Steam game is checked through Steam".into());
+        }
+        if !check.config.url.trim().starts_with("https://") {
+            problems.push("version_check: config.url: must be https".into());
+        }
+        CheckSetup {
+            enabled: true,
+            auto_fetch: check.auto_fetch,
+            allowed_download_hosts: check.allowed_download_hosts.clone(),
+            config: check.config.clone(),
+        }
+        .validated()
+        .map_err(|e| problems.push(format!("version_check: {e}")))
+        .ok()
+    }
+
+    fn check_tested(&self, systems: Systems, problems: &mut Vec<String>) {
+        if self.tested.len() > MAX_TESTED {
+            problems.push(format!("tested: at most {MAX_TESTED} entries"));
+            return;
+        }
+        let mut seen = BTreeSet::new();
+        for (i, tested) in self.tested.iter().enumerate() {
+            let version = tested.game_version.as_str();
+            if version.trim().is_empty()
+                || version.chars().count() > MAX_TESTED_VERSION
+                || version.chars().any(char::is_control)
+            {
+                problems.push(format!("tested[{i}].game_version: missing or unusable"));
+            }
+            if tested.date.len() != 10 || tested.date.parse::<jiff::civil::Date>().is_err() {
+                problems.push(format!("tested[{i}].date: must be YYYY-MM-DD"));
+            }
+            let supported = match tested.os {
+                Os::Windows => systems.windows,
+                Os::Linux => systems.linux,
+            };
+            if !supported {
+                problems.push(format!("tested[{i}].os: the game does not support it"));
+            }
+            if !seen.insert((version, tested.os)) {
+                problems.push(format!("tested[{i}]: listed twice"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn resource(key: &str) -> Element {
+        Element::Resource { key: key.into() }
+    }
+
+    fn item(resource: &str, key: &str) -> Element {
+        Element::Item {
+            resource: resource.into(),
+            item: ItemRef {
+                key: key.into(),
+                ..ItemRef::default()
+            },
+        }
+    }
+
+    #[test]
+    fn renames_are_followed_through_parents_and_chains() {
+        let changes: Changes = serde_json::from_value(serde_json::json!({
+            "renamed": [
+                {"type": "resource", "key": "b", "renamed_from": "a"},
+                {"type": "resource", "key": "c", "renamed_from": "b"},
+                {"type": "item", "resource": "b", "item": {"key": "new"},
+                 "renamed_from": {"key": "old"}},
+            ],
+            "removed": [{"type": "resource", "key": "gone"}],
+        }))
+        .expect("changes parse");
+        let present = HashSet::from([resource("c"), item("c", "new"), item("c", "same")]);
+        for found in [
+            resource("a"),
+            item("a", "old"),
+            item("a", "same"),
+            item("gone", "x"),
+        ] {
+            assert!(changes.accounts_for(&found, &present), "{found}");
+        }
+        assert!(!changes.accounts_for(&item("a", "other"), &present));
+        assert!(!changes.accounts_for(&resource("d"), &present));
+    }
+
+    #[test]
+    fn a_cycle_of_renames_ends() {
+        let changes: Changes = serde_json::from_value(serde_json::json!({"renamed": [
+            {"type": "resource", "key": "b", "renamed_from": "a"},
+            {"type": "resource", "key": "a", "renamed_from": "b"},
+        ]}))
+        .expect("changes parse");
+        assert!(!changes.accounts_for(&resource("a"), &HashSet::new()));
+    }
+}

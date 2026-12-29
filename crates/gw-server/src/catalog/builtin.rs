@@ -12,14 +12,13 @@ use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::{DbError, new_id};
-use gw_gamedef::{Definition, Requirements, validate_definition};
-use serde::{Deserialize, Serialize};
+use gw_gamedef::Requirements;
 use serde_json::Value;
-use utoipa::ToSchema;
 
-use super::games::{Slug, clean_description, clean_name, list_json, store_url};
-use super::manual::version_check::{CheckSetup, VersionCheckConfig};
-use super::profiles::ProfileRules;
+use super::entry::{CheckedEntry, Entry};
+pub use super::entry::{Eula, GameInfo};
+use super::manual::version_check::CheckSetup;
+use super::profiles::{DEFAULT_MAX_FILE_BYTES, ProfileRules};
 use super::source::GameSource;
 use crate::auth::{now, timestamp};
 use crate::error::ApiError;
@@ -30,118 +29,55 @@ const MINECRAFT_JAVA: &str = include_str!("../../catalog/builtin/minecraft-java.
 /// Every built-in document, in display order.
 const DOCUMENTS: &[&str] = &[MINECRAFT_JAVA];
 
-/// Catalog metadata of a built-in game.
-#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BuiltinGameInfo {
-    /// Unique URL-safe name the game gets in the catalog.
-    pub slug: String,
-    /// Name shown in the UI.
-    pub name: String,
-    /// Free text.
-    pub description: String,
-    /// A Windows build exists.
-    pub supports_windows: bool,
-    /// A Linux build exists.
-    pub supports_linux: bool,
-    /// Store or project page.
-    pub store_url: String,
-    /// Developers.
-    pub developers: Vec<String>,
-    /// Publishers.
-    pub publishers: Vec<String>,
-    /// Genres.
-    pub genres: Vec<String>,
-}
-
-/// A license agreement a user must accept explicitly; it is never accepted automatically.
-#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Eula {
-    /// Where the agreement is published.
-    pub url: String,
-    /// The definition placeholder that renders the acceptance (`true` or `false`).
-    pub placeholder: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BuiltinCheck {
-    allowed_download_hosts: Vec<String>,
-    config: VersionCheckConfig,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Document {
-    id: String,
-    game: BuiltinGameInfo,
-    #[serde(default)]
-    eula: Option<Eula>,
-    version_check: BuiltinCheck,
-    definition: Value,
-}
-
 /// A built-in game, checked when it was loaded.
 #[derive(Debug, Clone)]
 pub struct BuiltinGame {
-    id: String,
-    game: BuiltinGameInfo,
-    requires: Option<Requirements>,
-    eula: Option<Eula>,
+    entry: Entry,
+    checked: CheckedEntry,
     check: CheckSetup,
-    definition: Value,
 }
 
 impl BuiltinGame {
     fn from_document(text: &str) -> Result<Self, BuiltinError> {
-        let doc: Document = serde_json::from_str(text).map_err(BuiltinError::Parse)?;
-        let id = doc.id;
-        let bad = |reason: String| BuiltinError::Invalid {
-            id: id.clone(),
-            reason,
-        };
-        Slug::check(&id).map_err(bad)?;
-        Slug::check(&doc.game.slug).map_err(bad)?;
-        let parsed = serde_json::from_value::<Definition>(doc.definition.clone())
-            .map_err(|e| bad(format!("definition: {e}")))?;
-        validate_definition(&parsed).map_err(|e| bad(format!("definition: {e}")))?;
-        let check = CheckSetup {
-            enabled: true,
-            auto_fetch: true,
-            allowed_download_hosts: doc.version_check.allowed_download_hosts,
-            config: doc.version_check.config,
-        }
-        .validated()
-        .map_err(bad)?;
+        let entry: Entry = serde_json::from_str(text).map_err(BuiltinError::Parse)?;
+        let checked = entry
+            .check(&ProfileRules::with_limit(DEFAULT_MAX_FILE_BYTES))
+            .map_err(|reasons| BuiltinError::Invalid {
+                id: entry.id.clone(),
+                reason: reasons.join("; "),
+            })?;
+        let check = checked
+            .version_check
+            .clone()
+            .ok_or_else(|| BuiltinError::Invalid {
+                id: entry.id.clone(),
+                reason: "a built-in needs a version_check".to_owned(),
+            })?;
         Ok(Self {
-            id,
-            game: doc.game,
-            requires: parsed.requires,
-            eula: doc.eula,
+            entry,
+            checked,
             check,
-            definition: doc.definition,
         })
     }
 
     /// Stable id of the built-in, also its default slug.
     pub fn id(&self) -> &str {
-        &self.id
+        &self.entry.id
     }
 
     /// Catalog metadata.
-    pub fn info(&self) -> &BuiltinGameInfo {
-        &self.game
+    pub fn info(&self) -> &GameInfo {
+        &self.entry.game
     }
 
     /// Host prerequisites, as the definition declares them.
     pub fn requires(&self) -> Option<Requirements> {
-        self.requires
+        self.checked.definition.requires
     }
 
     /// The license agreement a user must accept, if the game has one.
     pub fn eula(&self) -> Option<&Eula> {
-        self.eula.as_ref()
+        self.entry.eula.as_ref()
     }
 
     /// The version check the game is added with.
@@ -151,7 +87,7 @@ impl BuiltinGame {
 
     /// The definition of the default profile.
     pub fn definition(&self) -> &Value {
-        &self.definition
+        &self.entry.definition
     }
 }
 
@@ -194,7 +130,7 @@ impl Builtins {
 
     /// One built-in by id.
     pub fn get(&self, id: &str) -> Option<&BuiltinGame> {
-        self.games.iter().find(|g| g.id == id)
+        self.games.iter().find(|g| g.id() == id)
     }
 
     /// Add the built-in `id` to the catalog: the game, its default profile and its version
@@ -210,31 +146,30 @@ impl Builtins {
         let game = self
             .get(id)
             .ok_or_else(|| ApiError::not_found("no such built-in game"))?;
-        let checked = rules.check_default(&game.definition)?;
-        let info = &game.game;
-        let invalid = ApiError::Validation;
+        let checked = rules.check_default(game.definition())?;
+        let info = game.checked.game.clone();
         let at = timestamp(now());
         let row = GameRow {
             id: new_id(),
-            name: clean_name(&info.name).map_err(invalid)?,
-            slug: Slug::check(&info.slug).map_err(invalid)?,
-            description: clean_description(&info.description).map_err(invalid)?,
+            name: info.name,
+            slug: info.slug,
+            description: info.description,
             source_kind: GameSource::Manual.as_str().to_owned(),
-            steam_app_id: None,
+            steam_app_id: game.entry.steam_app_id,
             steam_server_app_id: None,
-            supports_windows: info.supports_windows,
-            supports_linux: info.supports_linux,
+            supports_windows: game.entry.game.supports_windows,
+            supports_linux: game.entry.game.supports_linux,
             latest_version: String::new(),
             latest_version_checked_at: None,
             default_profile_id: None,
-            cover_image_url: String::new(),
-            header_image_url: String::new(),
-            store_url: store_url(&info.store_url).map_err(invalid)?,
+            cover_image_url: info.cover_image_url,
+            header_image_url: info.header_image_url,
+            store_url: info.store_url,
             created_at: at.clone(),
             updated_at: at.clone(),
-            developers: list_json("developers", &info.developers).map_err(invalid)?,
-            publishers: list_json("publishers", &info.publishers).map_err(invalid)?,
-            genres: list_json("genres", &info.genres).map_err(invalid)?,
+            developers: info.developers,
+            publishers: info.publishers,
+            genres: info.genres,
         };
         let profile = ProfileRow {
             id: new_id(),

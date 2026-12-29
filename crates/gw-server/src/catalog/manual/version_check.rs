@@ -50,7 +50,7 @@ const MAX_ERROR_LEN: usize = 500;
 
 /// A second request to make after the first, such as Minecraft's version manifest pointing at
 /// one JSON document per version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Follow {
     /// Selector on the first response giving the URL of the second. `{version}` stands for
@@ -59,7 +59,7 @@ pub struct Follow {
 }
 
 /// What to fetch and which parts of the answer to use.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VersionCheckConfig {
     /// URL to fetch; https unless the host is on `net.allowed_private_hosts`.

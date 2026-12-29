@@ -75,6 +75,7 @@ async fn execute(command: Command) -> anyhow::Result<()> {
         },
         Command::Admin { action } => gw_server::cli_admin::run(action).await,
         Command::IpRules { action } => gw_server::cli_ip_rules::run(action).await,
+        Command::Catalog { action } => gw_server::cli_catalog::run(action),
         Command::Backup(args) => gw_server::updates::backup::run_backup(args).await,
         Command::Restore(args) => gw_server::updates::backup::run_restore(args).await,
         Command::Run {

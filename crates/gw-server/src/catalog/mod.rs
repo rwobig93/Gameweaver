@@ -3,7 +3,9 @@
 //! Module list is append-only: a feature adds one `pub mod` line.
 
 pub mod builtin;
+pub mod checks;
 pub mod discovery;
+pub mod entry;
 pub mod export;
 pub mod games;
 pub mod images;
@@ -11,6 +13,7 @@ pub mod legacy_import;
 pub mod manual;
 pub mod portable;
 pub mod profiles;
+pub mod repository;
 pub mod source;
 pub mod steam;
 pub mod systems;
