@@ -67,7 +67,9 @@ Overlays cannot change ports, `requires` or `mods`. Resolution never fails: a pa
 | `backup` | 2 | Admin | Admin |
 | `stop.graceful_timeout_secs`, `readiness.checks`, `query` | 2 | Every editor of the profile | Every editor of the server |
 
-"Admin" is a holder of `settings.manage`. An editor without it may save a profile that holds such patches as long as they stay as they are: `admin_changes` compares with the stored overlay and reports each added or changed patch, and each removed one of schema 2. The routes use `authorize_overlay` (create, edit, clone, import, server override, discovery, link) and `authorize_assign` (server create, and a PATCH that changes the shared profile) of `catalog/profiles.rs`. A new `AdminKind` or a new route that takes a profile needs an entry in the table of `tests/it/profile_layers_api.rs`, or that test fails.
+"Admin" is a holder of `settings.manage`. An editor without it may save a profile that holds such patches as long as they stay as they are: `admin_changes` compares with the stored overlay and reports each added or changed patch, and each removed one of schema 2. The routes use `authorize_overlay` (create, edit, clone, import, server override, discovery, link) and `authorize_assign` (server create, and a PATCH that changes the shared profile) of `catalog/profiles.rs`. The last column holds for taking a shared profile away too, with `null` or another profile: the server would lose what an admin set. A new `AdminKind` or a new route that takes a profile needs an entry in the table of `tests/it/profile_layers_api.rs`, or that test fails.
+
+Removing a resource is open to every editor, with one exception: a resource that the backup settings in force name by its key. Taking it away changes what a backup holds, so it needs `settings.manage` (`authorize_backup_content`, for a server override, a shared profile and a change of the shared profile). When every named resource is gone, `backup.include` keeps the names and validation reports them; it never turns into the default content.
 
 ### Overlay versions
 
@@ -214,6 +216,7 @@ Profiles live in the `profiles` table: one `default` row per game (partial uniqu
 - Patches of renamed elements in every shared and server profile move to the new names (`catalog/rename.rs`, from the entry's [changes](#changes-to-an-entry)). A name the profile already patches keeps its own value.
 - On linking, `gw_gamedef::overlay_between` expresses what the old default said differently. The result becomes the shared profile **Local changes** for the servers that have none, and goes below the patches of each existing shared profile (`with_beneath`), so every server keeps its configuration.
 - What no overlay expresses (ports, `requires`, `mods`, the kind or format of a resource) is listed in `not_moved`.
+- No layer holds ports, so servers get the ports for the roles the entry adds in the same transaction, from the port ranges of their host. Ports they have never move. A server whose host has no fit is listed in `missing_ports` with the roles; assign them on the server.
 - The `Gate` sees the `Outcome`, with the servers that would get new issues, before anything is written.
 
 | Route | Does |
@@ -232,12 +235,19 @@ So the server keeps a hash of these patches in the definition each host holds (`
 
 - No `config_apply` and no `launch_values_set` is sent. A start or restart runs with what the host has.
 - A change of its ports is refused with 409 `profile_update_needed`: the host would keep the old ones.
-- A server that was installed but never configured refuses a start with 409 `profile_update_needed`, because there is no old profile to run.
-- An install or update of a server that should be running is refused with 409 `stop_before_update`: Woven starts it again right after the update, before the new files arrive. An automatic Steam update of such a server goes ahead without the new definition.
+- A server that was installed but never configured refuses a start with 409 `profile_update_needed`, because there is no old profile to run. `host_configured` says that a `config_apply` or `launch_values_set` succeeded for it.
+- After an install or update that failed, was canceled or got no answer, it is open which definition the host has. The hash is `?` and a start is refused with 409 `profile_update_needed` until another install or update succeeds.
+- An install or update of a server that has files and should be running is refused with 409 `stop_before_update`: Woven starts it again right after the update, before the new files arrive. An automatic Steam update of such a server goes ahead without the new definition.
 - While the install or update runs, a start is refused with 409 `profile_update_running`.
-- A backup also includes the paths of the game default, because the files are still there.
+- A backup takes the paths the host holds (`host_profile_paths`), not the ones the profile names since. While the hash is `?`, it takes the paths of every definition the host may have.
 
-The hash is recorded with the command that carries the definition and counts once the command succeeds. After a failure the host counts as behind. A profile without these patches has the empty hash, so nothing here applies to it. The graceful timeout and the backup content are not part of it: the server sends them with each stop and backup.
+The hash and the paths are recorded with the command that carries the definition and count once the command succeeds. A command that never reached the host changes nothing. The result of an expired command still counts when it comes late. A second install or update before the first has ended is allowed, but the first one is no longer looked at; when it carried other patches than the host has, the hash is `?` until the second one succeeds.
+
+Woven stores the new definition together with the new files, once an install or update succeeded. After a failure, or when it stops in between, it keeps the old one. An older Woven stores the definition before it downloads, which is why the server never assumes that a failure changed nothing.
+
+Options, `extra_args`, `primary`, new resources and the stall timeout also reach the host with the definition only, but are not part of the hash: no configuration file belongs to them, so nothing is held back and they wait for the next install or update.
+
+A profile without these patches has the empty hash, so nothing here applies to it. The graceful timeout and the backup content are not part of it: the server sends them with each stop and backup.
 
 ## Built-in games
 
@@ -400,7 +410,7 @@ The index lists every file except itself and its signature with size and SHA-256
 
 ## Catalog bundles
 
-`crates/gw-server/src/catalog/export.rs` defines the bundle that instances exchange (`gameweaver-catalog`, `schema_version` 1): `Bundle` and `BundleGame` for export, `RawBundle` for import (size cap after gzip decompression, format and version check, games kept as raw JSON), `Exporter` for the `changes` and `export` routes and `Importer` for the import route and the upstream job. The upstream job writes only games whose `managed_by` is `upstream` and adds new ones as such; the import route writes only local games. The importer parses and validates each game on its own, matches on the server app id, else on slug and then on a Steam app id that only one game has, refuses to take a system from a game whose servers run on it, writes the accepted games in one transaction and strips `extra_args` from launch steps unless the caller may manage settings (`ProfileRules::check_default` still validates the rest). `catalog/upstream_job.rs` holds the `catalog.upstream` job, the guarded fetch and the minisign verification through the `minisign-verify` crate (legacy `Ed`, prehashed `ED` and SLH-DSA signatures, always including the trusted comment; the key kind must match the signature kind, and the signature file is read up to 16 KiB because an SLH-DSA signature is about 10.6 KB). Its tests use the crate's public test vectors, one fixture is kept in `crates/gw-server/tests/support/slh-dsa-sha2-128s.minisig`; the routes are in `crates/gw-server/src/api/catalog_export.rs`. The user view is in [games](../user/games.md#sharing-catalogs).
+`crates/gw-server/src/catalog/export.rs` defines the bundle that instances exchange (`gameweaver-catalog`, `schema_version` 1): `Bundle` and `BundleGame` for export, `RawBundle` for import (size cap after gzip decompression, format and version check, games kept as raw JSON), `Exporter` for the `changes` and `export` routes and `Importer` for the import route and the upstream job. The upstream job adds new games with `managed_by` `upstream` and takes over a local game that it matches, as it did with the games it brought before `managed_by` existed. It leaves games of the catalog alone, and games someone unlinked (`games.unlinked`). The import route writes only local games. The importer parses and validates each game on its own, matches on the server app id, else on slug and then on a Steam app id that only one game has, refuses to take a system from a game whose servers run on it, writes the accepted games in one transaction and strips `extra_args` from launch steps unless the caller may manage settings (`ProfileRules::check_default` still validates the rest). `catalog/upstream_job.rs` holds the `catalog.upstream` job, the guarded fetch and the minisign verification through the `minisign-verify` crate (legacy `Ed`, prehashed `ED` and SLH-DSA signatures, always including the trusted comment; the key kind must match the signature kind, and the signature file is read up to 16 KiB because an SLH-DSA signature is about 10.6 KB). Its tests use the crate's public test vectors, one fixture is kept in `crates/gw-server/tests/support/slh-dsa-sha2-128s.minisig`; the routes are in `crates/gw-server/src/api/catalog_export.rs`. The user view is in [games](../user/games.md#sharing-catalogs).
 
 ## Portable documents
 

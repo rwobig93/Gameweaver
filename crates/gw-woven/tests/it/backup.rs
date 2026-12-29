@@ -197,6 +197,39 @@ fn archive_skips_hard_links_and_restores_into_a_fresh_server() {
 }
 
 #[test]
+fn a_path_the_archive_does_not_hold_stays_as_it_is() {
+    let rig = Rig::new();
+    let source_dir = source_server(&rig);
+    let (source, backup) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut request = rig.request(source, backup, &source_dir);
+    // Nothing is at one path; the other is left out on purpose.
+    request.include = ["world", "new-world", "server.properties"]
+        .map(str::to_owned)
+        .into();
+    request.exclude = vec!["server.properties".to_owned()];
+    let report = create::create(&request).unwrap();
+
+    let target_dir = rig.server("live");
+    write(&target_dir.join("world/level.dat"), b"old");
+    write(&target_dir.join("new-world/level.dat"), b"live");
+    write(&target_dir.join("server.properties"), b"motd=live\n");
+    let unpacked = restore::extract(&extract_request(
+        &rig,
+        source,
+        backup,
+        &report.sha256,
+        &target_dir,
+    ))
+    .unwrap();
+    let server = Confined::open_root(&target_dir).unwrap();
+    restore::swap(&server, &unpacked.staging, backup, &request.include).unwrap();
+    let read = |path: &str| fs::read(target_dir.join(path)).unwrap();
+    assert_eq!(read("world/level.dat"), b"level");
+    assert_eq!(read("new-world/level.dat"), b"live");
+    assert_eq!(read("server.properties"), b"motd=live\n");
+}
+
+#[test]
 fn a_corrupted_archive_fails_before_touching_files() {
     let rig = Rig::new();
     let source_dir = source_server(&rig);

@@ -438,6 +438,8 @@ enum ProfileWrite {
 enum Plan {
     New(GameRow, Option<ProfileWrite>),
     Update(GameRow, Option<ProfileWrite>),
+    /// A game that says what the document says already and only starts to follow the upstream.
+    Adopt(GameRow),
 }
 
 /// The keys a document names a game by.
@@ -468,6 +470,8 @@ pub(super) struct Index {
     in_use: HashSet<(String, String)>,
     /// Managers of the linked games by game id.
     managers: BTreeMap<String, GameManager>,
+    /// Ids of the games someone unlinked.
+    unlinked: HashSet<String>,
     by_slug: HashMap<String, usize>,
     by_server: HashMap<i64, Vec<usize>>,
     by_app: HashMap<i64, Vec<usize>>,
@@ -480,6 +484,7 @@ impl Index {
             uploads: HashSet::new(),
             in_use: HashSet::new(),
             managers: BTreeMap::new(),
+            unlinked: HashSet::new(),
             by_slug: HashMap::new(),
             by_server: HashMap::new(),
             by_app: HashMap::new(),
@@ -588,8 +593,10 @@ impl Importer {
         }
     }
 
-    /// Import on behalf of `catalog.upstream`: new games follow it, and only games that do
-    /// change. Without it only local games change.
+    /// Import on behalf of `catalog.upstream`: new games follow it, and so does a local game it
+    /// matches from then on, which is how it treated the games it brought before games had a
+    /// manager. A game of the catalog and one that someone unlinked stay as they are. Without it
+    /// only local games change.
     #[must_use]
     pub fn upstream(mut self) -> Self {
         self.upstream = true;
@@ -597,14 +604,15 @@ impl Importer {
     }
 
     /// Why this importer may not write a game that `manager` manages.
-    fn foreign(&self, manager: &GameManager) -> Option<&'static str> {
+    fn foreign(&self, manager: &GameManager, unlinked: bool) -> Option<&'static str> {
         match (self.upstream, manager.managed_by.as_str()) {
             (true, MANAGED_UPSTREAM) => None,
-            (true, _) => Some("the game here does not follow this upstream"),
+            (true, _) if manager.is_linked() => Some("the game here follows another catalog"),
+            (true, _) if unlinked => Some("the game here was unlinked, so it stays as it is"),
             (false, _) if manager.is_linked() => {
                 Some("the game follows a catalog, which writes it; unlink it first")
             }
-            (false, _) => None,
+            _ => None,
         }
     }
 
@@ -653,6 +661,12 @@ impl Importer {
             .into_iter()
             .collect();
         index.managers = Links::managers(&self.db).await?;
+        index.unlinked = SqlGameRepo::new(self.db.clone())
+            .unlinked()
+            .await
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .collect();
         let mut report = ImportReport {
             dry_run,
             ..ImportReport::default()
@@ -693,12 +707,13 @@ impl Importer {
                     match (&plan, entry.changed.is_empty()) {
                         (Plan::New(..), _) => report.new.push(entry),
                         (Plan::Update(..), false) => report.updated.push(entry),
+                        (Plan::Adopt(..), _) => report.unchanged.push(entry),
                         (Plan::Update(..), true) => {
                             report.unchanged.push(entry);
                             continue;
                         }
                     }
-                    plans.push(plan);
+                    plans.push((game.slug, plan));
                 }
                 Err(reasons) => report.rejected.push(ImportRejection {
                     slug: hint,
@@ -716,7 +731,8 @@ impl Importer {
         Ok(report)
     }
 
-    async fn apply(&self, plans: Vec<Plan>) -> Result<(), ApiError> {
+    /// Write `plans`, each with the name of the game in the document.
+    async fn apply(&self, plans: Vec<(String, Plan)>) -> Result<(), ApiError> {
         let (games, profiles) = (
             SqlGameRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
@@ -725,27 +741,39 @@ impl Importer {
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    for plan in &plans {
-                        let profile = match plan {
-                            Plan::New(row, profile) => {
-                                games.create_in(tx, row).await?;
-                                if upstream {
-                                    let manager = GameManager::linked(MANAGED_UPSTREAM, &row.slug);
-                                    games
-                                        .set_manager_in(tx, &row.id, &manager, &row.updated_at)
-                                        .await?;
-                                }
-                                profile
+                    for (entry, plan) in &plans {
+                        let row = plan_game(plan);
+                        let follows = if matches!(plan, Plan::New(..)) {
+                            games.create_in(tx, row).await?;
+                            false
+                        } else {
+                            // Someone may have linked or unlinked it since it was judged.
+                            let manager = games.manager_in(tx, &row.id).await?;
+                            let follows = manager.managed_by == MANAGED_UPSTREAM;
+                            let unlinked = games.unlinked_in(tx, &row.id).await?;
+                            let refused = if upstream {
+                                !follows && (manager.is_linked() || unlinked)
+                            } else {
+                                manager.is_linked()
+                            };
+                            if refused {
+                                return Err(gw_db::DbError::Conflict);
                             }
+                            follows
+                        };
+                        if upstream && !follows {
+                            let manager = GameManager::linked(MANAGED_UPSTREAM, entry);
+                            games
+                                .set_manager_in(tx, &row.id, &manager, &row.updated_at)
+                                .await?;
+                        }
+                        let profile = match plan {
+                            Plan::New(_, profile) => profile,
                             Plan::Update(row, profile) => {
-                                // Someone may have linked or unlinked it since it was judged.
-                                let manager = games.manager_in(tx, &row.id).await?;
-                                if (manager.managed_by == MANAGED_UPSTREAM) != upstream {
-                                    return Err(gw_db::DbError::Conflict);
-                                }
                                 games.update_in(tx, row).await?;
                                 profile
                             }
+                            Plan::Adopt(_) => continue,
                         };
                         let (document, version) = match profile {
                             Some(ProfileWrite::Create(p)) => (p, None),
@@ -833,19 +861,23 @@ impl Importer {
             }
         };
         let existing = existing_at.map(|at| index.rows[at].clone());
-        let foreign = match &existing {
-            Some(existing) => {
-                let manager = index.managers.get(&existing.id);
-                self.foreign(manager.unwrap_or(&GameManager::local()))
-            }
-            None => (self.upstream
-                && index.managers.values().any(|m| {
-                    m.managed_by == MANAGED_UPSTREAM
-                        && m.catalog_entry_id.as_ref() == Some(&game.slug)
-                }))
-            .then_some("slug: another game here follows this entry"),
-        };
+        let local = GameManager::local();
+        let manager = existing
+            .as_ref()
+            .and_then(|existing| index.managers.get(&existing.id))
+            .unwrap_or(&local);
+        let foreign = existing
+            .as_ref()
+            .and_then(|e| self.foreign(manager, index.unlinked.contains(&e.id)));
+        let starts_to_follow = self.upstream && !manager.is_linked();
+        let taken = starts_to_follow
+            && index.managers.values().any(|m| {
+                m.managed_by == MANAGED_UPSTREAM && m.catalog_entry_id.as_ref() == Some(&game.slug)
+            });
         problems.extend(foreign.map(str::to_owned));
+        if taken {
+            problems.push("slug: another game here follows this entry".to_owned());
+        }
         if let Some(existing) = &existing
             && Some(existing.source_kind.as_str()) != source.map(GameSource::as_str)
         {
@@ -1064,9 +1096,15 @@ impl Importer {
             Some(at) => index.replace(at, row.clone()),
             None => index.push(row.clone()),
         }
+        if starts_to_follow {
+            let manager = GameManager::linked(MANAGED_UPSTREAM, &game.slug);
+            index.managers.insert(row.id.clone(), manager);
+        }
         Ok((
             if is_new {
                 Plan::New(row, profile)
+            } else if starts_to_follow && entry.changed.is_empty() {
+                Plan::Adopt(row)
             } else {
                 Plan::Update(row, profile)
             },
@@ -1077,7 +1115,7 @@ impl Importer {
 
 fn plan_game(plan: &Plan) -> &GameRow {
     match plan {
-        Plan::New(row, _) | Plan::Update(row, _) => row,
+        Plan::New(row, _) | Plan::Update(row, _) | Plan::Adopt(row) => row,
     }
 }
 

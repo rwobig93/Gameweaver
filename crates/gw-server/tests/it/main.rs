@@ -51,6 +51,7 @@ mod game_files_api;
 mod game_images;
 mod games_api;
 mod host_allotment;
+mod host_profile_api;
 mod hosts;
 mod hosts_enroll;
 mod hosts_enroll_logs;

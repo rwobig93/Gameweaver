@@ -16,7 +16,7 @@
 //! A host without port ranges allocates nothing: servers created there have no ports until
 //! ranges are set and the ports are assigned.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -501,6 +501,139 @@ pub fn plan_change(
         }
     }
     Ok(next)
+}
+
+/// The roles of `layout` a server lacks after `before` changed to it, with free ports for them.
+/// Only groups with a role that `before` did not have count: what a server lacked already is
+/// for its owner to assign. Ports it has never move, and a group without a fit is left as it
+/// is and answered in the second list.
+fn fill(
+    before: Option<&Layout>,
+    layout: &Layout,
+    ranges: &PortRanges,
+    taken: &mut Taken,
+    current: &BTreeMap<PortRole, u16>,
+) -> Result<(BTreeMap<PortRole, u16>, Vec<PortRole>), PortError> {
+    let (mut added, mut missing) = (BTreeMap::new(), Vec::new());
+    for group in layout.groups()? {
+        let is_new = |role| before.is_none_or(|before| before.member(role).is_none());
+        let lacking: Vec<(PortRole, u32)> = group
+            .iter()
+            .copied()
+            .filter(|(role, _)| !current.contains_key(role))
+            .collect();
+        if !lacking.iter().any(|(role, _)| is_new(*role)) {
+            continue;
+        }
+        let place = |base: u32| {
+            lacking
+                .iter()
+                .map(|(role, distance)| {
+                    let port = u16::try_from(base + distance).ok()?;
+                    (ranges.contains(port) && free(layout, taken, *role, port))
+                        .then_some((*role, port))
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        // A group keeps its distances, so a port the server has decides where the rest goes.
+        let fixed = group.iter().find_map(|(role, distance)| {
+            current
+                .get(role)
+                .map(|port| u32::from(*port).checked_sub(*distance))
+        });
+        let fit = match fixed {
+            Some(base) => base.and_then(&place),
+            None => ranges.ports().find_map(|port| place(u32::from(port))),
+        };
+        let Some(fit) = fit else {
+            missing.extend(lacking.iter().map(|(role, _)| *role));
+            continue;
+        };
+        for (role, port) in fit {
+            for transport in transports(layout.protocol(role)) {
+                taken.insert((port, *transport));
+            }
+            added.insert(role, port);
+        }
+    }
+    Ok((added, missing))
+}
+
+/// The ports a server gets because its game needs new ones.
+#[derive(Debug, Clone)]
+pub struct AddedPorts {
+    server_id: String,
+    ports: Ports,
+    rows: Vec<PortAllocation>,
+}
+
+/// Finds ports for the servers of a game whose definition changes, host by host, and stores
+/// them in the same transaction.
+#[derive(Debug, Default)]
+pub struct PortFiller {
+    hosts: HashMap<String, (PortRanges, Taken)>,
+}
+
+impl PortFiller {
+    /// Read the ranges and the allocated ports of `host_id` once.
+    pub async fn read_host(&mut self, tx: &mut Tx, db: &Db, host_id: &str) -> Result<(), DbError> {
+        if self.hosts.contains_key(host_id) {
+            return Ok(());
+        }
+        let host = SqlHostRepo::new(db.clone())
+            .telemetry_in(tx, host_id)
+            .await?;
+        // Ranges that cannot be read hold no port.
+        let ranges = PortRanges::parse(&host.port_ranges).unwrap_or_default();
+        let rows = SqlPortAllocationRepo::new(db.clone())
+            .for_host_in(tx, host_id)
+            .await?;
+        self.hosts
+            .insert(host_id.to_owned(), (ranges, taken_of(&rows, None)));
+        Ok(())
+    }
+
+    /// The ports `server` gets when its definition changes from `before` to `after`, and the
+    /// names of the new roles that no port was found for.
+    pub fn fill(
+        &mut self,
+        server: &GameServerRow,
+        before: &Definition,
+        after: &Definition,
+    ) -> Result<(Option<AddedPorts>, Vec<&'static str>), ApiError> {
+        let Some(layout) = Layout::of(after)? else {
+            return Ok((None, Vec::new()));
+        };
+        let Some((ranges, taken)) = self.hosts.get_mut(&server.host_id) else {
+            return Ok((None, Vec::new()));
+        };
+        let old = Layout::of(before).unwrap_or_default();
+        let mut current = current_ports(server);
+        let (added, missing) = fill(old.as_ref(), &layout, ranges, taken, &current)?;
+        let missing = missing.into_iter().map(role_name).collect();
+        if added.is_empty() {
+            return Ok((None, missing));
+        }
+        let rows = layout.rows(&server.host_id, &server.id, &added);
+        current.extend(added);
+        let added = AddedPorts {
+            server_id: server.id.clone(),
+            ports: ports_of(&current),
+            rows,
+        };
+        Ok((Some(added), missing))
+    }
+
+    /// Store `added`. [`DbError::VersionConflict`] when another server got one of the ports.
+    pub async fn store(tx: &mut Tx, db: &Db, added: &AddedPorts) -> Result<(), DbError> {
+        let repo = SqlPortAllocationRepo::new(db.clone());
+        for row in &added.rows {
+            if !repo.insert_in(tx, row).await? {
+                return Err(DbError::VersionConflict);
+            }
+        }
+        repo.assign_in(tx, &added.server_id, added.ports).await
+    }
 }
 
 fn ports_of(assigned: &BTreeMap<PortRole, u16>) -> Ports {

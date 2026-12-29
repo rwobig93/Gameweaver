@@ -23,7 +23,11 @@ use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
 use crate::rbac::manage::audit_actor;
-use crate::rbac::{Authorized, Invalidation, Policy, Routes, verb};
+use crate::rbac::{Authorized, Authz, Invalidation, Policy, Routes, verb};
+use crate::servers::service::scope_of;
+
+/// Most servers without a port that an answer names.
+const MAX_SERVERS_LISTED: usize = 200;
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
@@ -59,6 +63,17 @@ struct NotMovedView {
     message: String,
 }
 
+/// A server without a port its game needs from now on.
+#[derive(Debug, Serialize, ToSchema)]
+struct MissingPortsView {
+    /// The server.
+    server_id: String,
+    /// Its name.
+    server_name: String,
+    /// The roles without a port: `game`, `peer`, `query` or `rcon`.
+    roles: Vec<&'static str>,
+}
+
 /// What linking a game does.
 #[derive(Debug, Serialize, ToSchema)]
 struct CatalogLinkView {
@@ -86,12 +101,17 @@ struct CatalogLinkView {
     profiles_changed: usize,
     /// Servers whose configuration gets problems it did not have before.
     servers_with_new_issues: usize,
+    /// Servers that need a port the entry adds and whose host has none free in its port ranges.
+    /// The others get theirs with the link.
+    servers_missing_ports: usize,
+    /// Those of them the caller can see, at most 200.
+    missing_ports: Vec<MissingPortsView>,
     /// Differences that are lost.
     not_moved: Vec<NotMovedView>,
 }
 
 impl CatalogLinkView {
-    fn new(target: &LinkTarget, outcome: Outcome) -> Result<Self, ApiError> {
+    fn new(authz: &Authz, target: &LinkTarget, outcome: Outcome) -> Result<Self, ApiError> {
         Ok(Self {
             entry_id: target.entry.id.clone(),
             entry_name: target.entry.game.name.clone(),
@@ -113,6 +133,22 @@ impl CatalogLinkView {
             servers_assigned: outcome.servers_assigned,
             profiles_changed: outcome.profiles_changed,
             servers_with_new_issues: outcome.servers_with_new_issues.len(),
+            servers_missing_ports: outcome.missing_ports.len(),
+            missing_ports: outcome
+                .missing_ports
+                .into_iter()
+                .filter(|m| {
+                    authz
+                        .authorize(Verb::ServerView, Some(&scope_of(&m.server)))
+                        .is_ok()
+                })
+                .take(MAX_SERVERS_LISTED)
+                .map(|m| MissingPortsView {
+                    server_id: m.server.id,
+                    server_name: m.server.name,
+                    roles: m.roles,
+                })
+                .collect(),
             not_moved: outcome
                 .not_moved
                 .into_iter()
@@ -169,6 +205,7 @@ struct PreviewQuery {
 )]
 async fn preview(
     State(state): State<AppState>,
+    Authorized(authz, _): Authorized<verb::GameManage>,
     Path(id): Path<String>,
     Query(query): Query<PreviewQuery>,
 ) -> Result<Json<CatalogLinkView>, ApiError> {
@@ -183,7 +220,7 @@ async fn preview(
             Box::new(|_| Ok(())),
         )
         .await?;
-    CatalogLinkView::new(&target, outcome).map(Json)
+    CatalogLinkView::new(&authz, &target, outcome).map(Json)
 }
 
 /// What to link to.
@@ -264,7 +301,7 @@ async fn link(
                 outcome.servers_assigned
             )),
     );
-    CatalogLinkView::new(&target, outcome).map(Json)
+    CatalogLinkView::new(&authz, &target, outcome).map(Json)
 }
 
 /// Unlink a game from the catalog. Its default profile stays as it is and can be edited again;

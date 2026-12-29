@@ -42,6 +42,7 @@ use uuid::Uuid;
 use super::ServerService;
 use super::config::host_os;
 use super::create::{HookError, HookFuture};
+use super::host_profile::HostState;
 use super::service::{ServerRemoval, scope_of};
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
@@ -182,6 +183,44 @@ pub fn plan_of(definition: &gw_gamedef::Definition, os: gw_gamedef::Os) -> Backu
     }
 }
 
+/// The plan of a backup now, with the paths where the host has the files.
+///
+/// While an update is needed these are the ones of the definition the host holds: a path the
+/// profile names since then has no files yet. A resource the host does not know may have been
+/// written with the configuration and counts too. Otherwise the host can only differ by a path
+/// the game default changed, and then the files may be at either.
+fn plan_for_host(state: &HostState, os: gw_gamedef::Os) -> BackupPlan {
+    let definition = state.effective.resolved.to_definition();
+    let mut plan = plan_of(&definition, os);
+    let named = BackupSpec::resources(definition.backup.as_ref(), &definition);
+    let is_named = |key: &str| named.iter().any(|r| r.key == key);
+    let held = state.held(os);
+    let more: Vec<String> = if state.update_needed() {
+        named
+            .iter()
+            .filter(|r| !held.iter().any(|h| h.key == r.key))
+            .filter_map(|r| r.path_for(os))
+            .map(str::to_owned)
+            .collect()
+    } else {
+        std::mem::take(&mut plan.include)
+    };
+    let held = held
+        .into_iter()
+        .filter(|h| is_named(&h.key) || (h.backup && state.update_needed()))
+        .map(|h| h.path);
+    let held = BackupSpec::outermost(held);
+    plan.include = BackupSpec::outermost(held.iter().cloned().chain(more.iter().cloned()));
+    if plan.include.len() > MAX_BACKUP_INCLUDES {
+        plan.include = if state.update_needed() {
+            held
+        } else {
+            BackupSpec::outermost(more)
+        };
+    }
+    plan
+}
+
 /// The next run of `cron` after `after` in `tz`.
 fn next_run(cron: &str, tz: &TimeZone, after: Timestamp) -> Result<Option<String>, ApiError> {
     let schedule = Schedule::parse(&format!("cron {cron}"), tz)
@@ -262,24 +301,7 @@ impl BackupService {
                 "the host has not reported its operating system yet",
             )
         })?;
-        let state = servers.host_state(row).await?;
-        let mut definition = state.effective.resolved.to_definition();
-        let mut plan = plan_of(&definition, os);
-        if state.update_needed() {
-            // The host still uses the paths from before the change; a path without files is
-            // left out of the archive.
-            for res in &mut definition.resources {
-                if let Some(inherited) = state.game_default.resource(&res.key) {
-                    res.path_windows.clone_from(&inherited.path_windows);
-                    res.path_linux.clone_from(&inherited.path_linux);
-                }
-            }
-            for path in plan_of(&definition, os).include {
-                if !plan.include.contains(&path) && plan.include.len() < MAX_BACKUP_INCLUDES {
-                    plan.include.push(path);
-                }
-            }
-        }
+        let plan = plan_for_host(&servers.host_state(row).await?, os);
         if plan.include.is_empty() {
             return Err(coded(
                 StatusCode::CONFLICT,
@@ -464,8 +486,19 @@ impl BackupService {
                 "the backup is of another game than the server",
             ));
         }
-        let include: Vec<String> =
+        // A path the archive has no copy of says nothing about what is there now, and an older
+        // host would remove it.
+        let mut include: Vec<String> =
             serde_json::from_str(&backup.include_json).map_err(ApiError::internal)?;
+        let skipped = Self::skipped(backup);
+        include.retain(|path| !skipped.iter().any(|s| s.path == *path));
+        if include.is_empty() {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "backup_empty",
+                "the backup holds none of its paths; there is nothing to restore",
+            ));
+        }
         let server_id = Uuid::parse_str(&target.id).map_err(ApiError::internal)?;
         let source = Uuid::parse_str(&backup.source_server_id).map_err(ApiError::internal)?;
         let backup_id = Uuid::parse_str(&backup.id).map_err(ApiError::internal)?;

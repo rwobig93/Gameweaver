@@ -662,6 +662,86 @@ async fn a_failed_update_leaves_the_installed_files_untouched() {
     assert_eq!(record.actual_state, "stopped");
 }
 
+/// Notes the stored definition at every step, which is what a Woven that dies there leaves.
+struct Watch {
+    state: StateStore,
+    server: String,
+    seen: Mutex<Vec<(String, String)>>,
+}
+
+impl ProgressSink for Watch {
+    fn report<'a>(&'a self, phase: &'a str, _: Option<u8>, _: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let record = self.state.servers.get(&self.server).await.unwrap().unwrap();
+            self.seen
+                .lock()
+                .unwrap()
+                .push((phase.to_owned(), record.definition_json));
+        })
+    }
+
+    fn is_canceled(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn the_definition_changes_only_with_the_files() {
+    let rig = Rig::new().await;
+    let with_arg = |arg: &str| {
+        Definition::from_json(
+            &serde_json::json!({ "schema_version": 1, "launch": [
+                { "key": "server", "executable": "server.jar", "interpreter": "java", "args": [arg] }
+            ] })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let run = async |data: &[u8], definition: &Definition, hash: Option<String>| {
+        let watch = Watch {
+            state: rig.state.clone(),
+            server: rig.server.to_string(),
+            seen: Mutex::default(),
+        };
+        let mut plan = rig.plan(data, archive_layout());
+        if let Some(hash) = hash {
+            plan.artifact.hash = hash;
+        }
+        let done = rig
+            .installer(&MemorySource::new(data))
+            .install(Uuid::new_v4(), &plan, definition, &watch)
+            .await;
+        (done.is_ok(), watch.seen.into_inner().unwrap())
+    };
+    let data = zip_of(&[("server.jar", b"v1")]);
+    let (old, new) = (with_arg("--old"), with_arg("--new"));
+    let text = |definition: &Definition| serde_json::to_string(definition).unwrap();
+    let wrong = || Some(sha256_hex(b"other"));
+
+    // A first install that failed leaves nothing to start, also when it is tried again.
+    for _ in 0..2 {
+        assert!(!run(&data, &old, wrong()).await.0);
+        let record = rig.record().await;
+        assert_eq!(record.actual_state, "not_installed");
+        assert_eq!(record.definition_json, "{}");
+    }
+    assert!(run(&data, &old, None).await.0);
+    assert_eq!(rig.record().await.definition_json, text(&old));
+
+    let (done, seen) = run(&data, &new, wrong()).await;
+    assert!(!done);
+    assert!(seen.len() > 1, "{seen:?}");
+    for (phase, stored) in seen {
+        assert_eq!(stored, text(&old), "{phase}");
+    }
+    let record = rig.record().await;
+    assert_eq!(record.definition_json, text(&old));
+    assert_eq!(record.actual_state, "stopped");
+
+    assert!(run(&data, &new, None).await.0);
+    assert_eq!(rig.record().await.definition_json, text(&new));
+}
+
 #[tokio::test]
 async fn a_running_server_is_stopped_through_the_runtime_or_the_install_is_refused() {
     let rig = Rig::new().await;

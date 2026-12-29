@@ -384,10 +384,17 @@ fn patches_that_lost_their_target_are_dropped_with_warnings() {
             WarningCode::UnknownStep,
             WarningCode::UnknownPort,
             WarningCode::UnknownPort,
-            WarningCode::UnknownResource,
         ]
     );
-    validate_definition(&resolved.to_definition()).expect("what remains is valid");
+    // Dropping the last name of the backup would change what it holds, so that is an issue.
+    let mut definition = resolved.to_definition();
+    let issues = validate_definition(&definition).expect_err("backup").issues;
+    assert!(
+        issues.iter().all(|i| i.location == "backup.include"),
+        "{issues:?}"
+    );
+    definition.backup = None;
+    validate_definition(&definition).expect("what remains is valid");
 }
 
 #[test]
@@ -416,4 +423,48 @@ fn a_defined_step_stays_when_the_default_gets_one_with_its_key() {
     assert_eq!(helper.step.executable, "bin/helper");
     assert_eq!(helper.provenance, Layer::ServerOverride);
     assert_eq!(resolved.warnings[0].code, WarningCode::StepReplaced);
+}
+
+#[test]
+fn a_backup_that_names_only_missing_resources_does_not_become_the_default_one() {
+    let named = |include: &str, rest: &str| {
+        ProfileOverlay::from_json(&format!(
+            r#"{{ "schema_version": 2, "backup": {{ "include": [{include}] }}{rest} }}"#
+        ))
+        .expect("overlay")
+    };
+    let remove = r#", "resources": [{ "key": "banlist", "remove": true }]"#;
+    let none = ProfileOverlay::default();
+
+    // One is left: the other is dropped and reported as a warning.
+    let resolved = resolve(
+        &game_default(),
+        Some(&named(r#""game-ini", "banlist""#, remove)),
+        &none,
+    );
+    assert_eq!(
+        resolved.backup.expect("backup").include,
+        ["game-ini".to_owned()]
+    );
+    assert_eq!(resolved.warnings.len(), 1);
+    assert_eq!(resolved.warnings[0].code, WarningCode::UnknownResource);
+
+    // None is left: an empty list would mean every save and configuration file.
+    let resolved = resolve(&game_default(), Some(&named(r#""banlist""#, remove)), &none);
+    let definition = resolved.to_definition();
+    assert_eq!(
+        definition.backup.as_ref().expect("backup").include,
+        ["banlist".to_owned()]
+    );
+    let issues = validate_definition(&definition)
+        .expect_err("reported")
+        .issues;
+    assert!(
+        issues.iter().any(|i| i.location == "backup.include"),
+        "{issues:?}"
+    );
+    assert_eq!(
+        gw_gamedef::backup::BackupSpec::resources(definition.backup.as_ref(), &definition),
+        Vec::<&gw_gamedef::Resource>::new()
+    );
 }

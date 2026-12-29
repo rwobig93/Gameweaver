@@ -478,6 +478,64 @@ async fn orphaned_backups_belong_to_the_recorded_owner_and_admins() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_restore_leaves_out_the_paths_the_backup_did_not_find() {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let rig = Rig::new(db.clone()).await;
+            let own = rig.world.entities.server_own.clone();
+            let owner = rig.world.owner.0.id.clone();
+            let into_own = json!({"target_server_id": own});
+            let backup = async |minute: u32, skipped: Value| {
+                let row = rig.ready(&own, &owner, "manual", minute).await;
+                woven_support::exec(
+                    &db,
+                    "UPDATE backups SET skipped_json = ?1 WHERE id = ?2",
+                    "UPDATE backups SET skipped_json = $1 WHERE id = $2",
+                    &skipped.to_string(),
+                    &row.id,
+                )
+                .await;
+                format!("/api/v1/backups/{}/restore", row.id)
+            };
+            // A host replaces what it is told to restore, also by nothing.
+            let path = backup(
+                1,
+                json!([
+                    { "path": "world", "reason": "missing" },
+                    { "path": "server.properties/x", "reason": "hard_linked" }
+                ]),
+            )
+            .await;
+            let (status, body) = rig
+                .send(Who::Owner, Method::POST, &path, Some(into_own.clone()))
+                .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            let activity = body["activity_id"].as_str().unwrap().to_owned();
+            let CommandKind::BackupRestore { include, .. } = rig.command(&activity).await else {
+                panic!("a restore");
+            };
+            assert_eq!(include, ["server.properties"]);
+
+            let path = backup(
+                2,
+                json!([
+                    { "path": "world", "reason": "missing" },
+                    { "path": "server.properties", "reason": "missing" }
+                ]),
+            )
+            .await;
+            let (status, body) = rig
+                .send(Who::Owner, Method::POST, &path, Some(into_own.clone()))
+                .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert_eq!(body["code"], "backup_empty");
+            rig.world.app.state.shutdown.cancel();
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_restore_needs_backup_rights_on_source_and_target() {
     with_each_backend(|db, _| {
         Box::pin(async move {

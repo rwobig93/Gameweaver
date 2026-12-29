@@ -28,7 +28,27 @@ pub struct ServerRecord {
     pub updated_at: i64,
 }
 
+/// Stored definition of a server whose first install did not finish; nothing starts from it.
+pub const NO_DEFINITION: &str = "{}";
+
+/// What a finished install or update changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstalledRelease<'a> {
+    /// Game definition id.
+    pub game_id: &'a str,
+    /// The definition that belongs to the installed files; `None` keeps the stored one.
+    pub definition_json: Option<&'a str>,
+    /// Installed build.
+    pub build_version: &'a str,
+}
+
 impl ServerRecord {
+    /// Whether an install of this server ever finished. A record without one was made by an
+    /// install that failed or was interrupted.
+    pub fn is_installed(&self) -> bool {
+        !matches!(self.actual_state.as_str(), "not_installed" | "installing")
+    }
+
     /// Parse `definition_json` into the caller's definition type. A stored definition is data
     /// another local user might have edited, so the executor re-validates through this
     /// before acting on it.
@@ -101,6 +121,31 @@ impl ServerRepo {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Record that `release` is installed, leaving every other column as it is. The definition
+    /// and the build change in one statement, so they always belong together.
+    pub async fn set_installed(
+        &self,
+        server_id: &str,
+        release: InstalledRelease<'_>,
+        now: i64,
+    ) -> Result<bool, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE servers SET game_id = ?2, definition_json = COALESCE(?3, definition_json), \
+             build_version = ?4, updated_at = ?5 WHERE server_id = ?1",
+        )
+        .bind(server_id)
+        .bind(release.game_id)
+        .bind(release.definition_json)
+        .bind(release.build_version)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(changed > 0)
     }
 
     /// Record the state Woven observed, leaving every other column as it is.

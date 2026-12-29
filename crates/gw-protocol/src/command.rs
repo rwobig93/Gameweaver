@@ -186,8 +186,8 @@ pub enum CommandKind {
         /// SHA-256 the archive must have, lowercase hex; checked before any file changes.
         #[serde(default)]
         sha256: String,
-        /// The paths the backup included; each is replaced by its archived copy, or removed
-        /// when the backup has none.
+        /// The paths the backup included; each is replaced by its archived copy. A path
+        /// without a copy stays as it is.
         #[serde(default)]
         include: Vec<String>,
     },

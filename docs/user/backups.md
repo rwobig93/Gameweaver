@@ -31,7 +31,7 @@ Only scheduled backups are deleted when there are more than you keep. For severa
 1. On the **Backups** tab, choose **Restore** on the backup
 2. Confirm
 
-The server stops, the saved files are put back, and it starts again if it should be running. Files that were not in the backup are removed from the backed-up folders. A damaged archive changes nothing (`backup_corrupt`)
+The server stops, the saved files are put back, and it starts again if it should be running. Files that were not in the backup are removed from the backed-up folders. A file or folder the backup does not hold at all stays as it is. A damaged archive changes nothing (`backup_corrupt`)
 
 To restore into another server, use the [API](#api). It must be installed, run the same game and be on the same host
 
@@ -62,6 +62,8 @@ Deleting a server keeps its backups unless you tick the box. Afterward only the 
 - The game's saves and configuration files
 - Links and files owned by other accounts are skipped and listed with the backup
 - A game without any of these cannot be backed up (`backup_nothing_included`)
+
+While a server [needs an update](profiles.md#when-a-server-needs-an-update), the backup takes the files from where they are now, not from the new paths
 
 A game definition can choose what is included and pause saving during the backup. See [game definitions](../dev/game-definitions.md)
 

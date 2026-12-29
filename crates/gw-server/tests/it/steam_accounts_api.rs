@@ -586,6 +586,56 @@ async fn a_server_installs_only_with_an_account_of_its_owner() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_changed_process_reaches_a_server_unless_it_runs() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let own = world.entities.server_own.clone();
+        exec(
+            &db,
+            "UPDATE profiles SET schema_version = 2, definition_json = '{\"schema_version\":2,\"launch\":[{\"step\":\"server\",\"args\":[\"-new\"]}]}' WHERE id = (SELECT override_profile_id FROM game_servers WHERE id = ?)",
+            "UPDATE profiles SET schema_version = 2, definition_json = '{\"schema_version\":2,\"launch\":[{\"step\":\"server\",\"args\":[\"-new\"]}]}' WHERE id = (SELECT override_profile_id FROM game_servers WHERE id = $1)",
+            &own,
+        )
+        .await;
+        for (state, wanted, sent) in [
+            ("not_installed", "stopped", true),
+            // Someone pressed start while the first install waits.
+            ("not_installed", "running", true),
+            ("installing", "running", true),
+            ("stopped", "stopped", true),
+            ("stopped", "running", false),
+            ("updating", "running", false),
+        ] {
+            let sql = |bind: &str| format!(
+                "UPDATE game_servers SET host_profile_hash = '', sent_profile_command_id = NULL, \
+                 actual_state = '{state}', desired_state = '{wanted}' WHERE {bind} <> '' AND id = {}",
+                if bind == "?1" { "?2" } else { "$2" }
+            );
+            woven_support::exec(&db, &sql("?1"), &sql("$1"), "x", &own).await;
+            let command = install(&world, &own, CommandActor::System("test")).await;
+            let id = Uuid::parse_str(&command.id).unwrap();
+            let source = resolve_source(&service(&world), &world.entities.host_own, id)
+                .await
+                .unwrap();
+            assert_eq!(
+                source.definition.map(|d| d["launch"][0]["args"].clone()),
+                sent.then(|| json!(["-new"])),
+                "{state} {wanted}"
+            );
+            exec(
+                &db,
+                "UPDATE commands SET state = 'failed' WHERE id = ?",
+                "UPDATE commands SET state = 'failed' WHERE id = $1",
+                &command.id,
+            )
+            .await;
+        }
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_game_that_is_not_a_steam_game_is_not_steam() {
     with_each_backend(|db, _| async move {
         let world = setup(db.clone()).await;

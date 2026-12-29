@@ -139,7 +139,7 @@ To let others read yours without an account, turn on **Public catalog export**. 
 2. Set **Upstream catalog URL** (`https` only). It is imported daily
 3. To check signatures, set **Upstream catalog public key**, a minisign key. A bad signature imports nothing and notifies admins
 
-The import adds new games and updates the ones it added. Games you made, or that were here before the update that introduced this rule, stay as they are
+The import adds new games and updates the ones it finds here, by the Steam app ID or the short name. From then on they follow the upstream and their default profile is read only. Games that follow the catalog, and games you unlinked, stay as they are
 
 A private upstream host must be in **Allowed private hosts**
 

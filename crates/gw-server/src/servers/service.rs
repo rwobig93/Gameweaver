@@ -17,7 +17,7 @@ use gw_db::repo::commands::{ACTIVE, CommandRepo, CommandRow};
 use gw_db::repo::favorites::{FavoriteRepo, SqlFavoriteRepo};
 use gw_db::repo::game_servers::{
     DESIRED_RUNNING, DESIRED_STOPPED, GameServerQuery, GameServerRepo, GameServerRow,
-    STATE_NOT_INSTALLED, SecretColumn, SqlGameServerRepo,
+    STATE_NOT_INSTALLED, SecretColumn, SentProfile, SqlGameServerRepo,
 };
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
@@ -37,6 +37,7 @@ use super::create::{
 };
 use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
+use super::host_profile::paths_on;
 use super::install_plan;
 use super::limits::{ServerLimits, host_memory_bytes};
 use crate::app::AppState;
@@ -46,8 +47,8 @@ use crate::catalog::games::{GameUsage, GameUsages, UsageFuture as GameUsageFutur
 use crate::catalog::manual::version_check::{Fetcher, ManualUrlSource};
 use crate::catalog::profiles::{
     DEFAULT_MAX_FILE_BYTES, EffectiveConfig, ProfileLayers, ProfileRules, ProfileUsage,
-    ProfileUsages, UsageFuture as ProfileUsageFuture, authorize_assign, authorize_overlay,
-    stored_overlay,
+    ProfileUsages, UsageFuture as ProfileUsageFuture, authorize_assign, authorize_backup_content,
+    authorize_overlay, stored_overlay,
 };
 use crate::catalog::source::{GameSource, VersionSources};
 use crate::catalog::steam::version_job::{
@@ -684,7 +685,19 @@ impl ServerService {
             ));
         }
         if let Some(shared) = &request.shared_profile_id {
-            authorize_assign(authz, &self.shared_profile(authz, &game.id, shared).await?)?;
+            let shared = self.shared_profile(authz, &game.id, shared).await?;
+            authorize_assign(authz, &shared)?;
+            let default = profiles
+                .default_for_game(&game.id)
+                .await
+                .map_err(ApiError::internal)?;
+            if let Some(default) = default {
+                let own = ProfileOverlay::default();
+                let missing = |shared: Option<&ProfileRow>| {
+                    ProfileLayers::parse(&default, shared).map(|l| l.missing_in_backup(&own))
+                };
+                authorize_backup_content(authz, &missing(None)?, &missing(Some(&shared))?)?;
+            }
         }
         let Some(owner) = authz.account_id().map(str::to_owned) else {
             return Err(ApiError::Forbidden(
@@ -761,7 +774,7 @@ impl ServerService {
             created_at: at.clone(),
             updated_at: at,
         };
-        let (manual, profile_hash) = {
+        let (manual, profile) = {
             let layers = self.layers(&row).await?;
             let effective = layers.effective(&stored_overlay(&override_profile)?);
             request
@@ -772,11 +785,15 @@ impl ServerService {
             })?;
             (
                 install_plan::manual_plan(&self.db, &game, &row, os, &effective).await?,
-                layers.process_hash(&effective),
+                SentProfile {
+                    hash: layers.process_hash(&effective),
+                    paths: paths_on(&effective.resolved.to_definition(), os),
+                    assumed: Vec::new(),
+                },
             )
         };
-        // A Steam install asks for its definition when it runs; the hash is recorded then.
-        let sent = manual.is_some().then_some(profile_hash);
+        // A Steam install asks for its definition when it runs; what it gets is recorded then.
+        let sent = manual.is_some().then_some(profile);
         let install = self.commands().prepare(NewCommand::new(
             host.id.clone(),
             CommandKind::ServerInstall {
@@ -834,8 +851,8 @@ impl ServerService {
                         .await
                         .map_err(&stash)?;
                     commands.insert_in(tx, &prepared).await?;
-                    if let Some(hash) = &sent {
-                        repo.profile_sent_in(tx, &insert.id, &prepared.row().id, hash)
+                    if let Some(sent) = &sent {
+                        repo.profile_sent_in(tx, &insert.id, &prepared.row().id, sent)
                             .await?;
                     }
                     Ok(None)
@@ -910,14 +927,7 @@ impl ServerService {
         effective: &EffectiveConfig,
         revision: i64,
     ) -> Result<Option<PreparedCommand>, ApiError> {
-        let host = self.host(&row.host_id).await?;
-        let os = host_os(&host.os).ok_or_else(|| {
-            coded(
-                StatusCode::CONFLICT,
-                "host_os_unknown",
-                "the host has not reported its operating system yet; wait until it connects",
-            )
-        })?;
+        let os = self.os_of(&row.host_id).await?;
         let max_bytes = self
             .settings
             .as_deref()
@@ -955,12 +965,23 @@ impl ServerService {
         ))?))
     }
 
-    /// The manual install plan of `row` with the hash of the profile parts it carries, or
+    /// The system host `id` runs; 409 `host_os_unknown` until it reported one.
+    pub(super) async fn os_of(&self, id: &str) -> Result<gw_gamedef::Os, ApiError> {
+        host_os(&self.host(id).await?.os).ok_or_else(|| {
+            coded(
+                StatusCode::CONFLICT,
+                "host_os_unknown",
+                "the host has not reported its operating system yet; wait until it connects",
+            )
+        })
+    }
+
+    /// The manual install plan of `row` with the record of the definition it carries, or
     /// `None` when its game installs through Steam.
     async fn install_plan(
         &self,
         row: &GameServerRow,
-    ) -> Result<Option<(gw_protocol::install::ManualInstallPlan, String)>, ApiError> {
+    ) -> Result<Option<(gw_protocol::install::ManualInstallPlan, SentProfile)>, ApiError> {
         let game = self.game(&row.game_id).await?;
         let state = match self.host_state(row).await {
             Ok(state) => state,
@@ -972,18 +993,11 @@ impl ServerService {
         if !install_plan::is_manual(&game) {
             return Ok(None);
         }
-        let host = self.host(&row.host_id).await?;
-        let os = host_os(&host.os).ok_or_else(|| {
-            coded(
-                StatusCode::CONFLICT,
-                "host_os_unknown",
-                "the host has not reported its operating system yet; wait until it connects",
-            )
-        })?;
+        let os = self.os_of(&row.host_id).await?;
         Ok(
             install_plan::manual_plan(&self.db, &game, row, os, &state.effective)
                 .await?
-                .map(|plan| (plan, state.hash)),
+                .map(|plan| (plan, state.to_send(row, os))),
         )
     }
 
@@ -1054,7 +1068,6 @@ impl ServerService {
         } else {
             None
         };
-        let configured = current.is_some();
         // Prepared first so its id sorts before the action's: a server's commands run in id
         // order and the game must start with the configuration it will read. The host starts the
         // game with the values it holds, so they are brought up to date right before a start.
@@ -1074,8 +1087,8 @@ impl ServerService {
                     self.host(&row.host_id).await?,
                 );
                 Systems::of(&game).check_host(&game.name, &host.os)?;
-                let (plan, hash) = self.install_plan(row).await?.unzip();
-                sent = hash;
+                let (plan, profile) = self.install_plan(row).await?.unzip();
+                sent = profile;
                 CommandKind::ServerInstall {
                     server_id,
                     game_id: row.game_id.clone(),
@@ -1084,8 +1097,8 @@ impl ServerService {
                 }
             }
             ServerAction::Update { validate } => {
-                let (plan, hash) = self.install_plan(row).await?.unzip();
-                sent = hash;
+                let (plan, profile) = self.install_plan(row).await?.unzip();
+                sent = profile;
                 CommandKind::ServerUpdate {
                     server_id,
                     branch: None,
@@ -1141,11 +1154,8 @@ impl ServerService {
                         commands.insert_in(tx, values).await?;
                     }
                     commands.insert_in(tx, &insert).await?;
-                    if configured {
-                        repo.set_configured_in(tx, &id).await?;
-                    }
-                    if let Some(hash) = &sent {
-                        repo.profile_sent_in(tx, &id, &insert.row().id, hash)
+                    if let Some(sent) = &sent {
+                        repo.profile_sent_in(tx, &id, &insert.row().id, sent)
                             .await?;
                     }
                     Ok(())
@@ -1356,12 +1366,19 @@ impl ServerService {
         if let Some(name) = &patch.name {
             next.name = clean_name(name)?;
         }
-        if let Some(shared) = &patch.shared_profile_id {
-            // Sending the current profile again is no assignment.
-            if let Some(id) = shared
-                && row.shared_profile_id.as_ref() != Some(id)
-            {
+        // Sending the current profile again changes nothing.
+        if let Some(shared) = &patch.shared_profile_id
+            && *shared != row.shared_profile_id
+        {
+            if let Some(id) = shared {
                 authorize_assign(authz, &self.shared_profile(authz, &row.game_id, id).await?)?;
+            }
+            if let Some(left) = &row.shared_profile_id {
+                let left = SqlProfileRepo::new(self.db.clone())
+                    .get(left)
+                    .await
+                    .map_err(ApiError::internal)?;
+                authorize_assign(authz, &left)?;
             }
             next.shared_profile_id.clone_from(shared);
         }
@@ -1440,6 +1457,17 @@ impl ServerService {
         };
         let config_changed =
             new_override.is_some() || next.shared_profile_id != row.shared_profile_id;
+        if config_changed {
+            let own = self.own_overlay(row).await?;
+            authorize_backup_content(
+                authz,
+                &self.layers(row).await?.missing_in_backup(&own),
+                &self
+                    .layers(&next)
+                    .await?
+                    .missing_in_backup(new_overlay.as_ref().unwrap_or(&own)),
+            )?;
+        }
         // An installed server gets the new configuration at once. A configuration that cannot
         // be rendered yet does not stop the save; the next start reports it.
         let push = if config_changed && Self::has_files(&next) {

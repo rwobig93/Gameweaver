@@ -188,6 +188,95 @@ async fn an_update_stops_the_running_server_first_and_validates_on_request() {
     assert!(Path::new(&asked[0].args[1]).starts_with(rig.dir.path()));
 }
 
+/// Notes the stored definition at every step, which is what a Woven that dies there leaves, and
+/// changes the desired state on the way, as a sync does.
+struct Watch {
+    state: StateStore,
+    server: String,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl RunEvents for Watch {
+    fn progress<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<u8>,
+        _: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let servers = &self.state.servers;
+            let record = servers.get(&self.server).await.unwrap().unwrap();
+            self.seen.lock().unwrap().push(record.definition_json);
+            servers
+                .set_desired(&self.server, "running", 1)
+                .await
+                .unwrap();
+        })
+    }
+
+    fn guard_code(
+        &self,
+    ) -> futures_util::future::BoxFuture<'_, Option<gw_protocol::command::Sensitive<String>>> {
+        Box::pin(std::future::ready(None))
+    }
+
+    fn canceled(&self) -> futures_util::future::BoxFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn touch(&self) {}
+}
+
+#[tokio::test]
+async fn the_definition_changes_only_when_the_run_succeeded() {
+    let rig = Rig::new().await;
+    let run = async |scenario: &'static str, definition: Option<&str>| {
+        let watch = Watch {
+            state: rig.state.clone(),
+            server: rig.server.to_string(),
+            seen: std::sync::Mutex::default(),
+        };
+        let (installer, _) = rig.installer(scenario, Some(100 * GIB));
+        let mut job = rig.job();
+        job.source.definition = definition.map(|id| serde_json::json!({ "id": id }));
+        let done = installer.install(&job, &watch).await.is_ok();
+        (done, watch.seen.into_inner().unwrap())
+    };
+    for _ in 0..2 {
+        assert!(!run("disk", Some("old")).await.0);
+        let record = rig.record().await.unwrap();
+        assert_eq!(record.actual_state, "not_installed");
+        assert_eq!(record.definition_json, "{}");
+    }
+    assert!(run("success", Some("old")).await.0);
+    assert_eq!(
+        rig.record().await.unwrap().definition_json,
+        r#"{"id":"old"}"#
+    );
+
+    let (done, seen) = run("disk", Some("new")).await;
+    assert!(!done && !seen.is_empty());
+    assert!(
+        seen.iter().all(|stored| stored == r#"{"id":"old"}"#),
+        "{seen:?}"
+    );
+    let record = rig.record().await.unwrap();
+    assert_eq!(record.definition_json, r#"{"id":"old"}"#);
+    assert_eq!(record.actual_state, "stopped");
+    assert_eq!(record.desired_state, "running", "set during the run");
+
+    assert!(run("success", None).await.0);
+    assert_eq!(
+        rig.record().await.unwrap().definition_json,
+        r#"{"id":"old"}"#
+    );
+    assert!(run("success", Some("new")).await.0);
+    assert_eq!(
+        rig.record().await.unwrap().definition_json,
+        r#"{"id":"new"}"#
+    );
+}
+
 #[tokio::test]
 async fn links_are_removed_before_the_run_and_a_link_planted_during_it_fails_the_command() {
     let rig = Rig::new().await;

@@ -34,7 +34,7 @@ use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
 use crate::catalog::profiles::{
     Checked, ProfileKind, ProfileLayers, ProfileRules, ProfileUsages, authorize_overlay,
-    game_linked, stored_overlay,
+    authorize_profile_backups, game_linked, stored_overlay,
 };
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -669,6 +669,14 @@ async fn patch(
             let checked = rules.check_overlay(&layers.game_default, document)?;
             // The version check below makes `row` the document this one replaces.
             authorize_overlay(&authz, &checked.overlay, Some(&stored_overlay(&row)?))?;
+            authorize_profile_backups(
+                state.db()?,
+                &authz,
+                &layers.game_default,
+                &row,
+                &checked.overlay,
+            )
+            .await?;
             checked.document
         };
         next.definition_json = checked.json;

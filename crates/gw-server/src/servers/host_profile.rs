@@ -9,12 +9,26 @@
 //! launch values are sent until an install or update brought the new definition.
 //!
 //! A profile without such parts has the empty hash and nothing here applies to it.
+//!
+//! Some patches reach the host with the definition only and still do not count: options, extra
+//! arguments and the primary step, a new resource and the stall timeout. They wait for the next
+//! install or update as well, but no configuration file goes with them, so the files are not
+//! held back and a server that has such a patch does not ask for an update.
+//!
+//! An install or update that did not succeed leaves it open which definition the host has. The
+//! server cannot be started then until another one succeeds. The paths of the definitions are
+//! kept next to the hash, because a backup has to find the files where the host has them.
 
 use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
-use gw_db::repo::game_servers::{DESIRED_RUNNING, GameServerRepo, GameServerRow, HostProfile};
-use gw_gamedef::{Definition, Layer, Resolved, StepDefinition};
+use gw_db::repo::commands::{self as states, CommandRepo};
+use gw_db::repo::game_servers::{
+    DESIRED_RUNNING, Delivery, GameServerRepo, GameServerRow, HOST_PROFILE_UNKNOWN, HeldPath,
+    HostProfile, SentProfile,
+};
+use gw_gamedef::backup::BackupSpec;
+use gw_gamedef::{Definition, Layer, Os, Resolved, StepDefinition};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -95,6 +109,39 @@ pub fn process_hash(game_default: &Definition, resolved: &Resolved) -> String {
     hex(&Sha256::digest(Value::Array(parts).to_string()))
 }
 
+/// The paths of `definition` on `os`.
+pub fn paths_on(definition: &Definition, os: Os) -> Vec<HeldPath> {
+    let included = BackupSpec::resources(definition.backup.as_ref(), definition);
+    definition
+        .resources
+        .iter()
+        .filter_map(|resource| {
+            Some(HeldPath {
+                key: resource.key.clone(),
+                path: resource.path_for(os)?.to_owned(),
+                backup: included.iter().any(|r| r.key == resource.key),
+            })
+        })
+        .collect()
+}
+
+/// The paths of a host whose definition is older than the record of them: no overlay could
+/// change a path then, so they are the ones of the game default.
+pub fn paths_before_records(
+    game_default: &Definition,
+    resolved: &Resolved,
+    os: Os,
+) -> Vec<HeldPath> {
+    let mut definition = resolved.to_definition();
+    for resource in &mut definition.resources {
+        if let Some(inherited) = game_default.resource(&resource.key) {
+            resource.path_windows.clone_from(&inherited.path_windows);
+            resource.path_linux.clone_from(&inherited.path_linux);
+        }
+    }
+    paths_on(&definition, os)
+}
+
 impl ProfileLayers {
     /// [`process_hash`] of a configuration resolved from these layers.
     pub fn process_hash(&self, effective: &EffectiveConfig) -> String {
@@ -130,6 +177,28 @@ impl HostState {
     fn sent_is_current(&self) -> bool {
         self.host.sent_profile_hash == self.hash
     }
+
+    /// Every path the host may use for the files of the server on `os`.
+    pub fn held(&self, os: Os) -> Vec<HeldPath> {
+        self.host.held().unwrap_or_else(|| self.assumed(os))
+    }
+
+    fn assumed(&self, os: Os) -> Vec<HeldPath> {
+        paths_before_records(&self.game_default, &self.effective.resolved, os)
+    }
+
+    /// The record of handing the current definition to the host of `row`, which runs `os`.
+    pub(super) fn to_send(&self, row: &GameServerRow, os: Os) -> SentProfile {
+        SentProfile {
+            hash: self.hash.clone(),
+            paths: paths_on(&self.effective.resolved.to_definition(), os),
+            assumed: if ServerService::has_files(row) {
+                self.assumed(os)
+            } else {
+                Vec::new()
+            },
+        }
+    }
 }
 
 impl ServerService {
@@ -158,23 +227,71 @@ impl ServerService {
         })
     }
 
+    /// Record what the host holds once `command`, which carries a definition, has ended. Answers
+    /// whether it is still open.
+    pub(super) async fn settle_profile(&self, command: &str) -> Result<bool, ApiError> {
+        let row = self
+            .commands()
+            .repo()
+            .get(command)
+            .await
+            .map_err(ApiError::internal)?;
+        let delivery = match &row {
+            Some(row) if states::OPEN.contains(&row.state.as_str()) => return Ok(true),
+            Some(row) if row.state == states::SUCCEEDED => Delivery::Succeeded,
+            Some(row) if row.started_at.is_none() => Delivery::Unsent,
+            Some(row) if row.state == states::EXPIRED => Delivery::Expired,
+            _ => Delivery::Failed,
+        };
+        self.repo()
+            .profile_settled(command, delivery)
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(false)
+    }
+
     /// The configuration to send before a start, or `None` when the host keeps the whole old
-    /// profile. A host that never got a configuration has no old profile to start with.
+    /// profile. A start is refused when it is not known which definition the host has, and when
+    /// the host never got a configuration and so has no old profile to start with.
     pub(super) async fn config_for_start(
         &self,
         row: &GameServerRow,
     ) -> Result<Option<EffectiveConfig>, ApiError> {
-        let state = self.host_state(row).await?;
+        let mut state = self.host_state(row).await?;
         if !state.update_needed() {
             return Ok(Some(state.effective));
         }
-        if state.in_transit() {
+        // The results may be stored and not looked at yet.
+        if state.in_transit()
+            && let Some(command) = &state.host.sent_profile_command_id
+        {
+            if self.settle_profile(command).await? {
+                return Err(coded(
+                    StatusCode::CONFLICT,
+                    "profile_update_running",
+                    "an install or update is bringing the server's new profile to its host; start \
+                     the server when it is finished",
+                ));
+            }
+            state = self.host_state(row).await?;
+            if !state.update_needed() {
+                return Ok(Some(state.effective));
+            }
+        }
+        if state.host.host_profile_hash == HOST_PROFILE_UNKNOWN {
             return Err(coded(
                 StatusCode::CONFLICT,
-                "profile_update_running",
-                "an install or update is bringing the server's new profile to its host; start the \
-                 server when it is finished",
+                "profile_update_needed",
+                "the last install or update did not succeed, so the host may have the old or the \
+                 new way to start the server; run the update again, then start the server",
             ));
+        }
+        if !state.host.host_configured {
+            self.repo()
+                .note_configured(None)
+                .await
+                .map_err(ApiError::internal)?;
+            state = self.host_state(row).await?;
         }
         if !state.host.host_configured {
             return Err(coded(
@@ -193,12 +310,13 @@ impl ServerService {
     }
 
     /// Refuse to replace the definition below a server that should be running: its host starts
-    /// it again right after the update, before the new configuration arrives.
+    /// it again right after the update, before the new configuration arrives. Without files there
+    /// is nothing to start again.
     pub(super) fn check_replaceable(
         row: &GameServerRow,
         state: &HostState,
     ) -> Result<(), ApiError> {
-        if state.update_needed() && row.desired_state == DESIRED_RUNNING {
+        if Self::has_files(row) && state.update_needed() && row.desired_state == DESIRED_RUNNING {
             return Err(coded(
                 StatusCode::CONFLICT,
                 "stop_before_update",
@@ -242,23 +360,67 @@ mod tests {
     }
 
     #[test]
-    fn patches_the_host_gets_on_its_own_do_not_count() {
+    fn patches_the_server_sends_on_their_own_do_not_count() {
         for overlay in [
             json!({ "schema_version": 1 }),
+            // With `config_apply`.
             json!({ "schema_version": 1, "resources": [{
                 "key": "cfg", "items": [{ "category": "S", "key": "K", "value": "w" }]
             }] }),
             json!({ "schema_version": 1, "resources": [{
                 "key": "new", "define": { "kind": "config_file", "content": "raw", "path_linux": "n" }
             }] }),
-            json!({ "schema_version": 1, "launch": [{
-                "step": "server", "options": { "log": true }, "extra_args": ["-x"], "primary": true
-            }], "readiness": { "stall_timeout_secs": 60 } }),
+            // With each stop and each backup.
             json!({ "schema_version": 2, "stop": { "graceful_timeout_secs": 9 },
                 "backup": { "exclude_globs": ["logs/**"] } }),
         ] {
             assert_eq!(hash(&overlay), "", "{overlay}");
         }
+    }
+
+    /// The host gets these with the next install or update and starts without them until then,
+    /// but no configuration file belongs to them.
+    #[test]
+    fn patches_that_no_file_goes_with_wait_without_holding_the_files_back() {
+        for patch in [
+            json!({ "launch": [{ "step": "server", "options": { "log": true } }] }),
+            json!({ "launch": [{ "step": "server", "extra_args": ["-x"] }] }),
+            json!({ "launch": [{ "step": "server", "primary": true }] }),
+            json!({ "readiness": { "stall_timeout_secs": 60 } }),
+        ] {
+            let mut overlay = patch;
+            overlay["schema_version"] = json!(1);
+            assert_eq!(hash(&overlay), "", "{overlay}");
+        }
+    }
+
+    #[test]
+    fn a_host_without_a_record_has_the_paths_of_the_game() {
+        let overlay = ProfileOverlay::from_json(
+            &json!({ "schema_version": 2, "resources": [
+                { "key": "cfg", "path_linux": "b.ini" },
+                { "key": "new", "define": {
+                    "kind": "log_file", "content": "ignore", "path_linux": "n.log"
+                } }
+            ] })
+            .to_string(),
+        )
+        .expect("overlay");
+        let resolved = resolve(&default(), None, &overlay);
+        let shown = |paths: Vec<HeldPath>| {
+            paths
+                .into_iter()
+                .map(|p| format!("{} {} {}", p.key, p.path, p.backup))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(paths_on(&resolved.to_definition(), Os::Linux)),
+            ["cfg b.ini true", "new n.log false"]
+        );
+        assert_eq!(
+            shown(paths_before_records(&default(), &resolved, Os::Linux)),
+            ["cfg a.ini true", "new n.log false"]
+        );
     }
 
     #[test]

@@ -119,8 +119,9 @@ pub fn extract(request: &ExtractRequest) -> Result<ExtractReport, BackupError> {
     result
 }
 
-/// Replace each of `include` in `server` with its copy in `staging` (or remove it when the
-/// backup has none). On failure every path already swapped is put back. The staging and
+/// Replace each of `include` in `server` with its copy in `staging`. A path the backup has no
+/// copy of stays as it is: it did not exist or could not be read then, and says nothing about
+/// what is there now. On failure every path already swapped is put back. The staging and
 /// swapped-out copies are removed at the end.
 pub fn swap(
     server: &Confined,
@@ -211,6 +212,15 @@ fn swap_one(
         kept: None,
         restored: false,
     };
+    let archived = format!("{staging}/{path}");
+    if server
+        .kind(&archived)
+        .map_err(fs("cannot read the staging directory"))?
+        .is_none()
+    {
+        tracing::info!(%path, "the backup has no copy of this path; it stays as it is");
+        return Ok(swapped);
+    }
     if server
         .kind(path)
         .map_err(fs("cannot read the server directory"))?
@@ -226,18 +236,6 @@ fn swap_one(
             .rename(path, &kept)
             .map_err(fs("cannot move a path aside"))?;
         swapped.kept = Some(kept);
-    }
-    let archived = format!("{staging}/{path}");
-    let present = server
-        .kind(&archived)
-        .map_err(fs("cannot read the staging directory"));
-    match present {
-        Ok(Some(_)) => {}
-        Ok(None) => return Ok(swapped),
-        Err(error) => {
-            let _ = swapped.undo(server);
-            return Err(error);
-        }
     }
     let placed = (|| {
         if let Some(parent) = parent_of(path) {

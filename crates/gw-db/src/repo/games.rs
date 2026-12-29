@@ -194,7 +194,15 @@ pub trait GameRepo: Send + Sync {
     ) -> impl Future<Output = Result<GameManager, DbError>> + Send;
     /// The linked games with their managers, by game id.
     fn linked(&self) -> impl Future<Output = Result<Vec<(String, GameManager)>, DbError>> + Send;
-    /// Change who manages a game. [`DbError::NotFound`] when the id is unknown,
+    /// Ids of the games someone unlinked. They are local, and stay so until they are linked again.
+    fn unlinked(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+    /// Whether someone unlinked a game, inside `tx`.
+    fn unlinked_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Change who manages a game. Making it local marks it as unlinked. [`DbError::NotFound`] when the id is unknown,
     /// [`DbError::Conflict`] when another game follows the entry.
     fn set_manager_in(
         &self,
@@ -297,7 +305,10 @@ mod sql {
         "SELECT managed_by, catalog_entry_id FROM games WHERE id = $1 FOR UPDATE";
     pub const LINKED: &str = "SELECT id, managed_by, catalog_entry_id FROM games \
         WHERE managed_by <> 'local' ORDER BY id";
+    pub const UNLINKED: &str = "SELECT id FROM games WHERE unlinked ORDER BY id";
+    pub const IS_UNLINKED: &str = "SELECT unlinked FROM games WHERE id = $1";
     pub const SET_MANAGER: &str = "UPDATE games SET managed_by = $2, catalog_entry_id = $3, \
+        unlinked = ($3 IS NULL), \
         updated_at = $4 WHERE id = $1";
     pub const DELETE: &str = "DELETE FROM games WHERE id = $1";
     pub const VERSIONS: &str = "SELECT id, game_id, version, build_id, detected_at, source, \
@@ -558,6 +569,34 @@ impl GameRepo for SqlGameRepo {
                 (id, manager)
             })
             .collect())
+    }
+
+    async fn unlinked(&self) -> Result<Vec<String>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_scalar(sql::UNLINKED)
+                    .fetch_all(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => sqlx::query_scalar(sql::UNLINKED).fetch_all(&p.pool).await?,
+        })
+    }
+
+    async fn unlinked_in(&self, tx: &mut Tx, id: &str) -> Result<bool, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_scalar(sql::IS_UNLINKED)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query_scalar(sql::IS_UNLINKED)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+        })
     }
 
     async fn set_manager_in(

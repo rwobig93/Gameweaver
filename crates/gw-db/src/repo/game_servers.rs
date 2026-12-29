@@ -7,6 +7,8 @@
 
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Db, DbError, Tx, TxConn};
 
 /// Desired state: the server should run.
@@ -101,8 +103,35 @@ pub struct GameServerRow {
 }
 
 /// Hash of a server whose host may hold any version of its profile, because an install or update
-/// failed half way. No profile has it.
+/// did not succeed. No profile has it.
 pub const HOST_PROFILE_UNKNOWN: &str = "?";
+/// Hash of a server whose host holds one whole older profile that no hash names any more, because
+/// the game default below it was replaced. No profile has it.
+pub const HOST_PROFILE_OLDER: &str = "!";
+
+/// The path of one resource in a definition a host holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPath {
+    /// Key of the resource.
+    pub key: String,
+    /// The path on the host's operating system, relative to the server directory.
+    pub path: String,
+    /// The backup settings of that definition include it.
+    pub backup: bool,
+}
+
+/// How the command that carries a definition ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// The host has the definition.
+    Succeeded,
+    /// The command ended without success, or its record is gone. The host may have either.
+    Failed,
+    /// The host stopped reporting. It may have either, and its result may still come.
+    Expired,
+    /// The command ended before the host got it.
+    Unsent,
+}
 
 /// Which launch, path, stop, readiness and query patches the host has.
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
@@ -111,10 +140,110 @@ pub struct HostProfile {
     pub host_profile_hash: String,
     /// Hash of the patches in the definition last handed to the host.
     pub sent_profile_hash: String,
-    /// The command that carries that definition, until it finished.
+    /// The command that carries that definition, until its result is known.
     pub sent_profile_command_id: Option<String>,
-    /// The host got the server's configuration files and launch values at least once.
+    /// The paths in the definition the host holds, as JSON; see [`Self::held`].
+    pub host_profile_paths: Option<String>,
+    /// The paths in the definition last handed to the host, as JSON.
+    pub sent_profile_paths: Option<String>,
+    /// The host got the server's configuration files or launch values at least once.
     pub host_configured: bool,
+}
+
+/// A definition on its way to a host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SentProfile {
+    /// Hash of its patches; empty for none.
+    pub hash: String,
+    /// Its paths.
+    pub paths: Vec<HeldPath>,
+    /// The paths to assume for what the host holds now, when they were never recorded.
+    pub assumed: Vec<HeldPath>,
+}
+
+fn paths_of(stored: Option<&String>) -> Option<Vec<HeldPath>> {
+    stored.and_then(|text| serde_json::from_str(text).ok())
+}
+
+fn paths_text(paths: &[HeldPath]) -> Option<String> {
+    serde_json::to_string(paths).ok()
+}
+
+/// Add the paths of `more` that `paths` lacks.
+fn merge(paths: &mut Vec<HeldPath>, more: Vec<HeldPath>) {
+    for one in more {
+        match paths
+            .iter_mut()
+            .find(|p| p.key == one.key && p.path == one.path)
+        {
+            Some(known) => known.backup |= one.backup,
+            None => paths.push(one),
+        }
+    }
+}
+
+impl HostProfile {
+    /// Every path the host may use for its files: those of the definition it holds, and while
+    /// another is on its way, or did not arrive for sure, the ones of that too. `None` when they
+    /// were never recorded.
+    pub fn held(&self) -> Option<Vec<HeldPath>> {
+        let mut paths = paths_of(self.host_profile_paths.as_ref())?;
+        if self.sent_profile_command_id.is_some() {
+            merge(
+                &mut paths,
+                paths_of(self.sent_profile_paths.as_ref()).unwrap_or_default(),
+            );
+        }
+        Some(paths)
+    }
+
+    /// Record the paths of the definition the host holds.
+    pub fn set_held(&mut self, paths: &[HeldPath]) {
+        self.host_profile_paths = paths_text(paths);
+    }
+
+    /// The host may hold either the definition it had or the one last sent.
+    fn blur(&mut self) {
+        if self.host_profile_hash != self.sent_profile_hash {
+            HOST_PROFILE_UNKNOWN.clone_into(&mut self.host_profile_hash);
+        }
+        if let Some(mut paths) = paths_of(self.host_profile_paths.as_ref()) {
+            merge(
+                &mut paths,
+                paths_of(self.sent_profile_paths.as_ref()).unwrap_or_default(),
+            );
+            self.set_held(&paths);
+        }
+    }
+
+    /// `command_id` carries `sent` from now on. The result of what is still on its way will not
+    /// be looked at any more, so the host may get that definition first.
+    pub fn send(&mut self, command_id: &str, sent: &SentProfile) {
+        if paths_of(self.host_profile_paths.as_ref()).is_none() {
+            self.set_held(&sent.assumed);
+        }
+        if self.sent_profile_command_id.is_some() {
+            self.blur();
+        }
+        self.sent_profile_hash.clone_from(&sent.hash);
+        self.sent_profile_paths = paths_text(&sent.paths);
+        self.sent_profile_command_id = Some(command_id.to_owned());
+    }
+
+    /// The command that carries the last definition ended as `delivery`.
+    pub fn settle(&mut self, delivery: Delivery) {
+        match delivery {
+            Delivery::Succeeded => {
+                self.host_profile_hash.clone_from(&self.sent_profile_hash);
+                self.host_profile_paths.clone_from(&self.sent_profile_paths);
+            }
+            Delivery::Failed | Delivery::Expired => self.blur(),
+            Delivery::Unsent => {}
+        }
+        if delivery != Delivery::Expired {
+            self.sent_profile_command_id = None;
+        }
+    }
 }
 
 /// Which sealed password column a write targets.
@@ -374,28 +503,28 @@ pub trait GameServerRepo: Send + Sync {
         id: &str,
         profile: &HostProfile,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// Record that `command_id` carries a definition with the patches of `hash`.
+    /// Record that `command_id` carries the definition `sent`; see [`HostProfile::send`].
     fn profile_sent_in(
         &self,
         tx: &mut Tx,
         id: &str,
         command_id: &str,
-        hash: &str,
+        sent: &SentProfile,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// The host gets the server's configuration files and launch values.
-    fn set_configured_in(
-        &self,
-        tx: &mut Tx,
-        id: &str,
-    ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// `command_id` finished: the host has what it carried, or after a failure perhaps not. Does
-    /// nothing for a command that carried no definition.
+    /// `command_id` ended as `delivery`; see [`HostProfile::settle`]. Does nothing for a command
+    /// that carried no definition.
     fn profile_settled(
         &self,
         command_id: &str,
-        succeeded: bool,
+        delivery: Delivery,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// The commands that carry a definition and are not known to have finished.
+    /// Mark the servers whose host took configuration files or launch values as configured: the
+    /// server of `command_id`, or with `None` every one with such a command on record.
+    fn note_configured(
+        &self,
+        command_id: Option<&str>,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The commands that carry a definition and whose result is not known.
     fn profiles_in_transit(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
     /// Delete a server; [`DbError::NotFound`] when unknown.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
@@ -489,16 +618,23 @@ mod sql {
     pub const SET_SHARED: &str = "UPDATE game_servers SET shared_profile_id = $2, \
         updated_at = $3, version = version + 1 WHERE id = $1 AND shared_profile_id IS NULL";
     pub const HOST_PROFILE: &str = "SELECT host_profile_hash, sent_profile_hash, \
-        sent_profile_command_id, host_configured FROM game_servers WHERE id = $1";
-    pub const SET_CONFIGURED: &str =
-        "UPDATE game_servers SET host_configured = TRUE WHERE id = $1 AND NOT host_configured";
+        sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured \
+        FROM game_servers WHERE id = $1";
+    pub const HOST_PROFILE_PG: &str = "SELECT host_profile_hash, sent_profile_hash, \
+        sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured \
+        FROM game_servers WHERE id = $1 FOR UPDATE";
+    pub const CONFIGURED_BY: &str = "UPDATE game_servers SET host_configured = TRUE \
+        WHERE NOT host_configured AND id = (SELECT server_id FROM commands WHERE id = $1 \
+        AND state = 'succeeded' AND kind IN ('config_apply', 'launch_values_set'))";
+    pub const CONFIGURED: &str = "UPDATE game_servers SET host_configured = TRUE \
+        WHERE NOT host_configured AND EXISTS (SELECT 1 FROM commands \
+        WHERE commands.server_id = game_servers.id AND commands.state = 'succeeded' \
+        AND commands.kind IN ('config_apply', 'launch_values_set'))";
     pub const SET_HOST_PROFILE: &str = "UPDATE game_servers SET host_profile_hash = $2, \
-        sent_profile_hash = $3, sent_profile_command_id = $4, host_configured = $5 WHERE id = $1";
-    pub const PROFILE_SENT: &str = "UPDATE game_servers SET sent_profile_hash = $2, \
-        sent_profile_command_id = $3 WHERE id = $1";
-    pub const PROFILE_SETTLED: &str = "UPDATE game_servers SET host_profile_hash = CASE \
-        WHEN $2 OR host_profile_hash = sent_profile_hash THEN sent_profile_hash ELSE $3 END, \
-        sent_profile_command_id = NULL WHERE sent_profile_command_id = $1";
+        sent_profile_hash = $3, sent_profile_command_id = $4, host_profile_paths = $5, \
+        sent_profile_paths = $6, host_configured = $7 WHERE id = $1";
+    pub const PROFILE_SENT_BY: &str =
+        "SELECT id FROM game_servers WHERE sent_profile_command_id = $1";
     pub const PROFILES_IN_TRANSIT: &str = "SELECT sent_profile_command_id FROM game_servers \
         WHERE sent_profile_command_id IS NOT NULL ORDER BY sent_profile_command_id";
     pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1";
@@ -802,10 +938,20 @@ impl GameServerRepo for SqlGameServerRepo {
     }
 
     async fn host_profile_in(&self, tx: &mut Tx, id: &str) -> Result<HostProfile, DbError> {
-        Ok(in_tx!(tx, |c| sqlx::query_as(sql::HOST_PROFILE)
-            .bind(id)
-            .fetch_one(c)
-            .await?))
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_as(sql::HOST_PROFILE)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query_as(sql::HOST_PROFILE_PG)
+                    .bind(id)
+                    .fetch_one(c)
+                    .await?
+            }
+        })
     }
 
     async fn set_host_profile_in(
@@ -819,6 +965,8 @@ impl GameServerRepo for SqlGameServerRepo {
             .bind(&profile.host_profile_hash)
             .bind(&profile.sent_profile_hash)
             .bind(&profile.sent_profile_command_id)
+            .bind(&profile.host_profile_paths)
+            .bind(&profile.sent_profile_paths)
             .bind(profile.host_configured)
             .execute(c)
             .await?
@@ -830,34 +978,48 @@ impl GameServerRepo for SqlGameServerRepo {
         tx: &mut Tx,
         id: &str,
         command_id: &str,
-        hash: &str,
+        sent: &SentProfile,
     ) -> Result<(), DbError> {
-        one(in_tx!(tx, |c| sqlx::query(sql::PROFILE_SENT)
-            .bind(id)
-            .bind(hash)
-            .bind(command_id)
-            .execute(c)
-            .await?
-            .rows_affected()))
+        let mut profile = self.host_profile_in(tx, id).await?;
+        profile.send(command_id, sent);
+        self.set_host_profile_in(tx, id, &profile).await
     }
 
-    async fn set_configured_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
-        in_tx!(tx, |c| sqlx::query(sql::SET_CONFIGURED)
-            .bind(id)
-            .execute(c)
-            .await?
-            .rows_affected());
-        Ok(())
+    async fn profile_settled(&self, command_id: &str, delivery: Delivery) -> Result<(), DbError> {
+        let (repo, command_id) = (self.clone(), command_id.to_owned());
+        self.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    let server: Option<String> =
+                        in_tx!(tx, |c| sqlx::query_scalar(sql::PROFILE_SENT_BY)
+                            .bind(&command_id)
+                            .fetch_optional(c)
+                            .await?);
+                    let Some(server) = server else {
+                        return Ok(());
+                    };
+                    let mut profile = repo.host_profile_in(tx, &server).await?;
+                    // Another command may have taken its place before the row was locked.
+                    if profile.sent_profile_command_id.as_ref() != Some(&command_id) {
+                        return Ok(());
+                    }
+                    profile.settle(delivery);
+                    repo.set_host_profile_in(tx, &server, &profile).await
+                })
+            })
+            .await
     }
 
-    async fn profile_settled(&self, command_id: &str, succeeded: bool) -> Result<(), DbError> {
-        on_writer!(&self.db, |pool| sqlx::query(sql::PROFILE_SETTLED)
-            .bind(command_id)
-            .bind(succeeded)
-            .bind(HOST_PROFILE_UNKNOWN)
+    async fn note_configured(&self, command_id: Option<&str>) -> Result<(), DbError> {
+        on_writer!(&self.db, |pool| {
+            match command_id {
+                Some(id) => sqlx::query(sql::CONFIGURED_BY).bind(id),
+                None => sqlx::query(sql::CONFIGURED),
+            }
             .execute(pool)
             .await?
-            .rows_affected());
+            .rows_affected()
+        });
         Ok(())
     }
 

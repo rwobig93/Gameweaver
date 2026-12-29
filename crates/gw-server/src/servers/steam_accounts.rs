@@ -708,17 +708,16 @@ pub async fn resolve_source(
             None
         }
         Ok(state) => {
-            let (repo, id, command) = (
+            let (repo, id, command, sent) = (
                 service.repo().clone(),
                 server.id.clone(),
                 command_id.to_string(),
+                state.to_send(&server, service.os_of(&server.host_id).await?),
             );
             service
                 .db
                 .tx(move |tx| {
-                    Box::pin(
-                        async move { repo.profile_sent_in(tx, &id, &command, &state.hash).await },
-                    )
+                    Box::pin(async move { repo.profile_sent_in(tx, &id, &command, &sent).await })
                 })
                 .await
                 .map_err(ApiError::internal)?;

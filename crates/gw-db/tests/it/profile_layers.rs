@@ -5,7 +5,8 @@
 use crate::harness::{Backend, TestDb, with_each_backend};
 
 use gw_db::repo::game_servers::{
-    GameServerRepo, HOST_PROFILE_UNKNOWN, HostProfile, SqlGameServerRepo,
+    ACTUAL_STATES, Delivery, GameServerRepo, HOST_PROFILE_UNKNOWN, HeldPath, HostProfile,
+    SentProfile, SqlGameServerRepo,
 };
 use gw_db::repo::games::{
     GameManager, GameRepo, MANAGED_CATALOG, MANAGED_LOCAL, MANAGED_UPSTREAM, SqlGameRepo,
@@ -99,13 +100,42 @@ async fn manage(db: &Db, game: &str, manager: GameManager) -> Result<(), DbError
     .await
 }
 
+fn world(path: &str) -> Vec<HeldPath> {
+    vec![HeldPath {
+        key: "world".into(),
+        path: path.into(),
+        backup: true,
+    }]
+}
+
+/// Hand over a definition with `hash` whose world is at the path of the same name.
 async fn sent(db: &Db, server: &str, command: &str, hash: &str) -> Result<(), DbError> {
     let repo = SqlGameServerRepo::new(db.clone());
-    let (server, command, hash) = (server.to_owned(), command.to_owned(), hash.to_owned());
+    let (server, command) = (server.to_owned(), command.to_owned());
+    let sent = SentProfile {
+        hash: hash.to_owned(),
+        paths: world(hash),
+        assumed: world("before"),
+    };
     tx(db, move |tx| {
-        Box::pin(async move { repo.profile_sent_in(tx, &server, &command, &hash).await })
+        Box::pin(async move { repo.profile_sent_in(tx, &server, &command, &sent).await })
     })
     .await
+}
+
+/// A command of `kind` for `server` that ended as `state`.
+async fn command(db: &Db, server: &str, kind: &str, state: &str) -> String {
+    let id = new_id();
+    run(
+        db,
+        "INSERT INTO commands (id, host_id, server_id, kind, mutating, payload_json, state, \
+         max_attempts, created_at, updated_at) SELECT $1, host_id, id, $3, TRUE, '{}', $4, 1, $5, $5 \
+         FROM game_servers WHERE id = $2",
+        &[&id, server, kind, state, T0],
+    )
+    .await
+    .expect("command");
+    id
 }
 
 async fn upgraded(test: TestDb) {
@@ -134,14 +164,34 @@ async fn upgraded(test: TestDb) {
         }
     }
     let (game, server, [default, shared, _]) = seed(&db, "old").await;
-    let (_, installed, _) = seed(&db, "installed").await;
-    run(
-        &db,
-        "UPDATE game_servers SET actual_state = 'stopped' WHERE id = $1",
-        &[&installed],
-    )
-    .await
-    .expect("installed");
+    // Every state, with nothing on record and with each command that tells something.
+    let mut servers = Vec::new();
+    for (n, state) in ACTUAL_STATES.iter().enumerate() {
+        for (kind, result, proves) in [
+            ("", "", false),
+            ("server_install", "succeeded", false),
+            ("server_start", "failed", false),
+            ("config_apply", "canceled", false),
+            ("server_start", "succeeded", true),
+            ("server_restart", "succeeded", true),
+            ("config_apply", "succeeded", true),
+            ("launch_values_set", "succeeded", true),
+        ] {
+            let (_, server, _) = seed(&db, &format!("s{n}{kind}{result}")).await;
+            run(
+                &db,
+                "UPDATE game_servers SET actual_state = $2 WHERE id = $1",
+                &[&server, state],
+            )
+            .await
+            .expect("state");
+            if !kind.is_empty() {
+                command(&db, &server, kind, result).await;
+            }
+            let ran = matches!(*state, "starting" | "running" | "stopping" | "crashed");
+            servers.push((server, ran || proves, format!("{state} {kind} {result}")));
+        }
+    }
     db.migrate().await.expect("migrates");
 
     let games = SqlGameRepo::new(db.clone());
@@ -157,16 +207,22 @@ async fn upgraded(test: TestDb) {
             .expect("server"),
         HostProfile::default()
     );
-    let installed = SqlGameServerRepo::new(db.clone())
-        .host_profile(&installed)
-        .await
-        .expect("server");
-    assert_eq!(
-        installed,
-        HostProfile {
-            host_configured: true,
+    // Whatever the answer, the hash is the one of a profile without process patches, so every
+    // server starts as before.
+    for (server, host_configured, what) in servers {
+        let known = SqlGameServerRepo::new(db.clone())
+            .host_profile(&server)
+            .await
+            .expect("server");
+        let expected = HostProfile {
+            host_configured,
             ..HostProfile::default()
-        }
+        };
+        assert_eq!(known, expected, "{what}");
+    }
+    assert_eq!(
+        games.unlinked().await.expect("unlinked"),
+        Vec::<String>::new()
     );
     let profiles = SqlProfileRepo::new(db.clone());
     for id in [&default, &shared] {
@@ -206,10 +262,15 @@ async fn an_entry_has_one_game_and_a_local_game_has_no_entry() {
         manage(&db, &two, GameManager::linked(MANAGED_UPSTREAM, "entry"))
             .await
             .expect("another manager");
+        assert_eq!(games.unlinked().await.expect("list"), Vec::<String>::new());
         manage(&db, &one, GameManager::local())
             .await
             .expect("unlinked");
+        assert_eq!(games.unlinked().await.expect("list"), [one.as_str()]);
         manage(&db, &two, entry).await.expect("free again");
+        let third = GameManager::linked(MANAGED_CATALOG, "third");
+        manage(&db, &one, third).await.expect("linked again");
+        assert_eq!(games.unlinked().await.expect("list"), Vec::<String>::new());
         for bad in [
             GameManager::linked(MANAGED_LOCAL, "entry"),
             GameManager::linked("someone", "entry"),
@@ -284,61 +345,137 @@ async fn only_the_manager_writes_the_default_profile_of_a_linked_game() {
     .await;
 }
 
+/// What is known about a host: its hash, the paths its files may be at and the open command.
+async fn known(db: &Db, server: &str) -> (String, Option<String>, bool) {
+    let host = SqlGameServerRepo::new(db.clone())
+        .host_profile(server)
+        .await
+        .expect("read");
+    let paths = host.held().map(|held| {
+        let paths: Vec<String> = held.into_iter().map(|h| h.path).collect();
+        paths.join(" ")
+    });
+    let open = host.sent_profile_command_id.is_some();
+    (host.host_profile_hash, paths, open)
+}
+
+fn is(hash: &str, paths: &str, open: bool) -> (String, Option<String>, bool) {
+    (hash.to_owned(), Some(paths.to_owned()), open)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_has_what_its_last_finished_command_carried() {
+    use Delivery::{Expired, Failed, Succeeded, Unsent};
     with_each_backend(|db, _| async move {
         let (game, server, [_, shared, _]) = seed(&db, "host").await;
         let repo = SqlGameServerRepo::new(db.clone());
-        let host = |repo: SqlGameServerRepo, id: String| async move {
-            repo.host_profile(&id)
+        let settle = async |command: &str, delivery| {
+            repo.profile_settled(command, delivery)
                 .await
-                .expect("read")
-                .host_profile_hash
+                .expect("settled");
+            known(&db, &server).await
         };
-        sent(&db, &server, "c1", "h1").await.expect("sent");
-        assert_eq!(host(repo.clone(), server.clone()).await, "");
-        repo.profile_settled("other", true).await.expect("no match");
-        assert_eq!(host(repo.clone(), server.clone()).await, "");
+        let send = async |command: &str, hash: &str| {
+            sent(&db, &server, command, hash).await.expect("sent");
+            known(&db, &server).await
+        };
+        assert_eq!(known(&db, &server).await, (String::new(), None, false));
+        // The first record says what the host is thought to have.
+        assert_eq!(send("c1", "h1").await, is("", "before h1", true));
+        assert_eq!(settle("other", Succeeded).await, is("", "before h1", true));
         assert_eq!(repo.profiles_in_transit().await.expect("open"), ["c1"]);
-        repo.profile_settled("c1", true).await.expect("settled");
-        assert_eq!(host(repo.clone(), server.clone()).await, "h1");
+        assert_eq!(settle("c1", Succeeded).await, is("h1", "h1", false));
 
         // A failure that carried nothing new changes nothing; otherwise either may be there.
-        sent(&db, &server, "c2", "h1").await.expect("sent");
-        repo.profile_settled("c2", false).await.expect("settled");
-        assert_eq!(host(repo.clone(), server.clone()).await, "h1");
-        sent(&db, &server, "c3", "h2").await.expect("sent");
-        repo.profile_settled("c3", false).await.expect("settled");
+        send("c2", "h1").await;
+        assert_eq!(settle("c2", Failed).await, is("h1", "h1", false));
+        send("c3", "h2").await;
+        assert_eq!(settle("c3", Unsent).await, is("h1", "h1", false));
+        send("c4", "h2").await;
+        let either = is(HOST_PROFILE_UNKNOWN, "h1 h2", false);
+        assert_eq!(settle("c4", Failed).await, either);
+        assert_eq!(settle("c4", Succeeded).await, either, "only once");
+        send("c5", "h3").await;
+        assert_eq!(settle("c5", Unsent).await, either, "no wiser than before");
+
+        // The result of an expired command may still come.
+        send("c6", "h4").await;
+        let open = is(HOST_PROFILE_UNKNOWN, "h1 h2 h4", true);
+        assert_eq!(settle("c6", Expired).await, open);
+        assert_eq!(settle("c6", Expired).await, open, "swept again");
+        assert_eq!(settle("c6", Succeeded).await, is("h4", "h4", false));
+
+        // The first of two commands is not looked at any more, so it may have changed the host.
+        send("c7", "h5").await;
         assert_eq!(
-            host(repo.clone(), server.clone()).await,
-            HOST_PROFILE_UNKNOWN
+            send("c8", "h4").await,
+            is(HOST_PROFILE_UNKNOWN, "h4 h5", true)
         );
-        repo.profile_settled("c3", true).await.expect("only once");
         assert_eq!(
-            host(repo.clone(), server.clone()).await,
-            HOST_PROFILE_UNKNOWN
+            settle("c7", Succeeded).await,
+            is(HOST_PROFILE_UNKNOWN, "h4 h5", true)
         );
+        assert_eq!(
+            settle("c8", Failed).await,
+            is(HOST_PROFILE_UNKNOWN, "h4 h5", false)
+        );
+        // Two of the same definition need no second look once one arrived.
+        send("c9", "h6").await;
+        send("c10", "h6").await;
+        assert_eq!(settle("c10", Succeeded).await, is("h6", "h6", false));
 
         let (r, id) = (repo.clone(), server.clone());
         tx(&db, move |tx| {
             Box::pin(async move {
                 assert_eq!(r.of_game_in(tx, &game).await?.len(), 1);
                 let mut profile = r.host_profile_in(tx, &id).await?;
-                profile.host_profile_hash = "h3".into();
+                profile.host_profile_hash = "h7".into();
                 r.set_host_profile_in(tx, &id, &profile).await?;
-                r.set_configured_in(tx, &id).await?;
                 r.set_shared_profile_in(tx, &id, &shared, T1).await
             })
         })
         .await
         .expect("restamped");
-        let known = repo.host_profile(&server).await.expect("read");
-        assert_eq!(known.host_profile_hash, "h3");
-        assert!(known.host_configured);
+        assert_eq!(known(&db, &server).await, is("h7", "h6", false));
         let row = repo.get(&server).await.expect("server");
         assert!(row.shared_profile_id.is_some());
         assert_eq!(row.version, 2);
         assert!(sent(&db, "nope", "c", "h").await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_configured_by_the_commands_that_did_it() {
+    with_each_backend(|db, _| async move {
+        let repo = SqlGameServerRepo::new(db.clone());
+        for (n, (kind, state, configures)) in [
+            ("config_apply", "succeeded", true),
+            ("launch_values_set", "succeeded", true),
+            ("config_apply", "failed", false),
+            ("launch_values_set", "queued", false),
+            ("server_start", "succeeded", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (_, one, _) = seed(&db, &format!("one{n}")).await;
+            let (_, other, _) = seed(&db, &format!("other{n}")).await;
+            let id = command(&db, &one, kind, state).await;
+            command(&db, &other, kind, state).await;
+            let configured = async |server: &str| {
+                repo.host_profile(server)
+                    .await
+                    .expect("read")
+                    .host_configured
+            };
+            assert!(!configured(&one).await);
+            repo.note_configured(Some(&id)).await.expect("noted");
+            assert_eq!(configured(&one).await, configures, "{kind} {state}");
+            assert!(!configured(&other).await, "only the server of the command");
+            repo.note_configured(None).await.expect("swept");
+            assert_eq!(configured(&other).await, configures, "{kind} {state}");
+        }
     })
     .await;
 }

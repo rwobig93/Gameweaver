@@ -38,7 +38,7 @@ pub use self::layout::SteamLayout;
 pub use self::runner::{RunEvents, RunSpec, Runner};
 use crate::install::InstallEnv;
 use crate::runtime::{Runtime, launch};
-use crate::state::{ServerRecord, StateStore, unix_now};
+use crate::state::{InstalledRelease, NO_DEFINITION, ServerRecord, StateStore, unix_now};
 
 /// Default `[steamcmd] min_free_gb`.
 pub const DEFAULT_MIN_FREE_GB: u64 = 20;
@@ -163,7 +163,8 @@ impl SteamInstaller {
         self
     }
 
-    /// Runs `job`.
+    /// Runs `job`. The stored definition changes only when the run succeeded, together with the
+    /// build version, so an update that fails or is interrupted leaves the old one.
     pub async fn install(
         &self,
         job: &SteamJob,
@@ -185,30 +186,48 @@ impl SteamInstaller {
                 .prepare_server_dir(job.server_id)
                 .map_err(|e| SteamError::Io(e.to_string()))?,
         };
-        let first = existing.is_none();
+        let first = !existing.as_ref().is_some_and(ServerRecord::is_installed);
         let busy = if first {
             STATE_INSTALLING
         } else {
             STATE_UPDATING
         };
-        let record = Self::record(job, &install_dir, existing, busy)?;
+        let definition = Self::definition(job)?;
+        let record = Self::begin(job, &install_dir, existing, busy);
         self.state
             .servers
             .upsert(&record)
             .await
             .map_err(|e| io(&e))?;
 
-        let outcome = self.run(job, &install_dir, first, events).await;
-        let mut settled = record;
-        STATE_STOPPED.clone_into(&mut settled.actual_state);
-        if outcome.is_err() && first {
-            STATE_NOT_INSTALLED.clone_into(&mut settled.actual_state);
-        }
+        let mut outcome = self.run(job, &install_dir, first, events).await;
         if let Ok(done) = &outcome {
-            settled.build_version = Some(done.build_version.clone());
+            let release = InstalledRelease {
+                game_id: &job.game_id,
+                definition_json: definition.as_deref(),
+                build_version: &done.build_version,
+            };
+            // Without the new definition the server would start as before the update.
+            if let Err(error) = self
+                .state
+                .servers
+                .set_installed(&id, release, unix_now())
+                .await
+            {
+                outcome = Err(io(&error));
+            }
         }
-        settled.updated_at = unix_now();
-        if let Err(error) = self.state.servers.upsert(&settled).await {
+        let settled = if outcome.is_err() && first {
+            STATE_NOT_INSTALLED
+        } else {
+            STATE_STOPPED
+        };
+        if let Err(error) = self
+            .state
+            .servers
+            .set_actual_state(&id, settled, unix_now())
+            .await
+        {
             tracing::warn!(%error, server = %id, "cannot record the state after a Steam install");
         }
         if outcome.is_ok()
@@ -350,30 +369,30 @@ impl SteamInstaller {
         Ok(())
     }
 
-    fn record(
+    /// The definition the job brings; `None` keeps the stored one.
+    fn definition(job: &SteamJob) -> Result<Option<String>, SteamError> {
+        match &job.source.definition {
+            Some(value) if value.is_object() => serde_json::to_string(value)
+                .map(Some)
+                .map_err(|e| SteamError::SourceUnavailable(e.to_string())),
+            Some(_) => Err(SteamError::SourceUnavailable(
+                "the game definition is not an object".to_owned(),
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// The record while the install runs: what is there now, in state `busy`.
+    fn begin(
         job: &SteamJob,
         install_dir: &Path,
         existing: Option<ServerRecord>,
         busy: &str,
-    ) -> Result<ServerRecord, SteamError> {
-        let definition = match &job.source.definition {
-            Some(value) if value.is_object() => Some(
-                serde_json::to_string(value)
-                    .map_err(|e| SteamError::SourceUnavailable(e.to_string()))?,
-            ),
-            Some(_) => {
-                return Err(SteamError::SourceUnavailable(
-                    "the game definition is not an object".to_owned(),
-                ));
-            }
-            None => None,
-        };
+    ) -> ServerRecord {
         let now = unix_now();
-        Ok(match existing {
+        match existing {
             Some(record) => ServerRecord {
                 actual_state: busy.to_owned(),
-                definition_json: definition.unwrap_or(record.definition_json.clone()),
-                game_id: job.game_id.clone(),
                 updated_at: now,
                 ..record
             },
@@ -384,11 +403,11 @@ impl SteamInstaller {
                 desired_state: crate::reconcile::DESIRED_STOPPED.to_owned(),
                 actual_state: busy.to_owned(),
                 build_version: None,
-                definition_json: definition.unwrap_or_else(|| "{}".to_owned()),
+                definition_json: NO_DEFINITION.to_owned(),
                 config_hash: String::new(),
                 updated_at: now,
             },
-        })
+        }
     }
 }
 

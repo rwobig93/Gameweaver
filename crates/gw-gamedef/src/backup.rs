@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Definition, Os, Resource, ResourceType};
+use crate::model::{Definition, Os, ProfileOverlay, Resource, ResourceType};
 
 /// Most resource keys a spec includes.
 pub const MAX_BACKUP_INCLUDES: usize = 64;
@@ -101,9 +101,18 @@ impl BackupSpec {
     /// The relative paths a backup of `def` includes on `os`, without duplicates and without
     /// paths inside another included path.
     pub fn paths(spec: Option<&Self>, def: &Definition, os: Os) -> Vec<String> {
-        let mut paths: Vec<String> = Self::resources(spec, def)
+        Self::outermost(
+            Self::resources(spec, def)
+                .into_iter()
+                .filter_map(|r| r.path_for(os))
+                .map(str::to_owned),
+        )
+    }
+
+    /// `paths` sorted, without duplicates and without paths inside another one.
+    pub fn outermost(paths: impl IntoIterator<Item = String>) -> Vec<String> {
+        let mut paths: Vec<String> = paths
             .into_iter()
-            .filter_map(|r| r.path_for(os))
             .map(|p| p.trim_end_matches('/').to_owned())
             .filter(|p| !p.is_empty())
             .collect();
@@ -115,6 +124,29 @@ impl BackupSpec {
                 .any(|other| other != p && p.starts_with(&format!("{other}/")))
         });
         paths
+    }
+
+    /// The resources that the backup settings in force name and that no layer has. A change that
+    /// adds one takes files out of the backups somebody chose.
+    pub fn missing(
+        game_default: &Definition,
+        shared_profile: Option<&ProfileOverlay>,
+        server_override: &ProfileOverlay,
+    ) -> Vec<String> {
+        let spec = server_override
+            .backup
+            .as_ref()
+            .or_else(|| shared_profile.and_then(|overlay| overlay.backup.as_ref()))
+            .or(game_default.backup.as_ref());
+        let Some(spec) = spec.filter(|spec| !spec.include.is_empty()) else {
+            return Vec::new();
+        };
+        let resolved = crate::resolve::resolve(game_default, shared_profile, server_override);
+        spec.include
+            .iter()
+            .filter(|key| !resolved.resources.iter().any(|r| r.key == **key))
+            .cloned()
+            .collect()
     }
 
     /// Problems of the spec of `def`, as (location, message).

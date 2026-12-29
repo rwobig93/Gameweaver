@@ -56,7 +56,7 @@ To change such a game:
 - For several servers, create a shared profile and pick it on each server
 - To edit the default profile itself, unlink the game. It then gets no more catalog updates
 
-Linking and unlinking work through the [API](#api). When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. The preview lists what cannot move, such as changed ports
+Linking and unlinking work through the [API](#api). When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. The preview lists what cannot move, such as changed ports. Servers get the ports the catalog adds, if their host has free ones; the preview names the servers that need you to assign them
 
 ## Warnings
 
@@ -69,6 +69,8 @@ Another program, argument, environment variable, start step, file path, stop com
 1. Stop the server
 2. Choose **Update**
 3. Start it
+
+If the update fails or is canceled, the server cannot be started (`profile_update_needed`). Choose **Update** again
 
 Changing a path does not move the files that are at the old one
 
@@ -124,7 +126,8 @@ The conversion is a best effort. The report lists what was dropped or changed
 
 - A profile document is limited by **Largest profile file (bytes)**, 10 MiB by default
 - In a shared or server profile, these need `settings.manage`: extra launch arguments, new resources, and any change of a program, arguments, environment variables, start steps, file paths, the stop command or what a backup includes
-- Without it you can still change the rest of a profile that holds them, and you cannot give a server a shared profile that changes how it starts
+- Without it you can still change the rest of a profile that holds them, and you cannot give a server a shared profile that changes how it starts, or take one away
+- Removing a file that the backup settings name needs `settings.manage` too
 
 ## API
 

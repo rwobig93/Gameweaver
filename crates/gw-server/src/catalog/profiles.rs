@@ -8,7 +8,9 @@
 //!
 //! The patches of an overlay that choose what runs on the host, which files it touches or what a
 //! backup holds need `settings.manage`. Every route that stores an overlay calls
-//! [`authorize_overlay`], and every route that gives one to a server [`authorize_assign`].
+//! [`authorize_overlay`], and every route that gives one to a server, or takes one away,
+//! [`authorize_assign`]. Removing a resource is open to every editor, unless the backup settings
+//! in force name it: [`authorize_backup_content`].
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -17,9 +19,11 @@ use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::http::StatusCode;
+use gw_db::repo::game_servers::{GameServerQuery, GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
-use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
+use gw_db::repo::profiles::{KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::{Db, DbError};
+use gw_gamedef::backup::BackupSpec;
 use gw_gamedef::{
     AdminReason, ContentType, Definition, Issue, Layer, ProfileOverlay, Resolved, ValidationErrors,
     validate_definition, validate_overlay,
@@ -129,18 +133,109 @@ pub fn check_admin_only(
     if reasons.is_empty() || is_admin() {
         return Ok(());
     }
-    let mut shown: Vec<String> = reasons
+    Err(needs_settings(reasons))
+}
+
+fn needs_settings(parts: &[impl ToString]) -> ApiError {
+    let mut shown: Vec<String> = parts
         .iter()
         .take(ISSUES_SHOWN)
         .map(ToString::to_string)
         .collect();
-    if reasons.len() > ISSUES_SHOWN {
-        shown.push(format!("{} more", reasons.len() - ISSUES_SHOWN));
+    if parts.len() > ISSUES_SHOWN {
+        shown.push(format!("{} more", parts.len() - ISSUES_SHOWN));
     }
-    Err(ApiError::Forbidden(format!(
+    ApiError::Forbidden(format!(
         "this part of a profile needs the `settings.manage` permission: {}",
         shown.join(", ")
-    )))
+    ))
+}
+
+/// Refuse a change that takes a resource away which the backup settings of a server name.
+/// `before` and `after` come from [`ProfileLayers::missing_in_backup`].
+pub fn authorize_backup_content(
+    authz: &Authz,
+    before: &[String],
+    after: &[String],
+) -> Result<(), ApiError> {
+    let lost: Vec<String> = after
+        .iter()
+        .filter(|key| !before.contains(key))
+        .map(|key| format!("removal of resource `{key}`, which the backup settings name"))
+        .collect();
+    if lost.is_empty() || holds_settings(authz) {
+        return Ok(());
+    }
+    Err(needs_settings(&lost))
+}
+
+/// [`authorize_backup_content`] for storing `overlay` in `row`: for every server that uses the
+/// profile, and for a shared one also on its own.
+pub async fn authorize_profile_backups(
+    db: &Db,
+    authz: &Authz,
+    game_default: &Definition,
+    row: &ProfileRow,
+    overlay: &ProfileOverlay,
+) -> Result<(), ApiError> {
+    if holds_settings(authz) {
+        return Ok(());
+    }
+    let stored = stored_overlay(row)?;
+    // The document of a layer before and after the change.
+    let both = async |id: &str| -> Result<(ProfileOverlay, ProfileOverlay), ApiError> {
+        if id == row.id {
+            return Ok((stored.clone(), overlay.clone()));
+        }
+        let other = SqlProfileRepo::new(db.clone())
+            .get(id)
+            .await
+            .map_err(ApiError::internal)?;
+        let other = stored_overlay(&other)?;
+        Ok((other.clone(), other))
+    };
+    let missing = |shared: Option<ProfileOverlay>, own: &ProfileOverlay| {
+        ProfileLayers {
+            game_default: game_default.clone(),
+            shared,
+        }
+        .missing_in_backup(own)
+    };
+    if row.kind == KIND_SHARED {
+        let own = ProfileOverlay::default();
+        authorize_backup_content(
+            authz,
+            &missing(Some(stored.clone()), &own),
+            &missing(Some(overlay.clone()), &own),
+        )?;
+    }
+    let query = GameServerQuery {
+        game_id: Some(row.game_id.clone()),
+        ..GameServerQuery::all()
+    };
+    let servers = SqlGameServerRepo::new(db.clone())
+        .list(&query)
+        .await
+        .map_err(ApiError::internal)?;
+    for server in servers {
+        let shared = server.shared_profile_id.as_deref();
+        if server.override_profile_id != row.id && shared != Some(row.id.as_str()) {
+            continue;
+        }
+        let own = both(&server.override_profile_id).await?;
+        let shared = match shared {
+            Some(id) => both(id)
+                .await
+                .map(|(before, after)| (Some(before), Some(after)))?,
+            None => (None, None),
+        };
+        authorize_backup_content(
+            authz,
+            &missing(shared.0, &own.0),
+            &missing(shared.1, &own.1),
+        )?;
+    }
+    Ok(())
 }
 
 fn holds_settings(authz: &Authz) -> bool {
@@ -158,8 +253,8 @@ pub fn authorize_overlay(
     check_admin_only(&overlay.admin_changes(stored), || holds_settings(authz))
 }
 
-/// Refuse to let a server inherit from `profile` when it holds a part only an admin may give to
-/// a server.
+/// Refuse to let a server inherit from `profile`, or to stop it, when the profile holds a part
+/// only an admin may give to a server.
 pub fn authorize_assign(authz: &Authz, profile: &ProfileRow) -> Result<(), ApiError> {
     check_admin_only(&stored_overlay(profile)?.admin_only_to_assign(), || {
         holds_settings(authz)
@@ -386,6 +481,11 @@ impl ProfileLayers {
                 .map_err(|e| ApiError::internal(anyhow::anyhow!("stored default profile: {e}")))?,
             shared: shared.map(stored_overlay).transpose()?,
         })
+    }
+
+    /// The resources the backup settings of a server name and none of its layers has.
+    pub fn missing_in_backup(&self, server_override: &ProfileOverlay) -> Vec<String> {
+        BackupSpec::missing(&self.game_default, self.shared.as_ref(), server_override)
     }
 
     /// The effective configuration with `server_override` on top.

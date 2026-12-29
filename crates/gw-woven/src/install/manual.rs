@@ -34,7 +34,7 @@ use super::{
     InstallEnv, InstallError, Layout, ManualPlan, ProgressSink, hash_algorithm, is_reserved,
 };
 use crate::runtime::{Runtime, launch};
-use crate::state::{ServerRecord, StateStore, unix_now};
+use crate::state::{InstalledRelease, NO_DEFINITION, ServerRecord, StateStore, unix_now};
 
 /// Staging trees of the server directory.
 const STAGING_DIR: &str = ".gameweaver/staging";
@@ -135,7 +135,9 @@ impl ManualInstaller {
         self
     }
 
-    /// Install or update the server of `plan`.
+    /// Install or update the server of `plan`. The stored definition is the one of the installed
+    /// files at every moment: the new one replaces it together with the build version once the
+    /// files are in place, so an update that fails or is interrupted before leaves the old one.
     pub async fn install(
         &self,
         command_id: Uuid,
@@ -159,14 +161,20 @@ impl ManualInstaller {
             None => self.env.prepare_server_dir(plan.server_id)?,
         };
         let previous_version = existing.as_ref().and_then(|r| r.build_version.clone());
-        let busy = if existing.is_some() {
-            STATE_UPDATING
-        } else {
+        let first = !existing.as_ref().is_some_and(ServerRecord::is_installed);
+        let busy = if first {
             STATE_INSTALLING
+        } else {
+            STATE_UPDATING
         };
-        let first = existing.is_none();
-        let record = Self::record(plan, definition, &install_dir, existing, busy)?;
+        let record = Self::begin(plan, &install_dir, existing, busy);
         self.state.servers.upsert(&record).await?;
+        let record = ServerRecord {
+            definition_json: serde_json::to_string(definition)
+                .map_err(|e| InstallError::InvalidPlan(format!("the game definition: {e}")))?,
+            game_id: plan.game_id.clone(),
+            ..record
+        };
 
         let outcome = self
             .place_and_discover(command_id, plan, &record, previous_version, sink)
@@ -261,21 +269,17 @@ impl ManualInstaller {
         Ok(())
     }
 
-    fn record(
+    /// The record while the install runs: what is there now, in state `busy`.
+    fn begin(
         plan: &ManualPlan,
-        definition: &Definition,
         install_dir: &std::path::Path,
         existing: Option<ServerRecord>,
         busy: &str,
-    ) -> Result<ServerRecord, InstallError> {
-        let definition_json = serde_json::to_string(definition)
-            .map_err(|e| InstallError::InvalidPlan(format!("the game definition: {e}")))?;
+    ) -> ServerRecord {
         let now = unix_now();
-        Ok(match existing {
+        match existing {
             Some(record) => ServerRecord {
                 actual_state: busy.to_owned(),
-                definition_json,
-                game_id: plan.game_id.clone(),
                 updated_at: now,
                 ..record
             },
@@ -286,11 +290,11 @@ impl ManualInstaller {
                 desired_state: crate::reconcile::DESIRED_STOPPED.to_owned(),
                 actual_state: busy.to_owned(),
                 build_version: None,
-                definition_json,
+                definition_json: NO_DEFINITION.to_owned(),
                 config_hash: String::new(),
                 updated_at: now,
             },
-        })
+        }
     }
 
     async fn place_and_discover(
@@ -387,15 +391,24 @@ impl ManualInstaller {
         self.env
             .hand_back(std::path::Path::new(&record.install_dir))?;
 
-        let mut installed_record = self
+        self.state
+            .servers
+            .set_installed(
+                &record.server_id,
+                InstalledRelease {
+                    game_id: &record.game_id,
+                    definition_json: Some(&record.definition_json),
+                    build_version: &plan.version,
+                },
+                unix_now(),
+            )
+            .await?;
+        let installed_record = self
             .state
             .servers
             .get(&record.server_id)
             .await?
             .unwrap_or_else(|| record.clone());
-        installed_record.build_version = Some(plan.version.clone());
-        installed_record.updated_at = unix_now();
-        self.state.servers.upsert(&installed_record).await?;
 
         let discovered_files = match plan.discovery.as_ref().filter(|d| d.enabled) {
             Some(spec) => {

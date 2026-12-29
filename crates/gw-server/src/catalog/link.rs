@@ -8,11 +8,14 @@
 //! A server whose host holds its current profile still does so afterward, because its
 //! effective configuration is the same or changed with the default only, as with any edit of a
 //! default. [`restamp`] keeps the record of `servers::host_profile` in step.
+//!
+//! No layer can hold ports, so a server gets ports for the roles the new definition adds in the
+//! same transaction, as far as its host has free ones.
 
 use std::collections::{BTreeMap, HashMap};
 
 use gw_db::repo::game_servers::{
-    GameServerRepo, GameServerRow, HOST_PROFILE_UNKNOWN, HostProfile, SqlGameServerRepo,
+    GameServerRepo, GameServerRow, HOST_PROFILE_OLDER, HostProfile, SqlGameServerRepo,
 };
 use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_CATALOG, SqlGameRepo};
 use gw_db::repo::grants::SqlGrantRepo;
@@ -31,7 +34,10 @@ use crate::auth::{now, timestamp};
 use crate::error::ApiError;
 use crate::rbac::Scope;
 use crate::rbac::manage::grant_owner_in;
-use crate::servers::host_profile::process_hash;
+use crate::servers::config::host_os;
+use crate::servers::host_profile::{paths_before_records, process_hash};
+use crate::servers::ports::{AddedPorts, PortFiller};
+use crate::servers::service::ServerService;
 
 /// Name of the shared profile that takes the local differences.
 const LOCAL_PROFILE_NAME: &str = "Local changes";
@@ -130,8 +136,19 @@ pub struct Outcome {
     /// Servers whose configuration has problems it did not have before; saves and installs of
     /// them fail until someone fixes the profile.
     pub servers_with_new_issues: Vec<String>,
+    /// Servers that need ports the entry adds and for which their host has none.
+    pub missing_ports: Vec<MissingPorts>,
     /// What no profile can keep, with what applies instead.
     pub not_moved: Vec<Difference>,
+}
+
+/// A server without a port that its game needs from now on.
+#[derive(Debug, Clone)]
+pub struct MissingPorts {
+    /// The server.
+    pub server: GameServerRow,
+    /// The roles without a port, such as `rcon`.
+    pub roles: Vec<&'static str>,
 }
 
 /// A game with everything that hangs on its default definition.
@@ -139,6 +156,9 @@ struct Snapshot {
     default: Option<ProfileRow>,
     overlays: Vec<ProfileRow>,
     servers: Vec<(GameServerRow, HostProfile)>,
+    /// Operating systems of their hosts, by host id.
+    systems: HashMap<String, String>,
+    ports: PortFiller,
 }
 
 /// The writes that replace a default definition.
@@ -149,17 +169,19 @@ struct Plan {
     changed: Vec<(ProfileRow, i64)>,
     assigned: Vec<String>,
     hosts: Vec<(String, HostProfile)>,
+    ports: Vec<AddedPorts>,
     outcome: Outcome,
 }
 
 /// What is known about a host after the hash of its server's profile went from `old` to `new`
-/// without anything new for the host. A host that was behind must stay behind.
+/// without anything new for the host. A host that was behind must stay behind. When its old
+/// hash now means something else it gets one of its own: what it holds is old, but whole.
 pub fn restamp(host: &HostProfile, old: &str, new: &str) -> HostProfile {
     let hash = |known: &str| {
         if known == old {
             new.to_owned()
         } else if known == new {
-            HOST_PROFILE_UNKNOWN.to_owned()
+            HOST_PROFILE_OLDER.to_owned()
         } else {
             known.to_owned()
         }
@@ -183,7 +205,7 @@ fn document(overlay: &ProfileOverlay) -> Result<String, ApiError> {
 impl Plan {
     fn new(
         game: &GameRow,
-        before: Snapshot,
+        mut before: Snapshot,
         target: &LinkTarget,
         cause: &Cause,
         rules: ProfileRules,
@@ -299,7 +321,7 @@ impl Plan {
             _ => None,
         };
 
-        let (mut assigned, mut hosts) = (Vec::new(), Vec::new());
+        let (mut assigned, mut hosts, mut ports) = (Vec::new(), Vec::new(), Vec::new());
         let nothing = (ProfileOverlay::default(), ProfileOverlay::default());
         for (server, host) in &before.servers {
             let own = documents
@@ -328,11 +350,33 @@ impl Plan {
             if is_effective.issues.len() > was_effective.issues.len() {
                 outcome.servers_with_new_issues.push(server.id.clone());
             }
-            let stamped = restamp(
+            let mut stamped = restamp(
                 host,
                 &process_hash(&was.game_default, &was_effective.resolved),
                 &process_hash(&is.game_default, &is_effective.resolved),
             );
+            // The files stay where they are, and the new default does not tell where that is.
+            let os = before.systems.get(&server.host_id);
+            if host.held().is_none()
+                && ServerService::has_files(server)
+                && let Some(os) = os.and_then(|os| host_os(os))
+            {
+                stamped.set_held(&paths_before_records(
+                    &was.game_default,
+                    &was_effective.resolved,
+                    os,
+                ));
+            }
+            if server.delete_requested_at.is_none() {
+                let (added, missing) = before.ports.fill(server, &old, next)?;
+                ports.extend(added);
+                if !missing.is_empty() {
+                    outcome.missing_ports.push(MissingPorts {
+                        server: server.clone(),
+                        roles: missing,
+                    });
+                }
+            }
             if stamped != *host {
                 hosts.push((server.id.clone(), stamped));
             }
@@ -373,6 +417,7 @@ impl Plan {
             changed,
             assigned,
             hosts,
+            ports,
             outcome,
         })
     }
@@ -416,15 +461,26 @@ impl Links {
     }
 
     async fn snapshot(&self, tx: &mut Tx, game_id: &str) -> Result<Snapshot, DbError> {
-        let mut servers = Vec::new();
+        let (mut servers, mut systems) = (Vec::new(), HashMap::new());
+        let mut ports = PortFiller::default();
         for server in self.servers.of_game_in(tx, game_id).await? {
             let host = self.servers.host_profile_in(tx, &server.id).await?;
+            if !systems.contains_key(&server.host_id) {
+                let place = self
+                    .servers
+                    .placement_in(tx, game_id, &server.host_id)
+                    .await?;
+                systems.insert(server.host_id.clone(), place.os);
+                ports.read_host(tx, &self.db, &server.host_id).await?;
+            }
             servers.push((server, host));
         }
         Ok(Snapshot {
             default: self.profiles.default_for_game_in(tx, game_id).await?,
             overlays: self.profiles.overlays_of_game_in(tx, game_id).await?,
             servers,
+            systems,
+            ports,
         })
     }
 
@@ -516,6 +572,9 @@ impl Links {
         for (server, host) in &plan.hosts {
             self.servers.set_host_profile_in(tx, server, host).await?;
         }
+        for added in &plan.ports {
+            PortFiller::store(tx, &self.db, added).await?;
+        }
         Ok(outcome)
     }
 
@@ -560,7 +619,7 @@ fn link_error(error: DbError) -> ApiError {
             ApiError::Conflict("another game already follows this catalog entry".into())
         }
         DbError::VersionConflict => {
-            ApiError::Conflict("a profile of the game changed meanwhile; try again".into())
+            ApiError::Conflict("a profile or port of the game changed meanwhile; try again".into())
         }
         DbError::GameLinked => game_linked(),
         other => ApiError::internal(other),
@@ -575,8 +634,8 @@ mod tests {
         HostProfile {
             host_profile_hash: held.to_owned(),
             sent_profile_hash: sent.to_owned(),
-            sent_profile_command_id: None,
             host_configured: true,
+            ..HostProfile::default()
         }
     }
 
@@ -588,7 +647,7 @@ mod tests {
         // It held what the new profile looks like, but over another default.
         assert_eq!(
             restamp(&host("b", "b"), "a", "b"),
-            host(HOST_PROFILE_UNKNOWN, HOST_PROFILE_UNKNOWN)
+            host(HOST_PROFILE_OLDER, HOST_PROFILE_OLDER)
         );
     }
 }

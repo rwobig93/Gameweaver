@@ -16,8 +16,11 @@ use gw_db::Db;
 use gw_db::repo::discovery_reports::{
     DiscoveryReportRepo, DiscoveryReportRow, STATE_PENDING, SqlDiscoveryReportRepo,
 };
-use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
+use gw_db::repo::game_servers::{
+    GameServerRepo, GameServerRow, HostProfile, Ports, SqlGameServerRepo,
+};
 use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_UPSTREAM, SqlGameRepo};
+use gw_db::repo::port_allocations::{PortAllocation, PortAllocationRepo, SqlPortAllocationRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_gamedef::AdminKind;
 use gw_protocol::command::{Command, CommandKind};
@@ -34,13 +37,14 @@ use uuid::Uuid;
 use woven_session::{FakeWoven, Identity, hello, serve, stop};
 use woven_support::{add_game_file, rig};
 
-const GAME: &str = "00000000-0000-7000-8000-0000000000e1";
-const PREVIEW: &str = "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-link/preview";
-const LINK: &str = "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-link";
-const ENTRY: &str = "minecraft-java";
-const OLD: &str = "2020-01-01T00:00:00.000Z";
+pub(crate) const GAME: &str = "00000000-0000-7000-8000-0000000000e1";
+pub(crate) const PREVIEW: &str =
+    "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-link/preview";
+pub(crate) const LINK: &str = "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-link";
+pub(crate) const ENTRY: &str = "minecraft-java";
+pub(crate) const OLD: &str = "2020-01-01T00:00:00.000Z";
 /// Holds every permission that touches profiles, games and servers except `settings.manage`.
-const EDITOR: Who = Who::Named("editor");
+pub(crate) const EDITOR: Who = Who::Named("editor");
 
 /// The definition of the built-in entry, the default profile of the test game.
 fn entry_definition() -> Value {
@@ -48,7 +52,7 @@ fn entry_definition() -> Value {
     builtins.get(ENTRY).unwrap().definition().clone()
 }
 
-fn game_row() -> GameRow {
+pub(crate) fn game_row() -> GameRow {
     GameRow {
         id: GAME.to_owned(),
         name: "Block Game".into(),
@@ -73,7 +77,7 @@ fn game_row() -> GameRow {
     }
 }
 
-fn profile_row(kind: &str, document: &Value) -> ProfileRow {
+pub(crate) fn profile_row(kind: &str, document: &Value) -> ProfileRow {
     ProfileRow {
         id: gw_db::new_id(),
         game_id: GAME.to_owned(),
@@ -91,7 +95,7 @@ fn profile_row(kind: &str, document: &Value) -> ProfileRow {
     }
 }
 
-async fn insert_profile(db: &Db, row: &ProfileRow) -> String {
+pub(crate) async fn insert_profile(db: &Db, row: &ProfileRow) -> String {
     let (repo, insert) = (SqlProfileRepo::new(db.clone()), row.clone());
     db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &insert).await }))
         .await
@@ -100,7 +104,7 @@ async fn insert_profile(db: &Db, row: &ProfileRow) -> String {
 }
 
 /// The game with `default` as its default profile, the servers feature and the editor.
-async fn setup(db: &Db, default: &Value) -> World {
+pub(crate) async fn setup(db: &Db, default: &Value) -> World {
     let (mut world, _) = rig(db.clone()).await;
     let games = SqlGameRepo::new(db.clone());
     db.tx(move |tx| Box::pin(async move { games.create_in(tx, &game_row()).await }))
@@ -124,7 +128,12 @@ async fn setup(db: &Db, default: &Value) -> World {
 }
 
 /// A stopped server on `host` with its own profile and optionally a shared one.
-async fn insert_server(db: &Db, host: &str, own: &Value, shared: Option<&str>) -> String {
+pub(crate) async fn insert_server(
+    db: &Db,
+    host: &str,
+    own: &Value,
+    shared: Option<&str>,
+) -> String {
     let id = gw_db::new_id();
     let profile = profile_row("server", own);
     let row = GameServerRow {
@@ -167,7 +176,11 @@ async fn insert_server(db: &Db, host: &str, own: &Value, shared: Option<&str>) -
     db.tx(move |tx| {
         Box::pin(async move {
             servers.create_in(tx, &row).await?;
-            servers.set_configured_in(tx, &server).await
+            let configured = HostProfile {
+                host_configured: true,
+                ..HostProfile::default()
+            };
+            servers.set_host_profile_in(tx, &server, &configured).await
         })
     })
     .await
@@ -175,7 +188,7 @@ async fn insert_server(db: &Db, host: &str, own: &Value, shared: Option<&str>) -
     id
 }
 
-async fn send(
+pub(crate) async fn send(
     world: &World,
     who: Who,
     method: Method,
@@ -193,11 +206,13 @@ async fn send(
     (reply.status, reply.body)
 }
 
-fn admin(world: &World) -> impl AsyncFn(Method, &str, Option<Value>) -> (StatusCode, Value) {
+pub(crate) fn admin(
+    world: &World,
+) -> impl AsyncFn(Method, &str, Option<Value>) -> (StatusCode, Value) {
     async move |method, path, body| send(world, Who::Admin, method, path, body).await
 }
 
-async fn default_of(db: &Db) -> ProfileRow {
+pub(crate) async fn default_of(db: &Db) -> ProfileRow {
     SqlProfileRepo::new(db.clone())
         .default_for_game(GAME)
         .await
@@ -649,7 +664,7 @@ fn changed_sample(kind: AdminKind) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_assignment_is_checked_and_a_kept_one_is_not() {
+async fn giving_and_taking_a_shared_profile_are_checked_and_keeping_it_is_not() {
     with_each_backend(|db, _| async move {
         let world = setup(&db, &entry_definition()).await;
         let host = world.entities.host_own.clone();
@@ -660,10 +675,22 @@ async fn a_new_assignment_is_checked_and_a_kept_one_is_not() {
         let body = json!({ "expected_version": 1, "shared_profile_id": shared, "name": "Renamed" });
         let (status, body) = send(&world, EDITOR, Method::PATCH, &path, Some(body)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let body = json!({ "expected_version": 2, "shared_profile_id": null });
+        // Without the profile the server would start another program again.
+        let harmless = insert_profile(&db, &profile_row("shared", &motd("harmless"))).await;
+        for next in [Value::Null, json!(harmless)] {
+            let body = json!({ "expected_version": 2, "shared_profile_id": next });
+            let (status, refused) =
+                send(&world, EDITOR, Method::PATCH, &path, Some(body.clone())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{next}: {refused}");
+        }
+        let body = json!({ "expected_version": 2, "shared_profile_id": harmless });
+        let (status, body) = admin(&world)(Method::PATCH, &path, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // A profile without such a patch comes and goes with the editor.
+        let body = json!({ "expected_version": 3, "shared_profile_id": null });
         let (status, body) = send(&world, EDITOR, Method::PATCH, &path, Some(body)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let body = json!({ "expected_version": 3, "shared_profile_id": shared });
+        let body = json!({ "expected_version": 4, "shared_profile_id": shared });
         let (status, _) = send(&world, EDITOR, Method::PATCH, &path, Some(body)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     })
@@ -715,7 +742,7 @@ async fn update(db: &Db, target: &LinkTarget) -> gw_server::catalog::link::Outco
         .unwrap()
 }
 
-async fn link(world: &World) -> Value {
+pub(crate) async fn link(world: &World) -> Value {
     let admin = admin(world);
     let (status, seen) = admin(Method::GET, PREVIEW, None).await;
     assert_eq!(status, StatusCode::OK, "{seen}");
@@ -728,7 +755,7 @@ async fn link(world: &World) -> Value {
     done
 }
 
-fn motd(value: &str) -> Value {
+pub(crate) fn motd(value: &str) -> Value {
     json!({ "schema_version": 1, "resources": [{
         "key": "server-properties", "items": [{ "key": "motd", "value": value }]
     }] })
@@ -1075,13 +1102,13 @@ async fn catalog_link_routes_allow_deny_and_hide() {
     .await;
 }
 
-async fn finish(woven: &mut FakeWoven, command: Uuid) {
+pub(crate) async fn finish(woven: &mut FakeWoven, command: Uuid) {
     woven.ack(command).await;
     woven.result(command, Outcome::Succeeded).await;
 }
 
 /// The commands up to and including the first that `last` accepts, without desired state.
-async fn until(woven: &mut FakeWoven, last: fn(&CommandKind) -> bool) -> Vec<Command> {
+pub(crate) async fn until(woven: &mut FakeWoven, last: fn(&CommandKind) -> bool) -> Vec<Command> {
     let mut seen = Vec::new();
     loop {
         let command = woven.command().await;
@@ -1229,18 +1256,22 @@ async fn the_import_and_the_upstream_write_only_their_own_games() {
             };
             importer.import(bundle, false).await.unwrap()
         };
+        let games = SqlGameRepo::new(db.clone());
+        link(&world).await;
         let both = json!([game(ENTRY, "Taken"), game("fresh", "Fresh")]);
         let report = run(true, both).await;
         assert_eq!(
             (report.new.len(), report.rejected.len()),
             (1, 1),
-            "{report:?}"
+            "a game of the catalog is never the upstream's: {report:?}"
         );
-        let games = SqlGameRepo::new(db.clone());
         assert_eq!(games.get(GAME).await.unwrap().name, "Block Game");
         let linked = games.linked().await.unwrap();
-        assert_eq!(linked[0].1, GameManager::linked(MANAGED_UPSTREAM, "fresh"));
-        let fresh = linked[0].0.clone();
+        let (fresh, _) = linked
+            .iter()
+            .find(|(_, m)| *m == GameManager::linked(MANAGED_UPSTREAM, "fresh"))
+            .unwrap()
+            .clone();
 
         let report = run(true, json!([game("fresh", "Fresher")])).await;
         assert_eq!(report.updated.len(), 1, "{report:?}");
@@ -1258,6 +1289,146 @@ async fn the_import_and_the_upstream_write_only_their_own_games() {
         assert_eq!(report.rejected.len(), 1, "{report:?}");
         let report = run(false, json!([game("fresh", "Mine")])).await;
         assert_eq!(report.updated.len(), 1, "{report:?}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_upstream_takes_over_the_games_it_brought_before_games_had_a_manager() {
+    use gw_server::catalog::export::{Importer, RawBundle};
+    with_each_backend(|db, _| async move {
+        let world = setup(&db, &json!({ "schema_version": 1 })).await;
+        let games = SqlGameRepo::new(db.clone());
+        let run_for = async |slug: &str, name: &str, document: Value| {
+            let bundle = json!({ "format": "gameweaver-catalog", "schema_version": 1,
+                "generated_at": OLD, "source_instance": "test", "games": [{
+                    "slug": slug, "name": name, "source_kind": "manual",
+                    "metadata": { "supports_linux": true, "supports_windows": true },
+                    "default_profile": document
+                }] });
+            let bundle = RawBundle::parse(bundle.to_string().as_bytes(), 1 << 20).unwrap();
+            Importer::from_settings(db.clone(), None, false)
+                .upstream()
+                .import(bundle, false)
+                .await
+                .unwrap()
+        };
+        let run = async |name: &str| run_for(ENTRY, name, json!({ "schema_version": 1 })).await;
+        // Taken over even when the upstream says what the game says already.
+        let report = run("Block Game").await;
+        assert_eq!(report.rejected.len(), 0, "{report:?}");
+        let upstream = GameManager::linked(MANAGED_UPSTREAM, ENTRY);
+        assert_eq!(games.manager(GAME).await.unwrap(), upstream);
+        let report = run("Newer").await;
+        assert_eq!(report.updated.len(), 1, "{report:?}");
+        assert_eq!(games.get(GAME).await.unwrap().name, "Newer");
+
+        // Taken over and changed in one go.
+        let other = GameRow {
+            id: gw_db::new_id(),
+            slug: "other".into(),
+            ..game_row()
+        };
+        let (repo, row) = (games.clone(), other.clone());
+        db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &row).await }))
+            .await
+            .unwrap();
+        let report = run_for("other", "Other", entry_definition()).await;
+        assert_eq!(report.updated.len(), 1, "{report:?}");
+        assert_eq!(games.get(&other.id).await.unwrap().name, "Other");
+        assert_eq!(
+            games.manager(&other.id).await.unwrap(),
+            GameManager::linked(MANAGED_UPSTREAM, "other")
+        );
+
+        assert_eq!(
+            admin(&world)(Method::DELETE, LINK, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let report = run("Newest").await;
+        assert_eq!(report.rejected.len(), 1, "{report:?}");
+        assert_eq!(games.get(GAME).await.unwrap().name, "Newer");
+        assert_eq!(games.manager(GAME).await.unwrap(), GameManager::local());
+    })
+    .await;
+}
+
+/// The ranges of `host`.
+async fn set_ranges(db: &Db, host: &str, ranges: &str) {
+    woven_support::exec(
+        db,
+        "UPDATE hosts SET port_ranges = ?1 WHERE id = ?2",
+        "UPDATE hosts SET port_ranges = $1 WHERE id = $2",
+        ranges,
+        host,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn linking_gives_servers_the_ports_the_entry_adds() {
+    with_each_backend(|db, _| async move {
+        // The local definition knows no RCON port; the entry does.
+        let mut default = entry_definition();
+        default["ports"]["ports"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let items = default["resources"][2]["items"].as_array_mut().unwrap();
+        items.retain(|item| item["key"] != "rcon.port");
+        let world = setup(&db, &default).await;
+        let plain = json!({ "schema_version": 1 });
+        let (roomy, bare) = (
+            world.entities.host_own.clone(),
+            world.entities.host_other.clone(),
+        );
+        set_ranges(&db, &roomy, "25565-25600").await;
+        let with_room = insert_server(&db, &roomy, &plain, None).await;
+        let without = insert_server(&db, &bare, &plain, None).await;
+        let (repo, id) = (SqlGameServerRepo::new(db.clone()), with_room.clone());
+        let allocations = SqlPortAllocationRepo::new(db.clone());
+        let row = PortAllocation {
+            host_id: roomy.clone(),
+            port: 25_565,
+            protocol: "tcp".into(),
+            server_id: with_room.clone(),
+            role: "game".into(),
+        };
+        db.tx(move |tx| {
+            Box::pin(async move {
+                assert!(allocations.insert_in(tx, &row).await?);
+                let ports = Ports {
+                    game: Some(25_565),
+                    ..Ports::default()
+                };
+                repo.set_ports_in(tx, &id, ports, OLD).await
+            })
+        })
+        .await
+        .unwrap();
+
+        let (status, seen) = admin(&world)(Method::GET, PREVIEW, None).await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        let missing = seen["missing_ports"].as_array().unwrap();
+        assert_eq!(missing.len(), 1, "{seen}");
+        assert_eq!(missing[0]["server_id"], json!(without));
+        assert_eq!(missing[0]["roles"], json!(["rcon"]));
+        let server = |id: &str| {
+            let (repo, id) = (SqlGameServerRepo::new(db.clone()), id.to_owned());
+            async move { repo.get(&id).await.unwrap() }
+        };
+        assert_eq!(server(&with_room).await.rcon_port, None, "only a preview");
+
+        link(&world).await;
+        let row = server(&with_room).await;
+        assert_eq!(row.game_port, Some(25_565), "a port it has stays");
+        assert_eq!(row.rcon_port, Some(25_566));
+        let held = SqlPortAllocationRepo::new(db.clone())
+            .for_host(&roomy)
+            .await
+            .unwrap();
+        assert_eq!(held.len(), 2, "{held:?}");
+        assert_eq!(server(&without).await.rcon_port, None);
     })
     .await;
 }

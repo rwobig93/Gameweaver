@@ -506,7 +506,8 @@ impl Resolved {
     }
 
     /// Drops what a later layer refers to and no layer has any more. References of the game
-    /// default stay, so validation reports them.
+    /// default stay, so validation reports them, and so does a backup of nothing but missing
+    /// resources.
     fn drop_dangling(&mut self) {
         let base = Layer::GameDefault;
         let layer = self.query_provenance.max(self.readiness_checks_provenance);
@@ -526,6 +527,11 @@ impl Resolved {
             let (keep, unknown): (Vec<_>, Vec<_>) = std::mem::take(&mut backup.include)
                 .into_iter()
                 .partition(known);
+            // An empty list would mean every save and configuration file.
+            if keep.is_empty() && !unknown.is_empty() {
+                backup.include = unknown;
+                return;
+            }
             backup.include = keep;
             for key in unknown {
                 self.warn(layer, WarningCode::UnknownResource, &key);
