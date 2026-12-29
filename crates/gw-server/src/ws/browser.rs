@@ -166,7 +166,10 @@ impl Bucket {
     }
 
     fn take(&mut self) -> bool {
-        let now = Instant::now();
+        self.take_at(Instant::now())
+    }
+
+    fn take_at(&mut self, now: Instant) -> bool {
         let elapsed = now.duration_since(self.at).as_secs_f64();
         self.at = now;
         self.tokens = (self.tokens + elapsed * REFILL_PER_SEC).min(BURST);
@@ -874,8 +877,10 @@ mod tests {
     #[test]
     fn the_bucket_allows_a_burst_then_throttles() {
         let mut bucket = Bucket::new();
-        let allowed = (0..200).filter(|_| bucket.take()).count();
-        assert!((128..=130).contains(&allowed), "{allowed}");
+        let start = bucket.at;
+        let mut allowed = |now| (0..200).filter(|_| bucket.take_at(now)).count();
+        assert_eq!(allowed(start), 128);
+        assert_eq!(allowed(start + Duration::from_secs(1)), 32);
     }
 
     #[tokio::test]
