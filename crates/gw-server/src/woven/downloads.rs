@@ -318,7 +318,11 @@ async fn download(
                 },
             )
             .target("game_file", &row.id)
-            .summary(format!("{} {}", row.version, row.filename)),
+            .summary(format!(
+                "downloaded {} version {}",
+                crate::audit::summary::label(&row.filename),
+                crate::audit::summary::label(&row.version)
+            )),
         );
     }
     let body = Body::from_stream(ReaderStream::with_capacity(file.take(length), 64 * 1024));

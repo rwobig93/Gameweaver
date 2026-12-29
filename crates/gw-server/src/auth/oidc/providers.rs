@@ -808,7 +808,10 @@ impl<'a> ProviderAdmin<'a> {
             AuditEvent::new("auth.provider_create", audit_actor(authz))
                 .target("identity_provider", &row.id)
                 .ip(ip)
-                .summary(format!("{} ({})", row.slug, row.kind))
+                .summary(format!(
+                    "added identity provider {} ({})",
+                    row.slug, row.kind
+                ))
                 .changes(changes),
         );
         notify(
@@ -907,11 +910,23 @@ impl<'a> ProviderAdmin<'a> {
         {
             changes.extend(secret.clone());
         }
+        let fields: Vec<String> = changes
+            .as_object()
+            .map_or_default(|map| map.keys().cloned().collect());
+        let summary = if fields.is_empty() {
+            format!("saved identity provider {} without changes", row.slug)
+        } else {
+            format!(
+                "changed {} of identity provider {}",
+                crate::audit::summary::list(&fields),
+                row.slug
+            )
+        };
         self.state.auth.audit(
             AuditEvent::new("auth.provider_update", audit_actor(authz))
                 .target("identity_provider", &row.id)
                 .ip(ip)
-                .summary(row.slug.clone())
+                .summary(summary)
                 .changes(changes),
         );
         notify(
@@ -941,7 +956,7 @@ impl<'a> ProviderAdmin<'a> {
             AuditEvent::new("auth.provider_delete", audit_actor(authz))
                 .target("identity_provider", id)
                 .ip(ip)
-                .summary(before.slug.clone())
+                .summary(format!("removed identity provider {}", before.slug))
                 .changes(json!({ "slug": { "before": before.slug, "after": null } })),
         );
         notify(

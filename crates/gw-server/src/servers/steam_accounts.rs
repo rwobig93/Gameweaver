@@ -315,7 +315,10 @@ impl SteamAccounts {
         self.audit(
             AuditEvent::new("steam_account.create", audit_actor(authz))
                 .target("steam_account", &id)
-                .summary("Steam account stored"),
+                .summary(format!(
+                    "stored Steam account {}",
+                    crate::audit::summary::label(&row.label)
+                )),
         );
         self.view(row).await
     }
@@ -381,11 +384,18 @@ impl SteamAccounts {
         self.audit(
             AuditEvent::new("steam_account.update", audit_actor(authz))
                 .target("steam_account", id)
-                .summary(if patch.password.is_some() {
-                    "Steam account and password changed"
-                } else {
-                    "Steam account changed"
-                }),
+                .summary(crate::audit::summary::changed(
+                    &format!(
+                        "Steam account {}",
+                        crate::audit::summary::label(&next.label)
+                    ),
+                    &[
+                        ("label", next.label != current.label),
+                        ("username", next.username != current.username),
+                        ("sign-in mode", next.guard_mode != current.guard_mode),
+                        ("password", patch.password.is_some()),
+                    ],
+                )),
         );
         self.view(next).await
     }
@@ -399,7 +409,10 @@ impl SteamAccounts {
         self.audit(
             AuditEvent::new("steam_account.delete", audit_actor(authz))
                 .target("steam_account", id)
-                .summary("Steam account deleted"),
+                .summary(format!(
+                    "deleted Steam account {}",
+                    crate::audit::summary::label(&row.label)
+                )),
         );
         Ok(())
     }

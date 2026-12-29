@@ -256,8 +256,11 @@ async fn validate(
         .iter()
         .find(|s| s.outcome == crate::email::transport::StageOutcome::Failed)
     {
-        Some(failed) => format!("failed at {:?}", failed.stage).to_lowercase(),
-        None => "passed".to_owned(),
+        Some(failed) => format!(
+            "SMTP check failed at {}",
+            format!("{:?}", failed.stage).to_lowercase()
+        ),
+        None => "SMTP check passed".to_owned(),
     };
     state.auth.audit(
         AuditEvent::new("smtp.validate", audit_actor(&authz))
@@ -337,7 +340,8 @@ async fn test_send(
     let actor = audit_actor(&authz);
     let event = AuditEvent::new("smtp.test_send", actor.clone())
         .target("email", to.to_string())
-        .ip(ip.addr);
+        .ip(ip.addr)
+        .summary("asked for a test message");
     let config = match email.config() {
         Ok(config) => config,
         Err(error) => {
@@ -370,9 +374,11 @@ async fn test_send(
     let response = match outcome {
         Ok(line) => {
             email.record(&config, Proof::Verified).await?;
-            state
-                .auth
-                .audit(event.summary("delivered").outcome(AuditOutcome::Success));
+            state.auth.audit(
+                event
+                    .summary("test message delivered")
+                    .outcome(AuditOutcome::Success),
+            );
             TestResponse {
                 ok: true,
                 message: "the server accepted the test message".to_owned(),
@@ -381,9 +387,11 @@ async fn test_send(
             }
         }
         Err(message) => {
-            state
-                .auth
-                .audit(event.summary("not delivered").outcome(AuditOutcome::Error));
+            state.auth.audit(
+                event
+                    .summary("test message not delivered")
+                    .outcome(AuditOutcome::Error),
+            );
             TestResponse {
                 ok: false,
                 message,

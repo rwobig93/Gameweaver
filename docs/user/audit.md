@@ -9,7 +9,7 @@ The audit log records who did what, from where and with what result. Reading it 
 1. Open **Admin > Audit**
 2. Fill in **Actor**, **Action**, **Target type**, **Target id**, **Request id**, **Outcome** or a date range
 3. Choose **Apply filters**
-4. Choose **Open** on an event to see the changed values
+4. Read **Summary** in the list, or choose **Open** on an event to see the changed values
 
 ![Audit event showing a setting before and after a change](../images/screenshots/admin-audit.png)
 
@@ -26,7 +26,9 @@ Only requests that changed something or were refused are recorded. For the rest,
 
 ## What is recorded
 
-Sign-ins, account, role and grant changes, host, server, file, console and schedule actions, and refused requests. Passwords, tokens and other secrets show as `[redacted]`. Commands run with `gw-server` on the host appear with actor `local-cli`
+Sign-ins, account, role and grant changes, host, server, file, console and schedule actions, and refused requests. Commands run with `gw-server` on the host appear with actor `local-cli`
+
+**Summary** says in one sentence what was done, for example "changed name and memory of server Alpha". It names the object and the changed fields, and shows values only where they help, such as port numbers, backup schedules and IP rules. Passwords, tokens and other secrets show as `[redacted]`. File contents are never recorded. For a console or RCON command, **Summary** shows the first word only, or "a command" when that word could be a password; the event details hold the whole command, with values that look like passwords hidden. Older entries keep the text they were stored with
 
 | Area | Action names start with |
 | --- | --- |

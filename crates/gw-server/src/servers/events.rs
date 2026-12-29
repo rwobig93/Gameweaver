@@ -276,7 +276,7 @@ async fn settle(service: &ServerService, row: &GameServerRow, state: &str) {
                     &row.id,
                     format!(
                         "removed server {}{}",
-                        row.name,
+                        crate::audit::summary::label(&row.name),
                         if row.delete_backups {
                             " and its backups"
                         } else {
@@ -305,7 +305,7 @@ async fn settle(service: &ServerService, row: &GameServerRow, state: &str) {
         &row.id,
         format!(
             "the uninstall of server {} ended {state}; the server stays",
-            row.name
+            crate::audit::summary::label(&row.name)
         ),
     );
     if let Ok(after) = service.repo.get(&row.id).await {

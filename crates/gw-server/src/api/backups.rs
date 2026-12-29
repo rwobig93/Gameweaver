@@ -516,7 +516,7 @@ async fn download(
             .ip(ip.addr)
             .summary(format!(
                 "download of a backup of {}",
-                row.server_name_snapshot
+                crate::audit::summary::label(&row.server_name_snapshot)
             )),
     );
     let disposition =

@@ -271,7 +271,10 @@ async fn enroll_host(
         .ip(ip)
         .summary(format!(
             "host {} enrolled with token {} of account {}, certificate {}",
-            host.name, token_row.id, token_row.created_by, issued.serial
+            crate::audit::summary::label(&host.name),
+            token_row.id,
+            token_row.created_by,
+            issued.serial
         )),
     );
     Ok(EnrollResponse {

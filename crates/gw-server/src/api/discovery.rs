@@ -380,7 +380,8 @@ async fn scan(
             .ip(ip.addr)
             .summary(format!(
                 "scanned server {} of {} for profile suggestions",
-                server.name, game.name
+                crate::audit::summary::label(&server.name),
+                crate::audit::summary::label(&game.name)
             )),
     );
     Ok((
@@ -705,7 +706,7 @@ async fn accept(
             .ip(ip.addr)
             .summary(format!(
                 "added discovered resources to the default profile of {}",
-                planned.game.name
+                crate::audit::summary::label(&planned.game.name)
             )),
     );
     Ok(Json(Accepted {
@@ -761,7 +762,10 @@ async fn dismiss(
         AuditEvent::new("discovery.dismiss", audit_actor(&authz))
             .target("game", &game.id)
             .ip(ip.addr)
-            .summary(format!("dismissed a discovery report of {}", game.name)),
+            .summary(format!(
+                "dismissed a discovery report of {}",
+                crate::audit::summary::label(&game.name)
+            )),
     );
     Ok(StatusCode::NO_CONTENT)
 }

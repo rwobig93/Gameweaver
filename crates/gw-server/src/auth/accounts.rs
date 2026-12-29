@@ -281,7 +281,8 @@ impl<'a> Accounts<'a> {
             AuditEvent::new("user.password_change", actor(user))
                 .target("user", &user.id)
                 .changes(secret_changed("password_hash"))
-                .ip(ip),
+                .ip(ip)
+                .summary("changed their password"),
         );
         Ok(rotated)
     }
@@ -295,11 +296,14 @@ impl<'a> Accounts<'a> {
     ) -> Result<(), AuthError> {
         check_policy(password)?;
         self.store_password(user_id, password, None).await?;
+        let name = self.account_label(user_id).await;
         self.auth.audit(
             AuditEvent::new("user.password_set", by)
                 .target("user", user_id)
                 .changes(secret_changed("password_hash"))
-                .summary("password set; sessions revoked"),
+                .summary(format!(
+                    "set the password of account {name}; sessions revoked"
+                )),
         );
         Ok(())
     }
@@ -332,6 +336,14 @@ impl<'a> Accounts<'a> {
             })?;
         self.sessions().published_user_revocation(user_id, keep);
         Ok(())
+    }
+
+    /// The name of account `user_id` for an audit summary; its id when it cannot be read.
+    async fn account_label(&self, user_id: &str) -> String {
+        match self.users().get(user_id).await {
+            Ok(user) => crate::audit::summary::label(&user.username),
+            Err(_) => user_id.to_owned(),
+        }
     }
 
     /// Enable or disable `user_id`. Disabling ends every session and revokes every API token
@@ -376,11 +388,12 @@ impl<'a> Accounts<'a> {
                 AuditEvent::new("user.disable", by)
                     .target("user", user_id)
                     .outcome(AuditOutcome::Denied)
-                    .summary("last enabled Admin"),
+                    .summary("refused to disable the last enabled Admin"),
             );
             return Err(AuthError::LastAdmin);
         }
         self.sessions().published_user_revocation(user_id, None);
+        let name = self.account_label(user_id).await;
         self.auth.audit(
             AuditEvent::new(
                 if disabled {
@@ -395,6 +408,10 @@ impl<'a> Accounts<'a> {
                 "user",
                 &serde_json::json!({ "disabled": !disabled }),
                 &serde_json::json!({ "disabled": disabled }),
+            ))
+            .summary(format!(
+                "{} account {name}",
+                if disabled { "disabled" } else { "enabled" }
             )),
         );
         Ok(())
@@ -441,7 +458,10 @@ impl<'a> Accounts<'a> {
         self.sessions().published_user_revocation(&target.id, None);
         let mut event = AuditEvent::new("user.password_reset_issued", by)
             .target("user", &target.id)
-            .summary("reset link issued; sessions revoked");
+            .summary(format!(
+                "issued a password reset link for account {}; sessions revoked",
+                crate::audit::summary::label(&target.username)
+            ));
         if let Some(ip) = ip {
             event = event.ip(ip);
         }

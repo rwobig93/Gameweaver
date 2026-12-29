@@ -88,17 +88,19 @@ async fn run(
     Path(name): Path<String>,
 ) -> Result<(StatusCode, Json<Started>), ApiError> {
     let result = state.jobs()?.trigger(&name).await;
+    let job = crate::audit::summary::label(&name);
     let event = AuditEvent::new("job.run", audit_actor(&authz))
         .target("job", name)
-        .ip(ip.addr);
+        .ip(ip.addr)
+        .summary(format!("asked to start job {job}"));
     match &result {
         Ok(run_id) => state
             .auth
-            .audit(event.summary(format!("run {run_id} started"))),
+            .audit(event.summary(format!("started job {job}, run {run_id}"))),
         Err(error) => state.auth.audit(
             event
                 .outcome(crate::audit::AuditOutcome::Error)
-                .summary(error.to_string()),
+                .summary(format!("could not start job {job}: {error}")),
         ),
     }
     Ok((StatusCode::ACCEPTED, Json(Started { run_id: result? })))
@@ -157,7 +159,12 @@ async fn update(
         enabled: request.enabled,
         schedule: request.schedule.0,
     };
-    let summary = format!("enabled={:?} schedule={:?}", patch.enabled, patch.schedule);
+    let summary = format!(
+        "changed job {}: enabled={:?} schedule={:?}",
+        crate::audit::summary::label(&name),
+        patch.enabled,
+        patch.schedule
+    );
     let view = state.jobs()?.patch(&name, patch).await?;
     state.auth.audit(
         AuditEvent::new("job.update", audit_actor(&authz))

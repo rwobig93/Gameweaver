@@ -519,7 +519,8 @@ impl<'a> ApiTokens<'a> {
                 .target("token", &row.id)
                 .ip(ip)
                 .summary(format!(
-                    "for {} ({}); scopes: {}; expires {expires_at}; admin_level: {admin_level}",
+                    "created API token {} for {} ({}); scopes: {}; expires {expires_at}; admin_level: {admin_level}",
+                    crate::audit::summary::label(&row.name),
                     owner.username,
                     owner.id,
                     row.scopes.join(", ")
@@ -615,7 +616,10 @@ impl<'a> ApiTokens<'a> {
                 AuditEvent::new("token.revoke", audit_actor(authz))
                     .target("token", &found.id)
                     .ip(ip)
-                    .summary(format!("of account {owner_id}")),
+                    .summary(format!(
+                        "revoked API token {} of account {owner_id}",
+                        crate::audit::summary::label(&found.name)
+                    )),
             );
         }
         Ok(())

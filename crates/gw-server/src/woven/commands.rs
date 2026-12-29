@@ -909,7 +909,8 @@ impl CommandService {
         }
         let event = AuditEvent::new("command.steam_guard", audit_actor(authz))
             .target("command", row.id.clone())
-            .ip(ip);
+            .ip(ip)
+            .summary("sent a Steam Guard code");
         if !allowed {
             self.auth.audit(
                 event

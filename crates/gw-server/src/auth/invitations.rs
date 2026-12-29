@@ -180,6 +180,7 @@ impl<'a> Invitations<'a> {
     /// Revoke invitation `id`; 404 when there is none.
     pub async fn revoke(&self, authz: &Authz, id: &str, ip: IpAddr) -> Result<(), ApiError> {
         let db = self.state.db()?;
+        let invited = self.repo()?.get(id).await.map_err(AuthError::from)?;
         let (repo, key) = (self.repo()?, id.to_owned());
         let removed = db
             .tx(move |tx| Box::pin(async move { repo.delete_in(tx, &key).await }))
@@ -191,7 +192,16 @@ impl<'a> Invitations<'a> {
         self.state.auth.audit(
             AuditEvent::new("user.invite_revoke", audit_actor(authz))
                 .target("invitation", id)
-                .ip(ip),
+                .ip(ip)
+                .summary(invited.map_or_else(
+                    || "revoked an invitation".to_owned(),
+                    |found| {
+                        format!(
+                            "revoked the invitation of {}",
+                            crate::audit::summary::label(&found.row.email)
+                        )
+                    },
+                )),
         );
         Ok(())
     }

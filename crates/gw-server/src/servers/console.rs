@@ -12,7 +12,7 @@
 //!   show up as gaps.
 //! - Console input ([`send_input`]) and RCON commands ([`run_rcon`]) need
 //!   `server.console.write`, a running server on an online host, and are audited with
-//!   secret-looking values redacted ([`redact`]).
+//!   secret-looking values redacted ([`redact`]); the summary names the first word only.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -37,6 +37,7 @@ use uuid::Uuid;
 use super::service::ServerService;
 use crate::app::AppState;
 use crate::audit::AuditEvent;
+use crate::audit::summary::{command_word, label};
 use crate::error::ApiError;
 use crate::events::{EventBus, Topic};
 use crate::rbac::Authz;
@@ -414,6 +415,14 @@ pub fn redact(text: &str) -> String {
     out.join(" ")
 }
 
+fn command_summary(command: &str, channel: &str, server: &str) -> String {
+    let server = label(server);
+    match command_word(command) {
+        Some(word) => format!("sent `{word}` to the {channel} of server {server}"),
+        None => format!("sent a command to the {channel} of server {server}"),
+    }
+}
+
 /// Checks console input or an RCON command: 1 to [`MAX_INPUT_BYTES`] bytes, one line, no
 /// control or bidi characters (tab allowed).
 pub fn check_input(field: &str, text: &str) -> Result<(), ApiError> {
@@ -491,6 +500,7 @@ fn audit(
     authz: &Authz,
     row: &GameServerRow,
     action: &'static str,
+    summary: String,
     changes: serde_json::Value,
     ip: IpAddr,
 ) {
@@ -498,7 +508,7 @@ fn audit(
         AuditEvent::new(action, audit_actor(authz))
             .target("server", &row.id)
             .ip(ip)
-            .summary(format!("{action} on server {}", row.name))
+            .summary(summary)
             .changes(changes),
     );
 }
@@ -552,7 +562,16 @@ pub async fn send_step_input(
         Some(step) => json!({ "line": redact(line), "step": step }),
         None => json!({ "line": redact(line) }),
     };
-    audit(state, authz, row, "server.console_input", changes, ip);
+    let summary = command_summary(line, "console", &row.name);
+    audit(
+        state,
+        authz,
+        row,
+        "server.console_input",
+        summary,
+        changes,
+        ip,
+    );
     Ok(command)
 }
 
@@ -641,7 +660,16 @@ pub async fn run_rcon(
         ))
         .await?;
     let changes = json!({ "command": redact(command) });
-    audit(state, authz, row, "server.rcon_command", changes, ip);
+    let summary = command_summary(command, "RCON", &row.name);
+    audit(
+        state,
+        authz,
+        row,
+        "server.rcon_command",
+        summary,
+        changes,
+        ip,
+    );
     let waited = tokio::time::timeout(RCON_WAIT, async {
         loop {
             match finished.recv().await {

@@ -216,7 +216,7 @@ async fn update(
                     .target("setting", key.clone())
                     .ip(ip.addr)
                     .outcome(AuditOutcome::Denied)
-                    .summary(reason.clone()),
+                    .summary(format!("refused to change setting {key}: {reason}")),
             );
         }
         return Ok(refuse(StatusCode::FORBIDDEN, "forbidden", &denied));
@@ -266,7 +266,11 @@ async fn update(
         } else {
             json!({ "value": { "before": change.before, "after": change.after } })
         };
-        let summary = if change.sensitive { REDACTED } else { "" };
+        let summary = if change.sensitive {
+            format!("changed setting {} to {REDACTED}", change.key)
+        } else {
+            format!("changed setting {}", change.key)
+        };
         state.auth.audit(
             AuditEvent::new("setting.update", actor.clone())
                 .target("setting", change.key)

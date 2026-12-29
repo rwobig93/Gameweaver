@@ -862,7 +862,8 @@ impl ServerService {
                 .ip(ip)
                 .summary(format!(
                     "created server {} on host {}",
-                    row.name, row.host_id
+                    crate::audit::summary::label(&row.name),
+                    row.host_id
                 )),
         );
         events::publish(&self.events, &row);
@@ -1126,7 +1127,11 @@ impl ServerService {
         }
         let mut event = AuditEvent::new(action.audit_action(), audit_by)
             .target("server", &row.id)
-            .summary(format!("{} server {}", action.name(), row.name));
+            .summary(format!(
+                "{} server {}",
+                action.name(),
+                crate::audit::summary::label(&row.name)
+            ));
         if let Some(ip) = ip {
             event = event.ip(ip);
         }
@@ -1169,7 +1174,10 @@ impl ServerService {
         };
         if !host.enabled {
             self.remove(row, delete_backups).await?;
-            audit(format!("removed server {} of a disabled host", row.name));
+            audit(format!(
+                "removed server {} of a disabled host",
+                crate::audit::summary::label(&row.name)
+            ));
             return Ok(DeleteOutcome::Removed);
         }
         let server_id = server_uuid(&row.id)?;
@@ -1217,7 +1225,7 @@ impl ServerService {
         }
         audit(format!(
             "deleting server {}{}",
-            row.name,
+            crate::audit::summary::label(&row.name),
             if delete_backups {
                 " with its backups"
             } else {
@@ -1445,7 +1453,31 @@ impl ServerService {
             AuditEvent::new("server.update", audit_actor(authz))
                 .target("server", &row.id)
                 .ip(ip)
-                .summary(format!("changed server {}", next.name)),
+                .summary(crate::audit::summary::changed(
+                    &format!("server {}", crate::audit::summary::label(&next.name)),
+                    &[
+                        ("name", next.name != row.name),
+                        (
+                            "shared profile",
+                            next.shared_profile_id != row.shared_profile_id,
+                        ),
+                        ("privacy", next.is_private != row.is_private),
+                        (
+                            "EULA acceptance",
+                            next.eula_accepted_at != row.eula_accepted_at,
+                        ),
+                        (
+                            "max players",
+                            limits.max_players != before_limits.max_players,
+                        ),
+                        (
+                            "memory",
+                            (limits.memory_min_mb, limits.memory_max_mb)
+                                != (before_limits.memory_min_mb, before_limits.memory_max_mb),
+                        ),
+                        ("game settings", patch.override_document.is_some()),
+                    ],
+                )),
         );
         let after = self.find(&row.id).await?;
         if patch.name.is_some()
@@ -1585,7 +1617,7 @@ impl ServerService {
                     "{} the {} of server {}",
                     if value.is_some() { "set" } else { "cleared" },
                     kind.as_str(),
-                    row.name
+                    crate::audit::summary::label(&row.name)
                 )),
         );
         Ok(())

@@ -359,7 +359,7 @@ async fn create(
         Err(error) => return Err(ApiError::internal(error)),
     }
 
-    let mut event = AuditEvent::new("ip_rule.create", audit_actor(&authz))
+    let event = AuditEvent::new("ip_rule.create", audit_actor(&authz))
         .target("ip_rule", &row.id)
         .ip(ip.addr)
         .changes(json!({
@@ -367,10 +367,8 @@ async fn create(
             "action": row.action,
             "reason": row.reason,
             "expires_at": row.expires_at,
-        }));
-    if confirmed {
-        event = event.summary("confirmed although it refuses the caller's own address");
-    }
+        }))
+        .summary(rule_summary("added", &row.action, &row.cidr, confirmed));
     state.auth.audit(event);
     reload(&state).await;
     let summary = format!("IP rule added: {} {}", row.action, row.cidr);
@@ -445,22 +443,29 @@ async fn remove(
     if !deleted {
         return Err(ApiError::not_found("no such rule"));
     }
-    let mut event = AuditEvent::new("ip_rule.delete", audit_actor(&authz))
+    let event = AuditEvent::new("ip_rule.delete", audit_actor(&authz))
         .target("ip_rule", &id)
         .ip(ip.addr)
         .changes(json!({
             "cidr": rule.cidr,
             "action": rule.action,
             "source": rule.source,
-        }));
-    if confirmed {
-        event = event.summary("confirmed although it refuses the caller's own address");
-    }
+        }))
+        .summary(rule_summary("removed", &rule.action, &rule.cidr, confirmed));
     state.auth.audit(event);
     reload(&state).await;
     let summary = format!("IP rule removed: {} {}", rule.action, rule.cidr);
     super::settings::notify_admins(&state, &audit_actor(&authz).display(), &[&summary]).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn rule_summary(verb: &str, action: &str, cidr: &str, confirmed: bool) -> String {
+    let note = if confirmed {
+        "; confirmed although it refuses the caller's own address"
+    } else {
+        ""
+    };
+    format!("{verb} the {action} rule for {cidr}{note}")
 }
 
 fn repo(state: &AppState) -> Result<SqlIpRuleRepo, ApiError> {

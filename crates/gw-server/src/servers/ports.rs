@@ -522,6 +522,30 @@ fn current_ports(row: &GameServerRow) -> BTreeMap<PortRole, u16> {
     .collect()
 }
 
+/// The new port numbers of the roles that moved.
+fn ports_summary(
+    server: &str,
+    before: &BTreeMap<PortRole, u16>,
+    after: &BTreeMap<PortRole, u16>,
+) -> String {
+    let moved: Vec<String> = after
+        .iter()
+        .filter(|(role, port)| before.get(role) != Some(port))
+        .map(|(&role, port)| match before.get(&role) {
+            Some(old) => format!("{} port {old} to {port}", role_name(role)),
+            None => format!("{} port to {port}", role_name(role)),
+        })
+        .collect();
+    if moved.is_empty() {
+        format!("saved the ports of server {server} without changes")
+    } else {
+        format!(
+            "changed {} of server {server}",
+            crate::audit::summary::list(&moved)
+        )
+    }
+}
+
 fn db_error(error: DbError) -> ApiError {
     ApiError::internal(error)
 }
@@ -945,7 +969,11 @@ impl ServerService {
             AuditEvent::new("server.ports", audit_actor(authz))
                 .target("server", &row.id)
                 .ip(ip)
-                .summary(format!("changed the ports of server {}", after.name)),
+                .summary(ports_summary(
+                    &crate::audit::summary::label(&after.name),
+                    &current_ports(row),
+                    &current_ports(&after),
+                )),
         );
         events::publish(&self.events, &after);
         Ok(PatchOutcome::Saved(after))

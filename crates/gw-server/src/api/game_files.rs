@@ -465,7 +465,9 @@ async fn upload_file(
             .ip(ip.addr)
             .summary(format!(
                 "uploaded {} version {} ({} bytes)",
-                row.filename, row.version, row.size
+                crate::audit::summary::label(&row.filename),
+                crate::audit::summary::label(&row.version),
+                row.size
             )),
     );
     let mut view = FileView::from(row);
@@ -569,7 +571,7 @@ async fn patch_file(
             .ip(ip.addr)
             .summary(format!(
                 "changed file {}{}",
-                row.filename,
+                crate::audit::summary::label(&row.filename),
                 if body.current == Some(true) {
                     " and made it current"
                 } else {
@@ -641,7 +643,8 @@ async fn delete_file(
             .ip(ip.addr)
             .summary(format!(
                 "deleted file {} version {}",
-                row.filename, row.version
+                crate::audit::summary::label(&row.filename),
+                crate::audit::summary::label(&row.version)
             )),
     );
     Ok(StatusCode::NO_CONTENT)
@@ -748,7 +751,7 @@ async fn put_check(
             .summary(format!(
                 "{} the version check of {}",
                 if setup.enabled { "enabled" } else { "saved" },
-                game.name
+                crate::audit::summary::label(&game.name)
             )),
     );
     let stored = SqlGameFileRepo::new(db)

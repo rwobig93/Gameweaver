@@ -769,21 +769,28 @@ async fn patch(
     })
     .await
     .map_err(ApiError::internal)?;
-    let mut changed = Vec::new();
-    if let Some(new) = &name {
-        changed.push(format!("name {:?} to {new:?}", host.name));
-    }
-    if ranges.is_some() {
-        changed.push("port_ranges".to_owned());
-    }
-    if body.owner_id.is_some() {
-        changed.push("owner".to_owned());
-    }
+    let renamed = name.as_ref().filter(|new| **new != host.name);
+    let object = match renamed {
+        Some(new) => format!(
+            "host {} (was {})",
+            crate::audit::summary::label(new),
+            crate::audit::summary::label(&host.name)
+        ),
+        None => format!("host {}", crate::audit::summary::label(&host.name)),
+    };
+    let summary = crate::audit::summary::changed(
+        &object,
+        &[
+            ("name", renamed.is_some()),
+            ("port ranges", ranges.is_some()),
+            ("owner", body.owner_id.is_some()),
+        ],
+    );
     state.auth.audit(
         AuditEvent::new("host.update", audit_actor(&authz))
             .target("host", &host.id)
             .ip(ip.addr)
-            .summary(format!("changed {}", changed.join(", "))),
+            .summary(summary),
     );
     let row = SqlHostRepo::new(state.db()?.clone())
         .get(&host.id)

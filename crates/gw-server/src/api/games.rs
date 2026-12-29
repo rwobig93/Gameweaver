@@ -399,7 +399,11 @@ async fn create(
         AuditEvent::new("game.create", audit_actor(&authz))
             .target("game", &row.id)
             .ip(ip.addr)
-            .summary(format!("added {} ({})", row.name, row.source_kind)),
+            .summary(format!(
+                "added {} ({})",
+                crate::audit::summary::label(&row.name),
+                row.source_kind
+            )),
     );
     if row.steam_app_id.or(row.steam_server_app_id).is_some() {
         state.game_images.request_run();
@@ -471,6 +475,35 @@ impl PatchGame {
     }
 }
 
+/// The audit sentence naming the fields that differ; `sent` lists the image links the request
+/// carried, which replace uploaded files even when the link text is the same.
+fn changed_summary(before: &GameRow, after: &GameRow, sent: &[ImageKind]) -> String {
+    crate::audit::summary::changed(
+        &format!("game {}", crate::audit::summary::label(&after.name)),
+        &[
+            ("name", after.name != before.name),
+            ("slug", after.slug != before.slug),
+            ("description", after.description != before.description),
+            (
+                "Steam app ids",
+                (after.steam_app_id, after.steam_server_app_id)
+                    != (before.steam_app_id, before.steam_server_app_id),
+            ),
+            (
+                "supported systems",
+                (after.supports_windows, after.supports_linux)
+                    != (before.supports_windows, before.supports_linux),
+            ),
+            ("cover image", sent.contains(&ImageKind::Cover)),
+            ("header image", sent.contains(&ImageKind::Header)),
+            ("store page", after.store_url != before.store_url),
+            ("developers", after.developers != before.developers),
+            ("publishers", after.publishers != before.publishers),
+            ("genres", after.genres != before.genres),
+        ],
+    )
+}
+
 /// Change a game. Needs `game.manage`.
 ///
 /// Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
@@ -505,6 +538,7 @@ async fn patch(
     if body.is_empty() {
         return Err(invalid("send at least one field to change".into()));
     }
+    let original = row.clone();
     let images = ImagePolicy::from_settings(Some(state.settings()?));
     let before = (row.steam_app_id, row.steam_server_app_id);
     if let Some(name) = &body.name {
@@ -578,7 +612,7 @@ async fn patch(
         AuditEvent::new("game.update", audit_actor(&authz))
             .target("game", &row.id)
             .ip(ip.addr)
-            .summary(format!("changed {}", row.name)),
+            .summary(changed_summary(&original, &row, &sent)),
     );
     if steam_ids_changed {
         state.game_images.request_run();
@@ -630,7 +664,10 @@ async fn delete(
         AuditEvent::new("game.delete", audit_actor(&authz))
             .target("game", &row.id)
             .ip(ip.addr)
-            .summary(format!("removed {}", row.name)),
+            .summary(format!(
+                "removed {}",
+                crate::audit::summary::label(&row.name)
+            )),
     );
     Ok(StatusCode::NO_CONTENT)
 }

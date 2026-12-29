@@ -451,6 +451,7 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
             let changes = audited.changes.unwrap().to_string();
             assert!(changes.contains("rcon_password [redacted]"), "{changes}");
             assert!(!changes.contains(&secret));
+            assert!(!audited.summary.contains(&secret), "{}", audited.summary);
 
             // RCON: the reply comes back from the host.
             let rcon_path = format!("/api/v1/servers/{id}/rcon");
@@ -459,13 +460,14 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
                 Who::Admin,
                 Method::POST,
                 &rcon_path,
-                Some(json!({"command": "list"})),
+                Some(json!({"command": "say hello everyone"})),
             );
             let answer = async {
                 let command = next(&mut woven).await;
                 assert!(matches!(
                     &command.kind,
-                    CommandKind::RconCommand { command, .. } if command.expose() == "list"
+                    CommandKind::RconCommand { command, .. }
+                        if command.expose() == "say hello everyone"
                 ));
                 woven.ack(command.command_id).await;
                 woven
@@ -483,6 +485,27 @@ async fn input_and_rcon_are_checked_audited_and_reach_the_host() {
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(body["output"], "There are 0 players online");
             assert_eq!(body["truncated"], false);
+
+            // The details keep the whole command, the summary its first word only.
+            let audited = world
+                .app
+                .audit
+                .events()
+                .into_iter()
+                .find(|e| e.action == "server.rcon_command")
+                .expect("RCON command audited");
+            assert_eq!(
+                audited.changes.unwrap().to_string(),
+                r#"{"command":"say hello everyone"}"#
+            );
+            assert!(
+                audited
+                    .summary
+                    .starts_with("sent `say` to the RCON of server "),
+                "{}",
+                audited.summary
+            );
+            assert!(!audited.summary.contains("hello"), "{}", audited.summary);
 
             // A refused password comes back as a coded failure.
             let call = send(

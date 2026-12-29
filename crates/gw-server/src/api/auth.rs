@@ -285,7 +285,8 @@ async fn logout(
         state.auth.audit(
             AuditEvent::new("auth.logout", actor(&current.user))
                 .target("user", &current.user.id)
-                .ip(ip.addr),
+                .ip(ip.addr)
+                .summary("signed out"),
         );
     }
     let cookie = state.auth.sessions.cookie.clear();

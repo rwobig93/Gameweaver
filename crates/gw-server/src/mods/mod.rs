@@ -535,7 +535,11 @@ impl Mods {
             row,
             "server.mod.install",
             ip,
-            &format!("install mod {} on server {}", mod_row.name, row.name),
+            &format!(
+                "install mod {} on server {}",
+                crate::audit::summary::label(&mod_row.name),
+                crate::audit::summary::label(&row.name)
+            ),
         );
         Ok(prepared.row().id.clone())
     }
@@ -573,7 +577,11 @@ impl Mods {
             row,
             "server.mod.uninstall",
             ip,
-            &format!("remove mod {} from server {}", existing.view.name, row.name),
+            &format!(
+                "remove mod {} from server {}",
+                crate::audit::summary::label(&existing.view.name),
+                crate::audit::summary::label(&row.name)
+            ),
         );
         Ok(prepared.row().id.clone())
     }
@@ -612,7 +620,11 @@ impl Mods {
             row,
             "server.mod.options",
             ip,
-            &format!("change mod {} of server {}", existing.view.name, row.name),
+            &format!(
+                "change mod {} of server {}",
+                crate::audit::summary::label(&existing.view.name),
+                crate::audit::summary::label(&row.name)
+            ),
         );
         self.get(row, mod_id).await
     }

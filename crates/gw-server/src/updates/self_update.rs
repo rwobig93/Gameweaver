@@ -1122,7 +1122,12 @@ impl UpdateService {
             AuditEvent::new("update.apply", actor.clone())
                 .target("update", manifest.version().to_string())
                 .ip_opt(ip)
-                .changes(json!({ "from": self.version.to_string(), "to": manifest.version().to_string(), "ack_no_db_rollback": ack })),
+                .changes(json!({ "from": self.version.to_string(), "to": manifest.version().to_string(), "ack_no_db_rollback": ack }))
+                .summary(format!(
+                    "started the update from {} to {}",
+                    self.version,
+                    manifest.version()
+                )),
         );
         if ack {
             self.auth.audit(
@@ -1453,7 +1458,8 @@ impl UpdateService {
             AuditEvent::new("update.rollback", actor.clone())
                 .target("update", to.clone())
                 .ip_opt(ip)
-                .changes(json!({ "from": self.version.to_string(), "to": to, "restores_database": snapshot.is_some() })),
+                .changes(json!({ "from": self.version.to_string(), "to": to, "restores_database": snapshot.is_some() }))
+                .summary(format!("started the rollback from {} to {to}", self.version)),
         );
         if ack.is_some() {
             self.auth.audit(

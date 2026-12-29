@@ -45,6 +45,7 @@ use uuid::Uuid;
 use super::service::{ServerRemoval, ServerService};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
+use crate::audit::summary::label;
 use crate::auth::{OpaqueToken, hex};
 use crate::error::ApiError;
 use crate::rbac::Authz;
@@ -917,6 +918,28 @@ pub fn failure(code: &str, message: String) -> ApiError {
     coded(status, code, message)
 }
 
+/// The sentence for a file action, from the paths in its `changes`.
+fn file_summary(action: &str, server: &str, changes: &serde_json::Value) -> String {
+    let path = |key: &str| label(changes[key].as_str().unwrap_or_default());
+    let server = label(server);
+    match action {
+        "server.file_write" => format!("wrote file {} on server {server}", path("path")),
+        "server.file_download" => format!("downloaded file {} of server {server}", path("path")),
+        "server.file_upload" => format!("uploaded file {} to server {server}", path("path")),
+        "server.file_delete" => format!("deleted {} on server {server}", path("path")),
+        "server.file_rename" => format!(
+            "renamed {} to {} on server {server}",
+            path("from"),
+            path("to")
+        ),
+        "server.file_mkdir" => format!("created folder {} on server {server}", path("path")),
+        "server.permissions_repair" => {
+            format!("repaired the file permissions of server {server}")
+        }
+        _ => format!("{action} on server {server}"),
+    }
+}
+
 /// Audits a file action on `row` with its paths; never content.
 pub fn audit(
     state: &AppState,
@@ -930,7 +953,7 @@ pub fn audit(
         AuditEvent::new(action, audit_actor(authz))
             .target("server", &row.id)
             .ip(ip)
-            .summary(format!("{action} on server {}", row.name))
+            .summary(file_summary(action, &row.name, &changes))
             .changes(changes),
     );
 }

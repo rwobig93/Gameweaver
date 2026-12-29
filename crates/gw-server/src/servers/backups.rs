@@ -390,7 +390,11 @@ impl BackupService {
         self.commands().enqueued(&prepared);
         let mut event = AuditEvent::new("backup.create", audit_by)
             .target("backup", &backup.id)
-            .summary(format!("{} backup of server {}", kind.as_str(), row.name));
+            .summary(format!(
+                "{} backup of server {}",
+                kind.as_str(),
+                crate::audit::summary::label(&row.name)
+            ));
         if let Some(ip) = ip {
             event = event.ip(ip);
         }
@@ -468,7 +472,8 @@ impl BackupService {
                 .ip(ip)
                 .summary(format!(
                     "restore of a backup of {} into server {}",
-                    backup.server_name_snapshot, target.name
+                    crate::audit::summary::label(&backup.server_name_snapshot),
+                    crate::audit::summary::label(&target.name)
                 )),
         );
         Ok(command.id)
@@ -512,7 +517,8 @@ impl BackupService {
             .target("backup", &backup.id)
             .summary(format!(
                 "deletion of a {} backup of {}",
-                backup.kind, backup.server_name_snapshot
+                backup.kind,
+                crate::audit::summary::label(&backup.server_name_snapshot)
             ));
         if let Some(ip) = ip {
             event = event.ip(ip);
@@ -619,7 +625,16 @@ impl BackupService {
             AuditEvent::new("backup.schedule", audit_actor(authz))
                 .target("server", &row.id)
                 .ip(ip)
-                .summary(format!("backup settings of server {}", row.name)),
+                .summary(format!(
+                    "set backups of server {}: schedule {}, keeping {}, before updates {}",
+                    crate::audit::summary::label(&row.name),
+                    stored
+                        .cron
+                        .as_deref()
+                        .map_or_else(|| "off".to_owned(), crate::audit::summary::label),
+                    stored.keep_last,
+                    if stored.pre_update { "on" } else { "off" }
+                )),
         );
         Ok(stored)
     }

@@ -201,7 +201,10 @@ async fn create(
         AuditEvent::new("user.create", audit_actor(&authz))
             .target("user", &row.id)
             .ip(ip.addr)
-            .summary(format!("service account {}", row.username)),
+            .summary(format!(
+                "created service account {}",
+                crate::audit::summary::label(&row.username)
+            )),
     );
     Ok((StatusCode::CREATED, Json(row.into())))
 }

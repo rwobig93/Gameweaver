@@ -189,7 +189,10 @@ pub fn escape_text(text: &str, max: usize) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if c.is_control() => {
+            c if c.is_control()
+                || gw_protocol::console::is_bidi_control(c)
+                || matches!(c, '\u{2028}' | '\u{2029}') =>
+            {
                 let _ =
                     std::fmt::Write::write_fmt(&mut out, format_args!("\\u{{{:04x}}}", c as u32));
             }

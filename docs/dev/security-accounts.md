@@ -63,6 +63,8 @@ The CSRF middleware refuses `multipart/form-data` except under the prefixes in `
 
 Call `state.auth.audit(AuditEvent::new(action, actor)...)` from a handler or service. Events never carry passwords, tokens or hashes.
 
+- Every event sets `.summary(...)`: one sentence naming the object and the changed fields. `tests/it/audit_summaries.rs` scans the source and fails for an event without one. Build it with `audit::summary` (`audit/summary.rs`): `label` for any name or path a person chose, `changed` for the list of changed fields, `command_word` for console and RCON commands. Never put a secret, token, password, file content or environment value in `summary` or `changes`, and never a command argument in `summary`; `changes` of console and RCON commands hold the whole command after `redact` (`servers/console.rs`)
+
 - `DbAuditSink` (`audit/sink.rs`) is the server's sink. `record` writes the `gw_audit` log line and pushes onto a bounded queue (4096) that one writer task drains in batches of up to 128 rows per transaction, retrying a failed batch twice. A full queue drops routine events and counts them (`dropped()`); security events (`AuditEvent::is_security`: any non-success outcome and the `auth.`, `user.`, `role.`, `grant.`, `token.`, `mfa.`, `setting.` and `ip_rule.` prefixes) wait up to 2 s on a helper task instead. `shutdown()` flushes and stops the writer and runs before the database closes
 - The recovery CLI runs in its own process and uses a `DbAuditSink` next to the stderr sink, flushed before exit, so its rows land in the same table
 - `LogAuditSink` and `StderrAuditSink` remain for tests and tools without a database; `FanoutAuditSink` combines sinks

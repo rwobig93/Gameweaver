@@ -8,6 +8,7 @@
 pub mod diff;
 pub mod retention;
 pub mod sink;
+pub mod summary;
 
 use std::fmt;
 use std::future::Future;

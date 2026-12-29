@@ -232,7 +232,10 @@ async fn download(
         AuditEvent::new("server.log_download", audit_actor(&authz))
             .target("server", &row.id)
             .ip(ip.addr)
-            .summary(format!("log download on server {}", row.name))
+            .summary(format!(
+                "log download on server {}",
+                crate::audit::summary::label(&row.name)
+            ))
             .changes(serde_json::json!({ "log": download.name })),
     );
     let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", download.name))

@@ -186,6 +186,10 @@ pub struct GrantQuery {
     pub principal_id: Option<String>,
 }
 
+fn label(text: &str) -> String {
+    crate::audit::summary::label(text)
+}
+
 /// Audit actor for an authorization context.
 pub fn audit_actor(authz: &Authz) -> AuditActor {
     match &authz.principal {
@@ -537,13 +541,16 @@ impl<'a> Rbac<'a> {
                 other => db_error(other),
             })?;
         self.audit(
-            Self::event(authz, "role.create", ("role", &id), Some(ip))
-                .summary(format!("verbs: {}", strings(&verbs).join(", "))),
+            Self::event(authz, "role.create", ("role", &id), Some(ip)).summary(format!(
+                "created role {} with permissions: {}",
+                label(&row.name),
+                strings(&verbs).join(", ")
+            )),
         );
         if row.require_mfa {
             self.audit(
                 Self::event(authz, "role.require_mfa", ("role", &id), Some(ip))
-                    .summary("require_mfa on"),
+                    .summary(format!("require_mfa on for role {}", label(&row.name))),
             );
         }
         Ok(RoleView::new(row, strings(&verbs)))
@@ -630,25 +637,26 @@ impl<'a> Rbac<'a> {
                 other => db_error(other),
             })?;
         self.invalidate(&Invalidation::All);
-        let mut summary = Vec::new();
-        if let Some(verbs) = &new_verbs {
-            summary.push(format!("verbs: {}", verbs.join(", ")));
-        }
-        if next.name != role.name {
-            summary.push("renamed".into());
-        }
-        self.audit(
-            Self::event(authz, "role.update", ("role", id), Some(ip)).summary(summary.join("; ")),
+        let mut summary = crate::audit::summary::changed(
+            &format!("role {}", label(&next.name)),
+            &[
+                ("name", next.name != role.name),
+                ("description", next.description != role.description),
+                ("permissions", new_verbs.is_some()),
+                ("require_mfa", mfa_changed),
+            ],
         );
+        if let Some(verbs) = &new_verbs {
+            summary = format!("{summary}; now: {}", verbs.join(", "));
+        }
+        self.audit(Self::event(authz, "role.update", ("role", id), Some(ip)).summary(summary));
         if mfa_changed {
             self.audit(
-                Self::event(authz, "role.require_mfa", ("role", id), Some(ip)).summary(
-                    if next.require_mfa {
-                        "require_mfa on"
-                    } else {
-                        "require_mfa off"
-                    },
-                ),
+                Self::event(authz, "role.require_mfa", ("role", id), Some(ip)).summary(format!(
+                    "require_mfa {} for role {}",
+                    if next.require_mfa { "on" } else { "off" },
+                    label(&next.name)
+                )),
             );
         }
         self.get_role(id).await
@@ -675,8 +683,11 @@ impl<'a> Rbac<'a> {
             .map_err(db_error)?;
         self.invalidate(&Invalidation::All);
         self.audit(
-            Self::event(authz, "role.delete", ("role", id), Some(ip))
-                .summary(format!("{} holders", holders.len())),
+            Self::event(authz, "role.delete", ("role", id), Some(ip)).summary(format!(
+                "deleted role {} held by {} accounts",
+                label(&role.name),
+                holders.len()
+            )),
         );
         Ok(())
     }
@@ -748,7 +759,7 @@ impl<'a> Rbac<'a> {
             self.invalidate(&Invalidation::User(target.id.clone()));
             self.audit(
                 Self::event(authz, "role.assign", ("user", &target.id), Some(ip))
-                    .summary(format!("role {}", role.name)),
+                    .summary(format!("gave role {}", label(&role.name))),
             );
         }
         Ok(added)
@@ -792,7 +803,7 @@ impl<'a> Rbac<'a> {
             self.invalidate(&Invalidation::User(target.id.clone()));
             self.audit(
                 Self::event(authz, "role.unassign", ("user", &target.id), Some(ip))
-                    .summary(format!("role {}", role.name)),
+                    .summary(format!("removed role {}", label(&role.name))),
             );
         }
         Ok(removed)
@@ -1024,7 +1035,14 @@ impl<'a> Rbac<'a> {
                 return Err(ApiError::not_found("not found"));
             }
             self.write_grant(&row, false).await?;
-            self.audit(Self::event(authz, "grant.delete", ("grant", id), Some(ip)));
+            self.audit(
+                Self::event(authz, "grant.delete", ("grant", id), Some(ip)).summary(format!(
+                    "removed an unrecognized grant {} on {} {}",
+                    label(&row.permission),
+                    label(&row.scope_type),
+                    label(&row.scope_id)
+                )),
+            );
             return Ok(());
         };
         self.check_grant(

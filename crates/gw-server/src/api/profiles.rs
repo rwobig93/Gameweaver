@@ -483,7 +483,11 @@ async fn create(
         AuditEvent::new("profile.create", audit_actor(&authz))
             .target("profile", &row.id)
             .ip(ip.addr)
-            .summary(format!("added {} profile {}", row.kind, row.name)),
+            .summary(format!(
+                "added {} profile {}",
+                row.kind,
+                crate::audit::summary::label(&row.name)
+            )),
     );
     with_etag(StatusCode::CREATED, row)
 }
@@ -667,7 +671,18 @@ async fn patch(
         AuditEvent::new("profile.update", audit_actor(&authz))
             .target("profile", &row.id)
             .ip(ip.addr)
-            .summary(format!("changed profile {}", next.name)),
+            .summary(crate::audit::summary::changed(
+                &format!("profile {}", crate::audit::summary::label(&next.name)),
+                &[
+                    ("name", next.name != row.name),
+                    (
+                        "automatic deletion",
+                        next.allow_auto_delete != row.allow_auto_delete,
+                    ),
+                    ("settings", next.definition_json != row.definition_json),
+                    ("review flag", next.review_required != row.review_required),
+                ],
+            )),
     );
     with_etag(StatusCode::OK, find(&repo, &row.id).await?)
 }
@@ -728,7 +743,11 @@ async fn delete(
         AuditEvent::new("profile.delete", audit_actor(&authz))
             .target("profile", &row.id)
             .ip(ip.addr)
-            .summary(format!("removed {} profile {}", row.kind, row.name)),
+            .summary(format!(
+                "removed {} profile {}",
+                row.kind,
+                crate::audit::summary::label(&row.name)
+            )),
     );
     Ok(StatusCode::NO_CONTENT)
 }
@@ -813,7 +832,11 @@ async fn clone(
         AuditEvent::new("profile.clone", audit_actor(&authz))
             .target("profile", &row.id)
             .ip(ip.addr)
-            .summary(format!("copied profile {} as {}", source.name, row.name)),
+            .summary(format!(
+                "copied profile {} as {}",
+                crate::audit::summary::label(&source.name),
+                crate::audit::summary::label(&row.name)
+            )),
     );
     with_etag(StatusCode::CREATED, row)
 }

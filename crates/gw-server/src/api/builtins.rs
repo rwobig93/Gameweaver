@@ -155,7 +155,10 @@ async fn add(
         AuditEvent::new("game.add_builtin", audit_actor(&authz))
             .target("game", &row.id)
             .ip(ip.addr)
-            .summary(format!("added the built-in game {}", row.name)),
+            .summary(format!(
+                "added the built-in game {}",
+                crate::audit::summary::label(&row.name)
+            )),
     );
     Ok((
         StatusCode::CREATED,

@@ -214,7 +214,8 @@ async fn put_allotment(
             .target("host", &host.id)
             .ip(ip.addr)
             .summary(format!(
-                "visibility {} to {}, max servers {:?}, per user {:?}, reserves {}% cpu {} MB ram {} GB disk",
+                "changed the allotment of host {}: visibility {} to {}, max servers {:?}, per user {:?}, reserves {}% cpu {} MB ram {} GB disk",
+                crate::audit::summary::label(&host.name),
                 before.visibility,
                 row.visibility,
                 row.max_servers,

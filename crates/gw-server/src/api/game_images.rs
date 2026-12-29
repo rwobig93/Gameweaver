@@ -348,7 +348,7 @@ async fn put_image(
             .summary(format!(
                 "uploaded the {} image of {}",
                 kind.as_str(),
-                game.name
+                crate::audit::summary::label(&game.name)
             )),
     );
     let (game, _) = find(db, &game.id, kind.as_str()).await?;
@@ -401,7 +401,7 @@ async fn delete_image(
                 .summary(format!(
                     "removed the {} image set for {}",
                     kind.as_str(),
-                    game.name
+                    crate::audit::summary::label(&game.name)
                 )),
         );
     }

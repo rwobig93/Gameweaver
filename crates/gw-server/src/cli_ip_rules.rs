@@ -164,7 +164,8 @@ impl IpRulesCli {
                     .target("ip_rule", &row.id)
                     .changes(
                         json!({ "cidr": row.cidr, "action": row.action, "reason": row.reason }),
-                    ),
+                    )
+                    .summary(format!("added the {} rule for {}", row.action, row.cidr)),
             );
             let _ = writeln!(out, "added an allow rule for {text}");
         }
@@ -189,7 +190,8 @@ impl IpRulesCli {
                     self.audit.record(
                         AuditEvent::new("ip_rule.delete", AuditActor::LocalCli)
                             .target("ip_rule", &rule.id)
-                            .changes(json!({ "cidr": rule.cidr, "action": rule.action, "source": rule.source })),
+                            .changes(json!({ "cidr": rule.cidr, "action": rule.action, "source": rule.source }))
+                            .summary(format!("removed the {} rule for {}", rule.action, rule.cidr)),
                     );
                 }
             } else if rule.source == SOURCE_MANUAL && net.overlaps(&rule_net) {

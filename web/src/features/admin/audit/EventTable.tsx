@@ -10,6 +10,7 @@ export function eventColumns(onOpen: (event: AuditEvent) => void): DataColumn<Au
 		{ id: "actor", header: "Actor", cell: (event) => event.actor_display },
 		{ id: "action", header: "Action", primary: true, cell: (event) => event.action },
 		{ id: "target", header: "Target", cell: (event) => (event.target_type ? `${event.target_type} ${event.target_id ?? ""}` : "-") },
+		{ id: "summary", header: "Summary", cell: (event) => event.summary || "-" },
 		{ id: "outcome", header: "Outcome", cell: (event) => <Badge tone={outcomeTone(event.outcome)}>{event.outcome}</Badge> },
 		{
 			id: "open",

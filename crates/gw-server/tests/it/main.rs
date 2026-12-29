@@ -26,6 +26,7 @@ mod ws_support;
 mod account_email;
 mod api_tokens;
 mod audit;
+mod audit_summaries;
 mod auth;
 mod auth_authz;
 mod auth_cli;

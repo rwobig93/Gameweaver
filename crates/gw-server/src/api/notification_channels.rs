@@ -188,7 +188,10 @@ async fn create_channel(
         ip,
         "notification_channel.create",
         &created.id,
-        format!("created {kind:?} channel {}", created.name),
+        format!(
+            "created {kind:?} channel {}",
+            crate::audit::summary::label(&created.name)
+        ),
         AuditOutcome::Success,
     );
     Ok((StatusCode::CREATED, Json(created)))
@@ -228,7 +231,10 @@ async fn update_channel(
         ip,
         "notification_channel.update",
         &updated.id,
-        format!("changed {changed} of channel {}", updated.name),
+        format!(
+            "changed {changed} of channel {}",
+            crate::audit::summary::label(&updated.name)
+        ),
         AuditOutcome::Success,
     );
     Ok(Json(updated))
@@ -250,14 +256,16 @@ async fn delete_channel(
     Authorized(authz, _): Authorized<verb::SettingsManage>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    state.channels()?.delete(&id).await?;
+    let channels = state.channels()?;
+    let name = crate::audit::summary::label(&channels.row(&id).await?.name);
+    channels.delete(&id).await?;
     audit(
         &state,
         &authz,
         ip,
         "notification_channel.delete",
         &id,
-        "deleted a channel".into(),
+        format!("deleted channel {name}"),
         AuditOutcome::Success,
     );
     Ok(StatusCode::NO_CONTENT)
@@ -307,6 +315,7 @@ async fn run_test(
         .map_err(|wait| ApiError::RateLimited {
             retry_after_secs: Some(wait.as_secs().max(1)),
         })?;
+    let name = crate::audit::summary::label(&state.channels()?.row(id).await?.name);
     let result = state.deliveries()?.send_test(id).await;
     let (ok, message) = match &result {
         Ok(()) => (true, "the destination accepted the test message".to_owned()),
@@ -318,7 +327,7 @@ async fn run_test(
         ip,
         "notification_channel.test",
         id,
-        message.clone(),
+        format!("tested channel {name}: {message}"),
         if ok {
             AuditOutcome::Success
         } else {
@@ -387,7 +396,10 @@ async fn create_own_channel(
         ip,
         "notification_channel.create",
         &created.id,
-        format!("created personal {kind:?} channel {}", created.name),
+        format!(
+            "created personal {kind:?} channel {}",
+            crate::audit::summary::label(&created.name)
+        ),
         AuditOutcome::Success,
     );
     Ok((StatusCode::CREATED, Json(created)))
@@ -421,7 +433,10 @@ async fn update_own_channel(
         ip,
         "notification_channel.update",
         &updated.id,
-        format!("changed {changed} of personal channel {}", updated.name),
+        format!(
+            "changed {changed} of personal channel {}",
+            crate::audit::summary::label(&updated.name)
+        ),
         AuditOutcome::Success,
     );
     Ok(Json(updated))
@@ -444,7 +459,7 @@ async fn delete_own_channel(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let channels = state.channels()?;
-    channels.row_owned(&id, caller(&authz)?).await?;
+    let name = crate::audit::summary::label(&channels.row_owned(&id, caller(&authz)?).await?.name);
     channels.delete(&id).await?;
     audit(
         &state,
@@ -452,7 +467,7 @@ async fn delete_own_channel(
         ip,
         "notification_channel.delete",
         &id,
-        "deleted a personal channel".into(),
+        format!("deleted personal channel {name}"),
         AuditOutcome::Success,
     );
     Ok(StatusCode::NO_CONTENT)

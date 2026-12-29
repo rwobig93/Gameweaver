@@ -388,7 +388,7 @@ impl Currency {
         .target("server", &server.id)
         .summary(format!(
             "moved the cost of server {} ({}) from user {} to user {}",
-            server.name,
+            crate::audit::summary::label(&server.name),
             moved.inn.amount.abs(),
             moved.out.user_id,
             moved.inn.user_id
@@ -421,7 +421,9 @@ impl Currency {
                     .target("server", &server.id)
                     .summary(format!(
                         "refunded {} to user {} for deleted server {}",
-                        row.amount, row.user_id, server.name
+                        row.amount,
+                        row.user_id,
+                        crate::audit::summary::label(&server.name)
                     )),
             );
         }

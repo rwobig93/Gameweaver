@@ -400,7 +400,9 @@ impl ScheduleService {
                 .ip(ip)
                 .summary(format!(
                     "{} schedule {} of server {}",
-                    row.action, row.name, row.server_id
+                    row.action,
+                    crate::audit::summary::label(&row.name),
+                    row.server_id
                 ))
                 .changes(json!({
                     "server": row.server_id,
@@ -642,7 +644,8 @@ impl ScheduleService {
             .target("server_schedule", &row.id)
             .summary(format!(
                 "schedule {} of server {} disabled",
-                row.name, row.server_id
+                crate::audit::summary::label(&row.name),
+                row.server_id
             ))
             .changes(json!({ "reason": why, "run_as": row.run_as, "created_by": row.created_by })),
         );
@@ -805,7 +808,10 @@ impl ScheduleService {
                 .target("server_schedule", &row.id)
                 .summary(format!(
                     "{} of server {} by schedule {}: {}",
-                    row.action, row.server_id, row.name, run.outcome
+                    row.action,
+                    row.server_id,
+                    crate::audit::summary::label(&row.name),
+                    run.outcome
                 ))
                 .changes(json!({
                     "run": run.id,
