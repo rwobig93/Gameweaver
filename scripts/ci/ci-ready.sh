@@ -17,8 +17,8 @@
 #     tests of gw-server and gw-woven run alone, and only when a docs file they read changed (see
 #     docs_sync_files) and the crate itself did not change (its full test run covers them)
 #   - structure and spelling checks when anything changed; docs link check when Markdown, docs/ or web/ changed
-#   - web typecheck, lint and unit tests only when web/ changed; they run in the background while
-#     the Rust stages run, so a slow Rust stage cannot hide the web result
+#   - web typecheck, lint and unit tests only when web/ changed; they run before the Rust tests and
+#     not beside them, because a Rust build leaves them too little CPU to finish in time
 # Nothing changed: nothing runs. A missing base ref falls back to develop, origin/main, main; with
 # none of them every crate counts as changed and the check is slow.
 #
@@ -260,7 +260,7 @@ classify_changes() {
 
 run_inside_fast() {
     local -a changed=() changed_crates=() pkg_args=()
-    local wide manifests rust docs web fmt_all name sync_crates web_pid="" web_log="" web_start=0 web_rc=0
+    local wide manifests rust docs web fmt_all name sync_crates
     [[ -f "$changed_file" ]] || die "--changed-file needs a readable file"
     mapfile -t changed <"$changed_file"
     if ((${#changed[@]} == 0)); then
@@ -298,31 +298,13 @@ run_inside_fast() {
     fi
 
     if ((web && skip_web == 0)); then
-        web_log="$(mktemp)"
-        web_start=$SECONDS
-        log_info "stage: web (typecheck, lint, test), in the background"
-        run_web_fast >"$web_log" 2>&1 &
-        web_pid=$!
+        stage "web (typecheck, lint, test)" run_web_fast
     fi
     if ((${#changed_crates[@]})); then
         stage "test:rust (${#changed_crates[@]} crates)" run_fast_tests "${changed_crates[*]}" "$filter" 0
     fi
     if [[ -n "$sync_crates" ]]; then
         stage "test:docs-sync" run_fast_tests "$sync_crates" "test(/docs_sync::/)" 1
-    fi
-    if [[ -n "$web_pid" ]]; then
-        wait "$web_pid" || web_rc=$?
-        cat "$web_log"
-        rm -f "$web_log"
-        stage_names+=("web (typecheck, lint, test)")
-        stage_secs+=("$((SECONDS - web_start))")
-        if ((web_rc == 0)); then
-            stage_results+=(PASS)
-        else
-            stage_results+=(FAIL)
-            failed=1
-            log_error "web failed"
-        fi
     fi
     print_stage_table
     if ((failed == 0 && (wide || ${#changed_crates[@]} > 0))); then mark_cache_warm; fi

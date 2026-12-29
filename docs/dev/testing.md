@@ -84,7 +84,7 @@ just ci-ready --full [--runs N] [--cpus N] [--memory SIZE] [--codegen] [--window
 | Markdown, `docs/` or `web/` | The docs link check (`check-docs.sh`), on the host |
 | `fuzz/checks/` or `fuzz/corpus/` | The same as a change in the crates whose `fuzz_corpus::` tests replay that target; `fuzz/checks/replay.rs` counts for all of them |
 | A docs file a `docs_sync` test reads (`docs/dev/protocol.md`, `realtime.md`, `database.md`, `docs/user/configuration.md`, `permissions.md` for `gw-server`; `docs/dev/woven.md` for `gw-woven`) | That crate's `docs_sync` tests alone, unless the crate itself changed (its full test run covers them). Other docs changes build no test binary. The mapping is `docs_sync_files` in `ci-ready.sh`; keep it in step with the tests |
-| `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume); they run in the background while the Rust stages run, so a slow Rust stage cannot hide the web result |
+| `web/` | Typecheck, lint and the unit tests, side by side on a copy of `web/` in the container filesystem (`node_modules` stays on its volume); they run before the Rust tests, because a Rust build beside them leaves too little CPU to finish in time |
 
 An interrupt (Ctrl+C, `timeout`, SIGTERM, SIGHUP) removes the container, and with `--postgres` the PostgreSQL container and network, before the script exits with 128 plus the signal number. Dependents of a changed crate are not tested; the pipeline does that. The structure, spelling and docs checks run on the host because reading every file through the container's bind mount is several times slower.
 
