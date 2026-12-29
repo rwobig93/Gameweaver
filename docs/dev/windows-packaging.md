@@ -8,7 +8,7 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 
 | Path | Role |
 | --- | --- |
-| `packaging/windows/install.ps1` | Install, upgrade and server mode for Woven (`-Server`); also forwards `-Uninstall` to `uninstall.ps1` |
+| `packaging/windows/install.ps1` | Install, upgrade, server mode for Woven (`-Server`) and release install with enrollment (`-Enroll`); also forwards `-Uninstall` to `uninstall.ps1` |
 | `packaging/windows/uninstall.ps1` | Stops game servers (Woven), removes services and program files, `-Purge` for data |
 | `packaging/windows/nsis/` | NSIS installer sources: `woven.nsi`, `server.nsi`, shared `common.nsh`, and `gw-setup.ps1` (accounts, config and game server steps NSIS cannot do) |
 | `scripts/ci/package-nsis.sh` | Builds `gameweaver-<component>-<version>-<arch>-setup.exe` with `makensis` |
@@ -48,9 +48,32 @@ The checker is chosen in this order: `-Verifier`, `gw-verify.exe` next to the sc
 
 Server mode pins the certificate authority with a `System.Net.Http.HttpClient` whose `ServerCertificateCustomValidationCallback` is compiled with `Add-Type` (a PowerShell script block cannot run on the TLS thread). The callback accepts a chain only when the leaf matches the host name and a CA certificate in it has the pinned SubjectPublicKeyInfo SHA-256 (read from the DER, because .NET Framework cannot export it). The callback is scoped to that client; the process-wide `ServicePointManager` is never touched. TLS 1.3 works in Windows PowerShell 5.1 (.NET Framework 4.8) on Windows 11, which the test script exercises against a local `openssl s_server`; PowerShell 7 is not required. The token is read from `GW_ENROLL_TOKEN` or a secure prompt, sent only as `Authorization: Bearer` on the pinned client and to `gw-woven enroll` on standard input.
 
+## Release install with enrollment
+
+`-Enroll https://host:port -CaSha256 <fingerprint>` installs Woven from the release, verified as above, and then enrolls the host. `-RegistryBase <url>` makes that address the only download source (the stamped fallback is off). `-Enroll` is refused with `-Server`, with `-NoEnroll`, for the server component and without `-CaSha256`. The order is:
+
+1. Check the arguments
+2. Read the token from `GW_ENROLL_TOKEN` or a secure prompt
+3. Check the server against the pin with the pinned client. No token is sent
+4. Download, verify and install the release
+5. Run `gw-woven enroll` with the token on standard input. A failure here leaves Woven installed and prints the command that retries only the enrollment
+
+### Windows 10 and Server 2019
+
+Schannel has TLS 1.3 from Windows 11 and Server 2022 (build 20348) on. The Woven listener accepts TLS 1.3 only, so on older builds:
+
+| Path | Result |
+| --- | --- |
+| `-Server`, and the one-line command that downloads the script from the server | Does not work: both connect with Schannel |
+| `-Enroll` | Expected to work. The script warns and skips step 3, because .NET cannot connect. The release download uses TLS 1.2 |
+| `gw-woven` (enrollment and the running service) | Expected to work: it uses rustls with aws-lc-rs ([ADR 0001](adr/0001-tls-crypto-provider.md)), not Schannel, and checks the pin before it sends the token |
+
+None of this is tested on Windows 10 or Server 2019; only Windows 11 x64 is validated. Without step 3, a wrong fingerprint is found only after Woven is installed: enrollment fails, the token is not sent and the script prints the retry command.
+
 ## Tests
 
 - `just test-windows-packaging` (or `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\ci\test-windows-packaging.ps1`): service SID against the value the helper computes, argument quoting, zip entries outside the target folder, manifest entry checks, `package-zip.ps1` against a fake release (stamps, identical scripts for both targets, bundle checks), and with `openssl` on `PATH` the pinned client against a local TLS 1.3 server (accepted pin, refused pin, refused host name)
+- The same script covers `-Enroll` and `-RegistryBase` on a copy of `install.ps1` without the elevation check, with the download, the install and `gw-woven.exe` replaced: the refusals, the token asked before the download, the pin check and the token passed only on standard input
 - Rust: `HostHooks` and the SDDL, install-kind and helper selection helpers in `service/windows.rs`
 - Elevated runs (service registration, ACLs, SCM, real upgrade with a running game server, server mode against a test server) have no automated test, because they need an elevated session and, for signed paths, test-key builds ([how to verify](security/hardening-report.md#how-to-verify-after-a-change))
 

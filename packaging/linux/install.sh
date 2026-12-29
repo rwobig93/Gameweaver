@@ -10,6 +10,9 @@
 #   --version X                    download release X and verify SHA256SUMS
 #   (no source and no tarball dir) download this script's own release
 #
+# --enroll URL --ca-sha256 HEX    Woven only: after the install, enroll with that server; with any
+#                                source but --server. The CA is pinned before anything is downloaded
+#
 # Release files come from the stamped download address. When it gives no usable answer (no
 # connection, a timeout, a broken transfer or an HTTP error), all of them are fetched again from
 # the stamped fallback address. A failed check (certificate, signature, hash, size, redirect)
@@ -28,13 +31,17 @@
 #   --uninstall [--purge]    run uninstall.sh from next to this script
 #   --yes                    do not ask for confirmation
 #
-# The token for server mode comes from GW_ENROLL_TOKEN or a hidden prompt, never an argument.
+# The enrollment token comes from GW_ENROLL_TOKEN or a hidden prompt, never an argument.
 # Everything below the stamped lines is the same in every release; the stamp (version, download
 # addresses, release public keys, checker hashes) is written by scripts/ci/package-tarball.sh.
 set -eu
 # Tracing would print the token and every variable; refuse it.
 case $- in *x*) set +x ;; esac
 umask 022
+# Taken out of the environment before the first child process; an inherited TOKEN would stay exported.
+unset TOKEN
+TOKEN=${GW_ENROLL_TOKEN:-}
+unset GW_ENROLL_TOKEN
 
 # stamp begin
 GW_STAMP_VERSION='@GW_VERSION@' # stamp:version
@@ -81,8 +88,8 @@ UNINSTALL=0
 PURGE=0
 YES=0
 SERVER_URL=''
+ENROLL_URL=''
 CA_SHA=''
-TOKEN=''
 VERIFIER=''
 MINISIGN=''
 ARCH=''
@@ -195,6 +202,12 @@ parse_args() {
         --server)
             need_value "$1" $#
             SERVER_URL=$2
+            shift 2
+            ;;
+        --enroll)
+            need_value "$1" $#
+            [ -n "$2" ] || die "--enroll needs a value"
+            ENROLL_URL=$2
             shift 2
             ;;
         --ca-sha256)
@@ -645,28 +658,41 @@ ensure_verifier() {
 # ---------------------------------------------------------------------------------------------
 # Server mode (Woven): pin the CA, then talk to the Woven listener with the token in a header
 
-check_server_args() {
-    [ -n "$SERVER_URL" ] || return 0
-    [ "$COMPONENT" = woven ] || die "--server is for the woven component"
-    case $SERVER_URL in
+# Validates the listener address $2 given with option $1 and the CA pin; sets SERVER_HOST,
+# SERVER_PORT and the normalized CA_SHA.
+check_listener() {
+    case $2 in
     https://*) ;;
-    *) die "--server must be https://host:port" ;;
+    *) die "$1 must be https://host:port" ;;
     esac
-    rest=${SERVER_URL#https://}
+    rest=${2#https://}
     case $rest in
-    *[!A-Za-z0-9.:-]*) die "--server must be https://host:port without credentials, path or query" ;;
-    *:*:*) die "--server must name a host name or IPv4 address and a port" ;;
+    *[!A-Za-z0-9.:-]*) die "$1 must be https://host:port without credentials, path or query" ;;
+    *:*:*) die "$1 must name a host name or IPv4 address and a port" ;;
     esac
     case $rest in
     *:*) ;;
-    *) die "--server must include the port, for example https://gw.example.test:7443" ;;
+    *) die "$1 must include the port, for example https://gw.example.test:7443" ;;
     esac
     SERVER_HOST=${rest%%:*}
     SERVER_PORT=${rest##*:}
-    [ -n "$SERVER_HOST" ] || die "--server has no host"
-    is_number "$SERVER_PORT" && [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ] || die "--server has an invalid port"
+    [ -n "$SERVER_HOST" ] || die "$1 has no host"
+    is_number "$SERVER_PORT" && [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ] || die "$1 has an invalid port"
     CA_SHA=$(printf '%s' "$CA_SHA" | tr 'A-F' 'a-f' | tr -d ':')
     is_hex64 "$CA_SHA" || die "--ca-sha256 must be 64 hex characters"
+}
+
+check_server_args() {
+    if [ -n "$ENROLL_URL" ]; then
+        [ -z "$SERVER_URL" ] || die "--enroll and --server cannot be used together"
+        [ "$NO_ENROLL" -eq 0 ] || die "--enroll and --no-enroll cannot be used together"
+        [ "$COMPONENT" = woven ] || die "--enroll is for the woven component"
+        [ -n "$CA_SHA" ] || die "--enroll needs --ca-sha256"
+        check_listener --enroll "$ENROLL_URL"
+    elif [ -n "$SERVER_URL" ]; then
+        [ "$COMPONENT" = woven ] || die "--server is for the woven component"
+        check_listener --server "$SERVER_URL"
+    fi
 }
 
 check_kind() {
@@ -713,14 +739,12 @@ pin_channel() {
 }
 
 read_token() {
-    if [ -n "${GW_ENROLL_TOKEN:-}" ]; then
-        TOKEN=$GW_ENROLL_TOKEN
-        unset GW_ENROLL_TOKEN
-    else
+    if [ -z "$TOKEN" ]; then
         (: </dev/tty) 2>/dev/null || die "no terminal for the token prompt; set GW_ENROLL_TOKEN"
-        printf 'Enrollment token (hidden): ' >&2
         STTY_SAVED=$(stty -g </dev/tty)
+        # Echo is off before the prompt shows, so nothing typed after it can appear.
         stty -echo </dev/tty
+        printf 'Enrollment token (hidden): ' >&2
         IFS= read -r TOKEN </dev/tty || true
         stty "$STTY_SAVED" </dev/tty
         STTY_SAVED=''
@@ -730,6 +754,10 @@ read_token() {
         TOKEN=''
         die "the token must be 64 hex characters"
     }
+}
+
+# The header file curl reads the token from, so that it is never on a command line.
+write_auth_header() {
     HDR_FILE=$TMP/auth.hdr
     (
         umask 077
@@ -1138,7 +1166,8 @@ seed_rollback_package() {
 }
 
 enroll() {
-    [ -n "$SERVER_URL" ] || return 0
+    url=${ENROLL_URL:-$SERVER_URL}
+    [ -n "$url" ] || return 0
     [ "$NO_ENROLL" -eq 0 ] || return 0
     if [ "$KIND" = tarball ]; then
         bin=$OPT/bin/gw-woven
@@ -1146,8 +1175,8 @@ enroll() {
         bin=$P/usr/bin/gw-woven
     fi
     [ -n "$TOKEN" ] || read_token
-    printf '%s\n' "$TOKEN" | "$bin" enroll --server "$SERVER_URL" --ca-sha256 "$CA_SHA" --token-file - ||
-        die "enrollment failed; the token may still be valid if it was refused before use"
+    printf '%s\n' "$TOKEN" | "$bin" enroll --server "$url" --ca-sha256 "$CA_SHA" --token-file - ||
+        die "Woven is installed but not enrolled. Retry only the enrollment with: sudo $bin enroll --server $url --ca-sha256 $CA_SHA (it asks for the token; create a new one if this one was used or expired)"
     TOKEN=''
 }
 
@@ -1155,7 +1184,7 @@ next_steps() {
     if [ "$COMPONENT" = server ]; then
         say "Installed. Edit $ETC_SERVER/server.toml, then restart with: systemctl restart gameweaver-server"
         say "Open http://127.0.0.1:8080; the first-run setup token is in /var/lib/gameweaver/setup-token"
-    elif [ -z "$SERVER_URL" ] || [ "$NO_ENROLL" -eq 1 ]; then
+    elif [ -z "${ENROLL_URL:-$SERVER_URL}" ] || [ "$NO_ENROLL" -eq 1 ]; then
         say "Installed. Enroll this host with the command from the server's Add host dialog:"
         if [ "$KIND" = tarball ]; then
             say "  sudo $OPT/bin/gw-woven enroll --server <url> --ca-sha256 <fingerprint>"
@@ -1176,12 +1205,21 @@ curl_new_enough() {
     [ "$1" -gt 7 ] || { [ "$1" -eq 7 ] && [ "$2" -ge 55 ]; }
 }
 
+# A release or file install that enrolls afterward: the pin and the token are settled before
+# anything is downloaded or installed.
+prepare_enroll() {
+    [ -n "$ENROLL_URL" ] || return 0
+    pin_channel
+    read_token
+}
+
 server_mode() {
     command -v curl >/dev/null 2>&1 || die "curl is required for --server"
     curl_new_enough || die "curl 7.55 or newer is required for --server"
     command -v openssl >/dev/null 2>&1 || die "openssl is required for --server"
     pin_channel
     read_token
+    write_auth_header
     SERVER_FETCH_VERIFIER=1
     mkdir -p -- "$TMP/dl"
     server_fetch woven-bundle.json "$TMP/dl/woven-bundle.json" "$MAX_SMALL"
@@ -1224,6 +1262,7 @@ main() {
     trap 'exit 143' TERM HUP
     TMP=$(mkprivate)
     check_verifier_arg
+    prepare_enroll
     if [ -n "$SERVER_URL" ] && [ -z "$FROM_FILE" ]; then
         server_mode
     elif [ -n "$FROM_FILE" ]; then

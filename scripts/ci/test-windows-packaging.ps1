@@ -10,7 +10,9 @@ openssl is on PATH it also starts a local TLS 1.3 server and checks that the pin
 accepts the pinned certificate authority, refuses another pin and refuses a wrong host name, and
 checks the redirect rules of release downloads and that the pinned client follows none. The
 fallback to the second download address is checked against two such servers: every answer that
-switches hosts and every one that stops.
+switches hosts and every one that stops. The argument checks of a run and the order of
+installing with -Enroll are checked on a copy of the script that skips the elevation check, with
+the download and the install replaced.
 
 Exit: 0 all checks passed; 1 a check failed.
 Set GW_REQUIRE_TLS_CASES=1 to fail instead of skipping the pinned client cases when openssl is missing.
@@ -101,6 +103,86 @@ class ReleaseNet {
 	static [string] Hash([byte[]]$bytes) {
 		$sha = [Security.Cryptography.SHA256]::Create()
 		return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace("-", "").ToLowerInvariant()
+	}
+}
+
+# Runs Invoke-Main of a copy of install.ps1 that needs no elevation, in a process of its own.
+# Downloading and installing are replaced by stand-ins that print TRACE lines; gw-woven.exe is a
+# stand-in that records its arguments and standard input.
+class InstallRun {
+	[string] $Root
+	[string] $Script
+	[string] $Probe
+	[string] $Zip
+	[string] $Record
+
+	InstallRun([string]$install, [string]$root) {
+		$this.Root = $root
+		$this.Script = Join-Path $root "install.ps1"
+		$this.Probe = Join-Path $root "probe.ps1"
+		$this.Zip = Join-Path $root "release.zip"
+		$this.Record = Join-Path $root "enroll.txt"
+		$woven = Join-Path $root "pf\Gameweaver\Woven"
+		[void][IO.Directory]::CreateDirectory($woven)
+		$text = [IO.File]::ReadAllText($install)
+		foreach ($line in @('return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)', '[Platform]::SetAcl($path, "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")')) {
+			if (-not $text.Contains($line)) {
+				throw "install.ps1 no longer holds the line the test replaces: $line"
+			}
+		}
+		$text = $text.Replace('return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)', 'return $true')
+		$text = $text.Replace('[Platform]::SetAcl($path, "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")', '')
+		[IO.File]::WriteAllText($this.Script, $text)
+		Set-Content -LiteralPath $this.Probe -Value @'
+param([string]$ProbeScript, [string]$ProbeArguments, [string]$ProbeZip)
+$env:GW_TEST_ZIP = $ProbeZip
+$sets = Get-Content -LiteralPath $ProbeArguments -Raw | ConvertFrom-Json
+foreach ($set in @($sets)) {
+	Write-Host "CASE"
+	& {
+		$splat = @{}
+		$set.PSObject.Properties | ForEach-Object { $splat[$_.Name] = $_.Value }
+		. $ProbeScript @splat
+		function Resolve-ReleaseZip { Write-Host "TRACE download from $([Stamp]::Registry) fallback '$([Stamp]::Fallback)'"; return $env:GW_TEST_ZIP }
+		function Read-ZipVersion { return "1.2.3" }
+		function Install-Woven { Write-Host "TRACE install" }
+		try { Invoke-Main } catch { Write-Host "FAILURE: $($_.Exception.Message)" }
+	}
+}
+'@
+		Compress-Archive -LiteralPath $this.Script -DestinationPath $this.Zip
+		$source = Join-Path $root "woven.cs"
+		Set-Content -LiteralPath $source -Value @'
+using System;
+using System.IO;
+class Woven {
+	static int Main(string[] args) {
+		File.WriteAllText(Environment.GetEnvironmentVariable("GW_TEST_RECORD"), string.Join(" ", args) + "\n" + Console.In.ReadToEnd());
+		return Environment.GetEnvironmentVariable("GW_TEST_FAIL") == "1" ? 3 : 0;
+	}
+}
+'@
+		$null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$(Join-Path $woven "gw-woven.exe")" $source
+	}
+
+	# The output of one run per argument set, each starting with CASE, in one process; an empty
+	# token leaves GW_ENROLL_TOKEN unset.
+	[string] Invoke([object[]]$argumentSets, [string]$token) {
+		Remove-Item -LiteralPath $this.Record -ErrorAction SilentlyContinue
+		$file = Join-Path $this.Root "arguments.json"
+		ConvertTo-Json -InputObject $argumentSets | Set-Content -LiteralPath $file
+		$programFiles = $env:ProgramW6432
+		$env:ProgramW6432 = Join-Path $this.Root "pf"
+		$env:GW_TEST_RECORD = $this.Record
+		if ($token) {
+			$env:GW_ENROLL_TOKEN = $token
+		}
+		try {
+			return (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $this.Probe -ProbeScript $this.Script -ProbeArguments $file -ProbeZip $this.Zip 2>&1 | Out-String) -replace "\r?\n", " "
+		} finally {
+			$env:ProgramW6432 = $programFiles
+			Remove-Item -Path Env:GW_TEST_RECORD, Env:GW_ENROLL_TOKEN -ErrorAction SilentlyContinue
+		}
 	}
 }
 
@@ -322,6 +404,35 @@ try {
 		[Check]::That(($answer -contains "bad:refused"), "a checker with another hash is refused")
 	}
 
+	foreach ($case in @(@("10.0.17763", $false), @("10.0.19045", $false), @("10.0.20348", $true), @("10.0.22000", $true))) {
+		[Check]::That(([Platform]::HasTls13([Version]$case[0]) -eq $case[1]), "Windows $($case[0]) has TLS 1.3 in Schannel: $($case[1])")
+	}
+
+	# Arguments are refused before the token is asked and before anything is downloaded.
+	$runs = [InstallRun]::new($install, (Join-Path $work "runs"))
+	$url = "https://localhost:1"
+	$pin = "0" * 64
+	$refusals = @(
+			@(@{ Component = "woven"; Enroll = $url; Server = $url; CaSha256 = $pin }, "-Enroll and -Server cannot be used together"),
+			@(@{ Component = "woven"; Enroll = $url; NoEnroll = $true; CaSha256 = $pin }, "-Enroll and -NoEnroll cannot be used together"),
+			@(@{ Component = "server"; Enroll = $url; CaSha256 = $pin }, "-Enroll is for the woven component"),
+			@(@{ Component = "woven"; Enroll = $url }, "-Enroll needs -CaSha256"),
+			@(@{ Component = "woven"; Enroll = "http://localhost:1"; CaSha256 = $pin }, "-Enroll must look like https://host:port"),
+			@(@{ Component = "woven"; Enroll = "$url/path"; CaSha256 = $pin }, "-Enroll must look like https://host:port"),
+			@(@{ Component = "woven"; RegistryBase = "http://registry.example.test" }, "the registry address must start with https://"),
+			@(@{ Component = "woven"; RegistryBase = "https://user@registry.example.test" }, "the registry address has unexpected characters or credentials"))
+	$answers = @($runs.Invoke(@($refusals | ForEach-Object { $_[0] }), "") -split "CASE " | Select-Object -Skip 1)
+	[Check]::That(($answers.Count -eq $refusals.Count), "every refused run answered ($($answers.Count))")
+	for ($i = 0; $i -lt [Math]::Min($answers.Count, $refusals.Count); $i++) {
+		[Check]::That(($answers[$i].Contains("FAILURE: $($refusals[$i][1])") -and $answers[$i] -notmatch "TRACE"), "refused: $($refusals[$i][1]) ($($answers[$i]))")
+	}
+	$answer = $runs.Invoke(@{ Component = "woven"; Enroll = $url; CaSha256 = $pin }, "")
+	[Check]::That(($answer.Contains("FAILURE: no terminal for the token prompt; set GW_ENROLL_TOKEN") -and $answer -notmatch "TRACE|certificate"), "-Enroll asks for the token before the pin check and the download ($answer)")
+	$answer = $runs.Invoke(@{ Component = "woven"; Enroll = $url; CaSha256 = $pin }, "short")
+	[Check]::That(($answer.Contains("is not 64 hexadecimal characters") -and $answer -notmatch "TRACE"), "a malformed token stops before the download ($answer)")
+	$answer = $runs.Invoke(@{ Component = "woven"; RegistryBase = "https://registry.example.test/generic" }, "")
+	[Check]::That(($answer.Contains("TRACE download from https://registry.example.test/generic fallback ''") -and $answer.Contains("enroll --server <server> --ca-sha256 <fingerprint>") -and $answer -notmatch "--token" -and -not (Test-Path -LiteralPath $runs.Record)), "-RegistryBase is the only source, and the next step names no token ($answer)")
+
 	# Git's usr\bin openssl first: a native Windows build reads the canned responses below in text
 	# mode and sends them with bare line feeds, which .NET refuses.
 	$git = Join-Path $env:ProgramFiles "Git\usr\bin\openssl.exe"
@@ -370,6 +481,31 @@ try {
 			$mismatch = $false
 			try { [void][Native]::Download($good, "https://127.0.0.1:$port/", (Join-Path $work "y.txt"), 1MB, "") } catch { $mismatch = $true }
 			[Check]::That($mismatch, "a host name that is not in the certificate is refused")
+
+			# Installing with -Enroll: token, pin check, download, install, enrollment.
+			if ([Platform]::HasTls13([Environment]::OSVersion.Version)) {
+				$token = "ab" * 32
+				$enrollArgs = @{ Component = "woven"; Enroll = "https://localhost:$port"; CaSha256 = $expected.ToUpperInvariant(); Yes = $true }
+				$answer = $runs.Invoke($enrollArgs, $token)
+				[Check]::That(($answer -match "against the pin.*TRACE download.*TRACE install.*Enrolling this host" -and $answer -notmatch "FAILURE"), "-Enroll checks the pin, installs from the release and enrolls ($answer)")
+				$recorded = if (Test-Path -LiteralPath $runs.Record) { @(Get-Content -LiteralPath $runs.Record) } else { @("", "") }
+				[Check]::That(($recorded[0] -ceq "enroll --server https://localhost:$port --ca-sha256 $expected --token-file -" -and $recorded[1] -ceq $token), "the token goes to gw-woven on standard input only ($($recorded[0]))")
+				[Check]::That(($answer -notmatch $token), "the token is not in the output")
+
+				$env:GW_TEST_FAIL = "1"
+				try { $answer = $runs.Invoke($enrollArgs, $token) } finally { Remove-Item -Path Env:GW_TEST_FAIL }
+				[Check]::That(($answer -match "Woven is installed but not enrolled.*Retry only the enrollment with: .*gw-woven\.exe`" enroll --server https://localhost:$port --ca-sha256 $expected" -and $answer -notmatch $token), "a failed enrollment says how to retry it ($answer)")
+
+				$enrollArgs.CaSha256 = "0" * 64
+				$answer = $runs.Invoke($enrollArgs, $token)
+				[Check]::That(($answer.Contains("did not present a certificate authority matching -CaSha256") -and $answer -notmatch "TRACE|$token" -and -not (Test-Path -LiteralPath $runs.Record)), "a wrong pin stops before the download ($answer)")
+				$enrollArgs.CaSha256 = $expected
+				$enrollArgs.Enroll = "https://localhost:1"
+				$answer = $runs.Invoke($enrollArgs, $token)
+				[Check]::That(($answer.Contains("cannot read a certificate chain from localhost:1; the token was not sent") -and $answer -notmatch "TRACE"), "an unreachable server stops before the download ($answer)")
+			} else {
+				Write-Host "SKIP -Enroll against a TLS server needs TLS 1.3 in Schannel"
+			}
 		} finally {
 			if (-not $listener.HasExited) { $listener.Kill() }
 			$listener.Dispose()

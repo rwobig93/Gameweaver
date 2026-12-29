@@ -88,7 +88,11 @@ make_bin gw-server 'if [ "$1 $2" = "secrets init-kek" ]; then
     while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done
     printf kek >"$out"
 fi'
-make_bin gw-woven 'if [ "$1" = enroll ]; then cat >"$GW_TEST_ENROLL_LOG"; echo "$*" >>"$GW_TEST_ENROLL_LOG"; fi'
+make_bin gw-woven 'if [ "$1" = enroll ]; then
+    cat >"$GW_TEST_ENROLL_LOG"; echo "$*" >>"$GW_TEST_ENROLL_LOG"
+    [ -z "${GW_TEST_PROBE:-}" ] || { env; cat /proc/[0-9]*/cmdline; } >"$GW_TEST_PROBE" 2>/dev/null
+    exit "${GW_TEST_ENROLL_RC:-0}"
+fi'
 make_bin gw-update-helper 'echo helper'
 make_bin gw-shim 'echo shim'
 
@@ -486,6 +490,7 @@ for arg in "$@"; do
     url=$arg
 done
 printf '%s\n' "$url" >>"$URLS"
+[ -z "${ENVLOG:-}" ] || env >>"$ENVLOG"
 rest=${url#https://}
 dir=$NET/${rest%%/*}
 name=${url##*/}
@@ -790,6 +795,108 @@ if command -v openssl >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     cp "$WORK/manifest.keep" "$FILES/woven-bundle.json"
 
     server_case "--server without a port is refused" 1 "must include the port" --ca-sha256 "$PIN" --server https://127.0.0.1
+
+    # --- a release install that enrolls afterward -----------------------------------------------
+    log_info "install.sh --enroll"
+    ENVLOG="$WORK/child-env"
+    PROBE="$WORK/enroll-probe"
+    enroll_case() { # description rc needle token args... ; a release install from the stubbed hosts
+        local description="$1" wanted="$2" needle="$3" token="$4"
+        shift 4
+        new_prefix enroll
+        new_net
+        rm -f "$URLS" "$ENVLOG" "$PROBE" "$WORK/enroll.log"
+        touch "$URLS"
+        set +e
+        OUT="$(PATH="$FAKE_CURL:$PATH" GW_INSTALL_ROOT="$PREFIX" TMPDIR="$WORK" NET="$NET" URLS="$URLS" ENVLOG="$ENVLOG" \
+            GW_ENROLL_TOKEN="$token" GW_TEST_ENROLL_LOG="$WORK/enroll.log" GW_TEST_PROBE="$PROBE" \
+            $NO_TTY sh "$GITHUB_SCRIPT/install.sh" woven --yes "$@" 2>&1 </dev/null)"
+        RC=$?
+        set -e
+        if [[ $RC -eq $wanted ]]; then pass; else fail "$description: exit $RC, wanted $wanted ($OUT)"; fi
+        [[ -z "$needle" ]] || expect_in "$description" "$OUT" "$needle"
+        if contains "$OUT" "$TOKEN_VALUE"; then fail "$description: the token appears in the output"; else pass; fi
+        check_not "$description: no temporary files are left" leftover_temp
+    }
+    untouched() { # description ; nothing was downloaded, installed or enrolled
+        check_text "$(cat "$URLS")" "" "$1: nothing is downloaded"
+        check_not "$1: nothing is installed" test -e "$PREFIX/opt"
+        check_not "$1: nothing is enrolled" test -e "$WORK/enroll.log"
+    }
+    NO_TTY=""
+
+    enroll_case "a release install enrolls" 0 "Installed and enrolled" "$TOKEN_VALUE" --enroll "$URL" --ca-sha256 "$PIN"
+    urls_are "--enroll keeps the release download" "${FROM_GH[@]}"
+    check_text "$(cat "$WORK/enroll.log" 2>/dev/null)" \
+        "$TOKEN_VALUE"$'\n'"enroll --server $URL --ca-sha256 $PIN --token-file -" "enrollment gets the token on standard input"
+    check "the process list was read during enrollment" grep -a -q -- "--token-file" "$PROBE"
+    check_not "the token is in no process argument and not in the environment of gw-woven" grep -a -q "$TOKEN_VALUE" "$PROBE"
+    check "the environment of the downloads was recorded" test -s "$ENVLOG"
+    check_not "the downloads do not inherit the token" grep -q "$TOKEN_VALUE" "$ENVLOG"
+    TOKEN=inherited enroll_case "an inherited TOKEN variable is not exported" 0 "" "$TOKEN_VALUE" --enroll "$URL" --ca-sha256 "$PIN"
+    check_not "the downloads do not inherit the token through TOKEN" grep -q "$TOKEN_VALUE" "$ENVLOG"
+
+    enroll_case "--enroll with --server is refused" 1 "--enroll and --server cannot be used together" "$TOKEN_VALUE" \
+        --enroll "$URL" --server "$URL" --ca-sha256 "$PIN"
+    untouched "--enroll with --server"
+    enroll_case "--enroll without the pin is refused" 1 "--enroll needs --ca-sha256" "$TOKEN_VALUE" --enroll "$URL"
+    untouched "--enroll without the pin"
+    enroll_case "--enroll with --no-enroll is refused" 1 "--enroll and --no-enroll cannot be used together" "$TOKEN_VALUE" \
+        --enroll "$URL" --ca-sha256 "$PIN" --no-enroll
+    untouched "--enroll with --no-enroll"
+    enroll_case "--enroll without a port is refused" 1 "--enroll must include the port" "$TOKEN_VALUE" \
+        --enroll https://127.0.0.1 --ca-sha256 "$PIN"
+    untouched "--enroll without a port"
+    enroll_case "a wrong pin stops --enroll" 1 "the token was not sent" "$TOKEN_VALUE" --enroll "$URL" --ca-sha256 "$WRONG_PIN"
+    untouched "a wrong pin"
+    enroll_case "a malformed token stops --enroll" 1 "the token must be 64 hex characters" nope --enroll "$URL" --ca-sha256 "$PIN"
+    untouched "a malformed token"
+    if command -v setsid >/dev/null 2>&1; then
+        NO_TTY="setsid -w"
+        enroll_case "--enroll without a terminal or token stops" 1 "no terminal for the token prompt; set GW_ENROLL_TOKEN" "" \
+            --enroll "$URL" --ca-sha256 "$PIN"
+        untouched "no terminal"
+        NO_TTY=""
+    else
+        log_skip "the missing terminal case needs setsid"
+    fi
+
+    GW_TEST_ENROLL_RC=1 enroll_case "a failed enrollment says how to retry it" 1 \
+        "Retry only the enrollment with: sudo $WORK/root-enroll/opt/gameweaver/bin/gw-woven enroll --server $URL --ca-sha256 $PIN (" \
+        "$TOKEN_VALUE" --enroll "$URL" --ca-sha256 "$PIN"
+    installed "after a failed enrollment"
+
+    # The hidden prompt on a real terminal; the token is typed once the prompt shows.
+    if script --version 2>/dev/null | grep -q util-linux; then
+        new_prefix prompt
+        new_net
+        rm -f "$WORK/enroll.log" "$WORK/keys" "$WORK/session"
+        mkfifo "$WORK/keys"
+        PATH="$FAKE_CURL:$PATH" GW_INSTALL_ROOT="$PREFIX" TMPDIR="$WORK" NET="$NET" URLS="$URLS" \
+            GW_TEST_ENROLL_LOG="$WORK/enroll.log" timeout 60 script -q -e -f -c \
+            "sh '$GITHUB_SCRIPT/install.sh' woven --yes --enroll $URL --ca-sha256 $PIN; stty -a" /dev/null \
+            <"$WORK/keys" >"$WORK/session" 2>&1 &
+        SESSION_PID=$!
+        exec 3>"$WORK/keys"
+        for _ in $(seq 1 300); do
+            if grep -q "Enrollment token (hidden): " "$WORK/session"; then break; fi
+            sleep 0.1
+        done
+        printf '%s\n' "$TOKEN_VALUE" >&3
+        set +e
+        wait "$SESSION_PID"
+        RC=$?
+        set -e
+        exec 3>&-
+        OUT="$(cat "$WORK/session")"
+        rc_is 0 "the prompted enrollment succeeds"
+        expect_in "the prompted enrollment reports success" "$OUT" "Installed and enrolled"
+        check "the typed token reaches enrollment" grep -q "$TOKEN_VALUE" "$WORK/enroll.log"
+        check_not "the typed token is not shown" grep -q "$TOKEN_VALUE" "$WORK/session"
+        check "echo is on again afterward" grep -q -E '(^| )echo( |$)' "$WORK/session"
+    else
+        log_skip "the prompt case needs script from util-linux"
+    fi
 
     # The real download function against canned responses; -HTTP sends each file as it is.
     log_info "install.sh download redirects"

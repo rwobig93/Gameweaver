@@ -11,6 +11,8 @@
 
 pub mod backoff;
 pub mod client;
+#[cfg(windows)]
+mod console_windows_ffi;
 pub mod enroll;
 pub mod renew;
 pub mod tls;

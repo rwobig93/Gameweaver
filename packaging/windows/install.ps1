@@ -23,6 +23,12 @@ certificate authority is pinned by -CaSha256 before the enrollment token is sent
 only ever sent to a server that passed the pin. The bundle manifest is verified with the checker
 before any file from it is installed.
 
+Release mode with enrollment (-Component woven with -Enroll) installs from the release as above
+and then enrolls the host. The token is asked for first, then the server's certificate authority
+is checked against -CaSha256, and only then is anything downloaded. Windows below build 20348
+(Windows 10, Server 2019) has no TLS 1.3, so that early check is skipped there; Woven uses its
+own TLS library and checks the pin itself before it sends the token.
+
 .PARAMETER Component
 server or woven.
 
@@ -58,6 +64,14 @@ With -Uninstall: stop running game servers without asking.
 .PARAMETER Server
 Woven only: the server to install from, https://host:port (the Woven listener).
 
+.PARAMETER Enroll
+Woven only: install from the release, then enroll with this server, https://host:port. Not
+with -Server.
+
+.PARAMETER RegistryBase
+Download the release files from this https address instead of the stamped ones; it is then the
+only source.
+
 .PARAMETER CaSha256
 Woven only: the SHA-256 of the server certificate authority's public key shown with the token.
 
@@ -65,7 +79,7 @@ Woven only: the SHA-256 of the server certificate authority's public key shown w
 Woven only, server mode: zip (default) or nsis.
 
 .PARAMETER NoEnroll
-Server mode: install only, do not enroll.
+Server mode: install only, do not enroll. Not with -Enroll.
 
 .PARAMETER Yes
 Do not ask for confirmation.
@@ -82,10 +96,13 @@ Server only: add a Windows Firewall rule for the Woven listener port without ask
 .EXAMPLE
 .\install.ps1 -Component woven -Server https://gw.example.test:7443 -CaSha256 <fingerprint>
 
+.EXAMPLE
+.\install.ps1 -Component woven -Enroll https://gw.example.test:7443 -CaSha256 <fingerprint>
+
 .NOTES
 Author: Gameweaver contributors
 Source: packaging/windows/install.ps1
-Env: GW_ENROLL_TOKEN (server mode; the token is never a parameter).
+Env: GW_ENROLL_TOKEN (-Server and -Enroll; the token is never a parameter).
 #>
 [CmdletBinding()]
 param(
@@ -129,6 +146,14 @@ param(
 	[Parameter(Mandatory = $false)]
 	[ValidateNotNullOrEmpty()]
 	[string]$Server,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$Enroll,
+
+	[Parameter(Mandatory = $false)]
+	[ValidateNotNullOrEmpty()]
+	[string]$RegistryBase,
 
 	[Parameter(Mandatory = $false)]
 	[ValidateNotNullOrEmpty()]
@@ -230,6 +255,11 @@ class Platform {
 			"ARM64" { return "aarch64-pc-windows-msvc" }
 		}
 		throw "unsupported processor architecture '$arch'; x64 and arm64 are supported"
+	}
+
+	# Schannel speaks TLS 1.3 from Windows Server 2022 (build 20348) and Windows 11 on.
+	static [bool] HasTls13([Version]$version) {
+		return $version.Major -gt 10 -or ($version.Major -eq 10 -and $version.Build -ge 20348)
 	}
 
 	static [string] ProgramFiles() {
@@ -381,6 +411,9 @@ public static class GwHttp {
 	// How long a release host may stay silent, before the headers and between parts of a body.
 	public static TimeSpan IdleTimeout = TimeSpan.FromSeconds(100);
 	static bool certificateRefused = false;
+	// What the certificate check of the newest pinned client decided.
+	public static bool PinAccepted = false;
+	public static bool PinRefused = false;
 
 	// The client of release downloads: the system's certificate check, whose refusals it records
 	// so that they are told apart from a connection that failed.
@@ -406,8 +439,13 @@ public static class GwHttp {
 		HttpClientHandler handler = new HttpClientHandler();
 		handler.AllowAutoRedirect = false;
 		handler.SslProtocols = (SslProtocols)12288;
+		PinAccepted = false;
+		PinRefused = false;
 		handler.ServerCertificateCustomValidationCallback = delegate (HttpRequestMessage message, X509Certificate2 leaf, X509Chain presented, SslPolicyErrors errors) {
-			return GwPin.Accept(caSha256, leaf, presented, errors);
+			bool accepted = GwPin.Accept(caSha256, leaf, presented, errors);
+			PinAccepted |= accepted;
+			PinRefused |= !accepted;
+			return accepted;
 		};
 		HttpClient client = new HttpClient(handler);
 		client.Timeout = TimeSpan.FromMinutes(15);
@@ -733,6 +771,16 @@ public static class GwLsa {
 	static [object] PinnedClient([string]$pin) {
 		$type = [Native]::Lookup("GwHttp")
 		return $type::Pinned($pin.ToLowerInvariant())
+	}
+
+	static [bool] PinAccepted() {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::PinAccepted
+	}
+
+	static [bool] PinRefused() {
+		$type = [Native]::Lookup("GwHttp")
+		return $type::PinRefused
 	}
 
 	static [int] Download([object]$client, [string]$url, [string]$path, [int64]$maxBytes, [string]$token) {
@@ -1365,8 +1413,9 @@ function Confirm-OfflineFile {
 }
 
 function Assert-ServerArguments {
-	if ($Server -notmatch "^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):([0-9]{1,5})$" -or [int]$Matches[2] -lt 1 -or [int]$Matches[2] -gt 65535) {
-		throw "-Server must look like https://host:port, with no credentials, path or query"
+	param([string]$Url = $Server, [string]$Parameter = "-Server")
+	if ($Url -notmatch "^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):([0-9]{1,5})$" -or [int]$Matches[2] -lt 1 -or [int]$Matches[2] -gt 65535) {
+		throw "$Parameter must look like https://host:port, with no credentials, path or query"
 	}
 	if ($CaSha256 -notmatch "^[0-9A-Fa-f]{64}$") {
 		throw "-CaSha256 must be 64 hexadecimal characters"
@@ -1378,7 +1427,11 @@ function Read-EnrollToken {
 	if ($text) {
 		Remove-Item Env:\GW_ENROLL_TOKEN
 	} else {
-		$secure = Read-Host "Enrollment token" -AsSecureString
+		try {
+			$secure = Read-Host "Enrollment token" -AsSecureString
+		} catch {
+			throw "no terminal for the token prompt; set GW_ENROLL_TOKEN"
+		}
 		$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 		try {
 			$text = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
@@ -1390,6 +1443,31 @@ function Read-EnrollToken {
 		throw "the enrollment token is not 64 hexadecimal characters"
 	}
 	return $text
+}
+
+# Fails unless the server presents the pinned certificate authority. No token is sent; only the
+# TLS handshake counts, not the answer.
+function Confirm-ServerPin {
+	param([string]$Url, [string]$Work)
+	if (-not [Platform]::HasTls13([Environment]::OSVersion.Version)) {
+		[Logger]::Warn("this Windows has no TLS 1.3, so $Url is not checked before the download; Woven checks -CaSha256 itself before it sends the token")
+		return
+	}
+	[Logger]::Info("Checking the certificate authority of $Url against the pin")
+	$client = [Native]::PinnedClient($CaSha256)
+	$client.Timeout = [TimeSpan]::FromSeconds(30)
+	try {
+		[void][Native]::Download($client, "$Url/", (Join-Path $Work "pin-check"), 1MB, "")
+	} catch {
+		if ([Native]::PinRefused()) {
+			throw "the server did not present a certificate authority matching -CaSha256, or its certificate is for another name; the token was not sent"
+		}
+		if (-not [Native]::PinAccepted()) {
+			throw "cannot read a certificate chain from $($Url -replace "^https://", ''); the token was not sent"
+		}
+	} finally {
+		$client.Dispose()
+	}
 }
 
 # Installs Woven from a Gameweaver server: pin, verify, download, install, enroll.
@@ -1449,12 +1527,13 @@ function Install-NsisSetup {
 }
 
 function Invoke-Enroll {
-	param([string]$Token)
+	param([string]$Token, [string]$Url)
 	$exe = Join-Path ([Platform]::InstallDir("woven")) "gw-woven.exe"
 	[Logger]::Info("Enrolling this host")
-	$code = [Platform]::Run($exe, @("enroll", "--server", $Server, "--ca-sha256", $CaSha256.ToLowerInvariant(), "--token-file", "-"), $Token, $false)
+	$code = [Platform]::Run($exe, @("enroll", "--server", $Url, "--ca-sha256", $CaSha256.ToLowerInvariant(), "--token-file", "-"), $Token, $false)
 	if ($code -ne 0) {
-		throw "enrollment failed (exit code $code)"
+		throw ("Woven is installed but not enrolled (exit code $code). Retry only the enrollment with: & `"$exe`" enroll " +
+			"--server $Url --ca-sha256 $($CaSha256.ToLowerInvariant()) (it asks for the token; create a new one if this one was used or expired)")
 	}
 }
 
@@ -1477,6 +1556,31 @@ function Invoke-Main {
 	if ($Server) {
 		Assert-ServerArguments
 	}
+	if ($Enroll) {
+		if ($Server) {
+			throw "-Enroll and -Server cannot be used together"
+		}
+		if ($NoEnroll) {
+			throw "-Enroll and -NoEnroll cannot be used together"
+		}
+		if ($Component -ne "woven") {
+			throw "-Enroll is for the woven component"
+		}
+		if (-not $CaSha256) {
+			throw "-Enroll needs -CaSha256"
+		}
+		Assert-ServerArguments -Url $Enroll -Parameter "-Enroll"
+	}
+	if ($RegistryBase) {
+		if ($RegistryBase -notmatch "^https://") {
+			throw "the registry address must start with https://"
+		}
+		if ($RegistryBase -notmatch "^https://[A-Za-z0-9.:/_~-]+$") {
+			throw "the registry address has unexpected characters or credentials"
+		}
+		[Stamp]::Registry = $RegistryBase
+		[Stamp]::Fallback = ""
+	}
 	$target = [Platform]::Target()
 	$work = [Platform]::PrivateDir("gw-install")
 	$token = ""
@@ -1492,6 +1596,10 @@ function Invoke-Main {
 		$setup = ""
 		$seedManifest = ""
 		$seedSignature = ""
+		if ($Enroll) {
+			$token = Read-EnrollToken
+			Confirm-ServerPin -Url $Enroll -Work $work
+		}
 		if ($Server) {
 			if ($InstallerPath -or $ZipPath) {
 				throw "-Server downloads the installer; use -ZipPath or -InstallerPath with -BundleManifest for an offline install"
@@ -1531,12 +1639,12 @@ function Invoke-Main {
 			}
 		}
 		if ($Component -eq "woven") {
-			if ($Server -and -not $NoEnroll) {
-				Invoke-Enroll -Token $token
+			if (($Server -or $Enroll) -and -not $NoEnroll) {
+				Invoke-Enroll -Token $token -Url $(if ($Enroll) { $Enroll } else { $Server })
 			} else {
 				$exe = Join-Path ([Platform]::InstallDir("woven")) "gw-woven.exe"
 				[Logger]::Info("Next step, with the command the server shows when you add a host:")
-				[Logger]::Info("& `"$exe`" enroll --server <server> --token <token> --ca-sha256 <fingerprint>")
+				[Logger]::Info("& `"$exe`" enroll --server <server> --ca-sha256 <fingerprint>")
 			}
 		}
 		[Logger]::Debug("Finished in $([int]((Get-Date) - $start).TotalSeconds) s")

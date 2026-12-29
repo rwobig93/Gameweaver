@@ -9,15 +9,23 @@
 //!    which must hold the pinned CA), then the certificate, bundle, `server.toml` and key are
 //!    stored. From then on only that bundle is trusted.
 //!
-//! The token is read from an argument, a file or standard input, is wiped from memory after
-//! use, and is never logged or written anywhere.
+//! The token is read from an argument, a file or standard input (typed on a terminal it is not
+//! shown), is wiped from memory after use, and is never logged or written anywhere.
 
 use std::io::{IsTerminal, Read, Write};
+#[cfg(unix)]
+use std::os::fd::AsFd;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
 use std::path::PathBuf;
 
 use gw_protocol::listener::{ENROLL_PATH, EnrollRequest, EnrollResponse};
+#[cfg(unix)]
+use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
 use zeroize::Zeroizing;
 
+#[cfg(windows)]
+use super::console_windows_ffi::HiddenInput;
 use super::tls::{self, KeyAndCsr};
 use super::{ConnError, EnrolledServer, HostFacts, HttpError, ListenerHttp, ServerUrl};
 use crate::config::normalize_fingerprint;
@@ -84,21 +92,63 @@ impl TokenSource {
             Self::Stdin => {
                 let stdin = std::io::stdin();
                 if stdin.is_terminal() {
-                    eprint!("Enrollment token: ");
-                    let _ = std::io::stderr().flush();
-                    let mut line = Zeroizing::new(String::new());
-                    stdin
-                        .read_line(&mut line)
-                        .map_err(|e| EnrollError::TokenInput {
-                            from: "standard input".into(),
-                            reason: e.to_string(),
-                        })?;
-                    Token::parse(&line).map_err(EnrollError::Token)
+                    prompt_hidden(&stdin)
                 } else {
                     read_limited(stdin.lock(), "standard input")
                 }
             }
         }
+    }
+}
+
+/// Ask for the token on the terminal without showing what is typed or pasted. When the echo
+/// cannot be turned off, nothing is asked.
+fn prompt_hidden(stdin: &std::io::Stdin) -> Result<Token, EnrollError> {
+    let unreadable = |reason: String| EnrollError::TokenInput {
+        from: "standard input".into(),
+        reason,
+    };
+    #[cfg(unix)]
+    let hidden = HiddenInput::new(stdin);
+    #[cfg(windows)]
+    let hidden = HiddenInput::new(stdin.as_handle());
+    let hidden = hidden.map_err(|e| {
+        unreadable(format!(
+            "what is typed cannot be hidden here ({e}); use --token-file"
+        ))
+    })?;
+    eprint!("Enrollment token (hidden): ");
+    let _ = std::io::stderr().flush();
+    let mut line = Zeroizing::new(String::new());
+    let read = stdin.read_line(&mut line);
+    drop(hidden);
+    eprintln!();
+    read.map_err(|e| unreadable(e.to_string()))?;
+    Token::parse(&line).map_err(EnrollError::Token)
+}
+
+/// Terminal echo is off while this lives.
+#[cfg(unix)]
+struct HiddenInput<Fd: AsFd> {
+    terminal: Fd,
+    saved: Termios,
+}
+
+#[cfg(unix)]
+impl<Fd: AsFd> HiddenInput<Fd> {
+    fn new(terminal: Fd) -> std::io::Result<Self> {
+        let saved = tcgetattr(&terminal)?;
+        let mut silent = saved.clone();
+        silent.local_modes.remove(LocalModes::ECHO);
+        tcsetattr(&terminal, OptionalActions::Now, &silent)?;
+        Ok(Self { terminal, saved })
+    }
+}
+
+#[cfg(unix)]
+impl<Fd: AsFd> Drop for HiddenInput<Fd> {
+    fn drop(&mut self) {
+        let _ = tcsetattr(&self.terminal, OptionalActions::Now, &self.saved);
     }
 }
 
@@ -345,6 +395,40 @@ mod tests {
             TokenSource::File(dir.path().join("absent")).read(),
             Err(EnrollError::TokenInput { .. })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hidden_input_turns_echo_off_and_back_on() {
+        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+        let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&controller).unwrap();
+        unlockpt(&controller).unwrap();
+        let name = ptsname(&controller, Vec::new()).unwrap();
+        let terminal = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str().unwrap())
+            .unwrap();
+        let echoes = || {
+            tcgetattr(&terminal)
+                .unwrap()
+                .local_modes
+                .contains(LocalModes::ECHO)
+        };
+        assert!(echoes());
+        let hidden = HiddenInput::new(&terminal).unwrap();
+        assert!(!echoes());
+        drop(hidden);
+        assert!(echoes());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hidden_input_needs_a_terminal() {
+        let file = tempfile::tempfile().unwrap();
+        assert!(HiddenInput::new(&file).is_err());
     }
 
     #[test]

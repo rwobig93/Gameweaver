@@ -8,7 +8,7 @@ The Linux tarball install is `packaging/linux/install.sh` and `uninstall.sh`, th
 
 | Path | Role |
 | --- | --- |
-| `packaging/linux/install.sh` | POSIX sh: install, upgrade and server mode for Woven (`--server`); forwards `--uninstall` to `uninstall.sh` |
+| `packaging/linux/install.sh` | POSIX sh: install, upgrade, server mode (`--server`) and enrollment after another install (`--enroll`) for Woven; forwards `--uninstall` to `uninstall.sh` |
 | `packaging/linux/uninstall.sh` | Stops game server units (Woven), removes units, rules and binaries, `--purge` for data and accounts, `--dry-run` |
 | `packaging/systemd/gameweaver-server.service` | Server unit: `Type=notify`, `WatchdogSec=90s`, hardened, no `ConfigurationDirectory=` |
 | `packaging/systemd/*.service` scores | `systemd-analyze security --offline=yes` per unit: [hardening report](security/hardening-report.md) |
@@ -64,10 +64,22 @@ Registry mode downloads `SHA256SUMS` and its `.minisig2`, verifies the signature
 Preconditions run before any network contact: root, `curl` 7.55 or newer, `openssl`, `sha256sum`, a `--server` of the form `https://host:port` (a host name or IPv4 address; no credentials, path or query), a 64 hex `--ca-sha256`, a `--verifier` that matches the stamp and a `--minisign` that reports 2.0 or newer. Then:
 
 1. `openssl s_client -showcerts` reads the chain the listener presents; the certificate whose SubjectPublicKeyInfo SHA-256 equals the pin becomes the only trust anchor of every later request (`curl --proto '=https' --tlsv1.3 --cacert`). No match stops the script before the token is read
-2. The token comes from `GW_ENROLL_TOKEN` or a hidden prompt and is written to a 0600 header file in the private temp dir; requests use `curl -H @file`, so it is never on a command line. `set -x` is turned off at the top of the script. Enrollment gets the token on standard input (`gw-woven enroll --token-file -`)
+2. The token comes from `GW_ENROLL_TOKEN` or a hidden prompt ([Enrollment token](#enrollment-token)) and is written to a 0600 header file in the private temp dir; requests use `curl -H @file`, so it is never on a command line
 3. The manifest and its signature are fetched with size limits and verified before parsing. The parser accepts only the exact line format below; any other line, a scope other than `woven-bundle`, a duplicate key or an unsafe file name stops the script
 4. `woven-<kind>-<target>` (and `update-helper-<kind>-<target>` for deb and rpm) is downloaded with a size cap and checked against the manifest's size and SHA-256 before installing. HTTP 401 prints one message for every refusal; 429 and 503 print the `Retry-After` time
 5. For deb and rpm, after the package manager call, the update helper caches the Woven package as the rollback source, checked against the same verified manifest (see [Rollback source](#rollback-source))
+
+### Enrollment after a release install
+
+`--enroll https://host:port --ca-sha256 <hex>` installs Woven and then enrolls it. The download and its signature checks are those of the source in use (release, `--from-file` or an unpacked tarball); only `--server` is refused, because it already enrolls. `--no-enroll`, a missing `--ca-sha256` and the `server` component are refused too.
+
+Before anything is downloaded or installed, the script checks the arguments, checks the listener's certificate chain against the pin (as in step 1 above, so `openssl` is required) and reads the token. A wrong pin, a malformed token or a missing terminal therefore changes nothing on the host. When the enrollment itself fails after the install, the script prints the `gw-woven enroll` command that retries only the enrollment.
+
+### Enrollment token
+
+The token comes from `GW_ENROLL_TOKEN` or a prompt on `/dev/tty` with echo off, never from an argument. The script takes it out of the environment before it starts any other program, turns `set -x` off at the top and hands it to `gw-woven enroll --token-file -` on standard input. `sudo` does not pass `GW_ENROLL_TOKEN` on by default, so the copied command prompts.
+
+`gw-woven enroll` without a token also asks with echo off, on Linux and Windows. Where echo cannot be turned off (for example Git Bash's mintty), it stops and asks for `--token-file`.
 
 ### Manifest line format
 
@@ -155,7 +167,7 @@ Without an entry for the installed version the helper refuses a package update b
 
 ## Tests
 
-- `scripts/ci/test-install-scripts.sh`: builds fake releases with `package-tarball.sh` (stand-in binaries and a stand-in checker whose signature is the file's SHA-256), then covers stamps, reproducibility, bundle checks, layout, modes (skipped where the file system keeps none), upgrade keeping config, bundle swap, unpacked-directory install, uninstall and purge, offline manifest checks (tampered file, bad signature, unexpected line, other scope), checker pinning (a checker with another hash never runs), the registry flow with the download stubbed, the rollback seed of a package install (the helper gets the package and the verified manifest; a failed or skipped seed only warns and names the command), and, with `openssl` and `curl`, server mode against `openssl s_server`: wrong pin, matching checker, another release's checker, `--minisign`, tampered artifact and manifest, token never in output. Run it on Ubuntu to match dash and mawk:
+- `scripts/ci/test-install-scripts.sh`: builds fake releases with `package-tarball.sh` (stand-in binaries and a stand-in checker whose signature is the file's SHA-256), then covers stamps, reproducibility, bundle checks, layout, modes (skipped where the file system keeps none), upgrade keeping config, bundle swap, unpacked-directory install, uninstall and purge, offline manifest checks (tampered file, bad signature, unexpected line, other scope), checker pinning (a checker with another hash never runs), the registry flow with the download stubbed, the rollback seed of a package install (the helper gets the package and the verified manifest; a failed or skipped seed only warns and names the command), and, with `openssl` and `curl`, server mode against `openssl s_server`: wrong pin, matching checker, another release's checker, `--minisign`, tampered artifact and manifest, token never in output, and `--enroll` after a release install (refused combinations, wrong pin and missing terminal changing nothing, the retry hint, the token in no process argument or child environment, and the prompt on a pseudo terminal when `script` from util-linux is installed). Run it on Ubuntu to match dash and mawk:
 
   ```bash
   docker run --rm -v "$PWD:/w:ro" ubuntu:24.04 bash -c 'apt-get update -qq && apt-get install -y -qq curl openssl >/dev/null && bash /w/scripts/ci/test-install-scripts.sh'
