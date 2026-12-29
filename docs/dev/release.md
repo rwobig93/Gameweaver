@@ -90,7 +90,7 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 2. `package:woven-bundle` (`scripts/ci/make-woven-bundle.sh`) copies them into `woven-bundle/` with the stamped `install.sh` (from the x86_64 Woven tarball) and `install.ps1` (from the x64 Woven zip), the four checkers as `gameweaver-verify-<version>-<target>[.exe]`, and writes `woven-bundle.json`. It fails when an artifact is missing, when the other-arch archives carry a different install script, or when a stamped checker hash differs from the bundled checker or the copy next to the script. The log prints every file, the manifest SHA-256 and the bundle size
 3. `release:sign-woven-bundle` signs `woven-bundle.json` and verifies it against `keys/release-signing.pub`
 4. Wave 2, the server packages, each with the bundle and its signature: server tarballs, debs, rpms, zips, setups and the image
-5. `release:assemble` (`scripts/ci/collect-release.sh`, `make-manifest.sh`, `checksums.sh`) gathers `dist/release/`, checks that every tarball and zip carries the bundled `install.sh`/`install.ps1`, checker and `woven-bundle.json` byte for byte and that binaries and scripts carry the right [addresses](#two-manifests-and-the-addresses-they-use), writes `manifest.json` and `manifest-github.json` (their Woven entries must equal the bundle's) and `SHA256SUMS`, and prints every file size
+5. `release:assemble` (`scripts/ci/collect-release.sh`, `make-manifest.sh`, `checksums.sh`) gathers `dist/release/`, copies the bundled `install.sh` and `install.ps1` into it (their SHA-256 must be the one `woven-bundle.json` lists, `check_release_scripts`), checks that every tarball and zip carries the bundled `install.sh`/`install.ps1`, checker and `woven-bundle.json` byte for byte and that binaries and scripts carry the right [addresses](#two-manifests-and-the-addresses-they-use), writes `manifest.json` and `manifest-github.json` (their Woven entries must equal the bundle's) and `SHA256SUMS`, and prints every file size
 6. `release:sign` signs `SHA256SUMS` and both manifests; the log shows the SHA-256, size and version of what was signed and the `SHA256SUMS` content
 
 ### Release files
@@ -101,6 +101,7 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 | `gameweaver-<server\|woven\|update-helper>-<v>-<arch>.deb`, `.rpm` | packages; rpms carry an OpenPGP signature |
 | `gameweaver-<server\|woven>-<v>-<arch>-setup.exe` | NSIS setups (X.Y.Z releases and develop snapshots only) |
 | `gameweaver-verify-<v>-<target>[.exe]` | the four checkers the install scripts are stamped with |
+| `install.sh`, `install.ps1` | the stamped install scripts of the Woven bundle, byte for byte |
 | `woven-bundle.json`, `.minisig2` | the bundle manifest the server packages carry |
 | `manifest.json`, `.minisig2` | the update manifest (scope `release`) with generic registry URLs |
 | `manifest-github.json`, `.minisig2` | the same manifest with GitHub URLs; not in `0.1.0` and develop snapshots |
@@ -194,8 +195,8 @@ The release is named `Gameweaver v<version>`, on GitLab and on GitHub. Its descr
 
 | Prefix | Files | Link type |
 | --- | --- | --- |
-| `Linux:` | tarballs, `.deb`, `.rpm` | package |
-| `Windows:` | zips, setup programs | package |
+| `Linux:` | tarballs, `.deb`, `.rpm`, `install.sh` | package |
+| `Windows:` | zips, setup programs, `install.ps1` | package |
 | `Checksums and signatures:` | `SHA256SUMS`, `manifest.json`, `manifest-github.json`, `woven-bundle.json`, their `.minisig2`, `RPM-GPG-KEY-gameweaver`, the four checkers | other |
 | `SBOM:`, `Provenance:`, `Changelog:` | `*.cdx.json`, `*-metadata.json`, `CHANGELOG.md` | other |
 | `Docker image:` | `image-digest.txt`, and a link named after `<image>:<version>` to the project's container registry | image |

@@ -12,7 +12,8 @@
 # file; a registry that refuses duplicates (with and without the delete role); a dry run that
 # sends nothing; a main pipeline without VERSION; a develop snapshot; refused release directories
 # (bad checksum, a wrong address in either manifest, manifests that disagree, unsigned files, a name
-# GitHub changes); the two manifests make-manifest.sh writes; the cleanup of snapshots and pointer
+# GitHub changes); install scripts that are published as the bundle lists them, and missing or
+# different ones; the two manifests make-manifest.sh writes; the cleanup of snapshots and pointer
 # copies; the baked update URLs, the jobs that set them and the stamped download addresses, each
 # with its fallback, for a release, a dry run and a snapshot.
 # Exit: 0 every case passed; 1 a case failed.
@@ -182,6 +183,16 @@ curl -sS --fail --header "JOB-TOKEN: $STUB_TOKEN" -o "$T/checker" "$checker_url"
 check "the checker downloads from gameweaver/<version>/gameweaver-verify-<version>-<target> with its SHA-256" \
     test "$(sha256sum <"$T/checker" | cut -d' ' -f1)" = "$(sha256sum <"$T/r1/gameweaver-verify-0.1.0-x86_64-unknown-linux-musl" | cut -d' ' -f1)"
 
+for name in install.sh install.ps1; do
+    curl -sS --fail --header "JOB-TOKEN: $STUB_TOKEN" -o "$T/script" \
+        "$STUB/api/v4/projects/7/packages/generic/gameweaver/0.1.0/$name" || true
+    check "$name downloads from gameweaver/<version> as the bundle lists it" \
+        test "$(sha256sum <"$T/script" | cut -d' ' -f1)" = "$(awk -v n="\"${name//./-}\":" '$1 == n' "$T/r1/woven-bundle.json" | grep -o '[0-9a-f]\{64\}')"
+    check "SHA256SUMS lists $name" grep -q "  $name\$" "$T/r1/SHA256SUMS"
+done
+check "the release links the install scripts by system" \
+    test "$(stub_state 's.releases[0].links.filter(l => ["Linux: install.sh", "Windows: install.ps1"].includes(l.name)).length')" = 2
+
 make_release "$T/r1b" 0.1.0 gameweaver b
 check "a different file under an existing version is refused" \
     fails_with immutable bash "$CI_DIR/upload-generic.sh" release "$T/r1b"
@@ -342,6 +353,24 @@ make_release "$T/bad" 0.1.0 gameweaver a 0
 cp "$T/good/manifest-github.json" "$T/bad/"
 check "0.1.0 with a GitHub manifest is refused" \
     fails_with "0.1.0 does not have" env GW_VERSION=0.1.0 bash "$CI_DIR/upload-generic.sh" --dry-run release "$T/bad"
+#endregion
+
+#region release install scripts
+scripts_checked() { # dir
+    # shellcheck disable=SC2016 # expanded by the inner shell
+    publish_lib 'check_release_scripts "$2" "$2/woven-bundle.json"' "$1"
+}
+check "the bundled install scripts pass" quiet scripts_checked "$T/good"
+for name in install.sh install.ps1; do
+    bad_copy
+    printf 'changed\n' >>"$T/bad/$name"
+    check "a different $name fails" fails_with "$name is not the ${name//./-} of the Woven bundle" scripts_checked "$T/bad"
+    rm "$T/bad/$name"
+    check "a missing $name fails" fails_with "lacks $name" scripts_checked "$T/bad"
+done
+bad_copy
+change "$T/bad/woven-bundle.json" '/"install-ps1"/d'
+check "a bundle without the script entry fails" fails_with "lists no install-ps1" scripts_checked "$T/bad"
 #endregion
 
 #region make-manifest

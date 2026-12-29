@@ -34,11 +34,15 @@ Download into one folder:
 | Windows setup program | `gameweaver-<server or woven>-<X.Y.Z>-x86_64-setup.exe` or `-aarch64-setup.exe` |
 | `.deb` package | `gameweaver-<server or woven>-<X.Y.Z>-<amd64 or arm64>.deb` and `gameweaver-update-helper-<X.Y.Z>-<amd64 or arm64>.deb` |
 | `.rpm` package | `gameweaver-<server or woven>-<X.Y.Z>-<x86_64 or aarch64>.rpm` and `gameweaver-update-helper-<X.Y.Z>-<x86_64 or aarch64>.rpm` |
+| Install script, Linux or Windows | `install.sh` or `install.ps1` |
 
-A file from a GitHub release is also at this address:
+The install scripts download and check the release files themselves. Releases made before the scripts were published do not have them. Check a script like any other file before you run it.
+
+A file of a release is also at these addresses:
 
 ```text
 https://github.com/rwobig93/Gameweaver/releases/download/v<X.Y.Z>/<file>
+https://gitlab.wobig.tech/api/v4/projects/111/packages/generic/gameweaver/<X.Y.Z>/<file>
 ```
 
 ## Server container image

@@ -37,7 +37,14 @@ make_release() {
     printf 'zip %s %s\n' "$version" "$salt" >"$dir/gameweaver-server-$version-x86_64-pc-windows-msvc.zip"
     printf 'checker %s %s\n' "$version" "$salt" >"$dir/gameweaver-verify-$version-x86_64-unknown-linux-musl"
     printf 'checker %s %s\n' "$version" "$salt" >"$dir/gameweaver-verify-$version-x86_64-pc-windows-msvc.exe"
-    printf '{}\n' >"$dir/woven-bundle.json"
+    printf '#!/bin/sh\n# install %s %s\n' "$version" "$salt" >"$dir/install.sh"
+    printf '# install %s %s\r\n' "$version" "$salt" >"$dir/install.ps1"
+    : >"$T/entries"
+    for f in install.sh install.ps1; do
+        printf '%s %s %s %s\n' "${f//./-}" "$f" "$(sha256sum "$dir/$f" | cut -d' ' -f1)" "$(wc -c <"$dir/$f" | tr -d ' ')" >>"$T/entries"
+    done
+    # shellcheck disable=SC2016 # expanded by the inner shell
+    publish_lib 'write_manifest "$2" woven-bundle "$3" "$3" "" "$4"' "$dir/woven-bundle.json" "$version" "$T/entries"
     printf '{"bomFormat":"CycloneDX"}\n' >"$dir/sbom-web.cdx.json"
     printf '{}\n' >"$dir/server-linux-metadata.json"
     printf 'registry.example.test/group/gameweaver/server@sha256:%064d\n' 1 >"$dir/image-digest.txt"

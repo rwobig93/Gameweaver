@@ -15,11 +15,13 @@
 #
 # Copies: the server, Woven and update-helper packages (tarball, deb, rpm, zip and, for X.Y.Z
 # releases and develop snapshots, NSIS), woven-bundle.json and its signature, the four
-# gameweaver-verify-<version>-<target>[.exe] checkers, the SBOMs, the rpm signing public key as
-# RPM-GPG-KEY-gameweaver and the provenance metadata.
+# gameweaver-verify-<version>-<target>[.exe] checkers, the stamped install.sh and install.ps1, the
+# SBOMs, the rpm signing public key as RPM-GPG-KEY-gameweaver and the provenance metadata.
 #
 # Checks (any failure stops the job):
 #   - every expected package is present
+#   - the copied install.sh and install.ps1 have the SHA-256 the bundle manifest lists for them
+#     (check_release_scripts)
 #   - install.sh in every Woven and server tarball, and install.ps1 in every Woven and server zip,
 #     is byte-identical to the bundled copy, and the gw-verify next to it equals the bundled
 #     checker of that target
@@ -93,6 +95,8 @@ main() {
         [[ -f "$BUNDLE/$file" ]] || die "the bundle has no checker $file"
         cp "$BUNDLE/$file" "$OUT/"
     done
+    cp "$BUNDLE/install.sh" "$BUNDLE/install.ps1" "$OUT/"
+    check_release_scripts "$OUT" "$BUNDLE/woven-bundle.json"
     install -m 0644 keys/rpm-signing.asc "$OUT/RPM-GPG-KEY-gameweaver"
     if [[ -f image-digest.txt ]]; then
         cp image-digest.txt "$OUT/"

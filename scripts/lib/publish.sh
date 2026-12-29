@@ -122,6 +122,20 @@ check_release_names() { # version names
     done <<<"$2"
 }
 
+# The install scripts of a release directory are the ones the Woven bundle manifest lists: a server
+# puts the SHA-256 it has from that manifest into the commands that download them from the release.
+check_release_scripts() { # dir bundle-manifest
+    local key name expected
+    for name in install.sh install.ps1; do
+        key="${name//./-}"
+        expected="$(manifest_entries "$2" | awk -v k="$key" '$1 == k { print $3 }')"
+        [[ -n "$expected" ]] || die "$2 lists no $key"
+        [[ -f "$1/$name" ]] || die "$1 lacks $name"
+        [[ "$(sha256_of "$1/$name")" == "$expected" ]] || die "$1/$name is not the $key of the Woven bundle"
+    done
+    log_ok "install.sh and install.ps1 are those of the Woven bundle"
+}
+
 # Checks a release directory before anything is published:
 #   - every file name is one GitHub keeps
 #   - SHA256SUMS lists every file except itself and the signatures made after it, and matches
@@ -281,6 +295,8 @@ write_github_notes() { # notes out project
 release_link() { # file
     local file="$1"
     case "$file" in
+        install.sh) printf 'package Linux: %s' "$file" ;;
+        install.ps1) printf 'package Windows: %s' "$file" ;;
         gameweaver-verify-*)
             printf 'other Checksums and signatures: %s (signature checker the install scripts use)' "$file" ;;
         gameweaver-*-setup.exe | gameweaver-*.zip) printf 'package Windows: %s' "$file" ;;
