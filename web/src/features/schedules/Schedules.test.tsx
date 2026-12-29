@@ -62,7 +62,8 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("checks the form before it creates a schedule", async () => {
-		const user = userEvent.setup();
+		// Pasted, and no pause between keys in this file: typed key by key this ran out of time on a busy runner
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([]));
 		vi.spyOn(schedulesApi, "preview").mockResolvedValue({ tz: "UTC", next_runs: [] });
 		const create = vi.spyOn(schedulesApi, "create").mockResolvedValue(schedule());
@@ -77,7 +78,8 @@ describe("SchedulesPanel", () => {
 		expect(screen.getByText("Enter 0 to 60 minutes")).toBeInTheDocument();
 		await user.clear(screen.getByRole("textbox", { name: "Warn players (minutes ahead)" }));
 		await user.type(screen.getByRole("textbox", { name: "Warn players (minutes ahead)" }), "0");
-		await user.type(screen.getByRole("textbox", { name: "Name" }), "Nightly restart");
+		await user.click(screen.getByRole("textbox", { name: "Name" }));
+		await user.paste("Nightly restart");
 		expect(save).toBeEnabled();
 
 		await user.click(save);
@@ -89,7 +91,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("reports a run that is refused because the schedule is busy", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		const run = vi.spyOn(schedulesApi, "run").mockRejectedValue(new ApiError(409, "schedule_busy", "The schedule is already running", "r1"));
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
@@ -100,7 +102,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("starts a run and points to the activity tab", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		vi.spyOn(schedulesApi, "run").mockResolvedValue({
 			id: "run1",
@@ -138,7 +140,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("turns a schedule off and on with the whole schedule sent back", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		const replace = vi.spyOn(schedulesApi, "replace").mockResolvedValue(schedule({ enabled: false }));
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
@@ -147,7 +149,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("edits a schedule from its current values", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		vi.spyOn(schedulesApi, "preview").mockResolvedValue({ tz: "UTC", next_runs: ["2030-01-02T04:00:00Z"] });
 		const replace = vi.spyOn(schedulesApi, "replace").mockResolvedValue(schedule({ name: "Early restart" }));
@@ -164,7 +166,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("shows why the next runs cannot be worked out", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		vi.spyOn(schedulesApi, "preview").mockRejectedValue(new ApiError(400, "validation", "That is not a time zone", "r1"));
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
@@ -173,7 +175,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("asks before it deletes a schedule", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule()]));
 		const remove = vi.spyOn(schedulesApi, "remove").mockResolvedValue();
 		await renderWithApp(<SchedulesPanel serverId="s1" canEdit />);
@@ -185,7 +187,7 @@ describe("SchedulesPanel", () => {
 	});
 
 	it("lists the runs of a schedule and says when there are none", async () => {
-		const user = userEvent.setup();
+		const user = userEvent.setup({ delay: null });
 		vi.spyOn(schedulesApi, "list").mockResolvedValue(list([schedule(), schedule({ id: "sch2", name: "Log cleanup" })]));
 		vi.spyOn(schedulesApi, "runs").mockImplementation(async (_server, id) =>
 			id === "sch1"
