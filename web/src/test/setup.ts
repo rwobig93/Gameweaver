@@ -1,4 +1,8 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
+
+// The default of one second runs out when other builds keep the machine busy; a query still returns at once when it matches
+configure({ asyncUtilTimeout: 5_000 });
 
 // jsdom reports every query as matching; tests start from "no preference"
 window.matchMedia = (query: string): MediaQueryList =>
