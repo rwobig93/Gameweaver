@@ -342,12 +342,17 @@ impl Validate for ManualInstallPlan {
         {
             return Err(ValidationError::new("discovery.delay_secs", "out of range"));
         }
-        if !self.definition.is_object() {
-            return Err(ValidationError::new("definition", "not a JSON object"));
-        }
-        let len = serde_json::to_vec(&self.definition).map_or(usize::MAX, |b| b.len());
-        limits::count("definition", len, MAX_DEFINITION_BYTES)
+        validate_definition(&self.definition)
     }
+}
+
+/// Check the size of a resolved game definition. Its content is checked by who uses it.
+pub(crate) fn validate_definition(definition: &serde_json::Value) -> ValidationResult {
+    if !definition.is_object() {
+        return Err(ValidationError::new("definition", "not a JSON object"));
+    }
+    let len = serde_json::to_vec(definition).map_or(usize::MAX, |b| b.len());
+    limits::count("definition", len, MAX_DEFINITION_BYTES)
 }
 
 #[cfg(test)]

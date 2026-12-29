@@ -123,6 +123,7 @@ async fn insert_server(db: &Db, row: GameServerRow) {
 async fn insert_command(db: &Db, host: &str, server: &str, state: &str, updated_at: String) {
     let kind = CommandKind::ServerStart {
         server_id: Uuid::nil(),
+        profile: None,
     };
     let row = CommandRow {
         id: gw_db::new_id(),

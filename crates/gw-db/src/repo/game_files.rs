@@ -109,6 +109,12 @@ pub trait GameFileRepo: Send + Sync {
         &self,
         game_id: &str,
     ) -> impl Future<Output = Result<Option<VersionCheckRow>, DbError>> + Send;
+    /// [`Self::check`] inside `tx`.
+    fn check_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Option<VersionCheckRow>, DbError>> + Send;
     /// Insert or replace the configuration; the last check outcome is kept.
     fn put_check_in(
         &self,
@@ -344,6 +350,25 @@ impl GameFileRepo for SqlGameFileRepo {
                     .fetch_optional(&p.pool)
                     .await?
             }
+        })
+    }
+
+    async fn check_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> Result<Option<VersionCheckRow>, DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query_as(sql::CHECK)
+                    .bind(game_id)
+                    .fetch_optional($c)
+                    .await?
+            };
+        }
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
         })
     }
 

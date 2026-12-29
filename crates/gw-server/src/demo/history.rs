@@ -424,7 +424,10 @@ impl<'a> History<'a> {
                     server_id,
                     graceful_timeout_secs: 30,
                 },
-                _ => CommandKind::ServerStart { server_id },
+                _ => CommandKind::ServerStart {
+                    server_id,
+                    profile: None,
+                },
             };
             let at = self.clock.ago(minutes);
             let finished = self.clock.ago(minutes - 1);

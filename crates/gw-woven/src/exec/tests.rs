@@ -372,7 +372,10 @@ fn command(kind: CommandKind) -> Command {
 }
 
 fn start(server: Uuid) -> CommandKind {
-    CommandKind::ServerStart { server_id: server }
+    CommandKind::ServerStart {
+        server_id: server,
+        profile: None,
+    }
 }
 
 fn stop(server: Uuid) -> CommandKind {
@@ -1323,6 +1326,111 @@ mod port_commands {
             rig.result(ask.command_id).await.data,
             Some(ResultData::PortStatus { ports: Vec::new() })
         );
+        rig.stop().await;
+    }
+}
+
+/// Starts with a profile, over the real lifecycle handlers and a fake runtime.
+mod start_profile {
+    use gw_protocol::command::{ConfigFile, StartProfile};
+    use gw_protocol::launch::LaunchValue;
+
+    use super::*;
+    use crate::exec::handlers::lifecycle;
+    use crate::runtime::Runtime;
+    use crate::runtime::fake::FakeRuntime;
+
+    fn profile(arg: &str) -> StartProfile {
+        StartProfile {
+            definition: serde_json::json!({
+                "schema_version": 1,
+                "launch": [{ "key": "server", "executable": "bin/game", "args": [arg] }]
+            }),
+            files: vec![ConfigFile {
+                path: "server.cfg".into(),
+                content: format!("{arg} sentinel-secret").into(),
+                edit: None,
+            }],
+            values: vec![LaunchValue::new("rcon_password", "sentinel-secret")],
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stopped_server_takes_the_profile_and_a_running_one_keeps_its_own() {
+        let (dir, install) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let state = StateStore::open(dir.path(), crate::keystore::Principal::CurrentUser)
+            .await
+            .unwrap();
+        let fake = Arc::new(FakeRuntime::new());
+        let runtime = Arc::clone(&fake) as Arc<dyn Runtime>;
+        let mut registry = HandlerRegistry::new();
+        lifecycle::register(&mut registry, &state, &runtime, None);
+        let mut rig = Rig::on_state(dir, state, registry, fast()).await;
+        rig.connect(false).await;
+        let id = Uuid::new_v4();
+        rig.add_server(id).await;
+        let mut server = rig
+            .state
+            .servers
+            .get(&id.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        install
+            .path()
+            .to_str()
+            .unwrap()
+            .clone_into(&mut server.install_dir);
+        rig.state.servers.upsert(&server).await.unwrap();
+        let config = || std::fs::read_to_string(install.path().join("server.cfg")).unwrap();
+
+        let run = async |rig: &Rig, kind: CommandKind| {
+            let command = command(kind);
+            rig.send(&command).await;
+            rig.result(command.command_id).await
+        };
+        let start = |arg: &str| CommandKind::ServerStart {
+            server_id: id,
+            profile: Some(Box::new(profile(arg))),
+        };
+        let held = Some(ResultData::ProfileHeld);
+        let result = run(&rig, start("-one")).await;
+        assert_eq!(
+            (result.outcome, result.data),
+            (Outcome::Succeeded, held.clone())
+        );
+        assert_eq!((fake.starts(id), config().contains("-one")), (1, true));
+
+        // It runs: the same profile is held, and another one waits for the next start.
+        let result = run(&rig, start("-one")).await;
+        assert_eq!(
+            (result.outcome, result.data),
+            (Outcome::Succeeded, held.clone())
+        );
+        let result = run(&rig, start("-two")).await;
+        assert_eq!((result.outcome, result.data), (Outcome::Succeeded, None));
+        assert_eq!((fake.starts(id), config().contains("-one")), (1, true));
+
+        let restart = CommandKind::ServerRestart {
+            server_id: id,
+            graceful_timeout_secs: 1,
+            profile: Some(Box::new(profile("-two"))),
+        };
+        let result = run(&rig, restart).await;
+        assert_eq!((result.outcome, result.data), (Outcome::Succeeded, held));
+        assert_eq!((fake.starts(id), config().contains("-two")), (2, true));
+
+        for entry in std::fs::read_dir(rig.dir.path()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(
+                    !bytes.windows(15).any(|w| w == b"sentinel-secret"),
+                    "{} holds a value in plaintext",
+                    path.display()
+                );
+            }
+        }
         rig.stop().await;
     }
 }

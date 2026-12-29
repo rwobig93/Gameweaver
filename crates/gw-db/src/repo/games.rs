@@ -179,6 +179,12 @@ pub trait GameRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// One game; [`DbError::NotFound`] when the id is unknown.
     fn get(&self, id: &str) -> impl Future<Output = Result<GameRow, DbError>> + Send;
+    /// [`Self::get`] inside `tx`.
+    fn get_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<GameRow, DbError>> + Send;
     /// A page of games and the number of games matching the query.
     fn list(
         &self,
@@ -492,6 +498,13 @@ impl GameRepo for SqlGameRepo {
                     .await?
             }
             Db::Postgres(p) => sqlx::query_as(sql::GET).bind(id).fetch_one(&p.pool).await?,
+        })
+    }
+
+    async fn get_in(&self, tx: &mut Tx, id: &str) -> Result<GameRow, DbError> {
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => sqlx::query_as(sql::GET).bind(id).fetch_one(c).await?,
+            TxConn::Postgres(c) => sqlx::query_as(sql::GET).bind(id).fetch_one(c).await?,
         })
     }
 

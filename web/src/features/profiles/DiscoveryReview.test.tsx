@@ -22,6 +22,7 @@ function overview(overrides: Partial<DiscoveryOverview> = {}): DiscoveryOverview
 				truncated: false,
 				skipped: 0,
 				file_count: 3,
+				missing_programs: [],
 				executables: [
 					{ path: "GameServer.exe", confidence: 85, reasons: ["name contains `server`"], interpreter: null, suggested_key: "server" },
 					{ path: "Game.exe", confidence: 30, reasons: [], interpreter: null, suggested_key: "server" },
@@ -48,6 +49,7 @@ describe("DiscoveryReview", () => {
 			profile_kind: "default",
 			profile_version: 4,
 			launch: { key: "server", os: "windows", executable: "GameServer.exe", interpreter: null, args: ["-log"] },
+			program: null,
 			resources: [{ key: "cfg_config_server_ini", path: "Config/server.ini", content: "ini" }],
 		});
 		const accept = vi.spyOn(discoveryApi, "accept").mockResolvedValue();
@@ -82,6 +84,7 @@ describe("DiscoveryReview", () => {
 			profile_kind: "default",
 			profile_version: 4,
 			launch: null,
+			program: null,
 			resources: [],
 		});
 		await renderWithApp(<DiscoveryReview gameId="g1" />);
@@ -104,6 +107,7 @@ describe("DiscoveryReview", () => {
 			profile_kind: "server",
 			profile_version: 7,
 			launch: null,
+			program: null,
 			resources: [],
 		});
 		const accept = vi.spyOn(discoveryApi, "accept").mockResolvedValue();

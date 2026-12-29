@@ -37,6 +37,7 @@ Woven (`gw-woven`) is the host service. This page maps its modules and covers lo
 | `src/exec/outbox_pump.rs` | `OutboxWriter` and the pump: ordered delivery, confirmation, `busy` hold and backoff, replay after a server restore |
 | `src/exec/handlers.rs` | `Handler`, `CommandContext` and the append-only `HandlerRegistry::builtin` list |
 | `src/exec/handlers/config_apply.rs` | the `config_apply` handler: confined, capped, atomic config writes, hashes and the ownership hand-back hook; see [Config apply](woven-content.md#config-apply) |
+| `src/exec/handlers/start_profile.rs` | the profile a start brings (definition, configuration files, launch values), applied together or put back; see [Start with a profile](protocol.md#start-with-a-profile) |
 | `src/exec/handlers/lifecycle.rs` | the `server_start`, `server_stop`, `server_restart` and `server_kill` handlers over the `Runtime`, registered by `Woven::connect` |
 | `src/exec/handlers/uninstall.rs` | the `server_uninstall` handler: stop, launch file and server directory removal, state cleanup; see [Uninstall](woven-content.md#uninstall) |
 | `src/inventory.rs` | the host inventory (OS, CPU, memory, disks, interfaces, Woven build and install kind), `inventory_refresh` handler |

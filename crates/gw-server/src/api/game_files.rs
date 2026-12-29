@@ -12,7 +12,7 @@ use axum::extract::{FromRequest, Multipart, Path, Request, State};
 use axum::http::{StatusCode, header};
 use gw_db::DbError;
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo, VersionCheckRow};
-use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, SqlGameRepo};
+use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, MANAGED_CATALOG, SqlGameRepo};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
@@ -21,6 +21,7 @@ use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
+use crate::catalog::follow::same_check;
 use crate::catalog::games::GameUsages;
 use crate::catalog::manual::MAX_UPLOAD_SETTING;
 use crate::catalog::manual::files::{
@@ -28,6 +29,7 @@ use crate::catalog::manual::files::{
     clean_version,
 };
 use crate::catalog::manual::version_check::{CheckReport, CheckSetup, Fetcher};
+use crate::catalog::profiles::entry_decides;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
@@ -712,7 +714,9 @@ async fn get_check(
 }
 
 /// Set up or replace the version check of a manual game. The URL, selectors and hosts are
-/// validated; nothing is fetched. Needs `game.manage`.
+/// validated; nothing is fetched. For a game that follows the catalog only `enabled` and
+/// `auto_fetch` can change; anything else is refused with 409 `game_linked`. Needs
+/// `game.manage`.
 #[utoipa::path(
     put,
     path = "/api/v1/games/{id}/version-check",
@@ -727,6 +731,7 @@ async fn get_check(
         Unauthorized,
         Forbidden,
         NotFound,
+        Conflict,
     ),
 )]
 async fn put_check(
@@ -739,6 +744,22 @@ async fn put_check(
     let game = find_manual(&state, &id).await?;
     let setup = body.validated().map_err(invalid)?;
     let db = state.db()?.clone();
+    let linked = SqlGameRepo::new(db.clone())
+        .manager(&game.id)
+        .await
+        .map_err(ApiError::internal)?;
+    if linked.managed_by == MANAGED_CATALOG {
+        let own = SqlGameFileRepo::new(db.clone())
+            .check(&game.id)
+            .await
+            .map_err(ApiError::internal)?;
+        let same = own
+            .as_ref()
+            .is_some_and(|row| same_check(row, &setup.allowed_download_hosts, &setup.config));
+        if !same {
+            return Err(entry_decides("what its version check fetches"));
+        }
+    }
     let row = setup.to_row(&game.id, authz.account_id(), &timestamp(now()));
     let (write, put) = (SqlGameFileRepo::new(db.clone()), row.clone());
     db.tx(move |tx| Box::pin(async move { write.put_check_in(tx, &put).await }))

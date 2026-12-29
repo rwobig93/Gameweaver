@@ -107,6 +107,9 @@ pub enum ResultData {
         #[serde(default)]
         skipped_total: u64,
     },
+    /// The host holds the profile a start or restart brought. A start that kept another one,
+    /// because the server was running, answers without data.
+    ProfileHeld,
     /// Configuration files that were written or deleted.
     ConfigApplied {
         /// SHA-256 over the per-file results (path and digest, sorted by path), lowercase hex.
@@ -514,7 +517,9 @@ impl Validate for ResultData {
                 limits::name("build_version", build_version)
             }
             Self::ModInstalled { version, .. } => limits::name("version", version),
-            Self::ModUninstalled { .. } | Self::PermissionsRepaired { .. } => Ok(()),
+            Self::ProfileHeld | Self::ModUninstalled { .. } | Self::PermissionsRepaired { .. } => {
+                Ok(())
+            }
             Self::DirListing { entries, .. } => crate::files::validate_entries(entries),
             Self::DiscoveryScan { files, .. } => {
                 limits::count("files", files.len(), crate::discovery::MAX_DISCOVERED_FILES)?;

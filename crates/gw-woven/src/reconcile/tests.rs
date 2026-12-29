@@ -569,6 +569,7 @@ async fn a_desired_state_change_from_the_server_applies_within_one_loop() {
             server_id: id,
             running: true,
             config_revision: 1,
+            start_pending: false,
         }],
         generation: 10,
     });
@@ -598,6 +599,60 @@ async fn a_desired_state_change_from_the_server_applies_within_one_loop() {
 }
 
 #[tokio::test]
+async fn a_start_the_server_announced_is_waited_for_and_not_for_ever() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_STOPPED, "stopped").await;
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    let wanted = |start_pending| {
+        [DesiredServer {
+            server_id: id,
+            running: true,
+            config_revision: 1,
+            start_pending,
+        }]
+    };
+    let sync = async |generation, start_pending| {
+        rig.reconciler
+            .apply_desired(&wanted(start_pending), generation)
+            .await
+            .unwrap();
+        rig.reconciler.pass().await.unwrap();
+        rig.runtime.starts(id)
+    };
+    assert_eq!(sync(10, true).await, 0, "the start brings a new profile");
+    rig.advance(START_EXPECTED_SECS - 1);
+    // Being told again does not make the wait longer.
+    assert_eq!(sync(11, true).await, 0);
+    rig.advance(1);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 1);
+
+    let other = server_id(2);
+    rig.server(other, DESIRED_RUNNING, "stopped").await;
+    let wanted = |start_pending| {
+        [DesiredServer {
+            server_id: other,
+            running: true,
+            config_revision: 1,
+            start_pending,
+        }]
+    };
+    rig.reconciler
+        .apply_desired(&wanted(true), 12)
+        .await
+        .unwrap();
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(other), 0);
+    rig.reconciler
+        .apply_desired(&wanted(false), 13)
+        .await
+        .unwrap();
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(other), 1, "the start does not come");
+}
+
+#[tokio::test]
 async fn an_older_sync_is_ignored_and_unknown_servers_are_skipped() {
     let rig = Rig::new().await;
     let id = server_id(1);
@@ -606,6 +661,7 @@ async fn an_older_sync_is_ignored_and_unknown_servers_are_skipped() {
         server_id: id,
         running,
         config_revision: 1,
+        start_pending: false,
     };
     let stranger = DesiredServer {
         server_id: server_id(9),
@@ -761,6 +817,7 @@ async fn a_host_reboot_does_not_restart_a_server_the_restart_limit_stopped() {
                 server_id: id,
                 running: true,
                 config_revision: 1,
+                start_pending: false,
             }],
             0,
         )
@@ -927,7 +984,10 @@ fn every_kind() -> Vec<CommandKind> {
             server_id: s,
             delete_data: false,
         },
-        CommandKind::ServerStart { server_id: s },
+        CommandKind::ServerStart {
+            server_id: s,
+            profile: None,
+        },
         CommandKind::ServerStop {
             server_id: s,
             graceful_timeout_secs: 1,
@@ -935,6 +995,7 @@ fn every_kind() -> Vec<CommandKind> {
         CommandKind::ServerRestart {
             server_id: s,
             graceful_timeout_secs: 1,
+            profile: None,
         },
         CommandKind::ServerKill { server_id: s },
         CommandKind::ConfigApply {

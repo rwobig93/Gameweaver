@@ -13,7 +13,6 @@ use serde_json::Value;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::auth::JsonBody;
-use super::builtins::builtins;
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
@@ -106,6 +105,9 @@ struct CatalogLinkView {
     servers_missing_ports: usize,
     /// Those of them the caller can see, at most 200.
     missing_ports: Vec<MissingPortsView>,
+    /// Where the game keeps its files somewhere else from now on; the files of existing servers
+    /// are not moved.
+    paths_changed: Vec<String>,
     /// Differences that are lost.
     not_moved: Vec<NotMovedView>,
 }
@@ -149,6 +151,7 @@ impl CatalogLinkView {
                     roles: m.roles,
                 })
                 .collect(),
+            paths_changed: outcome.paths_changed,
             not_moved: outcome
                 .not_moved
                 .into_iter()
@@ -210,7 +213,11 @@ async fn preview(
     Query(query): Query<PreviewQuery>,
 ) -> Result<Json<CatalogLinkView>, ApiError> {
     let game = find(&state, &id).await?;
-    let target = target_for(&builtins()?, &game, query.entry_id.as_deref())?;
+    let target = target_for(
+        &*state.current_catalog().await?,
+        &game,
+        query.entry_id.as_deref(),
+    )?;
     let outcome = links(&state)?
         .replace_default(
             &game,
@@ -263,7 +270,11 @@ async fn link(
     JsonBody(body): JsonBody<CatalogLinkRequest>,
 ) -> Result<Json<CatalogLinkView>, ApiError> {
     let game = find(&state, &id).await?;
-    let target = target_for(&builtins()?, &game, Some(&body.entry_id))?;
+    let target = target_for(
+        &*state.current_catalog().await?,
+        &game,
+        Some(&body.entry_id),
+    )?;
     let actor = authz.clone();
     let expected = body.default_version;
     let outcome = links(&state)?
@@ -288,6 +299,7 @@ async fn link(
         )
         .await?;
     state.rbac.cache.invalidate(&Invalidation::All);
+    state.game_images.request_run();
     state.auth.audit(
         AuditEvent::new("game.catalog_link", audit_actor(&authz))
             .target("game", &game.id)

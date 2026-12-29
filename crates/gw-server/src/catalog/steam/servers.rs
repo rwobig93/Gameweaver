@@ -50,7 +50,7 @@ impl KnownServer {
 
 /// Why a list was refused.
 #[derive(Debug, thiserror::Error)]
-#[error("the built-in list of Steam servers is unusable: {0}")]
+#[error("the list of Steam servers is unusable: {0}")]
 pub struct ServerListError(String);
 
 #[derive(Deserialize)]

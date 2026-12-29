@@ -35,7 +35,9 @@ pub use reconcile::{ReconcileRecord, ReconcileRepo};
 pub use runtime::{RuntimeKind, RuntimeRecord, RuntimeRepo, StepRef};
 pub use runtime_db::{HostBoot, HostBootRecord};
 pub use secrets::{Sealer, SecretsRepo};
-pub use servers::{InstalledRelease, NO_DEFINITION, ServerRecord, ServerRepo, SettingsRepo};
+pub use servers::{
+    InstalledRelease, NO_DEFINITION, ServerRecord, ServerRepo, SettingsRepo, start_profile_name,
+};
 
 /// File name of the database an update rollback restores.
 pub const WOVEN_DB_FILE: &str = "woven.db";

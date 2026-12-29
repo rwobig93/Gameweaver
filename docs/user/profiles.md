@@ -56,7 +56,7 @@ To change such a game:
 - For several servers, create a shared profile and pick it on each server
 - To edit the default profile itself, unlink the game. It then gets no more catalog updates
 
-Linking and unlinking work through the [API](#api). When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. The preview lists what cannot move, such as changed ports. Servers get the ports the catalog adds, if their host has free ones; the preview names the servers that need you to assign them
+Linking and unlinking work through the [API](#api). When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. Games that nobody edited are linked by themselves. A game you unlinked stays unlinked. The preview lists what cannot move, such as changed ports. Servers get the ports the catalog adds, if their host has free ones; the preview names the servers that need you to assign them
 
 ## Warnings
 
@@ -64,7 +64,9 @@ A profile page and the **Configuration** tab of a server list changes that do no
 
 ## When a server needs an update
 
-Another program, argument, environment variable, start step, file path, stop command, ready check or query reaches a server only when it is updated. Until then the server keeps running, and starting, with all of its previous settings, and its page says so
+Another program, argument, environment variable, start step, file path, stop command, ready check or query reaches a server at its next start, together with everything else that changed. Until then the server keeps running with all of its previous settings, and its page says so
+
+On a host with an older Woven a start is not enough, and the server keeps starting with its previous settings. [Update Woven](updates.md), or:
 
 1. Stop the server
 2. Choose **Update**
@@ -97,6 +99,8 @@ A game without a start step cannot start. After the first install, the host scan
 4. Choose **Review changes**, then **Add to default profile**
 
 For a game that follows the catalog, the suggestions go to the own profile of the scanned server
+
+The report also names a start step whose program is not in the folder. Through the API you can pick the right program for it: `program` with the `step` and the `path`
 
 **Dismiss** drops a report. Check the game's documentation for the arguments a dedicated server needs
 

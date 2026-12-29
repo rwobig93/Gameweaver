@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use gw_server::catalog::builtin::Builtins;
+use gw_server::catalog::collection::Catalog as GameCatalog;
 use gw_server::catalog::export::{Importer, RawBundle};
 use gw_server::catalog::games::ImagePolicy;
 use gw_server::catalog::profiles::ProfileRules;
@@ -100,8 +100,12 @@ fn set(entry: &mut Value, pointer: &str, value: Value) {
 #[test]
 fn the_built_in_entry_is_a_valid_catalog() {
     assert_eq!(Catalog::new().findings(), Vec::<String>::new());
-    let builtins = Builtins::load().unwrap();
-    let check = builtins.get("minecraft-java").unwrap().version_check();
+    let catalog = GameCatalog::built_in().unwrap();
+    let check = catalog
+        .get("minecraft-java")
+        .unwrap()
+        .version_check()
+        .unwrap();
     assert!(check.auto_fetch);
 }
 

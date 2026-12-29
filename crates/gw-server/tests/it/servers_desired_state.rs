@@ -36,6 +36,7 @@ fn desired(n: u128, running: bool) -> DesiredServer {
         server_id: Uuid::from_u128(n),
         running,
         config_revision: 1,
+        start_pending: false,
     }
 }
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fails when a dist build could carry test-only code: the gw-update / gw-verify `test-keys`
 # feature (test release keys), the gw-update `fuzzing` feature (unsigned manifest parser), the gw-server `demo` feature (seed data and
-# fake hosts) or the gw-server `test-support` feature (indexes unsigned Woven bundles).
+# fake hosts) or the gw-server `test-support` feature (indexes unsigned Woven bundles,
+# accepts other keys and addresses for the game catalog).
 #
 # Usage: scripts/ci/assert-release-features.sh [<gw-verify binary>...]
 #

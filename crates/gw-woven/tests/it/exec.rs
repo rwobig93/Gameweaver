@@ -217,7 +217,10 @@ fn is_connected(state: &ConnState) -> bool {
 }
 
 fn start(server: Uuid) -> CommandKind {
-    CommandKind::ServerStart { server_id: server }
+    CommandKind::ServerStart {
+        server_id: server,
+        profile: None,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

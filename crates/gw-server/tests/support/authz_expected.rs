@@ -677,6 +677,21 @@ pub static EXPECTED: &[Row] = &[
     ),
     route(
         Method::GET,
+        "/api/v1/catalog/status",
+        Need::Global(&["settings.manage"]),
+    ),
+    route(
+        Method::GET,
+        "/api/v1/catalog/updates",
+        Need::Global(&["game.manage"]),
+    ),
+    route(
+        Method::POST,
+        "/api/v1/games/{id}/catalog-update",
+        Need::Global(&["game.manage"]),
+    ),
+    route(
+        Method::GET,
         "/api/v1/profiles/{id}/export",
         Need::Scoped(&["profile.view"]),
     ),

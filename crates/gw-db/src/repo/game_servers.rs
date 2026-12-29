@@ -125,6 +125,8 @@ pub struct HeldPath {
 pub enum Delivery {
     /// The host has the definition.
     Succeeded,
+    /// The host has the definition with the configuration files and launch values.
+    Started,
     /// The command ended without success, or its record is gone. The host may have either.
     Failed,
     /// The host stopped reporting. It may have either, and its result may still come.
@@ -148,6 +150,11 @@ pub struct HostProfile {
     pub sent_profile_paths: Option<String>,
     /// The host got the server's configuration files or launch values at least once.
     pub host_configured: bool,
+    /// Hash of how the definition the host holds starts, stops and checks the game, whatever
+    /// layer said so; empty when it was never recorded.
+    pub host_definition_hash: String,
+    /// The same hash of the definition last handed to the host.
+    pub sent_definition_hash: String,
 }
 
 /// A definition on its way to a host.
@@ -155,6 +162,8 @@ pub struct HostProfile {
 pub struct SentProfile {
     /// Hash of its patches; empty for none.
     pub hash: String,
+    /// Hash of how it starts, stops and checks the game.
+    pub definition: String,
     /// Its paths.
     pub paths: Vec<HeldPath>,
     /// The paths to assume for what the host holds now, when they were never recorded.
@@ -207,6 +216,9 @@ impl HostProfile {
         if self.host_profile_hash != self.sent_profile_hash {
             HOST_PROFILE_UNKNOWN.clone_into(&mut self.host_profile_hash);
         }
+        if self.host_definition_hash != self.sent_definition_hash {
+            HOST_PROFILE_UNKNOWN.clone_into(&mut self.host_definition_hash);
+        }
         if let Some(mut paths) = paths_of(self.host_profile_paths.as_ref()) {
             merge(
                 &mut paths,
@@ -223,9 +235,16 @@ impl HostProfile {
             self.set_held(&sent.assumed);
         }
         if self.sent_profile_command_id.is_some() {
+            // Without a record of the definition, sending the same one again leaves no doubt.
+            let unrecorded = self.host_definition_hash.is_empty()
+                && self.sent_definition_hash == sent.definition;
             self.blur();
+            if unrecorded {
+                self.host_definition_hash.clear();
+            }
         }
         self.sent_profile_hash.clone_from(&sent.hash);
+        self.sent_definition_hash.clone_from(&sent.definition);
         self.sent_profile_paths = paths_text(&sent.paths);
         self.sent_profile_command_id = Some(command_id.to_owned());
     }
@@ -233,8 +252,11 @@ impl HostProfile {
     /// The command that carries the last definition ended as `delivery`.
     pub fn settle(&mut self, delivery: Delivery) {
         match delivery {
-            Delivery::Succeeded => {
+            Delivery::Succeeded | Delivery::Started => {
+                self.host_configured |= delivery == Delivery::Started;
                 self.host_profile_hash.clone_from(&self.sent_profile_hash);
+                self.host_definition_hash
+                    .clone_from(&self.sent_definition_hash);
                 self.host_profile_paths.clone_from(&self.sent_profile_paths);
             }
             Delivery::Failed | Delivery::Expired => self.blur(),
@@ -526,6 +548,11 @@ pub trait GameServerRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// The commands that carry a definition and whose result is not known.
     fn profiles_in_transit(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+    /// The servers of a host whose start or restart brings a definition and is not finished.
+    fn starts_in_transit(
+        &self,
+        host_id: &str,
+    ) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
     /// Delete a server; [`DbError::NotFound`] when unknown.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Ids of the games at least one server runs.
@@ -618,11 +645,11 @@ mod sql {
     pub const SET_SHARED: &str = "UPDATE game_servers SET shared_profile_id = $2, \
         updated_at = $3, version = version + 1 WHERE id = $1 AND shared_profile_id IS NULL";
     pub const HOST_PROFILE: &str = "SELECT host_profile_hash, sent_profile_hash, \
-        sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured \
-        FROM game_servers WHERE id = $1";
+        sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured, \
+        host_definition_hash, sent_definition_hash FROM game_servers WHERE id = $1";
     pub const HOST_PROFILE_PG: &str = "SELECT host_profile_hash, sent_profile_hash, \
-        sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured \
-        FROM game_servers WHERE id = $1 FOR UPDATE";
+        sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured, \
+        host_definition_hash, sent_definition_hash FROM game_servers WHERE id = $1 FOR UPDATE";
     pub const CONFIGURED_BY: &str = "UPDATE game_servers SET host_configured = TRUE \
         WHERE NOT host_configured AND id = (SELECT server_id FROM commands WHERE id = $1 \
         AND state = 'succeeded' AND kind IN ('config_apply', 'launch_values_set'))";
@@ -632,11 +659,16 @@ mod sql {
         AND commands.kind IN ('config_apply', 'launch_values_set'))";
     pub const SET_HOST_PROFILE: &str = "UPDATE game_servers SET host_profile_hash = $2, \
         sent_profile_hash = $3, sent_profile_command_id = $4, host_profile_paths = $5, \
-        sent_profile_paths = $6, host_configured = $7 WHERE id = $1";
+        sent_profile_paths = $6, host_configured = $7, host_definition_hash = $8, \
+        sent_definition_hash = $9 WHERE id = $1";
     pub const PROFILE_SENT_BY: &str =
         "SELECT id FROM game_servers WHERE sent_profile_command_id = $1";
     pub const PROFILES_IN_TRANSIT: &str = "SELECT sent_profile_command_id FROM game_servers \
         WHERE sent_profile_command_id IS NOT NULL ORDER BY sent_profile_command_id";
+    pub const STARTS_IN_TRANSIT: &str = "SELECT s.id FROM game_servers s \
+        JOIN commands c ON c.id = s.sent_profile_command_id WHERE s.host_id = $1 \
+        AND c.kind IN ('server_start', 'server_restart') \
+        AND c.state IN ('queued', 'dispatched', 'acked', 'running') ORDER BY s.id";
     pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1";
     pub const PLACEMENT_SQLITE: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
         FROM games g JOIN hosts h ON h.id = $2 WHERE g.id = $1";
@@ -968,6 +1000,8 @@ impl GameServerRepo for SqlGameServerRepo {
             .bind(&profile.host_profile_paths)
             .bind(&profile.sent_profile_paths)
             .bind(profile.host_configured)
+            .bind(&profile.host_definition_hash)
+            .bind(&profile.sent_definition_hash)
             .execute(c)
             .await?
             .rows_affected()))
@@ -1027,6 +1061,15 @@ impl GameServerRepo for SqlGameServerRepo {
         Ok(read!(&self.db, |pool| sqlx::query_scalar(
             sql::PROFILES_IN_TRANSIT
         )
+        .fetch_all(pool)
+        .await?))
+    }
+
+    async fn starts_in_transit(&self, host_id: &str) -> Result<Vec<String>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_scalar(
+            sql::STARTS_IN_TRANSIT
+        )
+        .bind(host_id)
         .fetch_all(pool)
         .await?))
     }

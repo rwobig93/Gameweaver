@@ -7,6 +7,7 @@
 pub mod api_tokens;
 pub mod audit;
 pub mod backups;
+pub mod catalog;
 pub mod commands;
 pub mod currency;
 pub mod discovery_reports;

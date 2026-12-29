@@ -31,11 +31,18 @@ impl ServerService {
         })
     }
 
-    async fn launch_kind_of(&self, row: &GameServerRow) -> Result<CommandKind, ApiError> {
-        let values = ConfigBuilder::new(Arc::clone(&self.secrets), 0)
+    /// The values `row` is launched with now.
+    pub(super) async fn launch_values_of(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<Vec<LaunchValue>, ApiError> {
+        ConfigBuilder::new(Arc::clone(&self.secrets), 0)
             .launch_values(row)
-            .await?;
-        Self::launch_kind(row, values)
+            .await
+    }
+
+    async fn launch_kind_of(&self, row: &GameServerRow) -> Result<CommandKind, ApiError> {
+        Self::launch_kind(row, self.launch_values_of(row).await?)
     }
 
     /// The prepared `launch_values_set` for `row`, to be stored in a transaction with the

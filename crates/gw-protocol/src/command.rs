@@ -111,6 +111,11 @@ pub enum CommandKind {
     ServerStart {
         /// The server.
         server_id: Uuid,
+        /// What to start it from. Only for a Woven that announces
+        /// [`crate::envelope::capability::START_PROFILE`]: an older one ignores it. A server
+        /// that runs already keeps what it runs with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<Box<StartProfile>>,
     },
     /// Stop a game server gracefully, then forcefully after the timeout.
     ServerStop {
@@ -125,6 +130,10 @@ pub enum CommandKind {
         server_id: Uuid,
         /// Seconds to wait for a clean exit.
         graceful_timeout_secs: u32,
+        /// What to start it from, as in `server_start`. It is applied between the stop and the
+        /// start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<Box<StartProfile>>,
     },
     /// Kill a game server's processes immediately.
     ServerKill {
@@ -423,7 +432,7 @@ impl CommandKind {
             Self::ServerInstall { server_id, .. }
             | Self::ServerUpdate { server_id, .. }
             | Self::ServerUninstall { server_id, .. }
-            | Self::ServerStart { server_id }
+            | Self::ServerStart { server_id, .. }
             | Self::ServerStop { server_id, .. }
             | Self::ServerRestart { server_id, .. }
             | Self::ServerKill { server_id }
@@ -473,21 +482,54 @@ impl CommandKind {
             Self::ConsoleInput { line, .. } => vec![line],
             Self::RconCommand { command, .. } => vec![command],
             Self::SteamGuardCode { code, .. } => vec![code],
-            Self::ConfigApply { files, .. } => {
-                let mut fields = Vec::new();
-                for file in files {
-                    fields.push(&mut file.content);
-                    if let Some(edit) = &mut file.edit {
-                        fields.extend(edit.items.iter_mut().map(|i| &mut i.value));
-                    }
-                }
-                fields
+            Self::ConfigApply { files, .. } => sensitive_in(files, &mut []),
+            Self::LaunchValuesSet { values, .. } => sensitive_in(&mut [], values),
+            Self::ServerStart {
+                profile: Some(profile),
+                ..
             }
-            Self::LaunchValuesSet { values, .. } => {
-                values.iter_mut().map(|v| &mut v.value).collect()
-            }
+            | Self::ServerRestart {
+                profile: Some(profile),
+                ..
+            } => sensitive_in(&mut profile.files, &mut profile.values),
             _ => Vec::new(),
         }
+    }
+}
+
+fn sensitive_in<'a>(
+    files: &'a mut [ConfigFile],
+    values: &'a mut [LaunchValue],
+) -> Vec<&'a mut Sensitive<String>> {
+    let mut fields = Vec::new();
+    for file in files {
+        fields.push(&mut file.content);
+        if let Some(edit) = &mut file.edit {
+            fields.extend(edit.items.iter_mut().map(|i| &mut i.value));
+        }
+    }
+    fields.extend(values.iter_mut().map(|v| &mut v.value));
+    fields
+}
+
+/// Everything a start needs besides the installed files. The parts belong together: Woven
+/// applies all of them or none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartProfile {
+    /// The resolved game definition, which Woven checks again. It replaces the one from the last
+    /// install, update or start.
+    pub definition: serde_json::Value,
+    /// Every configuration file, as in a full `config_apply`.
+    pub files: Vec<ConfigFile>,
+    /// The complete set of launch values, as in `launch_values_set`.
+    pub values: Vec<LaunchValue>,
+}
+
+impl Validate for StartProfile {
+    fn validate(&self) -> ValidationResult {
+        crate::install::validate_definition(&self.definition)?;
+        validate_config_files(&self.files)?;
+        validate_launch_values(&self.values)
     }
 }
 
@@ -633,6 +675,10 @@ pub struct DesiredServer {
     pub running: bool,
     /// Revision of the configuration it should have.
     pub config_revision: u64,
+    /// A start with a new profile is on its way, so Woven waits for it instead of starting the
+    /// server with what it has. An older Woven does not wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_pending: bool,
 }
 
 impl Validate for Command {
@@ -668,6 +714,15 @@ impl Validate for ConfigEdit {
     }
 }
 
+fn validate_config_files(files: &[ConfigFile]) -> ValidationResult {
+    limits::count("files", files.len(), MAX_CONFIG_FILES)?;
+    files.iter().try_for_each(|f| {
+        limits::path("files.path", &f.path)?;
+        limits::max_len("files.content", f.content.expose(), MAX_CONFIG_FILE_BYTES)?;
+        f.edit.as_ref().map_or(Ok(()), Validate::validate)
+    })
+}
+
 fn timeout(value: u32) -> ValidationResult {
     if value > MAX_GRACEFUL_TIMEOUT_SECS {
         return Err(ValidationError::new("graceful_timeout_secs", "too long"));
@@ -695,13 +750,19 @@ impl Validate for CommandKind {
             Self::ServerStop {
                 graceful_timeout_secs,
                 ..
-            }
-            | Self::ServerRestart {
-                graceful_timeout_secs,
-                ..
             } => timeout(*graceful_timeout_secs),
+            Self::ServerRestart {
+                graceful_timeout_secs,
+                profile,
+                ..
+            } => {
+                timeout(*graceful_timeout_secs)?;
+                profile.as_deref().map_or(Ok(()), Validate::validate)
+            }
+            Self::ServerStart { profile, .. } => {
+                profile.as_deref().map_or(Ok(()), Validate::validate)
+            }
             Self::ServerUninstall { .. }
-            | Self::ServerStart { .. }
             | Self::ServerKill { .. }
             | Self::BackupDelete { .. }
             | Self::InventoryRefresh
@@ -716,12 +777,7 @@ impl Validate for CommandKind {
                 if let ConfigScope::Resource { resource } = scope {
                     limits::name("resource", resource)?;
                 }
-                limits::count("files", files.len(), MAX_CONFIG_FILES)?;
-                files.iter().try_for_each(|f| {
-                    limits::path("files.path", &f.path)?;
-                    limits::max_len("files.content", f.content.expose(), MAX_CONFIG_FILE_BYTES)?;
-                    f.edit.as_ref().map_or(Ok(()), Validate::validate)
-                })
+                validate_config_files(files)
             }
             Self::ConsoleInput { line, step, .. } => {
                 crate::launch::validate_step("step", step.as_deref())?;

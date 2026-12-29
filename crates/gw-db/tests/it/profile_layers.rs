@@ -114,6 +114,7 @@ async fn sent(db: &Db, server: &str, command: &str, hash: &str) -> Result<(), Db
     let (server, command) = (server.to_owned(), command.to_owned());
     let sent = SentProfile {
         hash: hash.to_owned(),
+        definition: format!("def-{hash}"),
         paths: world(hash),
         assumed: world("before"),
     };
@@ -441,6 +442,49 @@ async fn a_host_has_what_its_last_finished_command_carried() {
         assert!(row.shared_profile_id.is_some());
         assert_eq!(row.version, 2);
         assert!(sent(&db, "nope", "c", "h").await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_brings_the_files_too_and_is_known_while_it_is_on_its_way() {
+    with_each_backend(|db, _| async move {
+        let (_, server, _) = seed(&db, "start").await;
+        let (_, elsewhere, _) = seed(&db, "elsewhere").await;
+        let repo = SqlGameServerRepo::new(db.clone());
+        let host = repo.get(&server).await.expect("server").host_id;
+        let on_its_way = async || repo.starts_in_transit(&host).await.expect("read");
+        for (n, (kind, state, counts)) in [
+            ("server_start", "queued", true),
+            ("server_restart", "running", true),
+            ("server_start", "succeeded", false),
+            ("server_update", "running", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for server in [&server, &elsewhere] {
+                let id = command(&db, server, kind, state).await;
+                sent(&db, server, &id, &format!("h{n}"))
+                    .await
+                    .expect("sent");
+            }
+            let found = on_its_way().await;
+            assert_eq!(found.len(), usize::from(counts), "{kind} {state}");
+            assert!(found.iter().all(|id| *id == server));
+            run(&db, "UPDATE commands SET state = 'succeeded'", &[])
+                .await
+                .expect("finished");
+        }
+        let id = command(&db, &server, "server_start", "succeeded").await;
+        sent(&db, &server, &id, "h9").await.expect("sent");
+        repo.profile_settled(&id, Delivery::Started)
+            .await
+            .expect("settled");
+        let host = repo.host_profile(&server).await.expect("read");
+        assert_eq!(host.host_profile_hash, "h9");
+        assert_eq!(host.host_definition_hash, "def-h9");
+        assert!(host.host_configured, "no later file or value is needed");
     })
     .await;
 }

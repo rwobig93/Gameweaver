@@ -263,6 +263,59 @@ fn entry(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_game_with_a_catalog_entry_follows_it_and_the_list_comes_from_the_catalog() {
+    use crate::catalog_source::{SERVER, VALHEIM, built_in, document};
+    use gw_db::repo::games::{GameManager, MANAGED_CATALOG};
+    use gw_server::catalog::collection::Catalog;
+    use gw_server::catalog::repo_sync::store::CatalogStore;
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        let dir = tempfile::tempdir().unwrap();
+        let one = built_in(1, &[document(VALHEIM)]);
+        let two: Vec<Entry> = SERVERS
+            .iter()
+            .filter(|(id, ..)| matches!(id, 101 | 896_660))
+            .copied()
+            .collect();
+        let whole = Catalog::new(
+            one.list().to_vec(),
+            Vec::new(),
+            Some(list(&two)),
+            one.edition().clone(),
+        );
+        let store = CatalogStore::new(dir.path()).with_build(SERVER, whole);
+        let steam = SteamCatalog::new(
+            db.clone(),
+            None,
+            Arc::new(EventBus::default()),
+            client(&mock).await,
+        )
+        .with_catalog(Some(Arc::new(store)));
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!((report.listed, report.imported), (2, 2), "{report}");
+
+        let games = SqlGameRepo::new(db.clone());
+        for game in all_games(&db).await {
+            let manager = games.manager(&game.id).await.unwrap();
+            let default = SqlProfileRepo::new(db.clone())
+                .default_for_game(&game.id)
+                .await
+                .unwrap()
+                .unwrap();
+            let definition = Definition::from_json(&default.definition_json).unwrap();
+            if game.slug == "valheim" {
+                assert_eq!(manager, GameManager::linked(MANAGED_CATALOG, "valheim"));
+                assert_eq!(definition.launch.len(), 2);
+            } else {
+                assert!(!manager.is_linked());
+                assert_eq!(definition.launch.len(), 0);
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_sync_adds_one_game_per_listed_server() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();

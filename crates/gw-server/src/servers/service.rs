@@ -26,7 +26,7 @@ use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, S
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError};
 use gw_gamedef::ProfileOverlay;
-use gw_protocol::command::{CommandKind, ConfigScope, DesiredServer};
+use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use uuid::Uuid;
@@ -37,7 +37,7 @@ use super::create::{
 };
 use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
-use super::host_profile::paths_on;
+use super::host_profile::{StartWith, definition_hash, paths_on};
 use super::install_plan;
 use super::limits::{ServerLimits, host_memory_bytes};
 use crate::app::AppState;
@@ -774,6 +774,7 @@ impl ServerService {
             created_at: at.clone(),
             updated_at: at,
         };
+        self.check_woven(&game.id, &host).await?;
         let (manual, profile) = {
             let layers = self.layers(&row).await?;
             let effective = layers.effective(&stored_overlay(&override_profile)?);
@@ -787,6 +788,7 @@ impl ServerService {
                 install_plan::manual_plan(&self.db, &game, &row, os, &effective).await?,
                 SentProfile {
                     hash: layers.process_hash(&effective),
+                    definition: definition_hash(&effective.resolved),
                     paths: paths_on(&effective.resolved.to_definition(), os),
                     assumed: Vec::new(),
                 },
@@ -927,6 +929,30 @@ impl ServerService {
         effective: &EffectiveConfig,
         revision: i64,
     ) -> Result<Option<PreparedCommand>, ApiError> {
+        let files = self.config_files(row, effective).await?;
+        if files.is_empty() {
+            return Ok(None);
+        }
+        let kind = CommandKind::ConfigApply {
+            server_id: server_uuid(&row.id)?,
+            scope: ConfigScope::Full,
+            revision: u64::try_from(revision).unwrap_or(0),
+            files,
+        };
+        Ok(Some(self.commands().prepare(NewCommand::new(
+            row.host_id.clone(),
+            kind,
+            actor,
+        ))?))
+    }
+
+    /// The configuration files of `row` at `effective`. Items without a value are logged by
+    /// name, never by value.
+    pub(super) async fn config_files(
+        &self,
+        row: &GameServerRow,
+        effective: &EffectiveConfig,
+    ) -> Result<Vec<ConfigFile>, ApiError> {
         let os = self.os_of(&row.host_id).await?;
         let max_bytes = self
             .settings
@@ -949,20 +975,7 @@ impl ServerService {
                 "a config item has no value and is left out"
             );
         }
-        if files.is_empty() {
-            return Ok(None);
-        }
-        let kind = CommandKind::ConfigApply {
-            server_id: server_uuid(&row.id)?,
-            scope: ConfigScope::Full,
-            revision: u64::try_from(revision).unwrap_or(0),
-            files,
-        };
-        Ok(Some(self.commands().prepare(NewCommand::new(
-            row.host_id.clone(),
-            kind,
-            actor,
-        ))?))
+        Ok(files)
     }
 
     /// The system host `id` runs; 409 `host_os_unknown` until it reported one.
@@ -977,10 +990,12 @@ impl ServerService {
     }
 
     /// The manual install plan of `row` with the record of the definition it carries, or
-    /// `None` when its game installs through Steam.
+    /// `None` when its game installs through Steam. `start_follows` says that a start with the
+    /// whole profile comes right after it.
     async fn install_plan(
         &self,
         row: &GameServerRow,
+        start_follows: bool,
     ) -> Result<Option<(gw_protocol::install::ManualInstallPlan, SentProfile)>, ApiError> {
         let game = self.game(&row.game_id).await?;
         let state = match self.host_state(row).await {
@@ -989,7 +1004,9 @@ impl ServerService {
             Err(_) if !install_plan::is_manual(&game) => return Ok(None),
             Err(error) => return Err(error),
         };
-        Self::check_replaceable(row, &state)?;
+        if !start_follows {
+            Self::check_replaceable(row, &state)?;
+        }
         if !install_plan::is_manual(&game) {
             return Ok(None);
         }
@@ -1061,13 +1078,23 @@ impl ServerService {
             ));
         }
         let server_id = server_uuid(&row.id)?;
+        let mut bundle = None;
         let current = if matches!(action, ServerAction::Start | ServerAction::Restart)
             && Self::has_files(row)
         {
-            self.config_for_start(row).await?
+            match self.profile_for_start(row).await? {
+                StartWith::Whole(whole) => {
+                    bundle = Some(whole);
+                    None
+                }
+                StartWith::Parts(effective) => Some(effective),
+                StartWith::Held => None,
+            }
         } else {
             None
         };
+        let (brought, mut sent) = bundle.map(|b| (b.profile, b.sent)).unzip();
+        let mut follow = None;
         // Prepared first so its id sorts before the action's: a server's commands run in id
         // order and the game must start with the configuration it will read. The host starts the
         // game with the values it holds, so they are brought up to date right before a start.
@@ -1079,7 +1106,6 @@ impl ServerService {
             ),
             None => (None, None),
         };
-        let mut sent = None;
         let kind = match action {
             ServerAction::Install => {
                 let (game, host) = (
@@ -1087,7 +1113,8 @@ impl ServerService {
                     self.host(&row.host_id).await?,
                 );
                 Systems::of(&game).check_host(&game.name, &host.os)?;
-                let (plan, profile) = self.install_plan(row).await?.unzip();
+                self.check_woven(&row.game_id, &host).await?;
+                let (plan, profile) = self.install_plan(row, false).await?.unzip();
                 sent = profile;
                 CommandKind::ServerInstall {
                     server_id,
@@ -1097,7 +1124,10 @@ impl ServerService {
                 }
             }
             ServerAction::Update { validate } => {
-                let (plan, profile) = self.install_plan(row).await?.unzip();
+                self.check_woven(&row.game_id, &self.host(&row.host_id).await?)
+                    .await?;
+                follow = self.start_after_update(row).await?;
+                let (plan, profile) = self.install_plan(row, follow.is_some()).await?.unzip();
                 sent = profile;
                 CommandKind::ServerUpdate {
                     server_id,
@@ -1110,7 +1140,10 @@ impl ServerService {
                 self.check_rollback(row).await?;
                 CommandKind::ServerRollback { server_id }
             }
-            ServerAction::Start => CommandKind::ServerStart { server_id },
+            ServerAction::Start => CommandKind::ServerStart {
+                server_id,
+                profile: brought,
+            },
             ServerAction::Stop => CommandKind::ServerStop {
                 server_id,
                 graceful_timeout_secs: self.stop_timeout(row).await,
@@ -1118,6 +1151,7 @@ impl ServerService {
             ServerAction::Restart => CommandKind::ServerRestart {
                 server_id,
                 graceful_timeout_secs: self.stop_timeout(row).await,
+                profile: brought,
             },
             ServerAction::Kill => CommandKind::ServerKill { server_id },
         };
@@ -1130,7 +1164,22 @@ impl ServerService {
         }
         let prepared =
             self.commands()
-                .prepare(NewCommand::new(row.host_id.clone(), kind, actor))?;
+                .prepare(NewCommand::new(row.host_id.clone(), kind, actor.clone()))?;
+        let start = match follow {
+            Some(bundle) => {
+                sent = Some(bundle.sent);
+                let kind = CommandKind::ServerStart {
+                    server_id,
+                    profile: Some(bundle.profile),
+                };
+                let host = row.host_id.clone();
+                Some(
+                    self.commands()
+                        .prepare(NewCommand::new(host, kind, actor))?,
+                )
+            }
+            None => None,
+        };
         let (repo, commands, insert, first, id, desired, at) = (
             self.repo.clone(),
             Arc::clone(self.commands()),
@@ -1140,7 +1189,7 @@ impl ServerService {
             action.desired(),
             timestamp(now()),
         );
-        let values = launch.clone();
+        let (values, last) = (launch.clone(), start.clone());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
@@ -1154,8 +1203,12 @@ impl ServerService {
                         commands.insert_in(tx, values).await?;
                     }
                     commands.insert_in(tx, &insert).await?;
+                    if let Some(last) = &last {
+                        commands.insert_in(tx, last).await?;
+                    }
                     if let Some(sent) = &sent {
-                        repo.profile_sent_in(tx, &id, &insert.row().id, sent)
+                        let carrier = last.as_ref().unwrap_or(&insert);
+                        repo.profile_sent_in(tx, &id, &carrier.row().id, sent)
                             .await?;
                     }
                     Ok(())
@@ -1170,7 +1223,10 @@ impl ServerService {
             self.commands().enqueued(values);
         }
         self.commands().enqueued(&prepared);
-        if action.desired().is_some() {
+        if let Some(start) = &start {
+            self.commands().enqueued(start);
+        }
+        if action.desired().is_some() || start.is_some() {
             self.desired_changed(&row.host_id).await;
             if let Ok(after) = self.repo.get(&row.id).await {
                 events::publish(&self.events, &after);
@@ -1827,6 +1883,7 @@ impl DesiredStateSource for ServerSources {
             let mut query = GameServerQuery::all();
             query.host_id = Some(host_id.to_owned());
             let rows = self.repo.list(&query).await?;
+            let starting = self.repo.starts_in_transit(host_id).await?;
             Ok(rows
                 .into_iter()
                 .filter_map(|row| {
@@ -1835,6 +1892,7 @@ impl DesiredStateSource for ServerSources {
                         running: row.desired_state == DESIRED_RUNNING
                             && row.delete_requested_at.is_none(),
                         config_revision: u64::try_from(row.config_revision).unwrap_or(0),
+                        start_pending: starting.contains(&row.id),
                     })
                 })
                 .collect())

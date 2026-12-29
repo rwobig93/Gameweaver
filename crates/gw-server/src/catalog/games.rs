@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use gw_db::DbError;
+use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 
 use super::{DEFAULT_IMAGE_HOSTS, IMAGE_HOSTS_SETTING};
 use crate::settings::Settings;
@@ -270,6 +271,32 @@ impl GameUsages {
             ids.extend(source.game_ids_with_servers().await?);
         }
         Ok(ids)
+    }
+}
+
+/// Every game, by name.
+pub async fn every_game(repo: &SqlGameRepo) -> Result<Vec<GameRow>, DbError> {
+    const PAGE: u64 = 500;
+    let mut games = Vec::new();
+    loop {
+        let (page, total) = repo
+            .list(&GameQuery {
+                q: None,
+                source_kind: None,
+                windows: false,
+                linux: false,
+                ids: None,
+                sort: GameSort::Name,
+                descending: false,
+                offset: games.len() as u64,
+                limit: PAGE,
+            })
+            .await?;
+        let done = page.is_empty();
+        games.extend(page);
+        if done || games.len() as u64 >= total {
+            return Ok(games);
+        }
     }
 }
 

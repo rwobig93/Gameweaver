@@ -1,0 +1,802 @@
+//! What a newer catalog entry does to the games that follow it, to their servers and to the
+//! hosts: which games are linked by themselves, what waits, and how a start brings the change.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use crate::authz::{Case, Relation, Who, World, authz_cases, case};
+use crate::catalog_source::{MINECRAFT, Publish, Source, built_in, document};
+use crate::harness::with_each_backend;
+use crate::profile_layers_api::{
+    ENTRY, GAME, LINK, admin, default_of, finish, insert_profile, insert_server, motd, profile_row,
+    send, setup, until,
+};
+use crate::woven_session::{FakeWoven, Identity, hello, serve, stop};
+
+use axum::http::{Method, StatusCode};
+use gw_db::Db;
+use gw_db::repo::catalog::{CatalogRepo, SqlCatalogRepo};
+use gw_db::repo::commands::{
+    CommandFilter, CommandRepo, CommandSort, CommandVisibility, SqlCommandRepo,
+};
+use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
+use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
+use gw_db::repo::games::{GameManager, GameRepo, MANAGED_CATALOG, MANAGED_UPSTREAM, SqlGameRepo};
+use gw_protocol::command::{CommandKind, StartProfile};
+use gw_protocol::envelope::{Body, capability};
+use gw_protocol::event::{CommandResult, Outcome, ResultData};
+use gw_server::catalog::repo_sync::apply::HeldReason;
+use serde_json::{Value, json};
+
+/// The default profile and version check as v0.1.0 and v0.2.0 added them.
+const RELEASED: &str = include_str!("../../src/catalog/released/minecraft-java-0.1.0.json");
+const UPDATE: &str = "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-update";
+const UPDATES: &str = "/api/v1/catalog/updates";
+const STATUS: &str = "/api/v1/catalog/status";
+
+fn plain() -> Value {
+    json!({ "schema_version": 1 })
+}
+
+fn released() -> Value {
+    document(RELEASED)["definition"].clone()
+}
+
+/// A server whose game has `default`, and the sync.
+async fn source(db: &Db, default: &Value) -> Source {
+    Source::new(setup(db, default).await).await
+}
+
+/// The same with the game linked to the entry of publish 1.
+async fn linked(db: &Db) -> Source {
+    let source = source(db, &released()).await;
+    source.publish("github", &Publish::new(1));
+    let report = source.run().await;
+    assert_eq!(report.applied.linked, 1, "{report}");
+    source
+}
+
+async fn manager(db: &Db) -> GameManager {
+    SqlGameRepo::new(db.clone()).manager(GAME).await.unwrap()
+}
+
+async fn server_row(db: &Db, id: &str) -> GameServerRow {
+    SqlGameServerRepo::new(db.clone()).get(id).await.unwrap()
+}
+
+async fn effective(world: &World, server: &str) -> Value {
+    let path = format!("/api/v1/servers/{server}/effective-config");
+    let (status, body) = admin(world)(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+/// The message of the day of `server` and the layer that sets it.
+async fn message(world: &World, server: &str) -> (String, String) {
+    let body = effective(world, server).await;
+    let items = body["resolved"]["resources"][2]["items"].clone();
+    let item = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["item"]["key"] == "motd")
+        .unwrap();
+    (
+        item["item"]["value"].as_str().unwrap().to_owned(),
+        item["provenance"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// Publish `sequence` with a changed Minecraft entry.
+fn changed(sequence: u64, change: impl FnOnce(&mut Value)) -> Publish {
+    Publish::new(sequence).edit(ENTRY, change)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_of_an_earlier_release_is_linked_and_its_servers_keep_every_setting() {
+    with_each_backend(|db, _| async move {
+        let source = source(&db, &released()).await;
+        let host = source.world.entities.host_own.clone();
+        let shared = insert_profile(&db, &profile_row("shared", &motd("shared"))).await;
+        let own = insert_server(&db, &host, &motd("own"), None).await;
+        let inherits = insert_server(&db, &host, &plain(), Some(&shared)).await;
+        let neither = insert_server(&db, &host, &plain(), None).await;
+        let servers = [&own, &inherits, &neither];
+        let mut before = Vec::new();
+        for id in servers {
+            let resolved = effective(&source.world, id).await["resolved"].clone();
+            before.push((server_row(&db, id).await, resolved));
+        }
+
+        source.publish("github", &Publish::new(1));
+        let report = source.run().await;
+        assert_eq!(
+            (report.applied.linked, report.applied.left),
+            (1, 0),
+            "{report}"
+        );
+        assert_eq!(
+            manager(&db).await,
+            GameManager::linked(MANAGED_CATALOG, ENTRY)
+        );
+        for (id, (row, resolved)) in servers.into_iter().zip(before) {
+            assert_eq!(server_row(&db, id).await, row);
+            assert_eq!(effective(&source.world, id).await["resolved"], resolved);
+        }
+        // What nobody filled in comes from the entry, and the name somebody chose stays.
+        let game = SqlGameRepo::new(db.clone()).get(GAME).await.unwrap();
+        assert_eq!(game.name, "Block Game");
+        assert!(game.description.contains("Mojang"));
+        let check = SqlGameFileRepo::new(db.clone()).check(GAME).await.unwrap();
+        assert!(check.is_some_and(|c| c.auto_fetch));
+        // A second run has nothing to do.
+        let report = source.run().await;
+        assert_eq!(report.applied.changed(), 0, "{report}");
+        assert_eq!(source.notices().await, Vec::<String>::new());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edited_game_is_taken_over_only_when_the_setting_says_so() {
+    with_each_backend(|db, _| async move {
+        let mut edited = released();
+        edited["resources"][2]["items"][2]["value"] = json!("edited");
+        let source = source(&db, &edited).await;
+        let host = source.world.entities.host_own.clone();
+        let server = insert_server(&db, &host, &plain(), None).await;
+        source.publish("github", &Publish::new(1));
+        let before = default_of(&db).await;
+        let report = source.run().await;
+        assert_eq!(
+            (report.applied.linked, report.applied.left),
+            (0, 1),
+            "{report}"
+        );
+        assert_eq!(default_of(&db).await, before);
+        assert!(!manager(&db).await.is_linked());
+
+        source.set("catalog.overwrite_edited", json!(true)).await;
+        let report = source.run().await;
+        assert_eq!(report.applied.linked, 1, "{report}");
+        // The edit lives on in a shared profile of the server.
+        assert!(server_row(&db, &server).await.shared_profile_id.is_some());
+        assert_eq!(
+            message(&source.world, &server).await,
+            ("edited".to_owned(), "shared_profile".to_owned())
+        );
+
+        // Somebody who unlinks a game means it.
+        let (status, _) = admin(&source.world)(Method::DELETE, LINK, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let report = source.run().await;
+        assert_eq!(
+            (report.applied.linked, report.applied.left),
+            (0, 1),
+            "{report}"
+        );
+        assert!(!manager(&db).await.is_linked());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_reaches_only_what_no_layer_sets() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let host = source.world.entities.host_own.clone();
+        let shared = insert_profile(&db, &profile_row("shared", &motd("shared"))).await;
+        let own = insert_server(&db, &host, &motd("own"), Some(&shared)).await;
+        let inherits = insert_server(&db, &host, &plain(), Some(&shared)).await;
+        let neither = insert_server(&db, &host, &plain(), None).await;
+        source.publish(
+            "github",
+            &changed(2, |e| {
+                e["definition"]["resources"][2]["items"][2]["value"] = json!("catalog");
+                e["game"]["description"] = json!("New text");
+                e["game"]["name"] = json!("New name");
+            }),
+        );
+        let report = source.run().await;
+        assert_eq!(report.applied.updated, 1, "{report}");
+        for (server, value, layer) in [
+            (&own, "own", "server_override"),
+            (&inherits, "shared", "shared_profile"),
+            (&neither, "catalog", "game_default"),
+        ] {
+            assert_eq!(
+                message(&source.world, server).await,
+                (value.to_owned(), layer.to_owned())
+            );
+        }
+        let game = SqlGameRepo::new(db.clone()).get(GAME).await.unwrap();
+        assert_eq!(
+            (&*game.name, &*game.description),
+            ("Block Game", "New text")
+        );
+    })
+    .await;
+}
+
+/// The own profile of a server that only `eula.txt` as plain text allows.
+fn eula_text() -> Value {
+    json!({ "schema_version": 1, "resources": [{
+        "key": "eula", "items": [{ "path": "content", "value": "eula=true" }]
+    }] })
+}
+
+fn eula_as_ini(entry: &mut Value) {
+    let eula = &mut entry["definition"]["resources"][1];
+    eula["content"] = json!("ini");
+    eula["items"] = json!([{ "key": "eula", "value": "{{gw.eula_accepted}}" }]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_that_would_break_a_server_waits_and_is_told_once() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let host = world.entities.host_own.clone();
+        let breaks = insert_server(&db, &host, &eula_text(), None).await;
+        insert_server(&db, &host, &plain(), None).await;
+        let before = default_of(&db).await;
+        source.publish("github", &changed(2, eula_as_ini));
+        for _ in 0..3 {
+            let report = source.run().await;
+            assert_eq!((report.applied.updated, report.applied.held.len()), (0, 1));
+            assert_eq!(report.applied.held[0].reason, HeldReason::NewIssues);
+        }
+        assert_eq!(default_of(&db).await, before, "the old entry stays whole");
+        assert_eq!(effective(world, &breaks).await["issues"], json!([]));
+        assert_eq!(
+            source.notices().await,
+            ["A catalog update was not applied"],
+            "one notice for three runs"
+        );
+
+        let (status, waiting) = admin(world)(Method::GET, UPDATES, None).await;
+        assert_eq!(status, StatusCode::OK, "{waiting}");
+        assert_eq!(waiting[0]["game_id"], GAME);
+        assert_eq!(waiting[0]["reason"], "new_issues");
+        assert_eq!(waiting[0]["details"].as_array().unwrap().len(), 1);
+        assert_eq!(waiting[0]["details"][0]["server_id"], json!(breaks));
+        // It cannot be accepted, only fixed.
+        let accept = json!({ "digest": waiting[0]["digest"] });
+        let (status, refused) = admin(world)(Method::POST, UPDATE, Some(accept)).await;
+        assert_eq!(
+            (status, &refused["code"]),
+            (StatusCode::CONFLICT, &json!("catalog_update_held")),
+            "{refused}"
+        );
+
+        let path = format!("/api/v1/servers/{breaks}");
+        let fix = json!({ "expected_version": 1, "override": plain() });
+        let (status, body) = admin(world)(Method::PATCH, &path, Some(fix)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let report = source.run().await;
+        assert_eq!((report.applied.updated, report.applied.held.len()), (1, 0));
+        let (_, waiting) = admin(world)(Method::GET, UPDATES, None).await;
+        assert_eq!(waiting, json!([]));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_that_moves_files_waits_until_somebody_accepts_it() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let host = world.entities.host_own.clone();
+        let server = insert_server(&db, &host, &plain(), None).await;
+        let moves = |world: &'static str| {
+            move |entry: &mut Value| {
+                for path in ["path_linux", "path_windows"] {
+                    entry["definition"]["resources"][4][path] = json!(world);
+                    entry["definition"]["resources"][5][path] = json!(world);
+                }
+            }
+        };
+        source.publish("github", &changed(2, moves("data/world")));
+        let report = source.run().await;
+        assert_eq!(report.applied.held[0].reason, HeldReason::PathsChanged);
+        let digest = report.applied.held[0].digest.clone();
+        let old = json!({ "digest": "0".repeat(64) });
+        let (status, _) = admin(world)(Method::POST, UPDATE, Some(old)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "another version of the entry");
+        assert_eq!(
+            effective(world, &server).await["resolved"]["resources"][4]["path_linux"],
+            "world"
+        );
+
+        let accept = json!({ "digest": digest });
+        let (status, body) = admin(world)(Method::POST, UPDATE, Some(accept)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(
+            effective(world, &server).await["resolved"]["resources"][4]["path_linux"],
+            "data/world"
+        );
+        let report = source.run().await;
+        assert_eq!(
+            (report.applied.changed(), report.applied.held.len()),
+            (0, 0)
+        );
+
+        // The next one that moves files asks again.
+        source.publish("github", &changed(3, moves("other/world")));
+        assert_eq!(source.run().await.applied.held.len(), 1);
+        assert_eq!(source.notices().await.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn servers_get_the_ports_an_update_adds_or_it_waits() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let host = world.entities.host_own.clone();
+        let ranges = async |text: &str| {
+            let path = format!("/api/v1/hosts/{host}");
+            let body = json!({ "port_ranges": text });
+            let (status, body) = admin(world)(Method::PATCH, &path, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        };
+        ranges("27015").await;
+        let one = insert_server(&db, &host, &plain(), None).await;
+        let two = insert_server(&db, &host, &plain(), None).await;
+        source.publish(
+            "github",
+            &changed(2, |e| {
+                let ports = &mut e["definition"]["ports"]["ports"];
+                ports
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({ "role": "query", "protocol": "udp" }));
+            }),
+        );
+        let report = source.run().await;
+        assert_eq!(report.applied.held[0].reason, HeldReason::MissingPorts);
+        assert_eq!(report.applied.held[0].details.len(), 1);
+        for id in [&one, &two] {
+            assert_eq!(server_row(&db, id).await.query_port, None, "all or none");
+        }
+
+        ranges("27015-27016").await;
+        let report = source.run().await;
+        assert_eq!(report.applied.updated, 1, "{report}");
+        let mut ports = Vec::new();
+        for id in [&one, &two] {
+            ports.push(server_row(&db, id).await.query_port);
+        }
+        ports.sort_unstable();
+        assert_eq!(ports, [Some(27_015), Some(27_016)]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_of_the_upstream_is_not_touched_and_both_jobs_go_side_by_side() {
+    use gw_server::catalog::export::{Importer, RawBundle};
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let bundle = |name: &str| {
+            json!({ "format": "gameweaver-catalog", "schema_version": 1,
+                "generated_at": "2020-01-01T00:00:00.000Z", "source_instance": "test", "games": [
+                { "slug": "valheim", "name": name, "source_kind": "steam", "steam_app_id": 892_970,
+                  "steam_server_app_id": 896_660, "metadata": { "supports_linux": true },
+                  "default_profile": { "schema_version": 1 } },
+                { "slug": ENTRY, "name": "Taken", "source_kind": "manual",
+                  "metadata": { "supports_linux": true },
+                  "default_profile": { "schema_version": 1 } }
+            ] })
+        };
+        let import = async |name: &str| {
+            let bundle = RawBundle::parse(bundle(name).to_string().as_bytes(), 1 << 20).unwrap();
+            Importer::from_settings(db.clone(), None, false)
+                .upstream()
+                .import(bundle, false)
+                .await
+                .unwrap()
+        };
+        let report = import("Theirs").await;
+        assert_eq!(
+            (report.new.len(), report.rejected.len()),
+            (1, 1),
+            "{report:?}"
+        );
+        let games = SqlGameRepo::new(db.clone());
+        let theirs = async || {
+            let all = games.linked().await.unwrap();
+            all.into_iter()
+                .find(|(_, m)| m.managed_by == MANAGED_UPSTREAM)
+                .unwrap()
+                .0
+        };
+        let id = theirs().await;
+        // An untouched, empty game with an entry is not linked while the upstream manages it.
+        source.publish(
+            "github",
+            &changed(2, |e| e["game"]["genres"] = json!(["Sandbox"])),
+        );
+        let report = source.run().await;
+        assert_eq!(
+            (report.applied.linked, report.applied.updated),
+            (0, 1),
+            "{report}"
+        );
+        assert_eq!(theirs().await, id);
+        assert_eq!(import("Newer").await.updated.len(), 1);
+        assert_eq!(games.get(&id).await.unwrap().name, "Newer");
+        assert_eq!(games.get(GAME).await.unwrap().name, "Block Game");
+    })
+    .await;
+}
+
+/// A host whose Woven takes a whole profile with a start, or an older one.
+struct Host {
+    woven: FakeWoven,
+    handle: gw_server::woven::listener::ListenerHandle,
+    id: String,
+}
+
+impl Host {
+    async fn connect(world: &World, version: &str, whole: bool) -> Self {
+        let (port, handle) = serve(world).await;
+        let identity = Identity::enroll(world, 44).await;
+        let mut greeting = hello(version);
+        if whole {
+            greeting
+                .capabilities
+                .push(capability::START_PROFILE.to_owned());
+        }
+        let woven = FakeWoven::connect(port, &identity, greeting).await;
+        let id = identity.host_id.clone();
+        for _ in 0..200 {
+            use gw_db::repo::hosts::{HostRepo, HostTelemetryRepo, SqlHostRepo};
+            let repo = SqlHostRepo::new(world.db().clone());
+            if repo.get(&id).await.unwrap().woven_version == version
+                && (!whole || repo.telemetry(&id).await.unwrap().capabilities != "[]")
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        Self { woven, handle, id }
+    }
+
+    async fn close(self, world: &World) {
+        self.woven.close().await;
+        stop(world, self.handle).await;
+    }
+
+    /// The next start and what was sent before it.
+    async fn start(&mut self, world: &World, server: &str) -> (Vec<CommandKind>, CommandKind) {
+        let path = format!("/api/v1/servers/{server}/start");
+        let (status, body) = admin(world)(Method::POST, &path, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let mut before = Vec::new();
+        loop {
+            let command = self.woven.command().await;
+            let id = command.command_id;
+            match &command.kind {
+                CommandKind::DesiredStateSync { .. } => finish(&mut self.woven, id).await,
+                CommandKind::ServerStart { profile, .. } => {
+                    self.woven.ack(id).await;
+                    let data = profile.is_some().then_some(ResultData::ProfileHeld);
+                    let result = CommandResult {
+                        command_id: id,
+                        outcome: Outcome::Succeeded,
+                        data,
+                    };
+                    self.woven.send(Body::Result(result)).await;
+                    return (before, command.kind);
+                }
+                _ => {
+                    finish(&mut self.woven, id).await;
+                    before.push(command.kind);
+                }
+            }
+        }
+    }
+}
+
+fn profile_in(kind: &CommandKind) -> Option<&StartProfile> {
+    match kind {
+        CommandKind::ServerStart { profile, .. } => profile.as_deref(),
+        _ => None,
+    }
+}
+
+/// The entry with another way to start and stop, and a file that goes with it.
+fn other_process(entry: &mut Value) {
+    entry["definition"]["launch"][0]["args"] = json!(["--nogui", "--world-dir", "."]);
+    entry["definition"]["stop"]["command"] = json!("end");
+    entry["definition"]["resources"][2]["items"][2]["value"] = json!("catalog");
+}
+
+async fn wait_until_current(world: &World, server: &str) {
+    for _ in 0..200 {
+        let config = effective(world, server).await;
+        if config["update_needed"] == false && config["applies_at_start"] == false {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    panic!("the host never got the current profile");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_brings_a_changed_launch_and_stop_with_the_files() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let mut host = Host::connect(world, "0.3.0", true).await;
+        let server = insert_server(&db, &host.id, &plain(), None).await;
+        source.publish("github", &changed(2, other_process));
+        assert_eq!(source.run().await.applied.updated, 1);
+        let config = effective(world, &server).await;
+        assert_eq!(config["update_needed"], false, "{config}");
+        assert_eq!(config["applies_at_start"], true, "{config}");
+
+        let (before, start) = host.start(world, &server).await;
+        assert!(
+            before.is_empty(),
+            "nothing goes ahead of the start: {before:?}"
+        );
+        let profile = profile_in(&start).expect("the whole profile");
+        assert_eq!(
+            profile.definition["launch"][0]["args"],
+            json!(["--nogui", "--world-dir", "."])
+        );
+        assert_eq!(profile.definition["stop"]["command"], "end");
+        assert!(
+            serde_json::to_string(&profile.files)
+                .unwrap()
+                .contains("catalog")
+        );
+        wait_until_current(world, &server).await;
+        host.close(world).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_woven_gets_no_part_of_a_changed_process() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let mut host = Host::connect(world, "0.2.0", false).await;
+        let server = insert_server(&db, &host.id, &plain(), None).await;
+        source.publish("github", &changed(2, other_process));
+        assert_eq!(source.run().await.applied.updated, 1);
+        let config = effective(world, &server).await;
+        assert_eq!(config["update_needed"], true, "{config}");
+        assert_eq!(config["applies_at_start"], false, "{config}");
+
+        // It starts with what it has: neither the file nor the arguments.
+        let (before, start) = host.start(world, &server).await;
+        assert_eq!(before, [], "no file of the new profile");
+        assert!(profile_in(&start).is_none());
+
+        // An update brings the definition whole, and the next start the files.
+        let act = async |action: &str| {
+            let path = format!("/api/v1/servers/{server}/{action}");
+            let (status, body) = admin(world)(Method::POST, &path, None).await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{action}: {body}");
+        };
+        act("stop").await;
+        until(&mut host.woven, |k| {
+            matches!(k, CommandKind::ServerStop { .. })
+        })
+        .await;
+        act("update").await;
+        let sent = until(&mut host.woven, |k| {
+            matches!(k, CommandKind::ServerUpdate { .. })
+        })
+        .await;
+        let text = serde_json::to_string(&sent.last().unwrap().kind).unwrap();
+        assert!(text.contains("--world-dir"), "{text}");
+        wait_until_current(world, &server).await;
+        host.close(world).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_for_a_newer_woven_is_not_installed_on_an_older_one() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let host = Host::connect(world, "0.2.0", false).await;
+        let server = insert_server(&db, &host.id, &plain(), None).await;
+        let publish = changed(2, other_process);
+        let mut index = publish.index();
+        index.games[0].min_woven_version = "0.4.0".to_owned();
+        let files = publish.with_index(&index, &source.current);
+        source
+            .forge
+            .serve("github", crate::catalog_source::archive(&files));
+        source.run().await;
+        let row = SqlCatalogRepo::new(db.clone())
+            .game(GAME)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.min_woven_version, "0.4.0");
+
+        for action in ["update", "install"] {
+            let path = format!("/api/v1/servers/{server}/{action}");
+            let (status, body) = admin(world)(Method::POST, &path, None).await;
+            assert_eq!(
+                (status, &body["code"]),
+                (StatusCode::CONFLICT, &json!("woven_too_old")),
+                "{action}: {body}"
+            );
+        }
+        let body = json!({ "name": "New", "host_id": host.id, "game_id": GAME,
+            "eula_accepted": true, "max_players": 8, "memory_min_mb": 512, "memory_max_mb": 1024 });
+        let (status, body) = admin(world)(Method::POST, "/api/v1/servers", Some(body)).await;
+        assert_eq!(body["code"], "woven_too_old", "{status} {body}");
+        host.close(world).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_server_is_neither_restarted_nor_sent_anything() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let mut host = Host::connect(world, "0.3.0", true).await;
+        let server = insert_server(&db, &host.id, &plain(), None).await;
+        host.start(world, &server).await;
+        wait_until_current(world, &server).await;
+        let commands = async || {
+            SqlCommandRepo::new(db.clone())
+                .list(&CommandFilter {
+                    visibility: CommandVisibility {
+                        all_server_commands: true,
+                        servers: Vec::new(),
+                        server_hosts: Vec::new(),
+                        all_host_commands: true,
+                        hosts: Vec::new(),
+                    },
+                    server_id: Some(server.clone()),
+                    host_id: None,
+                    state: None,
+                    kind: None,
+                    q: None,
+                    sort: CommandSort::Created,
+                    descending: false,
+                    offset: 0,
+                    limit: 100,
+                })
+                .await
+                .unwrap()
+                .0
+                .len()
+        };
+        let (count, before) = (commands().await, server_row(&db, &server).await);
+        assert_eq!(before.desired_state, "running");
+        source.publish("github", &changed(2, other_process));
+        assert_eq!(source.run().await.applied.updated, 1);
+        assert_eq!(commands().await, count);
+        let after = server_row(&db, &server).await;
+        assert_eq!(after.desired_state, before.desired_state);
+        assert_eq!(after.version, before.version);
+        // Neither does the host get it with its desired state.
+        while let Some(command) = host
+            .woven
+            .command_within(std::time::Duration::from_millis(400))
+            .await
+        {
+            assert!(
+                matches!(command.kind, CommandKind::DesiredStateSync { .. }),
+                "{command:?}"
+            );
+            assert!(
+                !serde_json::to_string(&command.kind)
+                    .unwrap()
+                    .contains("--world-dir")
+            );
+        }
+        assert_eq!(effective(world, &server).await["applies_at_start"], true);
+        host.close(world).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upgrade_without_a_network_brings_its_built_in_entries() {
+    with_each_backend(|db, _| async move {
+        let mut source = linked(&db).await;
+        for name in ["github", "gitlab"] {
+            source.forge.fail(name, 503);
+        }
+        let mut entry = document(MINECRAFT);
+        other_process(&mut entry);
+        source.restart(built_in(9, &[entry]));
+        source.fails().await;
+        let default = document(&default_of(&db).await.definition_json);
+        assert_eq!(default["stop"]["command"], "end");
+        // An older one would take something back, so the accepted publish stands.
+        source.restart(built_in(0, &[document(MINECRAFT)]));
+        std::fs::remove_dir_all(source.world.app.dir.path().join("catalog")).unwrap();
+        source.fails().await;
+        let default = document(&default_of(&db).await.definition_json);
+        assert_eq!(default["stop"]["command"], "end");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn updates_name_only_the_servers_the_caller_can_see() {
+    with_each_backend(|db, _| async move {
+        let mut source = linked(&db).await;
+        let host = source.world.entities.host_own.clone();
+        insert_server(&db, &host, &eula_text(), None).await;
+        let verb = gw_server::rbac::catalog::Verb::GameManage;
+        source.world.add_user("curator", &[], &[verb]).await;
+        source.publish("github", &changed(2, eula_as_ini));
+        source.run().await;
+        let who = Who::Named("curator");
+        let (status, seen) = send(&source.world, who, Method::GET, UPDATES, None).await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        assert_eq!(seen[0]["details"], json!([]), "{seen}");
+        assert_eq!(seen[0]["hidden_servers"], 1);
+    })
+    .await;
+}
+
+fn some_digest(_: &crate::authz::Ctx) -> Value {
+    json!({ "digest": "0".repeat(64) })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn catalog_routes_allow_deny_and_hide() {
+    with_each_backend(|db, _| async move {
+        let source = source(&db, &released()).await;
+        let row = |method: Method, path: &'static str, who: Who, expect: StatusCode| -> Case {
+            case(method, path, who, Relation::Own, expect)
+        };
+        let mut cases = Vec::new();
+        for (who, status) in [
+            (Who::Anonymous, StatusCode::UNAUTHORIZED),
+            (Who::Disabled, StatusCode::UNAUTHORIZED),
+            (Who::Unrelated, StatusCode::FORBIDDEN),
+            (Who::Owner, StatusCode::FORBIDDEN),
+            (Who::Operator, StatusCode::FORBIDDEN),
+        ] {
+            cases.push(row(Method::GET, STATUS, who, status));
+            cases.push(row(Method::GET, UPDATES, who, status));
+            cases.push(row(Method::POST, UPDATE, who, status).with_body(some_digest));
+        }
+        cases.push(row(Method::GET, STATUS, Who::Admin, StatusCode::OK));
+        cases.push(row(Method::GET, UPDATES, Who::Admin, StatusCode::OK));
+        // Nothing waits, and an unknown game is not there.
+        cases.push(
+            row(Method::POST, UPDATE, Who::Admin, StatusCode::CONFLICT).with_body(some_digest),
+        );
+        cases.push(
+            case(
+                Method::POST,
+                "/api/v1/games/{server}/catalog-update",
+                Who::Admin,
+                Relation::Unknown,
+                StatusCode::NOT_FOUND,
+            )
+            .with_body(some_digest),
+        );
+        authz_cases(&source.world, &cases).await;
+
+        source.publish("github", &Publish::new(3));
+        source.run().await;
+        let (_, status) = admin(&source.world)(Method::GET, STATUS, None).await;
+        assert_eq!(status["status"], "current", "{status}");
+        assert_eq!(
+            (&status["sequence"], &status["games"]),
+            (&json!(3), &json!(2))
+        );
+        assert_eq!(status["used_site"], "github");
+        assert_eq!(status["built_in"], false);
+    })
+    .await;
+}

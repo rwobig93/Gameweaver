@@ -127,6 +127,7 @@ repo_suite!(host_telemetry_repo_suite, |db: Db| async move {
             arch: "aarch64",
             woven_version: "0.2.0",
             failed_versions: "[\"0.1.5\"]",
+            capabilities: "[\"start_profile\"]",
         },
     )
     .await

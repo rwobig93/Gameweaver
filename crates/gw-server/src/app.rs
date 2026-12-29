@@ -22,6 +22,8 @@ use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use crate::api;
 use crate::audit::AuditSink;
 use crate::auth::{self, AuthState};
+use crate::catalog::collection::Catalog;
+use crate::catalog::repo_sync::store::{CatalogStore, Selection};
 use crate::client_ip::ClientIpResolver;
 use crate::config::ServerConfig;
 use crate::crypto::SecretStore;
@@ -94,6 +96,8 @@ pub struct AppState {
     pub updates: Option<Arc<crate::updates::UpdateService>>,
     /// The server's own copies of game images.
     pub game_images: Arc<crate::catalog::images::GameImages>,
+    /// The copies of the game catalog.
+    pub catalog: Arc<CatalogStore>,
 }
 
 impl AppState {
@@ -102,6 +106,7 @@ impl AppState {
         let client_ip = ClientIpResolver::new(config.http.trusted_proxies.clone());
         let spa = SpaAssets::new(config.http.web_dir.as_deref());
         let auth = AuthState::new(&config);
+        let catalog = CatalogStore::new(&config.paths.data_dir);
         let game_images = crate::catalog::images::GameImages::new(&config.paths.data_dir);
         Self {
             auth: Arc::new(auth),
@@ -124,6 +129,7 @@ impl AppState {
             ip_filter: Arc::default(),
             updates: None,
             game_images: Arc::new(game_images),
+            catalog: Arc::new(catalog),
         }
     }
 
@@ -218,6 +224,21 @@ impl AppState {
         self.settings
             .as_deref()
             .ok_or_else(|| ApiError::internal(anyhow::anyhow!("no runtime settings are attached")))
+    }
+
+    /// Use `store` for the copies of the game catalog.
+    #[must_use]
+    pub fn with_catalog(mut self, store: Arc<CatalogStore>) -> Self {
+        self.catalog = store;
+        self
+    }
+
+    /// The game catalog in use. Needs no network.
+    pub async fn current_catalog(&self) -> Result<Arc<Catalog>, ApiError> {
+        self.catalog
+            .current(&Selection::of(self.settings.as_deref()))
+            .await
+            .map_err(ApiError::internal)
     }
 
     /// The email service, or an internal error when the state was built without one.

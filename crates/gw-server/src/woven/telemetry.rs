@@ -330,6 +330,8 @@ impl Telemetry {
         let hello = &presence.hello;
         let failed =
             serde_json::to_string(&hello.failed_versions).unwrap_or_else(|_| "[]".to_owned());
+        let capabilities =
+            serde_json::to_string(&hello.capabilities).unwrap_or_else(|_| "[]".to_owned());
         SqlHostRepo::new(self.db.clone())
             .set_hello(
                 host_id,
@@ -338,6 +340,7 @@ impl Telemetry {
                     arch: clip(&hello.arch, MAX_OS),
                     woven_version: clip(&hello.woven_version, MAX_VERSION),
                     failed_versions: &failed,
+                    capabilities: &capabilities,
                 },
             )
             .await

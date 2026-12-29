@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use super::art::Scene;
 use super::clock::DemoClock;
 use crate::auth::hex;
-use crate::catalog::builtin::Builtins;
+use crate::catalog::collection::Catalog;
 use crate::catalog::images::{GameImages, ImageKind};
 use crate::catalog::profiles::ProfileRules;
 
@@ -310,8 +310,8 @@ pub(super) async fn insert(
         clock,
         images: GameImages::new(data_dir),
     };
-    let builtins = Builtins::load().context("cannot load the built-in games")?;
-    let minecraft = builtins
+    let catalog = Catalog::built_in().context("cannot load the built-in games")?;
+    let minecraft = catalog
         .get(BUILTIN.slug)
         .context("the Minecraft definition is missing")?;
     let info = minecraft.info();

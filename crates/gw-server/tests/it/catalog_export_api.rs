@@ -469,13 +469,14 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-struct Signer {
+/// Signs like minisign with a throwaway key.
+pub(crate) struct Signer {
     pair: Ed25519KeyPair,
     id: [u8; 8],
 }
 
 impl Signer {
-    fn new(id: u8) -> Self {
+    pub(crate) fn new(id: u8) -> Self {
         let rng = SystemRandom::new();
         let pair = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
         Self {
@@ -484,7 +485,7 @@ impl Signer {
         }
     }
 
-    fn public_key(&self) -> String {
+    pub(crate) fn public_key(&self) -> String {
         let mut raw = b"Ed".to_vec();
         raw.extend_from_slice(&self.id);
         raw.extend_from_slice(self.pair.public_key().as_ref());
@@ -492,7 +493,7 @@ impl Signer {
     }
 
     /// A minisign signature file in the legacy format, which signs the message itself.
-    fn sign(&self, body: &[u8]) -> String {
+    pub(crate) fn sign(&self, body: &[u8]) -> String {
         let sig = self.pair.sign(body);
         let mut raw = b"Ed".to_vec();
         raw.extend_from_slice(&self.id);

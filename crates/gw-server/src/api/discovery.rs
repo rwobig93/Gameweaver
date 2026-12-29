@@ -16,7 +16,7 @@ use gw_db::repo::discovery_reports::{
     DiscoveryReportRepo, DiscoveryReportRow, STATE_ACCEPTED, STATE_DISMISSED, STATE_PENDING,
     SqlDiscoveryReportRepo,
 };
-use gw_db::repo::game_servers::GameServerRow;
+use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_gamedef::{ContentType, Definition, Os};
@@ -32,8 +32,8 @@ use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
 use crate::catalog::discovery::{
-    ApplyError, Choices, ConfigChoice, LaunchChoice, Scanned, analyze, apply, as_overlay, files_of,
-    launch_missing_for, os_of,
+    ApplyError, Choices, ConfigChoice, LaunchChoice, ProgramChoice, Scanned, analyze, apply,
+    as_overlay, files_of, launch_missing_for, missing_programs, os_of,
 };
 use crate::catalog::profiles::{
     ProfileLayers, ProfileRules, authorize_overlay, game_linked, stored_overlay,
@@ -116,6 +116,15 @@ pub struct ConfigView {
     suggested_key: String,
 }
 
+/// A launch step whose program the scan did not find.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MissingProgramView {
+    /// The launch step's key.
+    step: String,
+    /// The program it names.
+    path: String,
+}
+
 /// One discovery report.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ReportView {
@@ -143,6 +152,9 @@ pub struct ReportView {
     executables: Vec<ExecutableView>,
     /// Configuration suggestions, best first; empty for a decided report.
     configs: Vec<ConfigView>,
+    /// Launch steps of the scanned server whose program is not among its files; one of the
+    /// executables can replace it. Empty for a decided and for a truncated report.
+    missing_programs: Vec<MissingProgramView>,
 }
 
 /// What discovery knows about a game.
@@ -196,7 +208,54 @@ fn interpreter_name(interpreter: gw_gamedef::Interpreter) -> String {
         .unwrap_or_default()
 }
 
-fn report_view(game: &GameRow, row: &DiscoveryReportRow) -> ReportView {
+/// The launch steps of the server `row` is about, or else of `default`, without a program.
+async fn missing_of(
+    state: &AppState,
+    row: &DiscoveryReportRow,
+    default: Option<&Definition>,
+) -> Result<Vec<MissingProgramView>, ApiError> {
+    let (true, false, Some(os)) = (
+        row.state == STATE_PENDING,
+        row.truncated,
+        os_of(&row.host_os),
+    ) else {
+        return Ok(Vec::new());
+    };
+    let mut own = None;
+    if let (Some(id), Some(servers)) = (&row.server_id, &state.servers) {
+        match SqlGameServerRepo::new(state.db()?.clone()).get(id).await {
+            Ok(server) => {
+                own = servers
+                    .effective_config(&server)
+                    .await
+                    .ok()
+                    .map(|effective| effective.resolved.to_definition());
+            }
+            Err(DbError::NotFound) => {}
+            Err(e) => return Err(ApiError::internal(e)),
+        }
+    }
+    let Some(definition) = own.as_ref().or(default) else {
+        return Ok(Vec::new());
+    };
+    let scanned = Scanned {
+        files: files_of(row),
+        os,
+    };
+    Ok(missing_programs(definition, &scanned)
+        .into_iter()
+        .map(|m| MissingProgramView {
+            step: m.step,
+            path: m.path,
+        })
+        .collect())
+}
+
+fn report_view(
+    game: &GameRow,
+    row: &DiscoveryReportRow,
+    missing_programs: Vec<MissingProgramView>,
+) -> ReportView {
     let files = files_of(row);
     let pending = row.state == STATE_PENDING;
     let suggestions = match (pending, os_of(&row.host_os)) {
@@ -236,6 +295,7 @@ fn report_view(game: &GameRow, row: &DiscoveryReportRow) -> ReportView {
                 suggested_key: c.suggested_key,
             })
             .collect(),
+        missing_programs,
     }
 }
 
@@ -290,22 +350,29 @@ async fn overview(
 ) -> Result<Json<DiscoveryOverview>, ApiError> {
     let game = find_game(&state, &id).await?;
     let default = default_profile(&state, &game.id).await?;
-    let missing = match &default {
-        Some(row) => Definition::from_json(&row.definition_json)
-            .map(|d| launch_missing_for(&d, game.supports_windows, game.supports_linux))
-            .map_err(|e| ApiError::internal(anyhow::anyhow!("stored default profile: {e}")))?,
-        None => Vec::new(),
-    };
+    let definition = default
+        .as_ref()
+        .map(|row| Definition::from_json(&row.definition_json))
+        .transpose()
+        .map_err(|e| ApiError::internal(anyhow::anyhow!("stored default profile: {e}")))?;
+    let missing = definition
+        .as_ref()
+        .map_or_default(|d| launch_missing_for(d, game.supports_windows, game.supports_linux));
     let rows = SqlDiscoveryReportRepo::new(state.db()?.clone())
         .for_game(&game.id, None, REPORTS_LISTED)
         .await
         .map_err(ApiError::internal)?;
+    let mut reports = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let missing = missing_of(&state, row, definition.as_ref()).await?;
+        reports.push(report_view(&game, row, missing));
+    }
     Ok(Json(DiscoveryOverview {
         game_id: game.id.clone(),
         default_profile_id: default.as_ref().map(|p| p.id.clone()),
         default_profile_version: default.as_ref().map(|p| p.version),
         launch_missing_for: missing.into_iter().map(str::to_owned).collect(),
-        reports: rows.iter().map(|r| report_view(&game, r)).collect(),
+        reports,
     }))
 }
 
@@ -410,6 +477,16 @@ pub struct LaunchBody {
     args: Vec<String>,
 }
 
+/// A found program to put in the place of a missing one.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProgramBody {
+    /// The launch step, one of the report's `missing_programs`.
+    step: String,
+    /// A suggested executable of the report.
+    path: String,
+}
+
 /// A configuration resource to add.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -430,6 +507,9 @@ pub struct ChoicesBody {
     /// The launch step to add.
     #[serde(default)]
     launch: Option<LaunchBody>,
+    /// The program to put in the place of a missing one.
+    #[serde(default)]
+    program: Option<ProgramBody>,
     /// The configuration resources to add.
     #[serde(default)]
     configs: Vec<ConfigBody>,
@@ -469,6 +549,10 @@ impl ChoicesBody {
                 key: l.key.clone(),
                 args: l.args.clone(),
             }),
+            program: self.program.as_ref().map(|p| ProgramChoice {
+                step: p.step.clone(),
+                path: p.path.clone(),
+            }),
             configs,
         })
     }
@@ -501,6 +585,17 @@ pub struct ResourceDiff {
     content: String,
 }
 
+/// A launch step that gets another program.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProgramDiff {
+    /// Step key.
+    step: String,
+    /// The program that is missing.
+    before: String,
+    /// The one to start instead.
+    after: String,
+}
+
 /// What accepting would add to a profile.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DiscoveryDiff {
@@ -513,6 +608,9 @@ pub struct DiscoveryDiff {
     /// The launch step to add.
     #[schema(required = true)]
     launch: Option<LaunchDiff>,
+    /// The program to replace.
+    #[schema(required = true)]
+    program: Option<ProgramDiff>,
     /// The resources to add.
     resources: Vec<ResourceDiff>,
 }
@@ -664,7 +762,18 @@ fn diff_of(planned: &Planned) -> DiscoveryDiff {
             args: s.args.iter().map(|a| a.as_str().to_owned()).collect(),
         })
         .next();
+    let program = before
+        .launch
+        .iter()
+        .zip(&planned.next.launch)
+        .find(|(was, is)| was.executable != is.executable)
+        .map(|(was, is)| ProgramDiff {
+            step: is.key.clone(),
+            before: was.executable.clone(),
+            after: is.executable.clone(),
+        });
     DiscoveryDiff {
+        program,
         profile_id: planned.target.id.clone(),
         profile_kind: planned.target.kind.clone(),
         profile_version: planned.target.version,

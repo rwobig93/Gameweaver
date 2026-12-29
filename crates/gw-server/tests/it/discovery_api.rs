@@ -489,6 +489,116 @@ async fn a_finished_install_is_scanned_and_the_scan_becomes_a_pending_report() {
 }
 
 /// The id of the next command whose kind `want` accepts; others are acknowledged and finished.
+/// A catalog entry for the test game whose Linux program has `program` as its name.
+fn untested_entry(program: &str) -> Value {
+    json!({
+        "id": "space-game",
+        "game": { "slug": "space-game", "name": "Space Game", "description": "A test game",
+            "supports_windows": true, "supports_linux": true,
+            "store_url": "https://store.steampowered.com/app/4000731/",
+            "developers": ["Someone"], "publishers": ["Someone"], "genres": ["Action"] },
+        "steam_app_id": 4_000_731, "steam_server_app_id": 4_000_732,
+        "tested": [],
+        "definition": { "schema_version": 1, "launch": [
+            { "key": "windows", "os": "windows", "executable": "SpaceGameServer.exe" },
+            { "key": "linux", "os": "linux", "executable": program, "args": ["-batch"] }
+        ] }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_program_of_an_untested_entry_is_found_and_replaced() {
+    use crate::catalog_source::{SERVER, built_in};
+    use gw_server::catalog::repo_sync::store::CatalogStore;
+    with_each_backend(|db, _| async move {
+        let (mut world, _) = setup(db.clone()).await;
+        let entry = untested_entry("old_server.x86_64");
+        let store =
+            CatalogStore::new(world.app.dir.path()).with_build(SERVER, built_in(1, &[entry]));
+        world.app.state.catalog = std::sync::Arc::new(store);
+        gw_server::catalog::discovery::start(&world.app.state).unwrap();
+        let link = format!("/api/v1/games/{GAME}/catalog-link");
+        let body = json!({ "entry_id": "space-game", "default_version": 1 });
+        let (status, linked) = send(&world, Method::POST, &link, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{linked}");
+
+        let (port, handle) = serve(&world).await;
+        let identity = Identity::enroll(&world, 45).await;
+        let mut woven = FakeWoven::connect(port, &identity, hello("0.1.0")).await;
+        let body = json!({ "name": "Fresh", "host_id": identity.host_id, "game_id": GAME });
+        let (status, created) = send(&world, Method::POST, "/api/v1/servers", Some(body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+        let server_id = created["server"]["id"].as_str().unwrap().to_owned();
+        let install = next_command(&mut woven, |k| {
+            matches!(k, CommandKind::ServerInstall { .. })
+        })
+        .await;
+        woven.ack(install).await;
+        woven.result(install, Outcome::Succeeded).await;
+        // The entry has a launch step, but nobody ran it yet.
+        next_command(&mut woven, |k| {
+            matches!(k, CommandKind::DiscoveryScan { .. })
+        })
+        .await;
+
+        let report = seed_report(&db, Some(&server_id), "linux").await;
+        let (_, view) = send(&world, Method::GET, OVERVIEW, None).await;
+        let shown = view["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == json!(report))
+            .unwrap();
+        assert_eq!(
+            shown["missing_programs"],
+            json!([{ "step": "linux", "path": "old_server.x86_64" }]),
+            "{shown}"
+        );
+        let base = format!("{OVERVIEW}/{report}");
+        let pick = |step: &str, path: &str| json!({ "program": { "step": step, "path": path } });
+        for (bad, status) in [
+            (pick("linux", "/bin/sh"), StatusCode::BAD_REQUEST),
+            (
+                pick("windows", "spacegame_server.x86_64"),
+                StatusCode::CONFLICT,
+            ),
+        ] {
+            let reply = send(&world, Method::POST, &format!("{base}/preview"), Some(bad)).await;
+            assert_eq!(reply.0, status, "{}", reply.1);
+        }
+        let mut good = pick("linux", "spacegame_server.x86_64");
+        let (status, diff) = send(
+            &world,
+            Method::POST,
+            &format!("{base}/preview"),
+            Some(good.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{diff}");
+        assert_eq!(
+            (&diff["profile_kind"], &diff["program"]["after"]),
+            (&json!("server"), &json!("spacegame_server.x86_64"))
+        );
+        good["expected_version"] = diff["profile_version"].clone();
+        let (status, done) =
+            send(&world, Method::POST, &format!("{base}/accept"), Some(good)).await;
+        assert_eq!(status, StatusCode::OK, "{done}");
+        let path = format!("/api/v1/servers/{server_id}/effective-config");
+        let (_, config) = send(&world, Method::GET, &path, None).await;
+        let step = &config["resolved"]["launch"][1]["step"];
+        assert_eq!(step["executable"], "spacegame_server.x86_64", "{config}");
+        assert_eq!(
+            step["args"],
+            json!(["-batch"]),
+            "the rest of the step stays"
+        );
+
+        woven.close().await;
+        stop(&world, handle).await;
+    })
+    .await;
+}
+
 async fn next_command(woven: &mut FakeWoven, want: fn(&CommandKind) -> bool) -> uuid::Uuid {
     loop {
         let command = woven.command().await;

@@ -144,6 +144,10 @@ impl ServerRepo {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        // An older definition must not come back with the next start.
+        if release.definition_json.is_some() {
+            forget_start_profile(&mut tx, server_id).await?;
+        }
         tx.commit().await?;
         Ok(changed > 0)
     }
@@ -165,6 +169,31 @@ impl ServerRepo {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        tx.commit().await?;
+        Ok(changed > 0)
+    }
+
+    /// Record that the profile a start brought is in place and forget that it was under way.
+    pub async fn set_profile(
+        &self,
+        server_id: &str,
+        definition_json: &str,
+        config_hash: &str,
+        now: i64,
+    ) -> Result<bool, StateError> {
+        let mut tx = self.pool.begin().await?;
+        let changed = sqlx::query(
+            "UPDATE servers SET definition_json = ?2, config_hash = ?3, updated_at = ?4 \
+             WHERE server_id = ?1",
+        )
+        .bind(server_id)
+        .bind(definition_json)
+        .bind(config_hash)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        forget_start_profile(&mut tx, server_id).await?;
         tx.commit().await?;
         Ok(changed > 0)
     }
@@ -251,9 +280,26 @@ impl ServerRepo {
             .bind(crate::runtime::launch_values::secret_name(server_id))
             .execute(&mut *tx)
             .await?;
+        forget_start_profile(&mut tx, server_id).await?;
         tx.commit().await?;
         Ok(removed > 0)
     }
+}
+
+/// The `local_secrets` name of the profile that is being applied to `server_id`.
+pub fn start_profile_name(server_id: &str) -> String {
+    format!("start-profile/{server_id}")
+}
+
+async fn forget_start_profile(
+    conn: &mut sqlx::SqliteConnection,
+    server_id: &str,
+) -> Result<(), StateError> {
+    sqlx::query("DELETE FROM local_secrets WHERE name = ?1")
+        .bind(start_profile_name(server_id))
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Small key-value settings.

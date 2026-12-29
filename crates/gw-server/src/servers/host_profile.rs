@@ -15,26 +15,42 @@
 //! install or update as well, but no configuration file goes with them, so the files are not
 //! held back and a server that has such a patch does not ask for an update.
 //!
-//! An install or update that did not succeed leaves it open which definition the host has. The
-//! server cannot be started then until another one succeeds. The paths of the definitions are
+//! A Woven that announces [`capability::START_PROFILE`] gets the definition, the files and the
+//! values together with every start instead, and applies all of them or none. There the current
+//! profile waits for the next start only, and it does not matter what the host holds.
+//!
+//! The hash of the patches says nothing about a change of the game default, which a catalog
+//! update makes. So the server also remembers a hash of how the whole definition starts, stops
+//! and checks the game ([`definition_hash`]). Once that is known, it and the paths decide.
+//!
+//! An install or update that did not succeed leaves it open which definition the host has. An
+//! older Woven cannot start the server then until another one succeeds. The paths of the definitions are
 //! kept next to the hash, because a backup has to find the files where the host has them.
 
 use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
-use gw_db::repo::commands::{self as states, CommandRepo};
+use gw_db::repo::catalog::{CatalogRepo, SqlCatalogRepo};
+use gw_db::repo::commands::{self as states, CommandRepo, CommandRow};
 use gw_db::repo::game_servers::{
     DESIRED_RUNNING, Delivery, GameServerRepo, GameServerRow, HOST_PROFILE_UNKNOWN, HeldPath,
     HostProfile, SentProfile,
 };
+use gw_db::repo::hosts::{HostRow, HostTelemetryRepo, SqlHostRepo};
 use gw_gamedef::backup::BackupSpec;
 use gw_gamedef::{Definition, Layer, Os, Resolved, StepDefinition};
+use gw_protocol::command::StartProfile;
+use gw_protocol::envelope::capability;
+use gw_protocol::event::ResultData;
+use gw_protocol::limits::{MAX_FRAME_BYTES, Validate};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::ServerService;
+use super::config::host_os;
 use super::service::coded;
 use crate::auth::hex;
+use crate::catalog::collection::satisfies;
 use crate::catalog::profiles::{EffectiveConfig, ProfileLayers};
 use crate::error::ApiError;
 
@@ -109,6 +125,30 @@ pub fn process_hash(game_default: &Definition, resolved: &Resolved) -> String {
     hex(&Sha256::digest(Value::Array(parts).to_string()))
 }
 
+/// Hash of how `resolved` starts, stops and checks the game, whatever layer says so. It leaves
+/// out what [`process_hash`] leaves out.
+pub fn definition_hash(resolved: &Resolved) -> String {
+    let steps: Vec<Value> = resolved
+        .launch
+        .iter()
+        .map(|step| {
+            let mut define = StepDefinition::of(&step.step);
+            for option in &mut define.options {
+                option.enabled = false;
+            }
+            json!([step.step.key, define])
+        })
+        .collect();
+    let parts = json!([
+        steps,
+        resolved.stop.method,
+        resolved.stop.command,
+        resolved.readiness.checks,
+        resolved.query,
+    ]);
+    hex(&Sha256::digest(parts.to_string()))
+}
+
 /// The paths of `definition` on `os`.
 pub fn paths_on(definition: &Definition, os: Os) -> Vec<HeldPath> {
     let included = BackupSpec::resources(definition.backup.as_ref(), definition);
@@ -149,6 +189,44 @@ impl ProfileLayers {
     }
 }
 
+/// Room for the rest of the message that carries a start.
+const FRAME_RESERVE: usize = 16 * 1024;
+/// The code of a start that failed before anything of its profile was in place.
+const PROFILE_NOT_APPLIED: &str = "profile_not_applied";
+
+/// A whole profile for a start and the record of handing it over.
+#[derive(Debug)]
+pub(super) struct Bundle {
+    /// What the host gets.
+    pub(super) profile: Box<StartProfile>,
+    /// What to remember.
+    pub(super) sent: SentProfile,
+}
+
+/// What a start brings to the host.
+#[derive(Debug)]
+pub(super) enum StartWith {
+    /// The whole profile, inside the start.
+    Whole(Bundle),
+    /// The files and launch values of this configuration, sent before the start.
+    Parts(Box<EffectiveConfig>),
+    /// Nothing: the host keeps its older profile whole.
+    Held,
+}
+
+fn is_start(kind: &str) -> bool {
+    matches!(kind, "server_start" | "server_restart")
+}
+
+fn update_running() -> ApiError {
+    coded(
+        StatusCode::CONFLICT,
+        "profile_update_running",
+        "an install or update is bringing the server's new profile to its host; start the server \
+         when it is finished",
+    )
+}
+
 /// How the profile of a server and what its host holds compare.
 #[derive(Debug, Clone)]
 pub struct HostState {
@@ -158,24 +236,63 @@ pub struct HostState {
     pub effective: EffectiveConfig,
     /// Its hash.
     pub hash: String,
+    /// Its [`definition_hash`].
+    pub definition: String,
     /// What the host holds.
     pub host: HostProfile,
+    /// The system the host runs, once it reported one.
+    pub os: Option<Os>,
+    /// The host takes the whole profile with a start, and its Woven can run the definition.
+    pub starts_whole: bool,
 }
 
 impl HostState {
-    /// Whether the host waits for an install or update to get the current profile.
+    /// Whether the host holds an older profile: it waits for the next start when it takes the
+    /// whole profile with one, else for an install or update.
     pub fn update_needed(&self) -> bool {
-        self.hash != self.host.host_profile_hash || (self.in_transit() && !self.sent_is_current())
+        self.differs() || (self.in_transit() && !self.sent_is_current())
     }
 
-    /// An install or update that is not finished may change what the host holds.
+    fn differs(&self) -> bool {
+        if self.host.host_definition_hash.is_empty() {
+            return self.hash != self.host.host_profile_hash;
+        }
+        self.host.host_definition_hash != self.definition || self.paths_differ()
+    }
+
+    /// The host uses another path for a resource the profile still has. Files of a new resource
+    /// come with the configuration, and those of a removed one stay where they are.
+    fn paths_differ(&self) -> bool {
+        let (Some(os), Some(held)) = (self.os, self.host.held()) else {
+            return false;
+        };
+        let current = paths_on(&self.effective.resolved.to_definition(), os);
+        held.iter()
+            .any(|h| current.iter().any(|c| c.key == h.key && c.path != h.path))
+    }
+
+    /// An install, update or start that is not finished may change what the host holds.
     fn in_transit(&self) -> bool {
-        self.host.sent_profile_command_id.is_some()
-            && self.host.sent_profile_hash != self.host.host_profile_hash
+        let host = &self.host;
+        host.sent_profile_command_id.is_some()
+            && (host.sent_profile_hash != host.host_profile_hash
+                || host.sent_definition_hash != host.host_definition_hash
+                || host.sent_profile_paths != host.host_profile_paths)
     }
 
     fn sent_is_current(&self) -> bool {
-        self.host.sent_profile_hash == self.hash
+        let sent = &self.host.sent_definition_hash;
+        if sent.is_empty() {
+            self.host.sent_profile_hash == self.hash
+        } else {
+            *sent == self.definition
+        }
+    }
+
+    /// It is not known which definition the host holds.
+    fn unknown(&self) -> bool {
+        self.host.host_profile_hash == HOST_PROFILE_UNKNOWN
+            || self.host.host_definition_hash == HOST_PROFILE_UNKNOWN
     }
 
     /// Every path the host may use for the files of the server on `os`.
@@ -191,6 +308,7 @@ impl HostState {
     pub(super) fn to_send(&self, row: &GameServerRow, os: Os) -> SentProfile {
         SentProfile {
             hash: self.hash.clone(),
+            definition: self.definition.clone(),
             paths: paths_on(&self.effective.resolved.to_definition(), os),
             assumed: if ServerService::has_files(row) {
                 self.assumed(os)
@@ -215,9 +333,20 @@ impl ServerService {
         layers: &ProfileLayers,
         effective: EffectiveConfig,
     ) -> Result<HostState, ApiError> {
+        let host = self.host(&row.host_id).await?;
+        let capabilities = SqlHostRepo::new(self.db.clone())
+            .telemetry(&row.host_id)
+            .await
+            .map_err(ApiError::internal)?
+            .capabilities;
+        let takes_profiles = serde_json::from_str::<Vec<String>>(&capabilities)
+            .is_ok_and(|all| all.iter().any(|c| c == capability::START_PROFILE));
         Ok(HostState {
+            os: host_os(&host.os),
+            starts_whole: takes_profiles && self.woven_wanted(&row.game_id, &host).await?.is_none(),
             game_default: layers.game_default.clone(),
             hash: layers.process_hash(&effective),
+            definition: definition_hash(&effective.resolved),
             effective,
             host: self
                 .repo()
@@ -227,9 +356,129 @@ impl ServerService {
         })
     }
 
+    /// The Woven version the entry of `game` needs when `host` has an older one. A host that
+    /// never connected has none to compare.
+    async fn woven_wanted(
+        &self,
+        game: &str,
+        host: &HostRow,
+    ) -> Result<Option<semver::Version>, ApiError> {
+        let record = SqlCatalogRepo::new(self.db.clone())
+            .game(game)
+            .await
+            .map_err(ApiError::internal)?;
+        let wanted = record.and_then(|r| semver::Version::parse(&r.min_woven_version).ok());
+        let own = semver::Version::parse(&host.woven_version).ok();
+        Ok(match (wanted, own) {
+            (Some(wanted), Some(own)) if !satisfies(&own, &wanted) => Some(wanted),
+            _ => None,
+        })
+    }
+
+    /// Refuse to install a game on a host whose Woven cannot run its catalog entry.
+    pub(super) async fn check_woven(&self, game: &str, host: &HostRow) -> Result<(), ApiError> {
+        match self.woven_wanted(game, host).await? {
+            None => Ok(()),
+            Some(wanted) => Err(coded(
+                StatusCode::CONFLICT,
+                "woven_too_old",
+                format!(
+                    "the game needs Woven {wanted} or newer and the host has {}; update the host \
+                     first",
+                    host.woven_version
+                ),
+            )),
+        }
+    }
+
+    /// Everything a start of `row` needs, with the record of handing it over. `None` when the
+    /// host cannot take it whole: its Woven is too old, the profile has problems or it does not
+    /// fit into one message.
+    async fn start_profile(
+        &self,
+        row: &GameServerRow,
+        state: &HostState,
+    ) -> Result<Option<Bundle>, ApiError> {
+        let Some(os) = state.os.filter(|_| state.starts_whole) else {
+            return Ok(None);
+        };
+        if !state.effective.issues.is_empty() {
+            return Ok(None);
+        }
+        let profile = StartProfile {
+            definition: serde_json::to_value(state.effective.resolved.to_definition())
+                .map_err(ApiError::internal)?,
+            files: self.config_files(row, &state.effective).await?,
+            values: self.launch_values_of(row).await?,
+        };
+        let size = serde_json::to_vec(&profile).map_or(usize::MAX, |bytes| bytes.len());
+        if size > MAX_FRAME_BYTES - FRAME_RESERVE || profile.validate().is_err() {
+            tracing::warn!(
+                server = %row.id,
+                size,
+                "the profile does not fit into a start and is sent in the older way"
+            );
+            return Ok(None);
+        }
+        Ok(Some(Bundle {
+            profile: Box::new(profile),
+            sent: state.to_send(row, os),
+        }))
+    }
+
+    /// What a start or restart of `row` has to bring along. A start is refused while an install
+    /// or update is bringing another definition.
+    pub(super) async fn profile_for_start(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<StartWith, ApiError> {
+        let mut state = self.host_state(row).await?;
+        if state.starts_whole {
+            if state.in_transit()
+                && let Some(command) = &state.host.sent_profile_command_id
+            {
+                match self.settle_profile(command).await? {
+                    Some(open) if !is_start(&open.kind) && !state.sent_is_current() => {
+                        return Err(update_running());
+                    }
+                    Some(_) => {}
+                    None => state = self.host_state(row).await?,
+                }
+            }
+            if let Some(bundle) = self.start_profile(row, &state).await? {
+                return Ok(StartWith::Whole(bundle));
+            }
+        }
+        Ok(match self.config_for_start(row).await? {
+            Some(effective) => StartWith::Parts(Box::new(effective)),
+            None => StartWith::Held,
+        })
+    }
+
+    /// The start that has to follow an update of a running server whose profile changed, or
+    /// `None` when none has to. The host would start the server right after the update, with the
+    /// configuration of the old profile.
+    pub(super) async fn start_after_update(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<Option<Bundle>, ApiError> {
+        if !Self::has_files(row) || row.desired_state != DESIRED_RUNNING {
+            return Ok(None);
+        }
+        match self.host_state(row).await {
+            Ok(state) if state.update_needed() => self.start_profile(row, &state).await,
+            // A Steam game needs no definition for its update.
+            Ok(_) | Err(ApiError::Coded { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Record what the host holds once `command`, which carries a definition, has ended. Answers
-    /// whether it is still open.
-    pub(super) async fn settle_profile(&self, command: &str) -> Result<bool, ApiError> {
+    /// the command while it is still open.
+    pub(super) async fn settle_profile(
+        &self,
+        command: &str,
+    ) -> Result<Option<CommandRow>, ApiError> {
         let row = self
             .commands()
             .repo()
@@ -237,9 +486,24 @@ impl ServerService {
             .await
             .map_err(ApiError::internal)?;
         let delivery = match &row {
-            Some(row) if states::OPEN.contains(&row.state.as_str()) => return Ok(true),
+            Some(row) if states::OPEN.contains(&row.state.as_str()) => {
+                return Ok(Some(row.clone()));
+            }
+            Some(row) if is_start(&row.kind) && row.state == states::SUCCEEDED => {
+                // The host says so when it took the profile; a server that was running kept its.
+                let held = row
+                    .result_json
+                    .as_deref()
+                    .and_then(|text| serde_json::from_str::<ResultData>(text).ok());
+                if held == Some(ResultData::ProfileHeld) {
+                    Delivery::Started
+                } else {
+                    Delivery::Unsent
+                }
+            }
             Some(row) if row.state == states::SUCCEEDED => Delivery::Succeeded,
             Some(row) if row.started_at.is_none() => Delivery::Unsent,
+            Some(row) if row.error_code.as_deref() == Some(PROFILE_NOT_APPLIED) => Delivery::Unsent,
             Some(row) if row.state == states::EXPIRED => Delivery::Expired,
             _ => Delivery::Failed,
         };
@@ -247,7 +511,14 @@ impl ServerService {
             .profile_settled(command, delivery)
             .await
             .map_err(ApiError::internal)?;
-        Ok(false)
+        // The host may still wait for a start that did not come.
+        if let Some(row) = row
+            && is_start(&row.kind)
+            && delivery != Delivery::Started
+        {
+            self.desired_changed(&row.host_id).await;
+        }
+        Ok(None)
     }
 
     /// The configuration to send before a start, or `None` when the host keeps the whole old
@@ -265,20 +536,15 @@ impl ServerService {
         if state.in_transit()
             && let Some(command) = &state.host.sent_profile_command_id
         {
-            if self.settle_profile(command).await? {
-                return Err(coded(
-                    StatusCode::CONFLICT,
-                    "profile_update_running",
-                    "an install or update is bringing the server's new profile to its host; start \
-                     the server when it is finished",
-                ));
+            if self.settle_profile(command).await?.is_some() {
+                return Err(update_running());
             }
             state = self.host_state(row).await?;
             if !state.update_needed() {
                 return Ok(Some(state.effective));
             }
         }
-        if state.host.host_profile_hash == HOST_PROFILE_UNKNOWN {
+        if state.unknown() {
             return Err(coded(
                 StatusCode::CONFLICT,
                 "profile_update_needed",

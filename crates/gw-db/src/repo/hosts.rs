@@ -225,6 +225,8 @@ pub struct HostTelemetryRow {
     pub port_ranges: String,
     /// `public` or `private`; who may create servers on the host.
     pub visibility: String,
+    /// What its Woven announced it can do, as a JSON array.
+    pub capabilities: String,
 }
 
 /// What `hello` told the server about a host.
@@ -238,6 +240,8 @@ pub struct HostHello<'a> {
     pub woven_version: &'a str,
     /// Failed update versions as a JSON array.
     pub failed_versions: &'a str,
+    /// What it can do, as a JSON array.
+    pub capabilities: &'a str,
 }
 
 /// What an inventory told the server about a host.
@@ -304,9 +308,9 @@ pub trait HostTelemetryRepo: Send + Sync {
 }
 
 mod telemetry_sql {
-    pub const GET: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges, visibility FROM hosts WHERE id = $1";
-    pub const LIST: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges, visibility FROM hosts ORDER BY created_at, id";
-    pub const SET_HELLO: &str = "UPDATE hosts SET os = $2, arch = $3, woven_version = $4, failed_versions = $5 WHERE id = $1";
+    pub const GET: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges, visibility, capabilities FROM hosts WHERE id = $1";
+    pub const LIST: &str = "SELECT id, inventory_json, inventory_at, install_kind, target, failed_versions, port_ranges, visibility, capabilities FROM hosts ORDER BY created_at, id";
+    pub const SET_HELLO: &str = "UPDATE hosts SET os = $2, arch = $3, woven_version = $4, failed_versions = $5, capabilities = $6 WHERE id = $1";
     pub const SET_INVENTORY: &str = "UPDATE hosts SET inventory_json = $2, inventory_at = $3, install_kind = $4, target = $5 WHERE id = $1";
     pub const SET_NAME: &str = "UPDATE hosts SET name = $2 WHERE id = $1";
     pub const SET_PORT_RANGES: &str = "UPDATE hosts SET port_ranges = $2 WHERE id = $1";
@@ -372,6 +376,7 @@ impl HostTelemetryRepo for SqlHostRepo {
                     .bind(hello.arch)
                     .bind(hello.woven_version)
                     .bind(hello.failed_versions)
+                    .bind(hello.capabilities)
                     .execute($e)
                     .await?
                     .rows_affected()

@@ -99,7 +99,7 @@ The server stores the images and the game details it reads from Steam. Gameweave
 
 ## Steam sync
 
-The sync adds the dedicated servers on Steam that this Gameweaver release knows, one entry for each server. It is off by default and needs no Steam account or key
+The sync adds the dedicated servers on Steam that the [game catalog](#the-game-catalog) lists, one entry for each server. It is off by default and needs no Steam account or key
 
 1. Open **Admin > Settings** and turn on **Daily Steam sync**
 2. To run it now, open **Admin > Jobs** and choose **Run now** on **Steam sync**
@@ -107,12 +107,12 @@ The sync adds the dedicated servers on Steam that this Gameweaver release knows,
 It then runs once a day. A Steam game page also has **Sync Steam catalog**. The first run can take half an hour
 
 - **Last run** on **Admin > Jobs** shows how many games were added, or why a run failed. A failed run keeps the games it added, and the next run continues
-- New games arrive with Gameweaver updates. To have one sooner, [add it yourself](#add-a-game)
+- New games arrive with the game catalog and with Gameweaver updates. To have one sooner, [add it yourself](#add-a-game)
 - A game with separate servers for Windows and Linux gets two entries, such as **Killing Floor (Linux)** and **Killing Floor (Windows)**
-- The list of the release says which systems a server supports
+- The list says which systems a server supports
 - Entries already in the catalog stay as they are. Only one without any system gets those of the list
 - Some servers, such as DayZ, need a Steam account that owns the game. See [Steam accounts](steam.md#use-a-steam-account)
-- A new game gets an empty `default` profile. See [install discovery](profiles.md#install-discovery)
+- A new game follows its catalog entry when there is one. Any other gets an empty `default` profile. See [install discovery](profiles.md#install-discovery)
 - The sync stores the description, images, developers, publishers, genres and version number
 
 To leave out entries, add words to **Excluded name patterns** (empty by default). An entry is left out when its name, the game's name or the server's name contains one of them
@@ -126,6 +126,28 @@ The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-par
 ## Check for new versions
 
 Steam games with a server are checked every 15 minutes, and owners are notified of an update. Choose **Check now** on the game page to check at once. For manual games see [version checks](manual-games.md#check-a-url-for-new-versions)
+
+## The game catalog
+
+Gameweaver gets its game definitions from the public game catalog once a day. Every copy is signed, and a copy that was changed on the way is not used. A Gameweaver without internet access uses the definitions of its own release
+
+- Games that nobody edited follow the catalog by themselves. For the others, see [games that follow the catalog](profiles.md#games-that-follow-the-catalog)
+- A running server is never restarted. A change reaches it at its next start, or with **Update** on a host with an older Woven
+- An update that would leave a server unable to start, or without a port it needs, is not applied. The game keeps what it has and admins are told once
+- To get the catalog now, open **Admin > Jobs** and choose **Run now** on **Catalog sync**
+- To stop it, set `catalog.source` to `off` in **Admin > Settings** (**Source**). Games keep the definitions they have
+
+### Accept changed paths
+
+An update that moves files, such as saves or configuration files, waits for you, because Gameweaver does not move the files on the host. `GET /api/v1/catalog/updates` lists what waits, with the servers it concerns. Move the files, then accept it with `POST /api/v1/games/<id>/catalog-update` and the `digest` from the list
+
+### Use your own catalog
+
+1. In **Admin > Settings**, set **Custom url** to the `https` address of a GitHub or GitLab repository, or of a `.tar.gz` archive
+2. Set **Custom minisign pubkey** to the key it is signed with
+3. Set **Source** to `custom`
+
+Whoever controls the catalog decides what your hosts run. A catalog without a signature is used only after you repeat its address in **Custom unsigned url**. A private host must be in **Allowed private hosts**
 
 ## Sharing catalogs
 
@@ -150,6 +172,9 @@ A private upstream host must be in **Allowed private hosts**
 | `GET /api/v1/catalog/changes?since=<time>` | `game.view` | Games changed since a time (default 26 hours) |
 | `GET /api/v1/catalog/export?games=<slug>,<slug>` | `game.view` | The catalog, or up to 200 named games |
 | `POST /api/v1/catalog/import` | `game.manage` | Import a bundle, JSON or gzip; `?dry_run=true` only reports |
+| `GET /api/v1/catalog/status` | `settings.manage` | How the last sync of the game catalog went, and which copy is in use |
+| `GET /api/v1/catalog/updates` | `game.manage` | Updates that wait, with the reason and the servers |
+| `POST /api/v1/games/<id>/catalog-update` | `game.manage` | Accept an update that changes paths; takes its `digest` |
 | `POST /api/v1/catalog/steam/sync` | `game.manage` | Start a sync |
 | `POST /api/v1/catalog/steam/check/<game id>` | `game.manage` | Check one game now |
 

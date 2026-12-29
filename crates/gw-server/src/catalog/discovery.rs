@@ -9,7 +9,7 @@
 //! validate it like any other edit.
 //!
 //! [`start`] watches finished commands: a successful install of a server whose game has no
-//! launch step for the host's OS queues a read-only scan, and a finished scan is stored as a
+//! launch step for the host's OS, or one from a catalog entry nobody ran yet, queues a read-only scan, and a finished scan is stored as a
 //! pending report.
 
 use std::collections::BTreeSet;
@@ -19,10 +19,11 @@ use gw_db::repo::discovery_reports::{
     DiscoveryReportRepo, DiscoveryReportRow, STATE_PENDING, SqlDiscoveryReportRepo,
 };
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
+use gw_db::repo::games::{GameRepo, MANAGED_CATALOG, SqlGameRepo};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_gamedef::{
-    ContentType, Definition, Interpreter, LaunchPatch, LaunchStep, Os, ProfileOverlay, Resource,
-    ResourceFile, ResourcePatch, ResourceType, StepDefinition, Template,
+    ContentType, Definition, Interpreter, LaunchPatch, LaunchStep, Os, ProfileOverlay,
+    ProgramPatch, Resource, ResourceFile, ResourcePatch, ResourceType, StepDefinition, Template,
 };
 use gw_protocol::command::CommandKind;
 use gw_protocol::discovery::{
@@ -34,6 +35,7 @@ use serde::Serialize;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
+use super::repo_sync::store::Selection;
 use crate::app::AppState;
 use crate::auth::{now, timestamp};
 use crate::woven::commands::{CommandActor, Finished, NewCommand};
@@ -330,6 +332,52 @@ pub struct LaunchChoice {
     pub args: Vec<String>,
 }
 
+/// A found program an account puts in the place of a missing one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramChoice {
+    /// The launch step whose program is missing.
+    pub step: String,
+    /// A suggested executable.
+    pub path: String,
+}
+
+/// A launch step whose program the scan did not find.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingProgram {
+    /// The step's key.
+    pub step: String,
+    /// The program it names.
+    pub path: String,
+}
+
+/// The launch steps of `definition` whose program is not among the files of `scan`. The host
+/// lists programs and shell scripts, so a step with another interpreter is not judged.
+pub fn missing_programs(definition: &Definition, scan: &Scanned) -> Vec<MissingProgram> {
+    definition
+        .launch
+        .iter()
+        .filter(|s| s.os.is_none_or(|os| os == scan.os))
+        .filter(|s| matches!(s.interpreter, None | Some(Interpreter::Bash)))
+        .filter(|s| {
+            !scan
+                .files
+                .iter()
+                .any(|f| same_path(&f.path, &s.executable, scan.os))
+        })
+        .map(|s| MissingProgram {
+            step: s.key.clone(),
+            path: s.executable.clone(),
+        })
+        .collect()
+}
+
+fn same_path(a: &str, b: &str, os: Os) -> bool {
+    match os {
+        Os::Windows => a.eq_ignore_ascii_case(b),
+        Os::Linux => a == b,
+    }
+}
+
 /// A configuration resource an account accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigChoice {
@@ -346,6 +394,8 @@ pub struct ConfigChoice {
 pub struct Choices {
     /// The launch step to add.
     pub launch: Option<LaunchChoice>,
+    /// The program to put in the place of a missing one.
+    pub program: Option<ProgramChoice>,
     /// The configuration resources to add.
     pub configs: Vec<ConfigChoice>,
 }
@@ -383,7 +433,7 @@ pub struct Scanned {
 }
 
 /// The default definition with `choices` added. Every chosen path must be a suggestion of the
-/// scan, and nothing that exists is changed: callers validate the result with the profile
+/// scan, and nothing that exists is changed except a program that is missing: callers validate the result with the profile
 /// rules before storing it.
 pub fn apply(
     default: &Definition,
@@ -391,7 +441,7 @@ pub fn apply(
     scan: &Scanned,
     choices: &Choices,
 ) -> Result<Definition, ApplyError> {
-    if choices.launch.is_none() && choices.configs.is_empty() {
+    if choices.launch.is_none() && choices.program.is_none() && choices.configs.is_empty() {
         return Err(ApplyError::Empty);
     }
     if choices.configs.len() > MAX_ACCEPTED_CONFIGS {
@@ -442,6 +492,29 @@ pub fn apply(
             extra_args: Vec::new(),
             primary: None,
         });
+    }
+    if let Some(choice) = &choices.program {
+        let Some(found) = suggestions
+            .executables
+            .iter()
+            .find(|e| e.path == choice.path)
+        else {
+            return Err(ApplyError::NotSuggested(choice.path.clone()));
+        };
+        if !missing_programs(default, scan)
+            .iter()
+            .any(|m| m.step == choice.step)
+        {
+            return Err(ApplyError::Conflict(format!(
+                "the launch step `{}` misses no program",
+                choice.step
+            )));
+        }
+        for step in next.launch.iter_mut().filter(|s| s.key == choice.step) {
+            step.executable.clone_from(&choice.path);
+            step.interpreter = found.interpreter;
+            step.interpreter_args.clear();
+        }
     }
     let mut seen_paths = BTreeSet::new();
     for choice in &choices.configs {
@@ -498,7 +571,8 @@ pub fn apply(
     Ok(next)
 }
 
-/// `stored` with the parts `next` has behind those of `before`, the definition it resolves to.
+/// `stored` with the parts `next` has behind those of `before`, the definition it resolves to,
+/// and with the programs it replaced.
 /// [`ApplyError::Conflict`] when the profile already patches one of their keys.
 pub fn as_overlay(
     stored: &ProfileOverlay,
@@ -508,6 +582,31 @@ pub fn as_overlay(
     let taken =
         |key: &str| ApplyError::Conflict(format!("the profile already has a patch for `{key}`"));
     let mut overlay = stored.clone();
+    for (was, is) in before.launch.iter().zip(&next.launch) {
+        if (&was.executable, was.interpreter) == (&is.executable, is.interpreter) {
+            continue;
+        }
+        let program = ProgramPatch {
+            executable: is.executable.clone(),
+            interpreter: is.interpreter,
+            interpreter_args: is.interpreter_args.clone(),
+        };
+        match overlay.launch.iter_mut().find(|p| p.step == is.key) {
+            Some(patch) => match &mut patch.define {
+                Some(define) => {
+                    define.executable = program.executable;
+                    define.interpreter = program.interpreter;
+                    define.interpreter_args = program.interpreter_args;
+                }
+                None => patch.program = Some(program),
+            },
+            None => overlay.launch.push(LaunchPatch {
+                step: is.key.clone(),
+                program: Some(program),
+                ..LaunchPatch::default()
+            }),
+        }
+    }
     for step in next.launch.iter().skip(before.launch.len()) {
         if stored.launch.iter().any(|p| p.step == step.key) {
             return Err(taken(&step.key));
@@ -644,7 +743,24 @@ async fn on_finished(state: &AppState, db: &Db, done: &Finished) -> anyhow::Resu
     }
 }
 
-/// Queue a scan of `server_id` when its configuration has no launch step for the host's OS.
+/// Whether nobody ran the catalog entry `game` follows yet, so what it starts may not exist.
+async fn is_untested(state: &AppState, db: &Db, game: &str) -> anyhow::Result<bool> {
+    let manager = SqlGameRepo::new(db.clone()).manager(game).await?;
+    if manager.managed_by != MANAGED_CATALOG {
+        return Ok(false);
+    }
+    let catalog = state
+        .catalog
+        .current(&Selection::of(state.settings.as_deref()))
+        .await?;
+    Ok(manager
+        .catalog_entry_id
+        .and_then(|id| catalog.get(&id).map(|entry| !entry.tested()))
+        .unwrap_or_default())
+}
+
+/// Queue a scan of `server_id` when its configuration has no launch step for the host's OS, or
+/// one from a catalog entry nobody ran yet.
 async fn queue_scan(state: &AppState, db: &Db, server_id: &str) -> anyhow::Result<()> {
     let server = SqlGameServerRepo::new(db.clone()).get(server_id).await?;
     let host = SqlHostRepo::new(db.clone()).get(&server.host_id).await?;
@@ -662,6 +778,7 @@ async fn queue_scan(state: &AppState, db: &Db, server_id: &str) -> anyhow::Resul
         .launch
         .iter()
         .any(|s| s.step.os.is_none_or(|o| o == os))
+        && !is_untested(state, db, &server.game_id).await?
     {
         return Ok(());
     }
@@ -840,6 +957,7 @@ mod tests {
                 key: "server".into(),
                 args: vec!["-log".into(), "-port={{gw.game_port}}".into()],
             }),
+            program: None,
             configs: vec![ConfigChoice {
                 path: "Config/server.ini".into(),
                 key: "cfg_server_ini".into(),
@@ -882,6 +1000,7 @@ mod tests {
                 key: "server".into(),
                 args: Vec::new(),
             }),
+            program: None,
             configs: Vec::new(),
         };
         let next = apply(&Definition::empty(), "Game", &scan, &pick).expect("applies");

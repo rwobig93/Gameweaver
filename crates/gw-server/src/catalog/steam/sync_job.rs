@@ -1,4 +1,4 @@
-//! The `steam.sync` job: add the entries of the shipped list that the catalog lacks.
+//! The `steam.sync` job: add the entries of the list of Steam servers that are missing.
 //!
 //! The list is the authority: it says which servers exist, what the entries are called and which
 //! systems they support. The stages only look up details of new entries, so an app without a store
@@ -24,8 +24,12 @@ use super::client::{AppInfo, SteamClient, SteamError, StoreDetails, StoreLookup,
 use super::failures::FailureLog;
 use super::servers::{KnownServer, ServerList};
 use crate::auth::{now, timestamp};
+use crate::catalog::collection::CatalogGame;
 use crate::catalog::games::{MAX_NAME, Slug, list_json};
 use crate::catalog::images::GameImages;
+use crate::catalog::link::{LinkTarget, Links};
+use crate::catalog::profiles::{DEFAULT_MAX_FILE_BYTES, ProfileRules};
+use crate::catalog::repo_sync::store::CatalogStore;
 use crate::catalog::source::GameSource;
 use crate::catalog::systems::Systems;
 use crate::jobs::registry::JobDeps;
@@ -280,7 +284,9 @@ impl SteamCatalog {
         let log = FailureLog::new(self.db.clone());
         let skip = log.skipped(started).await?;
         let matcher = self.matcher();
-        let list = match &self.servers {
+        let catalog = self.games_catalog().await;
+        let of_catalog = catalog.as_ref().and_then(|c| c.servers());
+        let list = match self.servers.as_ref().or(of_catalog) {
             Some(list) => list.clone(),
             None => ServerList::shipped()?,
         };
@@ -338,7 +344,11 @@ impl SteamCatalog {
             candidates = out.kept;
         }
         for candidate in candidates {
-            match self.import(&repo, &candidate).await {
+            let entry = catalog
+                .as_ref()
+                .and_then(|c| c.by_server_app(candidate.known.server_app_id))
+                .map(CatalogGame::link_target);
+            match self.import(&repo, &candidate, entry).await {
                 Ok(()) => {
                     report.imported += 1;
                     for id in [candidate.known.game_app_id, candidate.known.server_app_id] {
@@ -396,8 +406,14 @@ impl SteamCatalog {
             .await
     }
 
-    /// Add the entry of `candidate`; a slug clash is resolved with the server app id.
-    async fn import(&self, repo: &SqlGameRepo, candidate: &Candidate) -> Result<(), DbError> {
+    /// Add the game of `candidate`; a slug clash is resolved with the server app id. It follows
+    /// `entry` when the catalog has one, else it gets an empty default profile.
+    async fn import(
+        &self,
+        repo: &SqlGameRepo,
+        candidate: &Candidate,
+        entry: Option<LinkTarget>,
+    ) -> Result<(), DbError> {
         let at = timestamp(now());
         let known = &candidate.known;
         let has_page = candidate.details.is_some();
@@ -446,12 +462,20 @@ impl SteamCatalog {
             is_current: true,
         });
         let profile = default_profile(&row.id, &row.created_at);
+        let rules = self
+            .settings
+            .as_deref()
+            .and_then(|s| ProfileRules::from_settings(s).ok())
+            .unwrap_or_else(|| ProfileRules::with_limit(DEFAULT_MAX_FILE_BYTES));
+        let links = Links::new(&self.db, rules);
         for attempt in 0..2 {
-            let (repo, game, version, profile, profiles) = (
+            let (repo, game, version, profile, links, entry, profiles) = (
                 repo.clone(),
                 row.clone(),
                 version.clone(),
                 profile.clone(),
+                links.clone(),
+                entry.clone(),
                 SqlProfileRepo::new(self.db.clone()),
             );
             let result = self
@@ -461,6 +485,14 @@ impl SteamCatalog {
                         repo.create_in(tx, &game).await?;
                         if let Some(version) = &version {
                             repo.record_version_in(tx, version).await?;
+                        }
+                        if let Some(entry) = &entry {
+                            match links.link_in(tx, &game, entry).await? {
+                                Ok(_) => return Ok(()),
+                                Err(error) => {
+                                    tracing::warn!(game = %game.slug, %error, "the game does not follow its catalog entry");
+                                }
+                            }
                         }
                         // Creating the default profile also sets the game's default_profile_id.
                         profiles.create_in(tx, &profile).await?;
@@ -486,6 +518,7 @@ pub struct SteamSync {
     settings: Option<Arc<crate::settings::Settings>>,
     events: Arc<crate::events::EventBus>,
     images: Option<Arc<GameImages>>,
+    store: Option<Arc<CatalogStore>>,
     schedule: Schedule,
     client: Option<Arc<SteamClient>>,
 }
@@ -498,6 +531,7 @@ impl SteamSync {
             settings: deps.settings.clone(),
             events: deps.events.clone().unwrap_or_default(),
             images: deps.images.clone(),
+            store: deps.catalog.clone(),
             schedule: deps.daily.clone(),
             client: None,
         }
@@ -538,7 +572,8 @@ impl Job for SteamSync {
                     Some(client) => Arc::clone(client),
                     None => super::shared_client()?,
                 },
-            );
+            )
+            .with_catalog(self.store.clone());
             if !catalog.sync_enabled() {
                 return Ok(JobReport::new("steam.sync_enabled is off"));
             }

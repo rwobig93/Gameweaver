@@ -284,6 +284,15 @@ pub fn game_linked() -> ApiError {
     }
 }
 
+/// The answer to a change of something else that belongs to the entry of a linked game.
+pub fn entry_decides(what: &str) -> ApiError {
+    ApiError::Coded {
+        status: StatusCode::CONFLICT,
+        code: "game_linked",
+        message: format!("the game follows the catalog, which sets {what}; unlink the game first"),
+    }
+}
+
 /// The size limit and the validation every profile write goes through.
 #[derive(Debug, Clone, Copy)]
 pub struct ProfileRules {

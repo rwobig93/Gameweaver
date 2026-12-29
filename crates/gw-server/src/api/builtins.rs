@@ -1,13 +1,16 @@
-//! Built-in games under `/api/v1/catalog/builtins`: the list of games compiled into the
-//! server and the operation that adds one to the catalog.
+//! The games of the catalog under `/api/v1/catalog/builtins`: the list of what can be added
+//! and the operation that adds one.
 //!
-//! The list needs `game.view`; adding needs `game.manage`. Adding writes the game, its
-//! default profile and its version check in one transaction.
+//! The catalog is the last copy the sync got, or the one compiled into the server when that is
+//! newer. The list needs `game.view`; adding needs `game.manage`. A game that is added follows
+//! its entry from the start.
+
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use gw_db::repo::games::{GameManager, GameQuery, GameRepo, GameSort, SqlGameRepo};
+use gw_db::repo::games::{GameManager, MANAGED_CATALOG, SqlGameRepo};
 use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 
@@ -15,8 +18,10 @@ use super::games::GameView;
 use super::openapi::{Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
-use crate::catalog::builtin::{BuiltinGame, Builtins};
+use crate::catalog::collection::CatalogGame;
+use crate::catalog::games::every_game;
 use crate::catalog::images::StoredImages;
+use crate::catalog::link::Links;
 use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -40,19 +45,42 @@ pub fn routes() -> Routes {
         )
 }
 
-/// A built-in game and whether the catalog has it already.
+/// A game of the catalog and whether this server has it already.
 #[derive(Debug, Serialize, ToSchema)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of an entry"
+)]
 pub struct BuiltinView {
-    /// Stable id of the built-in; send it to the add operation.
+    /// Stable id of the entry; send it to the add operation.
     id: String,
-    /// Slug the game gets in the catalog.
+    /// Slug the game gets.
     slug: String,
     /// Name shown in the UI.
     name: String,
     /// Free text.
     description: String,
-    /// Whether a game with this slug is in the catalog.
+    /// `steam` or `manual`.
+    source_kind: &'static str,
+    /// Steam app id of the dedicated server; null for manual games.
+    #[schema(required = true)]
+    steam_server_app_id: Option<i64>,
+    /// Servers can be created on Windows hosts.
+    supports_windows: bool,
+    /// Servers can be created on Linux hosts.
+    supports_linux: bool,
+    /// Somebody ran a server with this entry; the settings of one that nobody ran may be wrong.
+    tested: bool,
+    /// Lowest Woven version a host needs for it.
+    min_woven_version: String,
+    /// Whether this server has the game: one with this slug or Steam server app, or one that
+    /// follows the entry.
     added: bool,
+    /// That game; null when there is none.
+    #[schema(required = true)]
+    game_id: Option<String>,
+    /// It follows the entry.
+    linked: bool,
     /// Lowest Java major version the game needs on the host, if it needs Java.
     #[schema(required = true)]
     java_min_major: Option<u16>,
@@ -62,44 +90,29 @@ pub struct BuiltinView {
 }
 
 impl BuiltinView {
-    fn new(game: &BuiltinGame, added: bool) -> Self {
+    fn new(game: &CatalogGame, own: Option<(String, bool)>) -> Self {
+        let (game_id, linked) = own.map_or((None, false), |(id, linked)| (Some(id), linked));
         Self {
             id: game.id().to_owned(),
             slug: game.info().slug.clone(),
             name: game.info().name.clone(),
             description: game.info().description.clone(),
-            added,
+            source_kind: game.entry().source().as_str(),
+            steam_server_app_id: game.entry().steam_server_app_id,
+            supports_windows: game.info().supports_windows,
+            supports_linux: game.info().supports_linux,
+            tested: game.tested(),
+            min_woven_version: game.min_woven().to_string(),
+            added: game_id.is_some(),
+            game_id,
+            linked,
             java_min_major: game.requires().and_then(|r| r.java_min_major),
             eula_url: game.eula().map(|e| e.url.clone()),
         }
     }
 }
 
-pub(super) fn builtins() -> Result<Builtins, ApiError> {
-    Builtins::load().map_err(ApiError::internal)
-}
-
-/// Whether the catalog has a game with `slug`.
-async fn slug_taken(repo: &SqlGameRepo, slug: &str) -> Result<bool, ApiError> {
-    let (rows, _) = repo
-        .list(&GameQuery {
-            q: Some(slug.to_owned()),
-            source_kind: None,
-            windows: false,
-            linux: false,
-            ids: None,
-            sort: GameSort::Name,
-            descending: false,
-            offset: 0,
-            limit: 500,
-        })
-        .await
-        .map_err(ApiError::internal)?;
-    Ok(rows.iter().any(|g| g.slug == slug))
-}
-
-/// The games compiled into the server, with whether each is in the catalog already. Needs
-/// `game.view`.
+/// The games of the catalog, with whether this server has each already. Needs `game.view`.
 #[utoipa::path(
     get,
     path = "/api/v1/catalog/builtins",
@@ -107,31 +120,54 @@ async fn slug_taken(repo: &SqlGameRepo, slug: &str) -> Result<bool, ApiError> {
     tag = "games",
     security(("session_cookie" = [])),
     responses(
-        (status = 200, description = "The built-in games", body = Vec<BuiltinView>),
+        (status = 200, description = "The games of the catalog", body = Vec<BuiltinView>),
         Unauthorized,
         Forbidden,
     ),
 )]
 async fn list(State(state): State<AppState>) -> Result<Json<Vec<BuiltinView>>, ApiError> {
     let repo = SqlGameRepo::new(state.db()?.clone());
-    let mut out = Vec::new();
-    for game in builtins()?.list() {
-        let added = slug_taken(&repo, &game.info().slug).await?;
-        out.push(BuiltinView::new(game, added));
+    let catalog = state.current_catalog().await?;
+    let games = every_game(&repo).await.map_err(ApiError::internal)?;
+    let followed: HashMap<String, String> = Links::managers(state.db()?)
+        .await?
+        .into_iter()
+        .filter(|(_, m)| m.managed_by == MANAGED_CATALOG)
+        .filter_map(|(id, m)| Some((m.catalog_entry_id?, id)))
+        .collect();
+    let mut by_slug = HashMap::new();
+    let mut by_app = HashMap::new();
+    for game in &games {
+        by_slug.insert(game.slug.as_str(), &game.id);
+        if let Some(app) = game.steam_server_app_id {
+            by_app.insert(app, &game.id);
+        }
     }
-    Ok(Json(out))
+    let views = catalog.list().iter().map(|game| {
+        let own = match followed.get(game.id()) {
+            Some(id) => Some((id.clone(), true)),
+            None => game
+                .entry()
+                .steam_server_app_id
+                .and_then(|app| by_app.get(&app))
+                .or_else(|| by_slug.get(game.info().slug.as_str()))
+                .map(|id| ((*id).clone(), false)),
+        };
+        BuiltinView::new(game, own)
+    });
+    Ok(Json(views.collect()))
 }
 
-/// Add a built-in game: the game, its default profile and its version check. 409 when the slug
-/// is taken, 404 for an unknown id. The license the game names is never accepted here. Needs
-/// `game.manage`.
+/// Add a game of the catalog: the game, its default profile and its version check. It follows its
+/// entry from then on. 409 when the slug is taken, 404 for an unknown id. The license the
+/// game names is never accepted here. Needs `game.manage`.
 #[utoipa::path(
     post,
     path = "/api/v1/catalog/builtins/{id}",
     operation_id = "builtins_add",
     tag = "games",
     security(("session_cookie" = [])),
-    params(("id" = String, Path, description = "Built-in id")),
+    params(("id" = String, Path, description = "Entry id")),
     responses(
         (status = 201, description = "The new game", body = GameView),
         Unauthorized,
@@ -148,24 +184,26 @@ async fn add(
 ) -> Result<(StatusCode, Json<GameView>), ApiError> {
     let rules = ProfileRules::from_settings(state.settings()?)?;
     let by = authz.account_id().map(str::to_owned);
-    let row = builtins()?
-        .add(state.db()?, &rules, &id, by.as_deref())
+    let catalog = state.current_catalog().await?;
+    let entry = catalog
+        .get(&id)
+        .ok_or_else(|| ApiError::not_found("the catalog has no such game"))?;
+    let row = Links::new(state.db()?, rules)
+        .add(&entry.link_target(), by.as_deref())
         .await?;
+    let manager = GameManager::linked(MANAGED_CATALOG, entry.id());
+    state.game_images.request_run();
     state.auth.audit(
         AuditEvent::new("game.add_builtin", audit_actor(&authz))
             .target("game", &row.id)
             .ip(ip.addr)
             .summary(format!(
-                "added the built-in game {}",
+                "added {} from the catalog",
                 crate::audit::summary::label(&row.name)
             )),
     );
     Ok((
         StatusCode::CREATED,
-        Json(GameView::new(
-            row,
-            &StoredImages::default(),
-            GameManager::local(),
-        )),
+        Json(GameView::new(row, &StoredImages::default(), manager)),
     ))
 }

@@ -115,7 +115,8 @@ pub async fn start(
         .with_events(Some(Arc::clone(&state.events)))
         .with_servers(state.servers().ok().cloned())
         .with_updates(state.updates.clone())
-        .with_images(Some(Arc::clone(&state.game_images)));
+        .with_images(Some(Arc::clone(&state.game_images)))
+        .with_catalog(Some(Arc::clone(&state.catalog)));
     let scheduler = Arc::new(JobScheduler::production(&deps, state.shutdown.clone())?);
     scheduler.start().await;
     state.game_images.attach_jobs(&scheduler);

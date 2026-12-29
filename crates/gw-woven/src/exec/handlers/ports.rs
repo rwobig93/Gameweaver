@@ -9,6 +9,7 @@ use futures_util::future::BoxFuture;
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
 
+use super::start_profile::StartProfiles;
 use super::{CommandContext, Handler, HandlerResult};
 use crate::exec::{CommandError, codes};
 use crate::runtime::launch;
@@ -50,6 +51,7 @@ impl Handler for LaunchValuesSet {
                     format!("server {id} is not managed by this host"),
                 ));
             }
+            StartProfiles::new(ctx.state()).finish(&id).await?;
             LaunchValueStore::new(ctx.state())
                 .put(&id, &StoredValues::from_wire(&values))
                 .await

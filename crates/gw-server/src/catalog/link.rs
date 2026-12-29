@@ -14,6 +14,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use gw_db::repo::catalog::{CatalogRepo, SqlCatalogRepo};
+use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::game_servers::{
     GameServerRepo, GameServerRow, HOST_PROFILE_OLDER, HostProfile, SqlGameServerRepo,
 };
@@ -23,19 +25,22 @@ use gw_db::repo::profiles::{
     KIND_DEFAULT, KIND_SHARED, ORIGIN_NATIVE, ProfileRepo, ProfileRow, SqlProfileRepo,
 };
 use gw_db::{Db, DbError, Tx, new_id};
-use gw_gamedef::{Definition, Difference, Kept, ProfileOverlay, overlay_between};
+use gw_gamedef::backup::BackupSpec;
+use gw_gamedef::{Definition, Difference, Issue, Kept, Os, ProfileOverlay, overlay_between};
 
-use super::builtin::{BuiltinGame, Builtins};
+use super::collection::{Catalog, CatalogGame};
 use super::entry::{CheckedEntry, Entry};
+use super::follow::Followed;
 use super::profiles::{ProfileLayers, ProfileRules, game_linked, stored_overlay};
 use super::rename::Names;
 use super::source::GameSource;
+use super::systems::Systems;
 use crate::auth::{now, timestamp};
 use crate::error::ApiError;
 use crate::rbac::Scope;
 use crate::rbac::manage::grant_owner_in;
 use crate::servers::config::host_os;
-use crate::servers::host_profile::{paths_before_records, process_hash};
+use crate::servers::host_profile::{definition_hash, paths_before_records, process_hash};
 use crate::servers::ports::{AddedPorts, PortFiller};
 use crate::servers::service::ServerService;
 
@@ -47,30 +52,33 @@ const MAX_LISTED: usize = 200;
 /// A checked entry a game can follow.
 #[derive(Debug, Clone)]
 pub struct LinkTarget {
-    /// Who manages a game that follows it: `catalog` or `upstream`.
-    pub managed_by: &'static str,
     /// The entry.
     pub entry: Entry,
-    /// Its parsed definition.
-    pub definition: Definition,
+    /// Its checked parts.
+    pub checked: CheckedEntry,
+    /// Lowest Woven version that can run its definition.
+    pub min_woven: semver::Version,
+    /// Names this version of the entry.
+    pub digest: String,
 }
 
 impl LinkTarget {
-    /// An entry of the game catalog that passed [`Entry::check`].
-    pub fn catalog(entry: &Entry, checked: &CheckedEntry) -> Self {
+    /// A game of the catalog.
+    pub fn catalog(game: &CatalogGame) -> Self {
         Self {
-            managed_by: MANAGED_CATALOG,
-            entry: entry.clone(),
-            definition: checked.definition.clone(),
+            entry: game.entry().clone(),
+            checked: game.checked().clone(),
+            min_woven: game.min_woven().clone(),
+            digest: game.digest().to_owned(),
         }
     }
 
     fn manager(&self) -> GameManager {
-        GameManager::linked(self.managed_by, &self.entry.id)
+        GameManager::linked(MANAGED_CATALOG, &self.entry.id)
     }
 
     /// Whether `game` can follow the entry: the same source, and for Steam the same server app.
-    fn fits(&self, game: &GameRow) -> bool {
+    pub fn fits(&self, game: &GameRow) -> bool {
         self.entry.source().as_str() == game.source_kind
             && (self.entry.source() != GameSource::Steam
                 || self.entry.steam_server_app_id == game.steam_server_app_id)
@@ -80,22 +88,13 @@ impl LinkTarget {
 /// The entry for `game`: the one asked for, else the one with its Steam server app id, else the
 /// one with its slug.
 pub fn target_for(
-    builtins: &Builtins,
+    catalog: &Catalog,
     game: &GameRow,
     entry_id: Option<&str>,
 ) -> Result<LinkTarget, ApiError> {
-    let by_app = game.steam_server_app_id.and_then(|app| {
-        builtins
-            .list()
-            .iter()
-            .find(|b| b.entry().steam_server_app_id == Some(app))
-    });
     let found = entry_id
-        .map_or_else(
-            || by_app.or_else(|| builtins.get(&game.slug)),
-            |id| builtins.get(id),
-        )
-        .map(BuiltinGame::link_target)
+        .map_or_else(|| entry_of(catalog, game), |id| catalog.get(id))
+        .map(CatalogGame::link_target)
         .ok_or_else(|| ApiError::not_found("the catalog has no entry for this game"))?;
     if found.fits(game) {
         Ok(found)
@@ -104,6 +103,13 @@ pub fn target_for(
             "the catalog entry is for another game: its source or Steam server app differs".into(),
         ))
     }
+}
+
+/// The entry with the Steam server app of `game`, else the one with its slug.
+pub fn entry_of<'a>(catalog: &'a Catalog, game: &GameRow) -> Option<&'a CatalogGame> {
+    game.steam_server_app_id
+        .and_then(|app| catalog.by_server_app(app))
+        .or_else(|| catalog.get(&game.slug))
 }
 
 /// Why the default definition is replaced.
@@ -135,11 +141,43 @@ pub struct Outcome {
     pub profiles_changed: usize,
     /// Servers whose configuration has problems it did not have before; saves and installs of
     /// them fail until someone fixes the profile.
-    pub servers_with_new_issues: Vec<String>,
+    pub servers_with_new_issues: Vec<NewIssues>,
     /// Servers that need ports the entry adds and for which their host has none.
     pub missing_ports: Vec<MissingPorts>,
+    /// Where the game keeps files that are backed up, when the entry says something else from
+    /// now on. The files of existing servers are not moved.
+    pub paths_changed: Vec<String>,
     /// What no profile can keep, with what applies instead.
     pub not_moved: Vec<Difference>,
+}
+
+/// A server whose configuration gets problems it did not have before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIssues {
+    /// Id of the server.
+    pub server_id: String,
+    /// Its name.
+    pub server_name: String,
+    /// The problems.
+    pub problems: Vec<String>,
+}
+
+/// The problems of `is` that `was` does not have. Their place in the document may have moved,
+/// so only what they say counts.
+fn new_issues(was: &[Issue], is: &[Issue]) -> Vec<String> {
+    let mut known: Vec<&str> = was.iter().map(|i| i.message.as_str()).collect();
+    is.iter()
+        .filter(
+            |issue| match known.iter().position(|m| *m == issue.message) {
+                Some(at) => {
+                    known.swap_remove(at);
+                    false
+                }
+                None => true,
+            },
+        )
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// A server without a port that its game needs from now on.
@@ -153,6 +191,7 @@ pub struct MissingPorts {
 
 /// A game with everything that hangs on its default definition.
 struct Snapshot {
+    followed: Followed,
     default: Option<ProfileRow>,
     overlays: Vec<ProfileRow>,
     servers: Vec<(GameServerRow, HostProfile)>,
@@ -163,6 +202,7 @@ struct Snapshot {
 
 /// The writes that replace a default definition.
 struct Plan {
+    followed: Followed,
     default: ProfileRow,
     expected: Option<i64>,
     shared: Option<ProfileRow>,
@@ -194,8 +234,28 @@ pub fn restamp(host: &HostProfile, old: &str, new: &str) -> HostProfile {
 }
 
 /// A default profile that was never filled in has nothing to keep.
-fn unfilled(definition: &Definition) -> bool {
+pub(super) fn unfilled(definition: &Definition) -> bool {
     definition.resources.is_empty() && definition.launch.is_empty()
+}
+
+/// The backed up resources of `old` that `next` has somewhere else.
+fn changed_paths(old: &Definition, next: &Definition) -> Vec<String> {
+    let shown = |path: &Option<String>| path.clone().unwrap_or_else(|| "none".to_owned());
+    BackupSpec::resources(old.backup.as_ref(), old)
+        .iter()
+        .filter_map(|was| next.resource(&was.key).map(|is| (was, is)))
+        .flat_map(|(was, is)| {
+            [
+                ("Windows", &was.path_windows, &is.path_windows),
+                ("Linux", &was.path_linux, &is.path_linux),
+            ]
+            .into_iter()
+            .filter(|(_, was, is)| was.is_some() && was != is)
+            .map(|(os, a, b)| format!("{} on {os}: {} is now {}", was.key, shown(a), shown(b)))
+            .collect::<Vec<_>>()
+        })
+        .take(MAX_LISTED)
+        .collect()
 }
 
 fn document(overlay: &ProfileOverlay) -> Result<String, ApiError> {
@@ -212,7 +272,7 @@ impl Plan {
     ) -> Result<Self, ApiError> {
         let at = timestamp(now());
         let checked = rules.check_default(&target.entry.definition)?;
-        let next = &target.definition;
+        let next = &target.checked.definition;
         let old = match &before.default {
             Some(row) => ProfileLayers::parse(row, None)?.game_default,
             None => Definition::empty(),
@@ -223,6 +283,15 @@ impl Plan {
             ..Outcome::default()
         };
         let names = Names::new(&target.entry.changes, &old, next);
+        let known = before.followed.record.as_ref();
+        outcome.paths_changed = changed_paths(&names.renamed(old.clone()), next);
+        if outcome.paths_changed.is_empty()
+            && i64::from(target.entry.paths_revision) > known.map_or(0, |r| r.paths_revision)
+        {
+            outcome
+                .paths_changed
+                .push("the entry says that its files moved".to_owned());
+        }
         let kept = match cause {
             Cause::Update => Kept::default(),
             Cause::Link { .. } if unfilled(&old) => {
@@ -347,14 +416,27 @@ impl Plan {
                 shared: shared_after,
             };
             let (was_effective, is_effective) = (was.effective(&own.0), is.effective(&own.1));
-            if is_effective.issues.len() > was_effective.issues.len() {
-                outcome.servers_with_new_issues.push(server.id.clone());
+            let problems = new_issues(&was_effective.issues, &is_effective.issues);
+            if !problems.is_empty() {
+                outcome.servers_with_new_issues.push(NewIssues {
+                    server_id: server.id.clone(),
+                    server_name: server.name.clone(),
+                    problems,
+                });
             }
             let mut stamped = restamp(
                 host,
                 &process_hash(&was.game_default, &was_effective.resolved),
                 &process_hash(&is.game_default, &is_effective.resolved),
             );
+            // What the host holds is whole, but a later start has to bring the new definition.
+            if host.host_definition_hash.is_empty()
+                && ServerService::has_files(server)
+                && definition_hash(&was_effective.resolved)
+                    != definition_hash(&is_effective.resolved)
+            {
+                HOST_PROFILE_OLDER.clone_into(&mut stamped.host_definition_hash);
+            }
             // The files stay where they are, and the new default does not tell where that is.
             let os = before.systems.get(&server.host_id);
             if host.held().is_none()
@@ -383,6 +465,22 @@ impl Plan {
         }
         outcome.servers_assigned = assigned.len();
         outcome.moved = beneath;
+        let runs = |os: Os| {
+            before
+                .systems
+                .values()
+                .any(|name| host_os(name) == Some(os))
+        };
+        let followed = before.followed.after(
+            target,
+            matches!(cause, Cause::Update),
+            Systems {
+                windows: runs(Os::Windows),
+                linux: runs(Os::Linux),
+            },
+            &at,
+            &mut outcome.not_moved,
+        );
 
         let expected = before.default.as_ref().map(|row| row.version);
         let default = match before.default {
@@ -411,6 +509,7 @@ impl Plan {
             },
         };
         Ok(Self {
+            followed,
             default,
             expected,
             shared,
@@ -442,6 +541,8 @@ pub struct Links {
     profiles: SqlProfileRepo,
     servers: SqlGameServerRepo,
     grants: SqlGrantRepo,
+    files: SqlGameFileRepo,
+    records: SqlCatalogRepo,
 }
 
 /// Decides whether to go ahead, with everything known about the change.
@@ -457,6 +558,8 @@ impl Links {
             profiles: SqlProfileRepo::new(db.clone()),
             servers: SqlGameServerRepo::new(db.clone()),
             grants: SqlGrantRepo::new(db.clone()),
+            files: SqlGameFileRepo::new(db.clone()),
+            records: SqlCatalogRepo::new(db.clone()),
         }
     }
 
@@ -476,6 +579,11 @@ impl Links {
             servers.push((server, host));
         }
         Ok(Snapshot {
+            followed: Followed {
+                game: self.games.get_in(tx, game_id).await?,
+                check: self.files.check_in(tx, game_id).await?,
+                record: self.records.game_in(tx, game_id).await?,
+            },
             default: self.profiles.default_for_game_in(tx, game_id).await?,
             overlays: self.profiles.overlays_of_game_in(tx, game_id).await?,
             servers,
@@ -501,41 +609,118 @@ impl Links {
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    let manager = links.games.manager_in(tx, &game.id).await?;
-                    match &cause {
-                        Cause::Link { .. } if manager.is_linked() => {
-                            return Ok(Err(ApiError::Coded {
-                                status: axum::http::StatusCode::CONFLICT,
-                                code: "game_linked",
-                                message: "the game already follows a catalog; unlink it first"
-                                    .into(),
-                            }));
-                        }
-                        Cause::Update if manager != target.manager() => {
-                            return Ok(Err(ApiError::Conflict(
-                                "the game does not follow this catalog entry".into(),
-                            )));
-                        }
-                        _ => {}
-                    }
-                    let before = links.snapshot(tx, &game.id).await?;
-                    // Nothing is written yet, so an error may end the transaction normally.
-                    let plan = match Plan::new(&game, before, &target, &cause, links.rules)
-                        .and_then(|plan| {
-                            approve(&plan.outcome)?;
-                            Ok(plan)
-                        }) {
-                        Ok(plan) => plan,
-                        Err(error) => return Ok(Err(error)),
-                    };
-                    if dry_run {
-                        return Ok(Ok(plan.outcome));
-                    }
-                    links.write(tx, &game.id, &target, plan).await.map(Ok)
+                    links
+                        .replace_in(tx, &game, &target, &cause, dry_run, approve)
+                        .await
                 })
             })
             .await
             .map_err(link_error)?
+    }
+
+    /// Add a game that follows `target` from the start. [`ApiError::Conflict`] when the slug is
+    /// taken or another game follows the entry.
+    pub async fn add(&self, target: &LinkTarget, by: Option<&str>) -> Result<GameRow, ApiError> {
+        let at = timestamp(now());
+        let info = &target.checked.game;
+        let row = GameRow {
+            id: new_id(),
+            name: info.name.clone(),
+            slug: info.slug.clone(),
+            description: info.description.clone(),
+            source_kind: target.entry.source().as_str().to_owned(),
+            steam_app_id: target.entry.steam_app_id,
+            steam_server_app_id: target.entry.steam_server_app_id,
+            supports_windows: target.entry.game.supports_windows,
+            supports_linux: target.entry.game.supports_linux,
+            latest_version: String::new(),
+            latest_version_checked_at: None,
+            default_profile_id: None,
+            cover_image_url: info.cover_image_url.clone(),
+            header_image_url: info.header_image_url.clone(),
+            store_url: info.store_url.clone(),
+            created_at: at.clone(),
+            updated_at: at.clone(),
+            developers: info.developers.clone(),
+            publishers: info.publishers.clone(),
+            genres: info.genres.clone(),
+        };
+        let check = target
+            .checked
+            .version_check
+            .as_ref()
+            .map(|setup| setup.to_row(&row.id, by, &at));
+        let (links, game, target) = (self.clone(), row.clone(), target.clone());
+        self.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    links.games.create_in(tx, &game).await?;
+                    if let Some(check) = &check {
+                        links.files.put_check_in(tx, check).await?;
+                    }
+                    links.link_in(tx, &game, &target).await
+                })
+            })
+            .await
+            .map_err(|error| match error {
+                DbError::Conflict => ApiError::Conflict("the slug is already in use".into()),
+                other => link_error(other),
+            })??;
+        Ok(row)
+    }
+
+    /// Let the new `game` follow `target`, in the transaction that creates it.
+    pub async fn link_in(
+        &self,
+        tx: &mut Tx,
+        game: &GameRow,
+        target: &LinkTarget,
+    ) -> Result<Result<Outcome, ApiError>, DbError> {
+        let cause = Cause::Link { owner: None };
+        self.replace_in(tx, game, target, &cause, false, Box::new(|_| Ok(())))
+            .await
+    }
+
+    /// [`Self::replace_default`] in a transaction of the caller. The inner error means that
+    /// nothing was written.
+    async fn replace_in(
+        &self,
+        tx: &mut Tx,
+        game: &GameRow,
+        target: &LinkTarget,
+        cause: &Cause,
+        dry_run: bool,
+        approve: Gate,
+    ) -> Result<Result<Outcome, ApiError>, DbError> {
+        let manager = self.games.manager_in(tx, &game.id).await?;
+        match cause {
+            Cause::Link { .. } if manager.is_linked() => {
+                return Ok(Err(ApiError::Coded {
+                    status: axum::http::StatusCode::CONFLICT,
+                    code: "game_linked",
+                    message: "the game already follows a catalog; unlink it first".into(),
+                }));
+            }
+            Cause::Update if manager != target.manager() => {
+                return Ok(Err(ApiError::Conflict(
+                    "the game does not follow this catalog entry".into(),
+                )));
+            }
+            _ => {}
+        }
+        let before = self.snapshot(tx, &game.id).await?;
+        // Nothing is written yet, so an error may end the transaction normally.
+        let plan = match Plan::new(game, before, target, cause, self.rules).and_then(|plan| {
+            approve(&plan.outcome)?;
+            Ok(plan)
+        }) {
+            Ok(plan) => plan,
+            Err(error) => return Ok(Err(error)),
+        };
+        if dry_run {
+            return Ok(Ok(plan.outcome));
+        }
+        self.write(tx, &game.id, target, plan).await.map(Ok)
     }
 
     async fn write(
@@ -552,6 +737,16 @@ impl Links {
         self.games
             .set_manager_in(tx, game_id, &target.manager(), &at)
             .await?;
+        // The game was read before it had a default profile, if it is new.
+        let mut game = plan.followed.game;
+        game.default_profile_id = Some(plan.default.id);
+        self.games.update_in(tx, &game).await?;
+        if let Some(check) = &plan.followed.check {
+            self.files.put_check_in(tx, check).await?;
+        }
+        if let Some(record) = &plan.followed.record {
+            self.records.put_game_in(tx, record).await?;
+        }
         for (row, version) in &plan.changed {
             self.profiles.update_in(tx, row, *version).await?;
         }
@@ -581,7 +776,7 @@ impl Links {
     /// Make the default profile of a linked game a local, editable copy. Answers with the
     /// entry it followed.
     pub async fn unlink(&self, game_id: &str) -> Result<GameManager, ApiError> {
-        let (games, id) = (self.games.clone(), game_id.to_owned());
+        let (games, records, id) = (self.games.clone(), self.records.clone(), game_id.to_owned());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
@@ -594,6 +789,10 @@ impl Links {
                     games
                         .set_manager_in(tx, &id, &GameManager::local(), &timestamp(now()))
                         .await?;
+                    // The definition stays and with it the Woven it needs.
+                    if let Some(record) = records.game_in(tx, &id).await? {
+                        records.put_game_in(tx, &record.released()).await?;
+                    }
                     Ok(Ok(manager))
                 })
             })

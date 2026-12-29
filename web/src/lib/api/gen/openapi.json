@@ -2140,11 +2140,11 @@
 		"/api/v1/catalog/builtins": {
 			"get": {
 				"tags": ["games"],
-				"summary": "The games compiled into the server, with whether each is in the catalog already. Needs\n`game.view`.",
+				"summary": "The games of the catalog, with whether this server has each already. Needs `game.view`.",
 				"operationId": "builtins_list",
 				"responses": {
 					"200": {
-						"description": "The built-in games",
+						"description": "The games of the catalog",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2190,13 +2190,13 @@
 		"/api/v1/catalog/builtins/{id}": {
 			"post": {
 				"tags": ["games"],
-				"summary": "Add a built-in game: the game, its default profile and its version check. 409 when the slug\nis taken, 404 for an unknown id. The license the game names is never accepted here. Needs\n`game.manage`.",
+				"summary": "Add a game of the catalog: the game, its default profile and its version check. It follows its\nentry from then on. 409 when the slug is taken, 404 for an unknown id. The license the\ngame names is never accepted here. Needs `game.manage`.",
 				"operationId": "builtins_add",
 				"parameters": [
 					{
 						"name": "id",
 						"in": "path",
-						"description": "Built-in id",
+						"description": "Entry id",
 						"required": true,
 						"schema": {
 							"type": "string"
@@ -2476,6 +2476,53 @@
 					},
 					"413": {
 						"description": "The bundle is over the size cap (`payload_too_large`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalog/status": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The game catalog in use and how the last sync went. Needs `settings.manage`.",
+				"operationId": "catalog_status",
+				"responses": {
+					"200": {
+						"description": "The state",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/CatalogStatusView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2782,6 +2829,56 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/catalog/updates": {
+			"get": {
+				"tags": ["games"],
+				"summary": "The catalog updates that were not applied, with the reason. The sync tries them again with\nevery run. Needs `game.manage`.",
+				"operationId": "catalog_updates",
+				"responses": {
+					"200": {
+						"description": "The updates that wait",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/CatalogUpdateView"
+									}
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -3209,7 +3306,7 @@
 			"patch": {
 				"tags": ["games"],
 				"summary": "Change a game. Needs `game.manage`.",
-				"description": "Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's\nservers run.",
+				"description": "Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's\nservers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game\nthat follows the catalog.",
 				"operationId": "games_patch",
 				"parameters": [
 					{
@@ -3506,6 +3603,97 @@
 								}
 							}
 						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/games/{id}/catalog-update": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Apply a catalog update that waits because the game keeps its files somewhere else from now\non. The files of existing servers are not moved. 409 when nothing waits, and\n`catalog_update_held` when the update has other problems. Needs `game.manage`.",
+				"operationId": "games_catalog_update",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Game id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/AcceptCatalogUpdate"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"description": "The game has the new entry"
 					},
 					"400": {
 						"description": "The request is malformed or fails validation (`validation`)",
@@ -4949,7 +5137,7 @@
 			},
 			"put": {
 				"tags": ["games"],
-				"summary": "Set up or replace the version check of a manual game. The URL, selectors and hosts are\nvalidated; nothing is fetched. Needs `game.manage`.",
+				"summary": "Set up or replace the version check of a manual game. The URL, selectors and hosts are\nvalidated; nothing is fetched. For a game that follows the catalog only `enabled` and\n`auto_fetch` can change; anything else is refused with 409 `game_linked`. Needs\n`game.manage`.",
 				"operationId": "game_version_check_put",
 				"parameters": [
 					{
@@ -5015,6 +5203,16 @@
 					},
 					"404": {
 						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -18757,6 +18955,18 @@
 	},
 	"components": {
 		"schemas": {
+			"AcceptCatalogUpdate": {
+				"type": "object",
+				"description": "The update to accept.",
+				"required": ["digest"],
+				"properties": {
+					"digest": {
+						"type": "string",
+						"description": "`digest` of the update that waits; 409 when the catalog has another one by now."
+					}
+				},
+				"additionalProperties": false
+			},
 			"AcceptInvitationRequest": {
 				"type": "object",
 				"description": "Body of `POST /api/v1/invitations/accept`.",
@@ -19232,12 +19442,28 @@
 			},
 			"BuiltinView": {
 				"type": "object",
-				"description": "A built-in game and whether the catalog has it already.",
-				"required": ["id", "slug", "name", "description", "added", "java_min_major", "eula_url"],
+				"description": "A game of the catalog and whether this server has it already.",
+				"required": [
+					"id",
+					"slug",
+					"name",
+					"description",
+					"source_kind",
+					"steam_server_app_id",
+					"supports_windows",
+					"supports_linux",
+					"tested",
+					"min_woven_version",
+					"added",
+					"game_id",
+					"linked",
+					"java_min_major",
+					"eula_url"
+				],
 				"properties": {
 					"added": {
 						"type": "boolean",
-						"description": "Whether a game with this slug is in the catalog."
+						"description": "Whether this server has the game: one with this slug or Steam server app, or one that\nfollows the entry."
 					},
 					"description": {
 						"type": "string",
@@ -19247,9 +19473,13 @@
 						"type": ["string", "null"],
 						"description": "Where the license agreement the user must accept is published."
 					},
+					"game_id": {
+						"type": ["string", "null"],
+						"description": "That game; null when there is none."
+					},
 					"id": {
 						"type": "string",
-						"description": "Stable id of the built-in; send it to the add operation."
+						"description": "Stable id of the entry; send it to the add operation."
 					},
 					"java_min_major": {
 						"type": ["integer", "null"],
@@ -19257,13 +19487,42 @@
 						"description": "Lowest Java major version the game needs on the host, if it needs Java.",
 						"minimum": 0
 					},
+					"linked": {
+						"type": "boolean",
+						"description": "It follows the entry."
+					},
+					"min_woven_version": {
+						"type": "string",
+						"description": "Lowest Woven version a host needs for it."
+					},
 					"name": {
 						"type": "string",
 						"description": "Name shown in the UI."
 					},
 					"slug": {
 						"type": "string",
-						"description": "Slug the game gets in the catalog."
+						"description": "Slug the game gets."
+					},
+					"source_kind": {
+						"type": "string",
+						"description": "`steam` or `manual`."
+					},
+					"steam_server_app_id": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Steam app id of the dedicated server; null for manual games."
+					},
+					"supports_linux": {
+						"type": "boolean",
+						"description": "Servers can be created on Linux hosts."
+					},
+					"supports_windows": {
+						"type": "boolean",
+						"description": "Servers can be created on Windows hosts."
+					},
+					"tested": {
+						"type": "boolean",
+						"description": "Somebody ran a server with this entry; the settings of one that nobody ran may be wrong."
 					}
 				}
 			},
@@ -19412,6 +19671,33 @@
 					}
 				}
 			},
+			"CatalogHeldDetail": {
+				"type": "object",
+				"description": "What stands in the way, for one server or for the whole game.",
+				"required": ["server_id", "server_name", "problems"],
+				"properties": {
+					"problems": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "What is wrong."
+					},
+					"server_id": {
+						"type": ["string", "null"],
+						"description": "The server; null for the whole game."
+					},
+					"server_name": {
+						"type": "string",
+						"description": "Its name; empty for the whole game."
+					}
+				}
+			},
+			"CatalogHeldReason": {
+				"type": "string",
+				"description": "Why an entry was not applied.",
+				"enum": ["new_issues", "missing_ports", "paths_changed", "refused"]
+			},
 			"CatalogLevel": {
 				"type": "object",
 				"description": "What a share level stands for on each entity kind.",
@@ -19471,6 +19757,9 @@
 					"servers_assigned",
 					"profiles_changed",
 					"servers_with_new_issues",
+					"servers_missing_ports",
+					"missing_ports",
+					"paths_changed",
 					"not_moved"
 				],
 				"properties": {
@@ -19494,6 +19783,13 @@
 						"type": "string",
 						"description": "Name of the game in the catalog."
 					},
+					"missing_ports": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/MissingPortsView"
+						},
+						"description": "Those of them the caller can see, at most 200."
+					},
 					"moved": {
 						"description": "The local differences, as the document of the new shared profile; null when there are\nnone."
 					},
@@ -19503,6 +19799,13 @@
 							"$ref": "#/components/schemas/NotMovedView"
 						},
 						"description": "Differences that are lost."
+					},
+					"paths_changed": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Where the game keeps its files somewhere else from now on; the files of existing servers\nare not moved."
 					},
 					"profiles_changed": {
 						"type": "integer",
@@ -19519,6 +19822,11 @@
 						"description": "Servers without a shared profile, which get the new one.",
 						"minimum": 0
 					},
+					"servers_missing_ports": {
+						"type": "integer",
+						"description": "Servers that need a port the entry adds and whose host has none free in its port ranges.\nThe others get theirs with the link.",
+						"minimum": 0
+					},
 					"servers_with_new_issues": {
 						"type": "integer",
 						"description": "Servers whose configuration gets problems it did not have before.",
@@ -19527,6 +19835,195 @@
 					"shared_profile_id": {
 						"type": ["string", "null"],
 						"description": "The new shared profile; null before linking and when there are no differences."
+					}
+				}
+			},
+			"CatalogSite": {
+				"type": "string",
+				"description": "One address the catalog is read from.",
+				"enum": ["github", "gitlab", "custom"]
+			},
+			"CatalogSiteView": {
+				"type": "object",
+				"description": "What one address of the catalog last answered.",
+				"required": ["site", "checked_at", "sequence", "created_at", "error"],
+				"properties": {
+					"checked_at": {
+						"type": ["string", "null"],
+						"description": "When it was last asked."
+					},
+					"created_at": {
+						"type": ["string", "null"],
+						"description": "When that was made."
+					},
+					"error": {
+						"type": "string",
+						"description": "Why it gave nothing usable; empty when it did."
+					},
+					"sequence": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Number of the publish it had; 0 when none.",
+						"minimum": 0
+					},
+					"site": {
+						"$ref": "#/components/schemas/CatalogSite",
+						"description": "The address."
+					}
+				}
+			},
+			"CatalogSkippedView": {
+				"type": "object",
+				"description": "An entry this server does not use.",
+				"required": ["entry", "reason"],
+				"properties": {
+					"entry": {
+						"type": "string",
+						"description": "The entry."
+					},
+					"reason": {
+						"type": "string",
+						"description": "Why."
+					}
+				}
+			},
+			"CatalogStatusView": {
+				"type": "object",
+				"description": "The game catalog of this server.",
+				"required": [
+					"status",
+					"message",
+					"last_run_at",
+					"last_success_at",
+					"failures",
+					"built_in",
+					"used_site",
+					"sequence",
+					"created_at",
+					"commit",
+					"key_id",
+					"games",
+					"skipped",
+					"sites"
+				],
+				"properties": {
+					"built_in": {
+						"type": "boolean",
+						"description": "The catalog in use is the one compiled into the server."
+					},
+					"commit": {
+						"type": "string",
+						"description": "Commit of its files; empty when unknown."
+					},
+					"created_at": {
+						"type": ["string", "null"],
+						"description": "When it was made."
+					},
+					"failures": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Runs without one since then.",
+						"minimum": 0
+					},
+					"games": {
+						"type": "integer",
+						"description": "Games in it.",
+						"minimum": 0
+					},
+					"key_id": {
+						"type": "string",
+						"description": "Key that signed it; empty for the built-in one and an unsigned one."
+					},
+					"last_run_at": {
+						"type": ["string", "null"],
+						"description": "When it last ran."
+					},
+					"last_success_at": {
+						"type": ["string", "null"],
+						"description": "When a run last found a usable catalog."
+					},
+					"message": {
+						"type": "string",
+						"description": "The same in words."
+					},
+					"sequence": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Number of the publish in use; 0 when it has none.",
+						"minimum": 0
+					},
+					"sites": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/CatalogSiteView"
+						},
+						"description": "The addresses that were asked."
+					},
+					"skipped": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/CatalogSkippedView"
+						},
+						"description": "Entries this server does not use."
+					},
+					"status": {
+						"$ref": "#/components/schemas/CatalogSyncStatus",
+						"description": "How the last run of the sync ended."
+					},
+					"used_site": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/CatalogSite",
+								"description": "The address the catalog in use came from; null for the built-in one."
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				}
+			},
+			"CatalogSyncStatus": {
+				"type": "string",
+				"description": "How the last run ended.",
+				"enum": ["never", "off", "not_configured", "confirmation_needed", "not_published", "current", "behind", "needs_newer_server", "failed"]
+			},
+			"CatalogUpdateView": {
+				"type": "object",
+				"description": "A catalog update that was not applied.",
+				"required": ["game_id", "game_name", "digest", "reason", "held_at", "details", "hidden_servers"],
+				"properties": {
+					"details": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/CatalogHeldDetail"
+						},
+						"description": "What stands in the way, for the servers the caller can see."
+					},
+					"digest": {
+						"type": "string",
+						"description": "Names the version of the entry that waits; send it to accept the update."
+					},
+					"game_id": {
+						"type": "string",
+						"description": "The game."
+					},
+					"game_name": {
+						"type": "string",
+						"description": "Its name."
+					},
+					"held_at": {
+						"type": ["string", "null"],
+						"description": "Since when it waits."
+					},
+					"hidden_servers": {
+						"type": "integer",
+						"description": "Servers with problems that the caller cannot see.",
+						"minimum": 0
+					},
+					"reason": {
+						"$ref": "#/components/schemas/CatalogHeldReason",
+						"description": "Why it waits. Only `paths_changed` can be accepted; the others go away when their cause\ndoes."
 					}
 				}
 			},
@@ -19718,6 +20215,17 @@
 							{
 								"$ref": "#/components/schemas/LaunchBody",
 								"description": "The launch step to add."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"program": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/ProgramBody",
+								"description": "The program to put in the place of a missing one."
 							},
 							{
 								"type": "null"
@@ -20467,7 +20975,7 @@
 			"DiscoveryDiff": {
 				"type": "object",
 				"description": "What accepting would add to a profile.",
-				"required": ["profile_id", "profile_kind", "profile_version", "launch", "resources"],
+				"required": ["profile_id", "profile_kind", "profile_version", "launch", "program", "resources"],
 				"properties": {
 					"launch": {
 						"oneOf": [
@@ -20492,6 +21000,17 @@
 						"type": "integer",
 						"format": "int64",
 						"description": "Its current version."
+					},
+					"program": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/ProgramDiff",
+								"description": "The program to replace."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"resources": {
 						"type": "array",
@@ -20562,8 +21081,12 @@
 			"EffectiveConfigView": {
 				"type": "object",
 				"description": "The effective configuration of a server.",
-				"required": ["server_id", "game_id", "shared_profile_id", "resolved", "issues", "warnings", "update_needed"],
+				"required": ["server_id", "game_id", "shared_profile_id", "resolved", "issues", "warnings", "update_needed", "applies_at_start"],
 				"properties": {
+					"applies_at_start": {
+						"type": "boolean",
+						"description": "The profile changed how the server starts, and the next start applies it."
+					},
 					"game_id": {
 						"type": "string",
 						"description": "Its game."
@@ -20589,7 +21112,7 @@
 					},
 					"update_needed": {
 						"type": "boolean",
-						"description": "The profile changed a part of the definition that reaches the host with an install or\nupdate only, so the server still runs with its previous profile as a whole. Update the\nserver to apply it."
+						"description": "The profile changed a part of the definition that this host gets with an install or update\nonly, so the server still runs with its previous profile as a whole. Update the server to\napply it."
 					},
 					"warnings": {
 						"type": "array",
@@ -23454,6 +23977,43 @@
 					}
 				}
 			},
+			"MissingPortsView": {
+				"type": "object",
+				"description": "A server without a port its game needs from now on.",
+				"required": ["server_id", "server_name", "roles"],
+				"properties": {
+					"roles": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The roles without a port: `game`, `peer`, `query` or `rcon`."
+					},
+					"server_id": {
+						"type": "string",
+						"description": "The server."
+					},
+					"server_name": {
+						"type": "string",
+						"description": "Its name."
+					}
+				}
+			},
+			"MissingProgramView": {
+				"type": "object",
+				"description": "A launch step whose program the scan did not find.",
+				"required": ["step", "path"],
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "The program it names."
+					},
+					"step": {
+						"type": "string",
+						"description": "The launch step's key."
+					}
+				}
+			},
 			"MkdirBody": {
 				"type": "object",
 				"description": "A new directory.",
@@ -25066,6 +25626,41 @@
 					}
 				}
 			},
+			"ProgramBody": {
+				"type": "object",
+				"description": "A found program to put in the place of a missing one.",
+				"required": ["step", "path"],
+				"properties": {
+					"path": {
+						"type": "string",
+						"description": "A suggested executable of the report."
+					},
+					"step": {
+						"type": "string",
+						"description": "The launch step, one of the report's `missing_programs`."
+					}
+				},
+				"additionalProperties": false
+			},
+			"ProgramDiff": {
+				"type": "object",
+				"description": "A launch step that gets another program.",
+				"required": ["step", "before", "after"],
+				"properties": {
+					"after": {
+						"type": "string",
+						"description": "The one to start instead."
+					},
+					"before": {
+						"type": "string",
+						"description": "The program that is missing."
+					},
+					"step": {
+						"type": "string",
+						"description": "Step key."
+					}
+				}
+			},
 			"ProofRequest": {
 				"type": "object",
 				"description": "Body with an authenticator code or a recovery code.",
@@ -25676,7 +26271,8 @@
 					"skipped",
 					"file_count",
 					"executables",
-					"configs"
+					"configs",
+					"missing_programs"
 				],
 				"properties": {
 					"configs": {
@@ -25709,6 +26305,13 @@
 					"id": {
 						"type": "string",
 						"description": "Report id."
+					},
+					"missing_programs": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/MissingProgramView"
+						},
+						"description": "Launch steps of the scanned server whose program is not among its files; one of the\nexecutables can replace it. Empty for a decided and for a truncated report."
 					},
 					"resolved_at": {
 						"type": ["string", "null"],

@@ -209,7 +209,7 @@ Profiles live in the `profiles` table: one `default` row per game (partial uniqu
 
 ### Games that follow a catalog
 
-`games.managed_by` says who writes the default profile: `local` (this instance), `catalog` or `upstream`; `games.catalog_entry_id` names the entry. The default profile of a game that is not local is read only. `ProfileRepo` refuses every write of it with `DbError::GameLinked` except `write_managed_default_in`, so a new route cannot forget the rule; the API answers 409 `game_linked`. Discovery adds its suggestions to the scanned server's own profile or to a shared profile instead.
+`games.managed_by` says who writes the default profile: `local` (this instance), `catalog` or `upstream`; `games.catalog_entry_id` names the entry. The default profile of a game that is not local is read only. `ProfileRepo` refuses every write of it with `DbError::GameLinked` except `write_managed_default_in`, so a new route cannot forget the rule; the API answers 409 `game_linked`. A game that somebody unlinked is never linked again by itself. Discovery adds its suggestions to the scanned server's own profile or to a shared profile instead.
 
 `crates/gw-server/src/catalog/link.rs` (`Links::replace_default`) replaces the default definition in one transaction, for linking (`Cause::Link`) and for a newer version of the entry (`Cause::Update`):
 
@@ -225,13 +225,17 @@ Profiles live in the `profiles` table: one `default` row per game (partial uniqu
 | `POST /api/v1/games/{id}/catalog-link` | Links. Takes `entry_id` and the `default_version` of the preview. Needs `settings.manage` too when the moved differences hold an admin patch |
 | `DELETE /api/v1/games/{id}/catalog-link` | Unlinks. The default profile stays as an editable copy |
 
-All three need `game.manage`. Linking changes the definition only; the name, systems and version check of the game stay.
+All three need `game.manage`. The systems, Steam ids and version check come from the entry too; see [which games get an entry](#which-games-get-an-entry) for the name and the other details.
 
 ### Changes that need an update of the server
 
-Woven never sees overlays. It gets the resolved definition, always in definition schema 1, with an install or update, and starts the game from the copy it stored. Configuration files and launch values are sent on their own. Sending only those after a change of the program, arguments, environment, launch steps, paths, stop, readiness checks or query would start the game with half of the change.
+Woven never sees overlays. It gets the resolved definition, always in definition schema 1, and starts the game from the copy it stored.
 
-So the server keeps a hash of these patches in the definition each host holds (`game_servers.host_profile_hash`, `servers/host_profile.rs`). While the current profile has another one, `update_needed` is true in the effective configuration and the host keeps the whole old profile:
+A Woven that announces `start_profile` gets the whole profile with every start and restart: definition, configuration files and launch values, applied together or not at all ([protocol](protocol.md#start-with-a-profile)). While something waits for the next start, `applies_at_start` is true in the effective configuration.
+
+An older Woven gets the definition only with an install or update. Configuration files and launch values are sent on their own. Sending only those to it after a change of the program, arguments, environment, launch steps, paths, stop, readiness checks or query would start the game with half of the change.
+
+So the server keeps two hashes of what each host holds (`game_servers`, `servers/host_profile.rs`): `host_profile_hash` of these patches, and `host_definition_hash` of these parts of the whole definition, whatever layer said so (the paths are compared with `host_profile_paths`). The second one is empty for a server from before the record; when a catalog update changes the definition of such a server, it is marked as older in the same transaction. While the current profile has other ones, a host with an older Woven has `update_needed` true in the effective configuration and keeps the whole old profile:
 
 - No `config_apply` and no `launch_values_set` is sent. A start or restart runs with what the host has.
 - A change of its ports is refused with 409 `profile_update_needed`: the host would keep the old ones.
@@ -245,23 +249,69 @@ The hash and the paths are recorded with the command that carries the definition
 
 Woven stores the new definition together with the new files, once an install or update succeeded. After a failure, or when it stops in between, it keeps the old one. An older Woven stores the definition before it downloads, which is why the server never assumes that a failure changed nothing.
 
-Options, `extra_args`, `primary`, new resources and the stall timeout also reach the host with the definition only, but are not part of the hash: no configuration file belongs to them, so nothing is held back and they wait for the next install or update.
+Options, `extra_args`, `primary`, new resources and the stall timeout also reach an older Woven with the definition only, but are not part of the hash: no configuration file belongs to them, so nothing is held back and they wait for the next install or update.
 
-A profile without these patches has the empty hash, so nothing here applies to it. The graceful timeout and the backup content are not part of it: the server sends them with each stop and backup.
+A profile without these patches has the empty `host_profile_hash`. The graceful timeout and the backup content are not part of it: the server sends them with each stop and backup.
 
-## Built-in games
+## Catalog sync
 
-`crates/gw-server/catalog/builtin/*.json` are compiled in and loaded by `crates/gw-server/src/catalog/builtin.rs` (`Builtins::load`). Each document is a catalog entry (see [Entry format](#entry-format)) and passes the same rules. `Builtins::add` writes the game, its default profile and an enabled version check with auto fetch in one transaction, using the same `ProfileRules` as the routes. Nothing is created at startup.
+The job `catalog.sync` (daily, `crates/gw-server/src/catalog/repo_sync/`) brings the published [catalog repository](#catalog-repository) to the server:
 
-`minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the built-in document only.
+1. Fetch the archive of the branch `stable` from the chosen public address, with its `ETag`. When it gives nothing usable, ask the other one. A custom source has no second address
+2. Unpack it beside the copy in use, within limits, check the signature of `index.json`, then every file against the index
+3. Compare its `sequence` with the highest one accepted from this source with this key. An older one is ignored, and so is every catalog signed with the current key once the next key was accepted
+4. Check each entry. One that this server cannot use is skipped with its reason; the others stay usable
+5. Keep the copy in `catalog/` of the data directory. It is checked again on every read
+6. Apply the entries to the games, one transaction per game
 
-The routes are in `crates/gw-server/src/api/builtins.rs`: `GET /api/v1/catalog/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the license URL; `POST /api/v1/catalog/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/it/builtins_api.rs`.
+The catalog in use (`CatalogStore::current`) is the last good copy or the one compiled in, whichever was published later. So an upgrade of an offline server brings newer entries. The limits are in [security.md](security.md#catalog-untrusted-input).
+
+| Status | Means |
+| --- | --- |
+| `never` | The job did not run yet |
+| `current` | The newest catalog is in use |
+| `behind` | The address has an older catalog than the server |
+| `not_published` | An address has no catalog, the other gave none either, and none was ever accepted. No notice is sent. An archive that was refused is `failed` instead |
+| `needs_newer_server` | The catalog needs a newer Gameweaver; the last copy stays in use |
+| `failed` | No address gave a usable one; the message has the reason |
+| `off`, `not_configured`, `confirmation_needed` | The settings name no source to use |
+
+Admins get one notice, not one per run: after 3 failed runs in a row, when the newest catalog is older than 30 days, and when one public address is more than 2 days behind the other (compared weekly).
+
+### Which games get an entry
+
+- A game that follows the catalog gets every newer version of its entry.
+- A game without an entry is linked by itself only when it was never edited: its default profile is empty or equals what an earlier release added (`catalog/released/`), and one entry fits it. With `catalog.overwrite_edited` edited games are linked too, with their edits in the profile **Local changes**.
+- A game that follows an upstream, or that somebody unlinked, is left alone.
+
+An entry sets the definition, the systems, the Steam ids and the version check. Its name, description, images and lists change only while the game still has what the last version of the entry said (`catalog/follow.rs`).
+
+### Updates that wait
+
+`Applier` resolves the profile of every server of the game first. The game keeps its old entry when the new one has a reason to wait, and the next run tries again:
+
+| Reason | When | How to go on |
+| --- | --- | --- |
+| `new_issues` | A server would get an issue it does not have | Change the profile that causes it |
+| `missing_ports` | The host has no free port for a new role | Assign one, or widen the port range |
+| `paths_changed` | Files the server already has would be looked for elsewhere | Move the files, then accept the update |
+| `refused` | A rule refuses the entry | See the details |
+
+`GET /api/v1/catalog/updates` (`game.manage`) lists them. `POST /api/v1/games/{id}/catalog-update` with the `digest` accepts `paths_changed` only; anything else answers 409 `catalog_update_held`. Admins get one notice per version and reason.
+
+### Built-in entries
+
+`crates/gw-server/catalog/builtin/*.json` are compiled in, together with the Steam list (`catalog/builtin.rs`). Each document is a catalog entry (see [Entry format](#entry-format)) and passes the same rules. Nothing is created at startup.
+
+`minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the entry only.
+
+The routes are in `crates/gw-server/src/api/builtins.rs` and serve the catalog in use: `GET /api/v1/catalog/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the license URL; `POST /api/v1/catalog/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one, linked to its entry, and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/it/builtins_api.rs`.
 
 Manual end-to-end check (needs the required Java on the host): add the built-in, let the version check store the current `server.jar` (SHA-1 verified), create a server with the license accepted, install, start until the log shows `Done (`, then stop and look for `Saving worlds` in the log.
 
 ## Steam sync
 
-`catalog/steam/sync_job.rs` (job `steam.sync`) adds the entries of a list that every release ships: `crates/gw-server/catalog/steam/servers.json`, compiled in and checked by `catalog/steam/servers.rs`. Steam has no public list of its apps, and the keyed one leaves out dedicated servers.
+`catalog/steam/sync_job.rs` (job `steam.sync`) adds the entries of the list `steam/servers.json` in the catalog in use. Every release ships one as well: `crates/gw-server/catalog/steam/servers.json`, compiled in and checked by `catalog/steam/servers.rs`. Steam has no public list of its apps, and the keyed one leaves out dedicated servers.
 
 An entry is one dedicated server app with its game, the systems it runs on and, when the game has several servers, a name of its own. The server app can be the game itself, as with Counter-Strike 2. The list decides all of this; what Steam answers later turns nothing down.
 
@@ -270,7 +320,7 @@ An entry is one dedicated server app with its game, the systems it runs on and, 
 3. Server info (`api.steamcmd.net`): the public build. Trouble here is noted and holds nothing up
 4. Store page (`store.steampowered.com`): description, developers, publishers and genres, asked once per game. A game without a page is added without them
 
-Each new entry gets an empty `default` profile.
+A new game with a catalog entry for its server app is linked to it. Any other gets an empty `default` profile.
 
 - A run fails when a source limits the requests or fails 5 times in a row. It adds the games that passed until then, and the reason is the message of the job run. `POST /api/v1/catalog/steam/sync` starts a run of the same job, so its result shows there too
 - Failed games (`failures.rs`) are tried again by the next run, and after 7 days once they failed 3 times. `GET` and `DELETE /api/v1/catalog/steam/failures` list and reset them

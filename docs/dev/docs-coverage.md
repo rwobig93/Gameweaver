@@ -41,7 +41,7 @@ Cells that say `none` point at a numbered gap below. Command-line installs have 
 | Host sharing, visibility and limits | [Sharing and limits](../user/hosts.md#sharing-and-limits) | none (gap 1) |
 | Woven install and update | [Install with a downloaded script](../user/install-woven.md#install-with-a-downloaded-script), [Woven updates for hosts](../user/updates.md#woven-updates-for-hosts) | none (gap 1) |
 | Activities and Steam Guard codes | [States](../user/activity.md#states), [Enter a Steam Guard code](../user/steam.md#enter-a-steam-guard-code) | none (gap 1) |
-| Game catalog and Steam sync | [Find a game](../user/games.md#find-a-game), [Steam sync](../user/games.md#steam-sync) | ![Games page](../images/screenshots/admin-games.png) |
+| Game catalog and Steam sync | [Find a game](../user/games.md#find-a-game), [The game catalog](../user/games.md#the-game-catalog), [Steam sync](../user/games.md#steam-sync) | ![Games page](../images/screenshots/admin-games.png) |
 | Game detail and versions | [Manage versions](../user/manual-games.md#manage-versions) | ![Version files dialog](../images/screenshots/admin-version-files.png) |
 | Manual games and URL version checks | [Check a URL for new versions](../user/manual-games.md#check-a-url-for-new-versions) | ![Version files dialog](../images/screenshots/admin-version-files.png) |
 | Profiles and effective configuration | [Change settings](../user/profiles.md#change-settings) | ![Profile editor](../images/screenshots/admin-profile.png) |

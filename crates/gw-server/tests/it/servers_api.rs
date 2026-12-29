@@ -210,6 +210,7 @@ async fn set_os(db: &Db, host: &str, os: &str) {
         arch: "x86_64",
         woven_version: "0.1.0",
         failed_versions: "[]",
+        capabilities: "[]",
     };
     SqlHostRepo::new(db.clone())
         .set_hello(host, &hello)

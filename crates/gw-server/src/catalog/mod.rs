@@ -4,9 +4,11 @@
 
 pub mod builtin;
 pub mod checks;
+pub mod collection;
 pub mod discovery;
 pub mod entry;
 pub mod export;
+pub mod follow;
 pub mod games;
 pub mod images;
 pub mod legacy_import;
@@ -15,6 +17,7 @@ pub mod manual;
 pub mod portable;
 pub mod profiles;
 pub mod rename;
+pub mod repo_sync;
 pub mod repository;
 pub mod source;
 pub mod steam;
@@ -53,4 +56,5 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
     manual::register_settings(registry);
     export::register_settings(registry);
     upstream_job::register_settings(registry);
+    repo_sync::register_settings(registry);
 }

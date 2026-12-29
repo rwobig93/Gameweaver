@@ -29,6 +29,7 @@ use gw_protocol::command::{
 };
 use gw_protocol::event::{ConfigFileResult, ResultData};
 
+use super::start_profile::StartProfiles;
 use super::{CommandContext, Handler, HandlerResult};
 use crate::exec::CommandError;
 use crate::state::unix_now;
@@ -121,6 +122,82 @@ impl ConfigApply {
             .iter()
             .map(|file| self.apply_file(root, file))
             .collect()
+    }
+
+    /// The handler Woven uses: written files go to the account games run as.
+    pub fn for_games() -> Self {
+        Self::default().with_hand_back(Arc::new(
+            crate::runtime::isolation::GameOwnerHandBack::detect(),
+        ))
+    }
+
+    /// Apply all of `files` or none: when one fails, the ones before it get their earlier
+    /// content back. Deletions come last, because a link or a file above the cap cannot be put
+    /// back. Blocking.
+    pub(super) fn apply_all(
+        &self,
+        root: &Confined,
+        files: &[ConfigFile],
+    ) -> Result<Vec<FileOutcome>, FailedApply> {
+        let deletes = |f: &ConfigFile| {
+            f.edit
+                .as_ref()
+                .is_some_and(|e| e.format == ConfigFormat::Deleted)
+        };
+        let (last, first): (Vec<_>, Vec<_>) = files.iter().partition(|f| deletes(f));
+        let mut before: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+        let mut outcomes = Vec::with_capacity(files.len());
+        let mut result = Ok(());
+        for file in first.into_iter().chain(last) {
+            let kept = validate_relative(&file.path).ok().and_then(|rel| {
+                let old = read_existing(root, &rel, MAX_DOCUMENT_BYTES as u64).ok()?;
+                Some((rel, old))
+            });
+            match self.apply_file(root, file) {
+                Ok(outcome) => {
+                    if outcome.changed
+                        && let Some(kept) = kept
+                    {
+                        before.push(kept);
+                    }
+                    outcomes.push(outcome);
+                }
+                Err(error) => {
+                    // The file itself may have been written before the step that failed.
+                    before.extend(kept);
+                    result = Err(error);
+                    break;
+                }
+            }
+        }
+        let Err(error) = result else {
+            return Ok(outcomes);
+        };
+        let mut restored = true;
+        for (rel, old) in before.iter().rev() {
+            if let Err(reason) = self.put_back(root, rel, old.as_deref()) {
+                tracing::warn!(%reason, path = %rel, "cannot put a configuration file back");
+                restored = false;
+            }
+        }
+        Err(FailedApply { error, restored })
+    }
+
+    fn put_back(&self, root: &Confined, rel: &str, old: Option<&[u8]>) -> Result<(), String> {
+        match old {
+            Some(bytes) => {
+                atomic::write(root, rel, bytes).map_err(|e| e.to_string())?;
+                self.hand_back
+                    .hand_back(root, rel)
+                    .map_err(|e| e.to_string())
+            }
+            None => match root.kind(rel) {
+                Ok(None) => Ok(()),
+                Ok(Some(EntryKind::File)) => root.remove(rel).map_err(|e| e.to_string()),
+                Ok(Some(_)) => Err("it is not a regular file".to_owned()),
+                Err(e) => Err(e.to_string()),
+            },
+        }
     }
 
     fn apply_file(&self, root: &Confined, file: &ConfigFile) -> Result<FileOutcome, CommandError> {
@@ -221,6 +298,15 @@ fn render_edit(
         _ => None,
     };
     formats::apply(content, existing, &items, mode).map_err(|e| format_error(rel, &e))
+}
+
+/// A failed [`ConfigApply::apply_all`].
+#[derive(Debug)]
+pub(super) struct FailedApply {
+    /// Why.
+    pub(super) error: CommandError,
+    /// Every file is as it was before.
+    pub(super) restored: bool,
 }
 
 /// What happened to one file.
@@ -340,6 +426,7 @@ impl Handler for ConfigApply {
                 return Err(CommandError::new(codes::WRONG_KIND, "not a config_apply"));
             };
             let id = server_id.to_string();
+            StartProfiles::new(ctx.state()).finish(&id).await?;
             let record = ctx
                 .state()
                 .servers

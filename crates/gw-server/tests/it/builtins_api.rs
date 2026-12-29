@@ -37,6 +37,9 @@ async fn a_builtin_is_listed_added_once_and_then_marked_added() {
         let entry = &list[0];
         assert_eq!(entry["id"], "minecraft-java");
         assert_eq!(entry["added"], false);
+        assert_eq!(entry["linked"], false);
+        assert_eq!(entry["game_id"], Value::Null);
+        assert_eq!(entry["source_kind"], "manual");
         assert_eq!(entry["java_min_major"], 25);
         assert!(entry["eula_url"].as_str().unwrap().starts_with("https://"));
 
@@ -62,6 +65,8 @@ async fn a_builtin_is_listed_added_once_and_then_marked_added() {
 
         let (_, list) = send(&world, Who::Operator, Method::GET, LIST).await;
         assert_eq!(list[0]["added"], true);
+        assert_eq!(list[0]["linked"], true);
+        assert_eq!(list[0]["game_id"], id);
 
         let (status, again) = send(&world, Who::Admin, Method::POST, MINECRAFT).await;
         assert_eq!(status, StatusCode::CONFLICT, "{again}");

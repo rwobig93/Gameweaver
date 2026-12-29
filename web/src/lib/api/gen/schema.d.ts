@@ -575,10 +575,7 @@ export interface paths {
 			path?: never;
 			cookie?: never;
 		};
-		/**
-		 * The games compiled into the server, with whether each is in the catalog already. Needs
-		 *     `game.view`.
-		 */
+		/** The games of the catalog, with whether this server has each already. Needs `game.view`. */
 		get: operations["builtins_list"];
 		put?: never;
 		post?: never;
@@ -598,9 +595,9 @@ export interface paths {
 		get?: never;
 		put?: never;
 		/**
-		 * Add a built-in game: the game, its default profile and its version check. 409 when the slug
-		 *     is taken, 404 for an unknown id. The license the game names is never accepted here. Needs
-		 *     `game.manage`.
+		 * Add a game of the catalog: the game, its default profile and its version check. It follows its
+		 *     entry from then on. 409 when the slug is taken, 404 for an unknown id. The license the
+		 *     game names is never accepted here. Needs `game.manage`.
 		 */
 		post: operations["builtins_add"];
 		delete?: never;
@@ -677,6 +674,23 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/catalog/status": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** The game catalog in use and how the last sync went. Needs `settings.manage`. */
+		get: operations["catalog_status"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/catalog/steam/check/{game_id}": {
 		parameters: {
 			query?: never;
@@ -746,6 +760,26 @@ export interface paths {
 		 *     opt in to contacting Steam. Needs `game.manage`.
 		 */
 		post: operations["steam_sync_start"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/catalog/updates": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The catalog updates that were not applied, with the reason. The sync tries them again with
+		 *     every run. Needs `game.manage`.
+		 */
+		get: operations["catalog_updates"];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -841,7 +875,8 @@ export interface paths {
 		/**
 		 * Change a game. Needs `game.manage`.
 		 * @description Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
-		 *     servers run.
+		 *     servers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game
+		 *     that follows the catalog.
 		 */
 		patch: operations["games_patch"];
 		trace?: never;
@@ -887,6 +922,27 @@ export interface paths {
 		get: operations["games_catalog_link_preview"];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/games/{id}/catalog-update": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Apply a catalog update that waits because the game keeps its files somewhere else from now
+		 *     on. The files of existing servers are not moved. 409 when nothing waits, and
+		 *     `catalog_update_held` when the update has other problems. Needs `game.manage`.
+		 */
+		post: operations["games_catalog_update"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1119,7 +1175,9 @@ export interface paths {
 		get: operations["game_version_check_get"];
 		/**
 		 * Set up or replace the version check of a manual game. The URL, selectors and hosts are
-		 *     validated; nothing is fetched. Needs `game.manage`.
+		 *     validated; nothing is fetched. For a game that follows the catalog only `enabled` and
+		 *     `auto_fetch` can change; anything else is refused with 409 `game_linked`. Needs
+		 *     `game.manage`.
 		 */
 		put: operations["game_version_check_put"];
 		post?: never;
@@ -3868,6 +3926,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
+		/** @description The update to accept. */
+		AcceptCatalogUpdate: {
+			/** @description `digest` of the update that waits; 409 when the catalog has another one by now. */
+			digest: string;
+		};
 		/** @description Body of `POST /api/v1/invitations/accept`. */
 		AcceptInvitationRequest: {
 			/**
@@ -4112,25 +4175,47 @@ export interface components {
 			 */
 			password?: string | null;
 		};
-		/** @description A built-in game and whether the catalog has it already. */
+		/** @description A game of the catalog and whether this server has it already. */
 		BuiltinView: {
-			/** @description Whether a game with this slug is in the catalog. */
+			/**
+			 * @description Whether this server has the game: one with this slug or Steam server app, or one that
+			 *     follows the entry.
+			 */
 			added: boolean;
 			/** @description Free text. */
 			description: string;
 			/** @description Where the license agreement the user must accept is published. */
 			eula_url: string | null;
-			/** @description Stable id of the built-in; send it to the add operation. */
+			/** @description That game; null when there is none. */
+			game_id: string | null;
+			/** @description Stable id of the entry; send it to the add operation. */
 			id: string;
 			/**
 			 * Format: int32
 			 * @description Lowest Java major version the game needs on the host, if it needs Java.
 			 */
 			java_min_major: number | null;
+			/** @description It follows the entry. */
+			linked: boolean;
+			/** @description Lowest Woven version a host needs for it. */
+			min_woven_version: string;
 			/** @description Name shown in the UI. */
 			name: string;
-			/** @description Slug the game gets in the catalog. */
+			/** @description Slug the game gets. */
 			slug: string;
+			/** @description `steam` or `manual`. */
+			source_kind: string;
+			/**
+			 * Format: int64
+			 * @description Steam app id of the dedicated server; null for manual games.
+			 */
+			steam_server_app_id: number | null;
+			/** @description Servers can be created on Linux hosts. */
+			supports_linux: boolean;
+			/** @description Servers can be created on Windows hosts. */
+			supports_windows: boolean;
+			/** @description Somebody ran a server with this entry; the settings of one that nobody ran may be wrong. */
+			tested: boolean;
 		};
 		/** @description A catalog bundle. */
 		Bundle: {
@@ -4202,6 +4287,20 @@ export interface components {
 			levels: components["schemas"]["CatalogLevel"][];
 			verbs: components["schemas"]["CatalogVerb"][];
 		};
+		/** @description What stands in the way, for one server or for the whole game. */
+		CatalogHeldDetail: {
+			/** @description What is wrong. */
+			problems: string[];
+			/** @description The server; null for the whole game. */
+			server_id: string | null;
+			/** @description Its name; empty for the whole game. */
+			server_name: string;
+		};
+		/**
+		 * @description Why an entry was not applied.
+		 * @enum {string}
+		 */
+		CatalogHeldReason: "new_issues" | "missing_ports" | "paths_changed" | "refused";
 		/** @description What a share level stands for on each entity kind. */
 		CatalogLevel: {
 			host: string[];
@@ -4232,6 +4331,8 @@ export interface components {
 			entry_id: string;
 			/** @description Name of the game in the catalog. */
 			entry_name: string;
+			/** @description Those of them the caller can see, at most 200. */
+			missing_ports: components["schemas"]["MissingPortsView"][];
 			/**
 			 * @description The local differences, as the document of the new shared profile; null when there are
 			 *     none.
@@ -4239,6 +4340,11 @@ export interface components {
 			moved: unknown;
 			/** @description Differences that are lost. */
 			not_moved: components["schemas"]["NotMovedView"][];
+			/**
+			 * @description Where the game keeps its files somewhere else from now on; the files of existing servers
+			 *     are not moved.
+			 */
+			paths_changed: string[];
 			/**
 			 * @description Existing shared and server profiles that change so their servers keep their
 			 *     configuration.
@@ -4248,10 +4354,113 @@ export interface components {
 			servers: number;
 			/** @description Servers without a shared profile, which get the new one. */
 			servers_assigned: number;
+			/**
+			 * @description Servers that need a port the entry adds and whose host has none free in its port ranges.
+			 *     The others get theirs with the link.
+			 */
+			servers_missing_ports: number;
 			/** @description Servers whose configuration gets problems it did not have before. */
 			servers_with_new_issues: number;
 			/** @description The new shared profile; null before linking and when there are no differences. */
 			shared_profile_id: string | null;
+		};
+		/**
+		 * @description One address the catalog is read from.
+		 * @enum {string}
+		 */
+		CatalogSite: "github" | "gitlab" | "custom";
+		/** @description What one address of the catalog last answered. */
+		CatalogSiteView: {
+			/** @description When it was last asked. */
+			checked_at: string | null;
+			/** @description When that was made. */
+			created_at: string | null;
+			/** @description Why it gave nothing usable; empty when it did. */
+			error: string;
+			/**
+			 * Format: int64
+			 * @description Number of the publish it had; 0 when none.
+			 */
+			sequence: number;
+			/** @description The address. */
+			site: components["schemas"]["CatalogSite"];
+		};
+		/** @description An entry this server does not use. */
+		CatalogSkippedView: {
+			/** @description The entry. */
+			entry: string;
+			/** @description Why. */
+			reason: string;
+		};
+		/** @description The game catalog of this server. */
+		CatalogStatusView: {
+			/** @description The catalog in use is the one compiled into the server. */
+			built_in: boolean;
+			/** @description Commit of its files; empty when unknown. */
+			commit: string;
+			/** @description When it was made. */
+			created_at: string | null;
+			/**
+			 * Format: int32
+			 * @description Runs without one since then.
+			 */
+			failures: number;
+			/** @description Games in it. */
+			games: number;
+			/** @description Key that signed it; empty for the built-in one and an unsigned one. */
+			key_id: string;
+			/** @description When it last ran. */
+			last_run_at: string | null;
+			/** @description When a run last found a usable catalog. */
+			last_success_at: string | null;
+			/** @description The same in words. */
+			message: string;
+			/**
+			 * Format: int64
+			 * @description Number of the publish in use; 0 when it has none.
+			 */
+			sequence: number;
+			/** @description The addresses that were asked. */
+			sites: components["schemas"]["CatalogSiteView"][];
+			/** @description Entries this server does not use. */
+			skipped: components["schemas"]["CatalogSkippedView"][];
+			/** @description How the last run of the sync ended. */
+			status: components["schemas"]["CatalogSyncStatus"];
+			used_site: components["schemas"]["CatalogSite"] | null;
+		};
+		/**
+		 * @description How the last run ended.
+		 * @enum {string}
+		 */
+		CatalogSyncStatus:
+			| "never"
+			| "off"
+			| "not_configured"
+			| "confirmation_needed"
+			| "not_published"
+			| "current"
+			| "behind"
+			| "needs_newer_server"
+			| "failed";
+		/** @description A catalog update that was not applied. */
+		CatalogUpdateView: {
+			/** @description What stands in the way, for the servers the caller can see. */
+			details: components["schemas"]["CatalogHeldDetail"][];
+			/** @description Names the version of the entry that waits; send it to accept the update. */
+			digest: string;
+			/** @description The game. */
+			game_id: string;
+			/** @description Its name. */
+			game_name: string;
+			/** @description Since when it waits. */
+			held_at: string | null;
+			/** @description Servers with problems that the caller cannot see. */
+			hidden_servers: number;
+			/**
+			 * @description Why it waits. Only `paths_changed` can be accepted; the others go away when their cause
+			 *     does.
+			 */
+			reason: components["schemas"]["CatalogHeldReason"];
 		};
 		/** @description One verb of the catalog. */
 		CatalogVerb: {
@@ -4337,6 +4546,7 @@ export interface components {
 			 */
 			expected_version?: number | null;
 			launch?: components["schemas"]["LaunchBody"] | null;
+			program?: components["schemas"]["ProgramBody"] | null;
 			/**
 			 * @description The shared profile to add them to. When absent they go to the default profile, or for a
 			 *     game that follows a catalog to the own profile of the scanned server.
@@ -4735,6 +4945,7 @@ export interface components {
 			 * @description Its current version.
 			 */
 			profile_version: number;
+			program: components["schemas"]["ProgramDiff"] | null;
 			/** @description The resources to add. */
 			resources: components["schemas"]["ResourceDiff"][];
 		};
@@ -4768,6 +4979,8 @@ export interface components {
 		};
 		/** @description The effective configuration of a server. */
 		EffectiveConfigView: {
+			/** @description The profile changed how the server starts, and the next start applies it. */
+			applies_at_start: boolean;
 			/** @description Its game. */
 			game_id: string;
 			/** @description Problems with the overlays or the resolved definition; empty when it is valid. */
@@ -4783,9 +4996,9 @@ export interface components {
 			/** @description The shared profile applied, if any. */
 			shared_profile_id: string | null;
 			/**
-			 * @description The profile changed a part of the definition that reaches the host with an install or
-			 *     update only, so the server still runs with its previous profile as a whole. Update the
-			 *     server to apply it.
+			 * @description The profile changed a part of the definition that this host gets with an install or update
+			 *     only, so the server still runs with its previous profile as a whole. Update the server to
+			 *     apply it.
 			 */
 			update_needed: boolean;
 			/**
@@ -6257,6 +6470,22 @@ export interface components {
 			 */
 			secret: string;
 		};
+		/** @description A server without a port its game needs from now on. */
+		MissingPortsView: {
+			/** @description The roles without a port: `game`, `peer`, `query` or `rcon`. */
+			roles: string[];
+			/** @description The server. */
+			server_id: string;
+			/** @description Its name. */
+			server_name: string;
+		};
+		/** @description A launch step whose program the scan did not find. */
+		MissingProgramView: {
+			/** @description The program it names. */
+			path: string;
+			/** @description The launch step's key. */
+			step: string;
+		};
 		/** @description A new directory. */
 		MkdirBody: {
 			/** @description Relative path; missing parents are created. */
@@ -7096,6 +7325,22 @@ export interface components {
 			 */
 			warnings: components["schemas"]["IssueView"][];
 		};
+		/** @description A found program to put in the place of a missing one. */
+		ProgramBody: {
+			/** @description A suggested executable of the report. */
+			path: string;
+			/** @description The launch step, one of the report's `missing_programs`. */
+			step: string;
+		};
+		/** @description A launch step that gets another program. */
+		ProgramDiff: {
+			/** @description The one to start instead. */
+			after: string;
+			/** @description The program that is missing. */
+			before: string;
+			/** @description Step key. */
+			step: string;
+		};
 		/** @description Body with an authenticator code or a recovery code. */
 		ProofRequest: {
 			/**
@@ -7387,6 +7632,11 @@ export interface components {
 			host_os: string;
 			/** @description Report id. */
 			id: string;
+			/**
+			 * @description Launch steps of the scanned server whose program is not among its files; one of the
+			 *     executables can replace it. Empty for a decided and for a truncated report.
+			 */
+			missing_programs: components["schemas"]["MissingProgramView"][];
 			/** @description When it was decided. */
 			resolved_at: string | null;
 			/** @description The scanned server; null once it was deleted. */
@@ -10467,7 +10717,7 @@ export interface operations {
 		};
 		requestBody?: never;
 		responses: {
-			/** @description The built-in games */
+			/** @description The games of the catalog */
 			200: {
 				headers: {
 					[name: string]: unknown;
@@ -10501,7 +10751,7 @@ export interface operations {
 			query?: never;
 			header?: never;
 			path: {
-				/** @description Built-in id */
+				/** @description Entry id */
 				id: string;
 			};
 			cookie?: never;
@@ -10719,6 +10969,44 @@ export interface operations {
 			};
 		};
 	};
+	catalog_status: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The state */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CatalogStatusView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	steam_check: {
 		parameters: {
 			query?: never;
@@ -10922,6 +11210,44 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	catalog_updates: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The updates that wait */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["CatalogUpdateView"][];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
 				headers: {
 					[name: string]: unknown;
 				};
@@ -11447,6 +11773,76 @@ export interface operations {
 				content: {
 					"application/json": components["schemas"]["CatalogLinkView"];
 				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	games_catalog_update: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Game id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AcceptCatalogUpdate"];
+			};
+		};
+		responses: {
+			/** @description The game has the new entry */
+			204: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content?: never;
 			};
 			/** @description The request is malformed or fails validation (`validation`) */
 			400: {
@@ -12541,6 +12937,15 @@ export interface operations {
 			};
 			/** @description No such resource, or not visible to the caller (`not_found`) */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

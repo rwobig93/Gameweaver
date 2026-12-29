@@ -18,6 +18,7 @@ pub mod lifecycle;
 pub mod logs;
 pub mod mods;
 pub mod ports;
+pub mod start_profile;
 pub mod uninstall;
 pub mod woven_update;
 
@@ -115,11 +116,7 @@ impl HandlerRegistry {
         );
         registry.register(
             "config_apply",
-            Arc::new(
-                config_apply::ConfigApply::default().with_hand_back(Arc::new(
-                    crate::runtime::isolation::GameOwnerHandBack::detect(),
-                )),
-            ),
+            Arc::new(config_apply::ConfigApply::for_games()),
         );
         registry.register("launch_values_set", Arc::new(ports::LaunchValuesSet));
         registry.register("port_status", Arc::new(ports::PortStatus));

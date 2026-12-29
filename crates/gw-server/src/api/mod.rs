@@ -13,6 +13,7 @@ pub mod backups;
 pub mod builtins;
 pub mod catalog_export;
 pub mod catalog_link;
+pub mod catalog_sync;
 pub mod console;
 pub mod currency;
 pub mod dashboard;
@@ -95,6 +96,7 @@ pub fn router() -> Routes {
         .merge(catalog_export::routes())
         .merge(builtins::routes())
         .merge(catalog_link::routes())
+        .merge(catalog_sync::routes())
         .merge(portable::routes())
         .merge(servers::routes())
         .merge(server_create_options::routes())

@@ -2,6 +2,7 @@
 
 use gw_protocol::command::{
     Command, CommandKind, ConfigFile, ConfigScope, DesiredServer, LogSource, Sensitive,
+    StartProfile,
 };
 use gw_protocol::discovery::{DiscoveredFile, DiscoveredFormat};
 use gw_protocol::envelope::{
@@ -277,6 +278,29 @@ fn log_source() -> impl Strategy<Value = LogSource> {
     ]
 }
 
+fn config_files() -> impl Strategy<Value = Vec<ConfigFile>> {
+    proptest::collection::vec(
+        (path(), sensitive()).prop_map(|(path, content)| ConfigFile {
+            path,
+            content,
+            edit: None,
+        }),
+        0..3,
+    )
+}
+
+fn start_profile() -> impl Strategy<Value = Option<Box<StartProfile>>> {
+    opt(
+        (config_files(), launch_values()).prop_map(|(files, values)| {
+            Box::new(StartProfile {
+                definition: serde_json::json!({ "schema_version": 1 }),
+                files,
+                values,
+            })
+        }),
+    )
+}
+
 fn command_kind() -> BoxedStrategy<CommandKind> {
     let id = uuid();
     let simple = prop_oneof![
@@ -304,20 +328,21 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
                 delete_data,
             }
         }),
-        id.clone()
-            .prop_map(|server_id| CommandKind::ServerStart { server_id }),
+        (id.clone(), start_profile())
+            .prop_map(|(server_id, profile)| CommandKind::ServerStart { server_id, profile }),
         (id.clone(), 0u32..3600).prop_map(|(server_id, graceful_timeout_secs)| {
             CommandKind::ServerStop {
                 server_id,
                 graceful_timeout_secs,
             }
         }),
-        (id.clone(), 0u32..3600).prop_map(|(server_id, graceful_timeout_secs)| {
-            CommandKind::ServerRestart {
+        (id.clone(), 0u32..3600, start_profile()).prop_map(
+            |(server_id, graceful_timeout_secs, profile)| CommandKind::ServerRestart {
                 server_id,
                 graceful_timeout_secs,
+                profile,
             }
-        }),
+        ),
         id.clone()
             .prop_map(|server_id| CommandKind::ServerKill { server_id }),
         (id.clone(), text(), opt(step_key())).prop_map(|(server_id, line, step)| {
@@ -438,14 +463,7 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
                 word().prop_map(|resource| ConfigScope::Resource { resource })
             ],
             any::<u64>(),
-            proptest::collection::vec(
-                (path(), sensitive()).prop_map(|(path, content)| ConfigFile {
-                    path,
-                    content,
-                    edit: None
-                }),
-                0..3
-            )
+            config_files()
         )
             .prop_map(
                 |(server_id, scope, revision, files)| CommandKind::ConfigApply {
@@ -470,11 +488,12 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             .prop_map(|(command_id, code)| CommandKind::SteamGuardCode { command_id, code }),
         (
             proptest::collection::vec(
-                (id.clone(), any::<bool>(), any::<u64>()).prop_map(
-                    |(server_id, running, config_revision)| DesiredServer {
+                (id.clone(), any::<bool>(), any::<u64>(), any::<bool>()).prop_map(
+                    |(server_id, running, config_revision, start_pending)| DesiredServer {
                         server_id,
                         running,
                         config_revision,
+                        start_pending,
                     }
                 ),
                 0..4
@@ -972,9 +991,63 @@ fn cancel_names_its_target_and_no_server() {
         text,
         r#"{"kind":"cancel","command_id":"00000000-0000-0000-0000-000000000007"}"#
     );
-    let start = CommandKind::ServerStart { server_id: target };
+    let start = CommandKind::ServerStart {
+        server_id: target,
+        profile: None,
+    };
     assert_eq!(start.server_id(), Some(target));
     assert_eq!(start.target_command(), None);
+}
+
+#[test]
+fn a_start_without_a_profile_reads_and_writes_as_before() {
+    let id = "00000000-0000-0000-0000-000000000007";
+    let start = CommandKind::ServerStart {
+        server_id: Uuid::from_u128(7),
+        profile: None,
+    };
+    let text = format!(r#"{{"kind":"server_start","server_id":"{id}"}}"#);
+    assert_eq!(serde_json::to_string(&start).unwrap(), text);
+    assert_eq!(serde_json::from_str::<CommandKind>(&text).unwrap(), start);
+    let text = format!(r#"{{"server_id":"{id}","running":true,"config_revision":1}}"#);
+    let desired: DesiredServer = serde_json::from_str(&text).unwrap();
+    assert!(!desired.start_pending);
+    assert_eq!(serde_json::to_string(&desired).unwrap(), text);
+    let held = serde_json::to_string(&ResultData::ProfileHeld).unwrap();
+    let back: ResultData = serde_json::from_str(&held).unwrap();
+    assert_eq!(back, ResultData::ProfileHeld);
+}
+
+#[test]
+fn a_profile_in_a_start_is_checked_and_its_secrets_are_sealed_fields() {
+    let profile = |definition: serde_json::Value, path: &str| StartProfile {
+        definition,
+        files: vec![ConfigFile::whole(path, "zzqq3")],
+        values: vec![LaunchValue::new("rcon_password", "zzqq4")],
+    };
+    let fine = serde_json::json!({ "schema_version": 1 });
+    let start = |profile| CommandKind::ServerStart {
+        server_id: Uuid::nil(),
+        profile: Some(Box::new(profile)),
+    };
+    let mut kind = start(profile(fine.clone(), "a.cfg"));
+    assert!(kind.validate().is_ok());
+    let shown = format!("{kind:?}");
+    assert!(!shown.contains("zzqq"), "{shown}");
+    let fields: Vec<String> = kind
+        .sensitive_fields_mut()
+        .into_iter()
+        .map(|f| f.expose().clone())
+        .collect();
+    assert_eq!(fields, ["zzqq3", "zzqq4"]);
+    assert!(
+        start(profile(serde_json::json!([]), "a.cfg"))
+            .validate()
+            .is_err()
+    );
+    let mut twice = profile(fine, "a.cfg");
+    twice.values.push(LaunchValue::new("rcon_password", "x"));
+    assert!(start(twice).validate().is_err());
 }
 
 fn frame(body: &str) -> String {
@@ -1179,6 +1252,7 @@ fn desired_state_sync_defaults_to_no_order() {
                 server_id: Uuid::from_u128(3),
                 running: true,
                 config_revision: 4,
+                start_pending: false,
             }],
             generation: 0,
         }

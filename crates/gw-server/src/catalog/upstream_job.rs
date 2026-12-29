@@ -103,9 +103,16 @@ pub fn check_key(value: &str) -> Result<(), String> {
 }
 
 /// Why a signature was refused.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct SignatureError(&'static str);
+
+impl SignatureError {
+    /// The signature names a key that was not asked for.
+    pub fn another_key() -> Self {
+        Self("the signature is from another key")
+    }
+}
 
 /// A minisign public key, either legacy Ed25519 or SLH-DSA (minisign 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +141,7 @@ impl MinisignKey {
                 Error::InvalidSignature => {
                     SignatureError("the signature does not match the bundle")
                 }
-                Error::UnexpectedKeyId => SignatureError("the signature is from another key"),
+                Error::UnexpectedKeyId => SignatureError::another_key(),
                 Error::UnexpectedAlgorithm => {
                     SignatureError("the signature algorithm does not match the key")
                 }

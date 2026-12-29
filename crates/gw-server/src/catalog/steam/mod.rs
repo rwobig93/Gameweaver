@@ -26,6 +26,9 @@ use crate::settings::Settings;
 use client::{SteamClient, SteamError};
 use matcher::Matcher;
 use servers::ServerList;
+
+use super::collection::Catalog;
+use super::repo_sync::store::{CatalogStore, Selection};
 use settings::SYNC_ENABLED_SETTING;
 pub use settings::register_settings;
 use sync_job::SyncStage;
@@ -52,6 +55,7 @@ pub struct SteamCatalog {
     pub(crate) stages: Vec<Arc<dyn SyncStage>>,
     pub(crate) matcher: Option<Matcher>,
     pub(crate) servers: Option<ServerList>,
+    pub(crate) store: Option<Arc<CatalogStore>>,
 }
 
 impl std::fmt::Debug for SteamCatalog {
@@ -76,6 +80,7 @@ impl SteamCatalog {
             stages: sync_job::default_stages(),
             matcher: None,
             servers: None,
+            store: None,
         }
     }
 
@@ -87,7 +92,30 @@ impl SteamCatalog {
             state.settings.clone(),
             Arc::clone(&state.events),
             client,
-        ))
+        )
+        .with_catalog(Some(Arc::clone(&state.catalog))))
+    }
+
+    /// Take the list of servers and the entries of new games from the catalog in `store`.
+    #[must_use]
+    pub fn with_catalog(mut self, store: Option<Arc<CatalogStore>>) -> Self {
+        self.store = store;
+        self
+    }
+
+    /// The game catalog in use, if it can be read.
+    pub(crate) async fn games_catalog(&self) -> Option<Arc<Catalog>> {
+        let store = self.store.as_ref()?;
+        match store
+            .current(&Selection::of(self.settings.as_deref()))
+            .await
+        {
+            Ok(catalog) => Some(catalog),
+            Err(error) => {
+                tracing::warn!(%error, "the Steam sync cannot read the game catalog");
+                None
+            }
+        }
     }
 
     /// Replace the sync stages; the filter pipeline of the sync lives here.
@@ -112,7 +140,7 @@ impl SteamCatalog {
         self
     }
 
-    /// Use `servers` instead of the shipped list.
+    /// Use `servers` instead of the list of the catalog.
     #[must_use]
     pub fn with_servers(mut self, servers: ServerList) -> Self {
         self.servers = Some(servers);

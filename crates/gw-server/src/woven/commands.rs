@@ -1222,6 +1222,7 @@ impl CommandService {
                     | ResultData::DiscoveryScan { .. }
                     | ResultData::Backup { .. }
                     | ResultData::ModInstalled { .. }
+                    | ResultData::ProfileHeld
             )
         });
         let result_json = stored.and_then(|d| serde_json::to_string(d).ok());
@@ -1549,7 +1550,10 @@ mod tests {
     fn the_policy_table_matches_the_kinds() {
         let s = id();
         let retry_mutating = [
-            CommandKind::ServerStart { server_id: s },
+            CommandKind::ServerStart {
+                server_id: s,
+                profile: None,
+            },
             CommandKind::ServerStop {
                 server_id: s,
                 graceful_timeout_secs: 5,
@@ -1576,6 +1580,7 @@ mod tests {
             CommandKind::ServerRestart {
                 server_id: s,
                 graceful_timeout_secs: 5,
+                profile: None,
             },
             CommandKind::ServerInstall {
                 server_id: s,
@@ -1667,7 +1672,8 @@ mod tests {
         assert_eq!(
             verb(CommandKind::ServerRestart {
                 server_id: s,
-                graceful_timeout_secs: 1
+                graceful_timeout_secs: 1,
+                profile: None,
             }),
             CancelRule::Server(Verb::ServerStop)
         );

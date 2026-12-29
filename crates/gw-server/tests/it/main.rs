@@ -8,6 +8,8 @@
 mod auth_support;
 #[path = "../support/authz.rs"]
 mod authz;
+#[path = "../support/catalog_source.rs"]
+mod catalog_source;
 #[path = "../support/fake_idp.rs"]
 mod fake_idp;
 #[path = "../../../gw-db/tests/support/harness.rs"]
@@ -40,6 +42,8 @@ mod builtins_api;
 mod catalog_export_api;
 mod catalog_repository;
 mod catalog_security;
+mod catalog_sync;
+mod catalog_updates;
 mod currency;
 mod dashboard_api;
 mod database;

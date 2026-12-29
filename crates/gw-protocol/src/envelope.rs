@@ -67,6 +67,10 @@ pub mod capability {
     /// `console_input` honors its `step` field (input to a launch step other than the
     /// primary). A Woven without it ignores `step` and would write the line to the primary.
     pub const CONSOLE_STEPS: &str = "console_steps";
+    /// `server_start` and `server_restart` apply their `profile` field as a whole before the
+    /// start and answer with [`crate::event::ResultData::ProfileHeld`]. A Woven without it
+    /// starts what it has and answers without data.
+    pub const START_PROFILE: &str = "start_profile";
 }
 
 /// Woven's opening message.

@@ -133,6 +133,7 @@ function stub(current: Server, extra: { activities?: Activity[] } = {}) {
 		issues: [],
 		warnings: [],
 		update_needed: false,
+		applies_at_start: false,
 	} as EffectiveConfig);
 	vi.spyOn(serversApi, "activity").mockResolvedValue({ items: extra.activities ?? [], total: 0, page: 1, per_page: 50 } as never);
 	vi.spyOn(hostsApi, "get").mockResolvedValue({

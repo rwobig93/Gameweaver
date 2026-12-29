@@ -11,7 +11,8 @@ use axum::http::StatusCode;
 use gw_db::DbError;
 use gw_db::repo::game_images::{GameImageRepo, SqlGameImageRepo};
 use gw_db::repo::games::{
-    GameManager, GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo,
+    GameManager, GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, MANAGED_CATALOG,
+    SqlGameRepo,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
@@ -28,6 +29,7 @@ use crate::catalog::games::{
     store_url,
 };
 use crate::catalog::images::{ImageKind, StoredImages};
+use crate::catalog::profiles::entry_decides;
 use crate::catalog::source::GameSource;
 use crate::catalog::systems::{Systems, system_in_use};
 use crate::client_ip::ClientIp;
@@ -517,7 +519,8 @@ fn changed_summary(before: &GameRow, after: &GameRow, sent: &[ImageKind]) -> Str
 /// Change a game. Needs `game.manage`.
 ///
 /// Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
-/// servers run.
+/// servers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game
+/// that follows the catalog.
 #[utoipa::path(
     patch,
     path = "/api/v1/games/{id}",
@@ -594,6 +597,16 @@ async fn patch(
         row.genres = list_json("genres", items).map_err(invalid)?;
     }
     let steam_ids_changed = (row.steam_app_id, row.steam_server_app_id) != before;
+    if (steam_ids_changed || Systems::of(&row) != Systems::of(&original))
+        && repo
+            .manager(&row.id)
+            .await
+            .map_err(ApiError::internal)?
+            .managed_by
+            == MANAGED_CATALOG
+    {
+        return Err(entry_decides("its systems and Steam ids"));
+    }
     row.updated_at = timestamp(now());
     let sent: Vec<ImageKind> = [
         (ImageKind::Cover, body.cover_image_url.is_some()),

@@ -31,7 +31,7 @@ use gw_common::net::{
 };
 use gw_db::repo::commands::{CommandRepo, CommandRow, SqlCommandRepo};
 use gw_protocol::command::CommandKind;
-use gw_server::catalog::builtin::Builtins;
+use gw_server::catalog::collection::Catalog;
 use gw_server::catalog::export::RawBundle;
 use gw_server::catalog::games::ImagePolicy;
 use gw_server::catalog::legacy_import::LegacyConverter;
@@ -1921,10 +1921,10 @@ async fn woven_downloads_are_denied_to_unrelated_hosts_and_games() {
 
 #[test]
 fn builtin_games_use_https_and_exact_download_hosts() {
-    let builtins = Builtins::load().unwrap();
-    assert!(!builtins.list().is_empty());
-    for game in builtins.list() {
-        let check = game.version_check();
+    let catalog = Catalog::built_in().unwrap();
+    assert!(!catalog.list().is_empty());
+    for game in catalog.list() {
+        let check = game.version_check().unwrap();
         assert!(
             check.config.url.starts_with("https://"),
             "{}: {}",

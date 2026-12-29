@@ -22,7 +22,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, Ports};
+use gw_db::repo::game_servers::{DESIRED_RUNNING, GameServerRepo, GameServerRow, Ports};
 use gw_db::repo::hosts::{HostTelemetryRepo, HostTelemetryRow, SqlHostRepo};
 use gw_db::repo::port_allocations::{PortAllocation, PortAllocationRepo, SqlPortAllocationRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
@@ -982,6 +982,12 @@ async fn probe_port(
     }
 }
 
+/// Nothing runs on the host and nothing is about to.
+fn is_stopped(row: &GameServerRow) -> bool {
+    row.desired_state != DESIRED_RUNNING
+        && matches!(row.actual_state.as_str(), "stopped" | "crashed" | "failed")
+}
+
 impl ServerService {
     /// The port layout of `row`, from its effective configuration; `None` when its game needs no
     /// ports or has no default profile.
@@ -1014,19 +1020,25 @@ impl ServerService {
                 message: "the server is being deleted".into(),
             });
         }
-        // The host would keep the old ports, which another server could get meanwhile.
+        // The host would keep the old ports, which another server could get meanwhile. A start
+        // that brings the whole profile brings the new ports too.
         if Self::has_files(row)
-            && self
-                .host_state(row)
-                .await
-                .is_ok_and(|state| state.update_needed() && state.host.host_configured)
+            && let Ok(state) = self.host_state(row).await
+            && state.update_needed()
+            && state.host.host_configured
+            && !(state.starts_whole && is_stopped(row))
         {
             return Err(ApiError::Coded {
                 status: StatusCode::CONFLICT,
                 code: "profile_update_needed",
-                message: "the server's profile changed how it starts; update the server, then \
-                          change its ports"
-                    .into(),
+                message: if state.starts_whole {
+                    "the server's profile changed how it starts; stop or restart the server, then \
+                     change its ports"
+                } else {
+                    "the server's profile changed how it starts; update the server, then change \
+                     its ports"
+                }
+                .into(),
             });
         }
         let layout = self.port_layout(row).await?.ok_or_else(|| {

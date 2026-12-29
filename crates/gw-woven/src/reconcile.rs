@@ -33,12 +33,16 @@ use tokio::sync::{Notify, OwnedMutexGuard, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::exec::handlers::start_profile::StartProfiles;
 use crate::exec::{
     CommandContext, CommandError, Handler, HandlerRegistry, HandlerResult, OutboxWriter, codes,
 };
 use crate::runtime::{ActualState, AttachOutcome, Condition, Runtime, RuntimeError};
 use crate::state::{Outbox, OutboxClass, ServerRecord, StateError, StateStore, unix_now};
 
+/// How long a start the server announced is waited for before the host starts the game with the
+/// profile it has.
+const START_EXPECTED_SECS: i64 = 600;
 /// Stored desired state of a server that should run.
 pub const DESIRED_RUNNING: &str = "running";
 /// Stored desired state of a server that should not run.
@@ -294,6 +298,8 @@ struct Inner {
     user: Mutex<HashSet<Uuid>>,
     conditions: Mutex<HashMap<Uuid, Seen>>,
     newest_sync: tokio::sync::Mutex<u64>,
+    /// Servers whose start is on its way, with the time until which it is waited for.
+    expected: Mutex<HashMap<Uuid, i64>>,
 }
 
 /// The last reported condition and degraded launch steps of a live server.
@@ -344,6 +350,7 @@ impl Reconciler {
                 user: Mutex::new(HashSet::new()),
                 conditions: Mutex::new(HashMap::new()),
                 newest_sync: tokio::sync::Mutex::new(0),
+                expected: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -646,6 +653,33 @@ impl Reconciler {
         Ok(())
     }
 
+    /// Whether the server said that a start with a new profile is on its way.
+    fn start_expected(&self, id: Uuid, now: i64) -> bool {
+        let mut expected = locked(&self.inner.expected);
+        match expected.get(&id) {
+            Some(until) if now < *until => true,
+            Some(_) => {
+                expected.remove(&id);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Start `server` from a whole profile: one that a crash interrupted is finished first.
+    async fn start(&self, server: &ServerRecord) -> Result<(), RuntimeError> {
+        let id = &server.server_id;
+        StartProfiles::new(&self.inner.state)
+            .finish(id)
+            .await
+            .map_err(|e| RuntimeError::Failed(e.message))?;
+        let current = self.inner.state.servers.get(id).await?;
+        self.inner
+            .runtime
+            .start(current.as_ref().unwrap_or(server))
+            .await
+    }
+
     async fn start_if_due(
         &self,
         server: &ServerRecord,
@@ -661,7 +695,10 @@ impl Reconciler {
         if record.next_start_at.is_some_and(|at| now < at) {
             return Ok(());
         }
-        match self.inner.runtime.start(server).await {
+        if self.start_expected(id, now) {
+            return Ok(());
+        }
+        match self.start(server).await {
             Ok(()) => {
                 if record.next_start_at.take().is_some() {
                     record.updated_at = now;
@@ -816,6 +853,16 @@ impl Reconciler {
         let mut report = SyncReport::default();
         for desired in servers {
             let id = desired.server_id.to_string();
+            {
+                let mut expected = locked(&self.inner.expected);
+                if desired.running && desired.start_pending {
+                    expected
+                        .entry(desired.server_id)
+                        .or_insert(now + START_EXPECTED_SECS);
+                } else {
+                    expected.remove(&desired.server_id);
+                }
+            }
             let value = if desired.running {
                 DESIRED_RUNNING
             } else {
@@ -847,6 +894,7 @@ impl Reconciler {
         } else {
             DESIRED_STOPPED
         };
+        locked(&self.inner.expected).remove(&server_id);
         let known = state.servers.set_desired(&id, value, now).await?.is_some();
         if known {
             state.reconcile.release(&id, now).await?;

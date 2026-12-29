@@ -34,7 +34,7 @@ web/                                          React SPA: src/{app,routes,feature
 assets/brand/                                 brand masters (SVG, ICO) and their README; web icons live in web/public/
 dev/                                          server.dev.toml, the configuration just dev runs
 fuzz/                                         cargo-fuzz workspace (outside the root workspace): fuzz_targets/, checks/ (shared with the replay tests), corpus/ seeds, pinned nightly
-keys/                                         release public keys (release-signing.pub, release-signing-next.pub) and the rpm signing public key
+keys/                                         public keys of releases (release-signing.pub, release-signing-next.pub) and of the game catalog (catalog-signing.pub, catalog-signing-next.pub), and the rpm signing public key
 release/min-version                           version floor written into the update manifests
 packaging/                                    one directory per target: linux/, systemd/, nfpm/, windows/ (nsis/), docker/, examples/, testing/
 scripts/                                      development, setup and human-run scripts

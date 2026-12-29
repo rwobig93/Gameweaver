@@ -27,7 +27,7 @@ use gw_protocol::command::{Command, CommandKind};
 use gw_protocol::discovery::{DiscoveredFile, DiscoveredFormat};
 use gw_protocol::envelope::Body;
 use gw_protocol::event::{Event, Outcome, ServerRunState};
-use gw_server::catalog::builtin::Builtins;
+use gw_server::catalog::collection::{Catalog, CatalogGame};
 use gw_server::catalog::link::{Cause, LinkTarget, Links};
 use gw_server::catalog::profiles::ProfileRules;
 use gw_server::rbac::catalog::Verb;
@@ -48,8 +48,8 @@ pub(crate) const EDITOR: Who = Who::Named("editor");
 
 /// The definition of the built-in entry, the default profile of the test game.
 fn entry_definition() -> Value {
-    let builtins = Builtins::load().unwrap();
-    builtins.get(ENTRY).unwrap().definition().clone()
+    let catalog = Catalog::built_in().unwrap();
+    catalog.get(ENTRY).unwrap().definition().clone()
 }
 
 pub(crate) fn game_row() -> GameRow {
@@ -727,11 +727,10 @@ async fn item_of(world: &World, server: &str, key: &str) -> (String, String) {
 /// The built-in entry with its definition and record of changes edited, as a newer version.
 fn next_entry(edit: impl FnOnce(&mut Value)) -> LinkTarget {
     let mut document =
-        serde_json::to_value(Builtins::load().unwrap().get(ENTRY).unwrap().entry()).unwrap();
+        serde_json::to_value(Catalog::built_in().unwrap().get(ENTRY).unwrap().entry()).unwrap();
     edit(&mut document);
     let entry: gw_server::catalog::entry::Entry = serde_json::from_value(document).unwrap();
-    let checked = entry.check(&ProfileRules::with_limit(1 << 20)).unwrap();
-    LinkTarget::catalog(&entry, &checked)
+    CatalogGame::new(entry).unwrap().link_target()
 }
 
 async fn update(db: &Db, target: &LinkTarget) -> gw_server::catalog::link::Outcome {
@@ -798,7 +797,7 @@ async fn a_catalog_update_changes_only_what_no_layer_above_sets() {
         let outcome = update(&db, &target).await;
         assert_eq!(outcome.profiles_changed, 2);
         assert!(outcome.not_moved.is_empty(), "{:?}", outcome.not_moved);
-        assert_eq!(outcome.servers_with_new_issues, Vec::<String>::new());
+        assert_eq!(outcome.servers_with_new_issues, Vec::new());
         for (server, value, layer) in [
             (&own, "own", "server_override"),
             (&inherits, "shared", "shared_profile"),

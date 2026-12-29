@@ -17,6 +17,8 @@ use anyhow::Context;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use gw_protocol::envelope::capability;
+
 use crate::cli::{RunArgs, ServiceAction};
 use crate::config::{ConfigSource, WovenConfig};
 use crate::conn::client::{self, ConnectionConfig, ConnectionEnd};
@@ -396,7 +398,10 @@ impl Woven {
         ConnectionConfig {
             heartbeat: Duration::from_secs(self.config.heartbeat_secs),
             status_file: Some(self.paths.state_dir.join(client::STATUS_FILE_NAME)),
-            capabilities: vec![gw_protocol::envelope::capability::CONSOLE_STEPS.to_owned()],
+            capabilities: vec![
+                capability::CONSOLE_STEPS.to_owned(),
+                capability::START_PROFILE.to_owned(),
+            ],
             update_outcome,
             failed_versions,
             ..ConnectionConfig::default()
@@ -480,7 +485,12 @@ impl Woven {
         let reporter_state = state.clone();
         let mut registry = HandlerRegistry::builtin();
         if let Some(runtime) = &self.runtime {
-            crate::exec::handlers::lifecycle::register(&mut registry, &state, runtime);
+            crate::exec::handlers::lifecycle::register(
+                &mut registry,
+                &state,
+                runtime,
+                self.config.runtime.interpreters.java.clone(),
+            );
             crate::exec::handlers::install_steam::register_for_host(
                 &mut registry,
                 &self.paths,
