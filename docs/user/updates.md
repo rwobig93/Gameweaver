@@ -131,6 +131,8 @@ The server carries the Woven installers of its own version. By default hosts upd
 | `server` (default) | The Woven that comes with this server |
 | `release` | The latest release. Needs `updates.check_enabled` |
 
+The setting also decides which tab **Hosts > Add host** shows first. The install commands there always install the server's own version, see [install Woven](install-woven.md#install-woven-with-one-command).
+
 A host is never downgraded. A host whose Woven was not installed by an installer cannot update itself.
 
 ### Update Woven on a host

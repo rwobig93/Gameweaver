@@ -36,7 +36,7 @@ use serde::Serialize;
 use self::clock::DemoClock;
 use self::data::Seed;
 use self::people::SignIns;
-pub(crate) use self::release::presented_release;
+pub(crate) use self::release::{presented_downloads, presented_release};
 use crate::auth::{OpaqueToken, now, timestamp};
 use crate::config::ServerConfig;
 use crate::crypto::{self, SecretStore};

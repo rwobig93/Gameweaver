@@ -23,6 +23,7 @@ use crate::error::ApiError;
 use crate::rbac::catalog::Verb;
 use crate::rbac::{Authorized, Authz, Policy, Routes, verb};
 use crate::woven::hosts::{CreatedEnrollment, DEFAULT_TOKEN_TTL_MINUTES, Hosts, clean_label};
+use crate::woven::install_commands::HostInstall;
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
@@ -59,7 +60,8 @@ struct NewEnrollment {
     ttl_minutes: Option<u32>,
 }
 
-/// Commands that enroll a host with the token, ready to copy.
+/// Commands that enroll a host with Woven already installed, ready to copy. They ask for the
+/// token, so it stays out of the shell history and the process list.
 #[derive(Debug, Serialize, ToSchema)]
 struct InstallCommands {
     /// For a Linux shell, after a tarball or `install.sh` install (`/opt/gameweaver`).
@@ -86,24 +88,29 @@ struct HostEnrollmentView {
     /// Lowercase hex SHA-256 of the CA's public key; Woven trusts the server only when its
     /// certificate chains to this key.
     ca_sha256: String,
-    /// Enrollment commands for the new host.
+    /// Enrollment commands for a host that has Woven installed.
     commands: InstallCommands,
+    /// Commands that download, check, install and enroll Woven, per source.
+    install: HostInstall,
 }
 
 impl From<CreatedEnrollment> for HostEnrollmentView {
     fn from(created: CreatedEnrollment) -> Self {
-        let args = format!(
-            "enroll --server {} --token {} --ca-sha256 {}",
-            created.server_url,
-            created.token.as_str(),
-            created.ca_sha256
-        );
+        // The address holds only letters, digits, `.`, `-` and `:` (`WovenEndpoint`), and
+        // brackets around an IPv6 address, which are a file name pattern in a shell.
+        let server = if created.server_url.contains('[') {
+            format!("'{}'", created.server_url)
+        } else {
+            created.server_url.clone()
+        };
+        let args = format!("enroll --server {server} --ca-sha256 {}", created.ca_sha256);
         Self {
             commands: InstallCommands {
                 linux: format!("/opt/gameweaver/bin/gw-woven {args}"),
                 linux_package: format!("/usr/bin/gw-woven {args}"),
                 windows: format!("& \"$env:ProgramFiles\\Gameweaver\\Woven\\gw-woven.exe\" {args}"),
             },
+            install: created.install,
             id: created.id,
             token: created.token.to_string(),
             label: created.label,

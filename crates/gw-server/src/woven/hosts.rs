@@ -19,6 +19,8 @@ use zeroize::Zeroizing;
 
 use super::WovenState;
 use super::ca::ClientCertId;
+use super::install_commands::{HostInstall, InstallInputs, InstallSource, ReleaseDownloads};
+use super::update_source;
 use crate::app::AppState;
 use crate::audit::{AuditEvent, AuditOutcome};
 use crate::auth::{OpaqueToken, now, parse_timestamp, timestamp};
@@ -161,6 +163,8 @@ pub struct CreatedEnrollment {
     pub server_url: String,
     /// The CA fingerprint Woven pins.
     pub ca_sha256: String,
+    /// The commands that install and enroll Woven in one go, per source.
+    pub install: HostInstall,
 }
 
 impl std::fmt::Debug for CreatedEnrollment {
@@ -277,13 +281,30 @@ impl<'a> Hosts<'a> {
                     row.expires_at
                 )),
         );
+        let (server_url, ca_sha256) = (endpoint.url(), self.woven.ca().fingerprint().to_owned());
         Ok(CreatedEnrollment {
             id: row.id,
             token: secret.to_hex(),
             label: row.label,
             expires_at: row.expires_at,
-            server_url: endpoint.url(),
-            ca_sha256: self.woven.ca().fingerprint().to_owned(),
+            install: self.install(&server_url, &ca_sha256),
+            server_url,
+            ca_sha256,
+        })
+    }
+
+    /// The install commands for a server reached at `server_url` whose CA is `ca_sha256`.
+    fn install(&self, server_url: &str, ca_sha256: &str) -> HostInstall {
+        let bundle = self.woven.bundle();
+        HostInstall::new(InstallInputs {
+            default_source: InstallSource::from_setting(update_source::configured_source(
+                self.state.settings.as_deref(),
+            )),
+            version: bundle.expected_version(),
+            bundle: &bundle.status(),
+            server_url,
+            ca_sha256,
+            downloads: &release_downloads(),
         })
     }
 
@@ -338,7 +359,7 @@ impl<'a> Hosts<'a> {
                 .ip(ip)
                 .summary(format!(
                     "host {} disabled, {revoked} certificates revoked",
-                    host.name
+                    crate::audit::summary::label(&host.name)
                 )),
         );
         Ok(row)
@@ -379,7 +400,7 @@ impl<'a> Hosts<'a> {
                 .ip(ip)
                 .summary(format!(
                     "host {} removed, {revoked} certificates revoked",
-                    host.name
+                    crate::audit::summary::label(&host.name)
                 )),
         );
         Ok(())
@@ -387,6 +408,15 @@ impl<'a> Hosts<'a> {
 }
 
 /// Audit a refused Woven request without naming the token or the request body.
+/// The release hosts install commands download from; a demo shows those of its example release.
+fn release_downloads() -> ReleaseDownloads {
+    #[cfg(feature = "demo")]
+    if let Some(downloads) = crate::demo::presented_downloads() {
+        return downloads;
+    }
+    ReleaseDownloads::built_in()
+}
+
 pub(super) fn audit_refused(state: &AppState, action: &'static str, ip: IpAddr, why: &str) {
     state.auth.audit(
         AuditEvent::new(action, crate::audit::AuditActor::Anonymous)

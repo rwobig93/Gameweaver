@@ -18,6 +18,7 @@ pub mod enroll;
 pub mod hosts;
 pub mod hub;
 pub mod install;
+pub mod install_commands;
 pub mod listener;
 pub mod session;
 pub mod telemetry;
@@ -108,6 +109,8 @@ pub struct WovenState {
     pub enroll_limit: RateWindow,
     /// First-install downloads per client address.
     pub install_limit: RateWindow,
+    /// Install script downloads without a token per client address.
+    pub script_limit: RateWindow,
     bundle: Arc<bundle::BundledWoven>,
     revocations: broadcast::Sender<String>,
     hub: Arc<WovenHub>,
@@ -140,6 +143,7 @@ impl WovenState {
             server: Mutex::new(None),
             enroll_limit: RateWindow::new(ENROLL_LIMIT, ENROLL_WINDOW),
             install_limit: RateWindow::new(install::INSTALL_LIMIT, install::INSTALL_WINDOW),
+            script_limit: RateWindow::new(install::SCRIPT_LIMIT, install::SCRIPT_WINDOW),
             bundle: Arc::new(bundle::BundledWoven::new(
                 config.updates.woven_bundle_dir.clone(),
                 crate::updates::running_version(),

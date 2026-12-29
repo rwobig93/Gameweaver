@@ -14,7 +14,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::http::StatusCode;
 use gw_protocol::files::TRANSFER_PATH;
-use gw_protocol::listener::{ENROLL_PATH, RENEW_PATH, WS_PATH};
+use gw_protocol::listener::{ENROLL_PATH, INSTALL_PS1_PATH, INSTALL_SH_PATH, RENEW_PATH, WS_PATH};
 use gw_protocol::steam::STEAM_SOURCE_PATH;
 use gw_server::http::tls;
 use gw_server::servers::files::Staged;
@@ -140,6 +140,25 @@ fn rows(transfer: Uuid, unknown: Uuid) -> Vec<Row> {
             // Gated by the enrollment token, which none of these carries.
             other: refused,
             own: refused,
+        },
+        // The install scripts are public; this world has no verified bundle to serve them from.
+        Row {
+            pattern: INSTALL_SH_PATH,
+            method: "GET",
+            path: INSTALL_SH_PATH.into(),
+            body: None,
+            nothing: &[503],
+            other: &[503],
+            own: &[503],
+        },
+        Row {
+            pattern: INSTALL_PS1_PATH,
+            method: "GET",
+            path: INSTALL_PS1_PATH.into(),
+            body: None,
+            nothing: &[503],
+            other: &[503],
+            own: &[503],
         },
         Row {
             pattern: UPDATES_PATH,

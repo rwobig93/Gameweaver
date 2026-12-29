@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gw_db::repo::audit::{AuditQuery, AuditRepo, SqlAuditRepo};
 use gw_db::repo::game_servers::SecretColumn;
@@ -18,6 +19,10 @@ use super::{people, quiet};
 use crate::catalog::images::{ImageKind, StoredImages};
 use crate::crypto::{self, KekLocator, SecretStore};
 use crate::users::preferences::Preferences;
+use crate::woven::bundle::BundleStatus;
+use crate::woven::install_commands::{
+    HostInstall, InstallInputs, InstallSource, ReleaseInstallStatus, ServerInstallStatus,
+};
 
 #[test]
 fn the_clock_anchors_to_the_start_of_the_hour() {
@@ -50,6 +55,31 @@ fn the_presented_release_has_a_bundle_and_a_newer_release_to_offer() {
 
     let latest = super::release::check(DemoClock::current()).latest.unwrap();
     assert!(gw_update::Version::parse(&latest.version).unwrap() > release.version);
+}
+
+#[test]
+fn the_presented_release_offers_install_commands_without_real_scripts() {
+    let release = super::release::PresentedRelease {
+        version: gw_update::Version::parse(super::release::RELEASE).unwrap(),
+        install: crate::updates::Install::Managed(gw_update::InstallKind::Tarball),
+    };
+    let bundle = release.bundle("/opt/gameweaver".into()).unwrap();
+    for script in [&bundle.scripts.sh, &bundle.scripts.ps1] {
+        assert!(script.as_ref().unwrap().bytes.is_empty());
+    }
+    let sha256 = bundle.scripts.sh.as_ref().unwrap().sha256.clone();
+    let install = HostInstall::new(InstallInputs {
+        default_source: InstallSource::Server,
+        version: &release.version,
+        bundle: &BundleStatus::Verified(Arc::new(bundle)),
+        server_url: "https://gw.example.com:7443",
+        ca_sha256: &"c".repeat(64),
+        downloads: &super::release::example_downloads(),
+    });
+    assert_eq!(install.server.status, ServerInstallStatus::Ready);
+    assert_eq!(install.release.status, ReleaseInstallStatus::Ready);
+    assert!(install.server.commands.unwrap().linux.contains(&sha256));
+    assert!(install.release.github.is_some() && install.release.gitlab.is_some());
 }
 
 #[test]

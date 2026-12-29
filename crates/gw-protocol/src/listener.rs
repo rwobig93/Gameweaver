@@ -1,12 +1,16 @@
 //! The Woven listener's HTTP surface and session close codes: the enrollment and renewal
-//! bodies with their paths and error codes, the session WebSocket path, and the WebSocket
-//! close codes the server sends. The server and Woven both build on these, so the two sides
-//! cannot drift apart.
+//! bodies with their paths and error codes, the paths of the install scripts and the session
+//! WebSocket, and the WebSocket close codes the server sends. The server and Woven both build
+//! on these, so the two sides cannot drift apart.
 
 use serde::{Deserialize, Serialize};
 
 /// Path of the enrollment route; no client certificate.
 pub const ENROLL_PATH: &str = "/woven/v1/enroll";
+/// Path of the Linux install script; no client certificate and no token.
+pub const INSTALL_SH_PATH: &str = "/woven/v1/install/script/install.sh";
+/// Path of the Windows install script; no client certificate and no token.
+pub const INSTALL_PS1_PATH: &str = "/woven/v1/install/script/install.ps1";
 /// Path of the renewal route; needs the current client certificate.
 pub const RENEW_PATH: &str = "/woven/v1/renew";
 /// Path of the session WebSocket; needs the current client certificate.

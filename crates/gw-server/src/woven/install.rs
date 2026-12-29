@@ -13,6 +13,14 @@
 //! enrollment. Only then the bundle state (503 `bundle_unavailable`), the name (404 unless it
 //! is the bundle manifest, its signature or a listed key) and the shared download slots (503
 //! `install_busy`). The token, its hash and the header are never logged or audited.
+//!
+//! The two install scripts are also served without a token, at [`INSTALL_SH_PATH`] and
+//! [`INSTALL_PS1_PATH`]: the command an admin copies downloads the script before anything asks
+//! for the token, and checks its hash itself. These are two literal routes, so no part of the
+//! request names a file. The bytes come from the verified bundle in memory, never from disk,
+//! and neither count against the window of the token-gated route nor hold a download slot, so
+//! callers without a token cannot block an install. Without a verified bundle the answer is
+//! the same 503 whatever the reason.
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -28,10 +36,12 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use gw_db::repo::enroll_token_downloads::{EnrollTokenDownloadRepo, SqlEnrollTokenDownloadRepo};
+use gw_protocol::listener::{INSTALL_PS1_PATH, INSTALL_SH_PATH};
 use gw_update::manifest::ArtifactKey;
 
 use super::bundle::{
-    BundleEntry, BundledWoven, MANIFEST_FILE, OpenError, SIGNATURE_FILE, VerifiedBundle,
+    BundleEntry, BundledWoven, InstallScript, InstallScripts, MANIFEST_FILE, OpenError,
+    SIGNATURE_FILE, VerifiedBundle,
 };
 use super::enroll::PeerAddr;
 use super::hosts::audit_refused;
@@ -47,6 +57,11 @@ pub const INSTALL_FILES_PATH: &str = "/woven/v1/install/files/{name}";
 pub const INSTALL_LIMIT: usize = 30;
 /// Window of [`INSTALL_LIMIT`].
 pub const INSTALL_WINDOW: Duration = Duration::from_mins(1);
+/// Install scripts served without a token per client address and [`SCRIPT_WINDOW`], separate
+/// from [`INSTALL_LIMIT`].
+pub const SCRIPT_LIMIT: usize = 30;
+/// Window of [`SCRIPT_LIMIT`].
+pub const SCRIPT_WINDOW: Duration = Duration::from_mins(1);
 /// Admitted download requests per enrollment token. A full script run makes four to six.
 pub const DOWNLOAD_CAP: i64 = 32;
 /// Error code when the bundle is not verified.
@@ -62,7 +77,10 @@ const ACTION: &str = "host.install_download";
 
 /// The first-install routes, for the Woven listener.
 pub fn routes() -> Router<AppState> {
-    Router::new().route(INSTALL_FILES_PATH, get(download))
+    Router::new()
+        .route(INSTALL_FILES_PATH, get(download))
+        .route(INSTALL_SH_PATH, get(install_sh))
+        .route(INSTALL_PS1_PATH, get(install_ps1))
 }
 
 /// What a requested name resolves to in the verified bundle.
@@ -140,6 +158,19 @@ pub(crate) async fn serve(
             (file.into_body(slot), size)
         }
     };
+    let mut response = file_response(body, size);
+    if attachment {
+        // Bundle file names are plain `[A-Za-z0-9._+-]` names, so they need no escaping.
+        let value = format!("attachment; filename=\"{}\"", item.file_name());
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response.headers_mut().insert(CONTENT_DISPOSITION, value);
+        }
+    }
+    Ok(response)
+}
+
+/// 200 with `body` of `size` bytes as an opaque file that is not cached.
+fn file_response(body: Body, size: u64) -> Response {
     let mut response = Response::new(body);
     let headers = response.headers_mut();
     headers.insert(
@@ -152,14 +183,7 @@ pub(crate) async fn serve(
         HeaderValue::from_static("nosniff"),
     );
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if attachment {
-        // Bundle file names are plain `[A-Za-z0-9._+-]` names, so they need no escaping.
-        let value = format!("attachment; filename=\"{}\"", item.file_name());
-        if let Ok(value) = HeaderValue::from_str(&value) {
-            headers.insert(CONTENT_DISPOSITION, value);
-        }
-    }
-    Ok(response)
+    response
 }
 
 /// 503 `bundle_unavailable`.
@@ -195,6 +219,40 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+async fn install_sh(
+    State(state): State<AppState>,
+    PeerAddr(ip): PeerAddr,
+) -> Result<Response, ApiError> {
+    script(&state, ip, |scripts| scripts.sh.as_ref())
+}
+
+async fn install_ps1(
+    State(state): State<AppState>,
+    PeerAddr(ip): PeerAddr,
+) -> Result<Response, ApiError> {
+    script(&state, ip, |scripts| scripts.ps1.as_ref())
+}
+
+/// Serve one install script to anyone. The clone of its bytes shares them, so many slow
+/// readers cost no memory for the script.
+fn script(
+    state: &AppState,
+    ip: IpAddr,
+    pick: fn(&InstallScripts) -> Option<&InstallScript>,
+) -> Result<Response, ApiError> {
+    let woven = state.woven()?;
+    woven
+        .script_limit
+        .hit(&ip.to_string())
+        .map_err(|wait| ApiError::RateLimited {
+            retry_after_secs: Some(wait.as_secs().max(1)),
+        })?;
+    let bundle = woven.bundle().verified().ok_or_else(unavailable)?;
+    let bytes = pick(&bundle.scripts).ok_or_else(unavailable)?.bytes.clone();
+    let size = bytes.len() as u64;
+    Ok(file_response(Body::from(bytes), size))
 }
 
 async fn download(

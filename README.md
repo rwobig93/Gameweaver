@@ -32,7 +32,7 @@ You need a machine for the Gameweaver server and a Windows or Linux machine for 
 
 1. Install the server with [Docker](docs/user/install-server-docker.md), on [Linux](docs/user/install-server-linux.md) or on [Windows](docs/user/install-server-windows.md)
 2. Open it in your browser and [create the first admin](docs/user/getting-started.md)
-3. [Install Woven](docs/user/install-woven.md) on each host, using the token from **Hosts > Add host**
+3. [Install Woven](docs/user/install-woven.md) on each host: copy the one command from **Hosts > Add host**, run it on the host and paste the token when asked
 4. [Create your first game server](docs/user/first-game-server.md)
 
 Put a [reverse proxy](docs/user/reverse-proxy.md) with HTTPS in front of the server before anyone else uses it.

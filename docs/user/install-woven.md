@@ -18,12 +18,59 @@ Woven (`gw-woven`) is the service that runs your game servers. Install it on eve
 
 On the server, `woven.public_host` must be the name your hosts use to reach it, see [configuration](configuration.md).
 
-## Install Woven from the server
+## Install Woven with one command
 
-This is the shortest way. The server provides the install script and the packages of its own version.
+This is the shortest way. **Hosts > Add host** gives you one command that downloads Woven, installs it and configures it, including [enrolling](#enroll-a-host) the host. The command installs the same version as your server.
 
-1. In the web page open **Hosts** and choose **Add host**
-2. Under **From this server**, download `install.sh` (Linux) or `install.ps1` (Windows) and copy it to the host
+The dialog has two tabs:
+
+| Tab | The new host downloads from | Use it when |
+| --- | --- | --- |
+| **From this server** | Your server, on port 7443 | The host needs no internet access |
+| **From GitHub or GitLab** | The public release of your server's version | The host can reach GitHub or GitLab, or runs Windows 10 or Server 2019 |
+
+The setting `updates.woven_source` decides which tab is shown first: `server` the first one, `release` the second. Both tabs install your server's version.
+
+1. In the web page open **Hosts**, choose **Add host**, then **Create token**
+2. Choose a tab, then **Linux** or **Windows**. On the second tab also choose **GitHub** or **GitLab** under **Download from**
+3. Copy the **Install command** and run it on the new host. On Linux, as a user who can use `sudo`. On Windows, in an elevated PowerShell (**Run as administrator**)
+4. When the script asks for the enrollment token, copy the **one-time token** from the dialog and paste it. The prompt is hidden
+5. Wait for **Connected** in the dialog
+
+![Add host dialog with a new token and the command to run](../images/screenshots/admin-add-host.png)
+
+The command does not contain the token, so the token does not end up in your shell history. The command checks the install script before it runs it, and the script checks the server's certificate authority before it sends the token.
+
+On a Linux system without `sudo`, run the command as root and remove the word `sudo` from it.
+
+### GitHub or GitLab
+
+Both commands download the install script of your server's version and check it in the same way.
+
+| Choice | Release files come from |
+| --- | --- |
+| **GitHub** | GitHub. The script uses GitLab when GitHub gives no usable answer |
+| **GitLab** | GitLab only |
+
+Releases carry the install script from the first release that includes it. Older releases have none, and a development build of the server offers no release command. For a short time after a new release, the GitHub download can be missing; choose **GitLab** then.
+
+### When there is no command
+
+| Case | What to do |
+| --- | --- |
+| Windows 10 or Server 2019 | **From this server** does not work: the system's `curl` has no TLS 1.3. Use **From GitHub or GitLab**. It should work there, but is untested |
+| The server's address is an IPv6 address | There is no one-line command. Set `woven.public_host` to a host name or IPv4 address, or [install from a release](#install-from-a-release) and [enroll by hand](#enroll-a-host) |
+| The server is still verifying its Woven bundle | Close the dialog and create a new token in a minute |
+| The server has no verified Woven bundle | Use [other ways to install](#install-from-a-release) |
+
+If the token expired or the enrollment failed, see [when the one-line command fails](troubleshooting.md#the-one-line-install-command-fails).
+
+## Install with a downloaded script
+
+Use this to choose packages or the setup program, or to copy the files yourself. In **Hosts > Add host**, create a token and open **Other ways to install**. Under **Download from this server**:
+
+1. Pick the **Method** and the **Install kind**
+2. Download `install.sh` (Linux) or `install.ps1` (Windows) and copy it to the host
 3. Run the command the dialog shows. Linux:
 
    ```bash
@@ -38,7 +85,7 @@ This is the shortest way. The server provides the install script and the package
 
 4. Paste the token when the script asks for it
 
-The script checks the server's certificate authority before it sends the token. Then it checks the signature and hash of the package, installs it and enrolls the host.
+The script checks the server's certificate authority before it sends the token. Then it checks the signature and hash of the package, installs it and enrolls the host. This does not work on Windows 10 or Server 2019, for the same TLS reason.
 
 | Option | Does |
 | --- | --- |
@@ -54,7 +101,7 @@ If you do not trust the server, do not use its script. Use the script from a [ch
 
 ### Offline copy
 
-For a host that cannot reach the server, choose **Offline copy** in the dialog. Download every file it lists into one folder on the host and run the command it shows, for example:
+For a host that cannot reach the server, choose **Offline copy** as the method. Download every file it lists into one folder on the host and run the command it shows, for example:
 
 ```bash
 sudo sh install.sh woven --from-file gameweaver-woven-<X.Y.Z>-x86_64-unknown-linux-musl.tar.gz --bundle-manifest woven-bundle.json --server https://gw.example.test:7443 --ca-sha256 <fingerprint>
@@ -82,21 +129,21 @@ Next step: [create your first game server](first-game-server.md).
 
 ## Enroll a host
 
-The install script above does this for you. Do it by hand after a release, package or setup install.
+The one-line command and the install script do this for you. Do it by hand after a release, package or setup install.
 
-1. In **Hosts > Add host**, create a token and copy the command for your kind of install
-2. Run it on the host, with `sudo` on Linux or in an elevated PowerShell on Windows
+1. In **Hosts > Add host**, create a token, open **Other ways to install** and copy the **Enroll command** for your kind of install
+2. Run it on the host, as root or with `sudo` on Linux, or in an elevated PowerShell on Windows. For example, after a tarball install:
 
-![Add host dialog with a new token and the command to run](../images/screenshots/admin-add-host.png)
+   ```bash
+   sudo /opt/gameweaver/bin/gw-woven enroll --server https://gw.example.test:7443 --ca-sha256 <fingerprint>
+   ```
 
-```bash
-sudo /opt/gameweaver/bin/gw-woven enroll --server <server> --token <token> --ca-sha256 <fingerprint>
-```
+3. Paste the token when it asks for it
 
 On success it prints `Enrolled as host ... with https://...`. A running service connects within 10 seconds. A stopped one needs to be started.
 
 - A token works once, for 30 minutes by default. Keep it private
-- To keep the token out of the shell history, leave out `--token` and paste it when asked, or use `--token-file <file>` and delete the file afterward
+- The command does not contain the token. For unattended runs, use `--token-file <file>` and delete the file afterward
 - To enroll a host again, add `--force`, then remove the old host on the server
 
 Scripts can create tokens with `POST /api/v1/hosts/enrollments`, see [using the API](api.md).
@@ -107,7 +154,7 @@ You need `host.manage` on the host. Disable revokes the host's certificate at on
 
 ## Install from a release
 
-Use these when you do not install from the server. [Download and check](download-and-verify.md) the files first, then [enroll the host](#enroll-a-host).
+Use these when you do not use the one-line command or the server's script. [Download and check](download-and-verify.md) the files first, then [enroll the host](#enroll-a-host).
 
 ### Install Woven on Linux
 

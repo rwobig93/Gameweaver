@@ -58,6 +58,16 @@ function offlineCommand(os: OsKey, serverUrl: string, caSha256: string, kind: st
 
 //#endregion
 
+/** Stands in for a command that would pass an IPv6 server address to install.sh, which refuses one. */
+function NoScriptForIpv6() {
+	return (
+		<Alert role="note">
+			The Linux install script does not accept an IPv6 server address. Set woven.public_host in the server configuration to a host name or IPv4 address,
+			restart the server and create a new token. Or install the release package and enroll by hand: the enroll command above accepts an IPv6 address.
+		</Alert>
+	);
+}
+
 function DownloadLink({ name, label }: { name: string; label: string }) {
 	return (
 		<a href={WovenInstallersApi.href(name)} download>
@@ -83,7 +93,7 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 		);
 	}
 	const installers = query.data;
-	const heading = <h3 className={classes.method}>From this server</h3>;
+	const heading = <h3 className={classes.method}>Download from this server</h3>;
 	if (installers.status !== "verified") {
 		return (
 			<Stack>
@@ -100,6 +110,8 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 	const artifacts = files.filter((file) => file.role === "woven" && file.kind === kind);
 	const kinds = KINDS[os].filter((candidate) => files.some((file) => file.role === "woven" && file.kind === candidate));
 	const scriptName = script?.file_name ?? (os === "linux" ? "install.sh" : "install.ps1");
+	// Brackets mark an IPv6 address; install.ps1 accepts one, install.sh does not
+	const scriptRefusesAddress = os === "linux" && serverUrl.startsWith("https://[");
 
 	return (
 		<Stack>
@@ -126,14 +138,18 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 				<DownloadLink name={installers.signature_file} label={installers.signature_file} />
 			</p>
 			{method === "script" ? (
-				<>
-					<InstallCommand label="Install command" command={scriptCommand(os, serverUrl, caSha256, kind)} />
-					<Text tone="muted" size="sm">
-						The script asks for the one-time token below (hidden prompt, or GW_ENROLL_TOKEN for unattended runs). Downloads do not use the token up;
-						enrolling does. No minisign is needed: the script checks the signature with the checker bundled with this server. A script copy from
-						another release needs internet access to fetch its own checker, or minisign 2.0 or newer.
-					</Text>
-				</>
+				scriptRefusesAddress ? (
+					<NoScriptForIpv6 />
+				) : (
+					<>
+						<InstallCommand label="Install command" command={scriptCommand(os, serverUrl, caSha256, kind)} />
+						<Text tone="muted" size="sm">
+							The script asks for the one-time token above (hidden prompt, or GW_ENROLL_TOKEN for unattended runs). Downloads do not use the token
+							up; enrolling does. No minisign is needed: the script checks the signature with the checker bundled with this server. A script copy
+							from another release needs internet access to fetch its own checker, or minisign 2.0 or newer.
+						</Text>
+					</>
+				)
 			) : (
 				<>
 					{artifacts.length === 0 ? <Text tone="muted">This bundle has no {kind} package.</Text> : null}
@@ -150,14 +166,20 @@ export function WovenInstallFromServer({ os, serverUrl, caSha256 }: WovenInstall
 										</>
 									) : null}
 									<CodeBlock code={`SHA-256 ${artifact.sha256}`} label={`checksum of ${artifact.file_name}`} copyable={false} />
-									<InstallCommand label="Install command" command={offlineCommand(os, serverUrl, caSha256, kind, artifact.file_name)} />
+									{scriptRefusesAddress ? null : (
+										<InstallCommand label="Install command" command={offlineCommand(os, serverUrl, caSha256, kind, artifact.file_name)} />
+									)}
 								</li>
 							);
 						})}
 					</ul>
-					<Text tone="muted" size="sm">
-						Copy the package, {scriptName}, the checker and both manifest files into one folder on the host, then run the command there.
-					</Text>
+					{scriptRefusesAddress ? (
+						<NoScriptForIpv6 />
+					) : (
+						<Text tone="muted" size="sm">
+							Copy the package, {scriptName}, the checker and both manifest files into one folder on the host, then run the command there.
+						</Text>
+					)}
 				</>
 			)}
 		</Stack>

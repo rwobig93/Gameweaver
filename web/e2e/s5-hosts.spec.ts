@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { World } from "./fixtures/world";
 
@@ -8,9 +9,15 @@ test.describe("hosts", () => {
 			status: 201,
 			json: {
 				ca_sha256: "ab".repeat(32),
-				commands: { linux: "woven enroll --token t", linux_package: "woven enroll --token t", windows: "woven.exe enroll --token t" },
+				commands: { linux: "woven enroll", linux_package: "woven enroll", windows: "woven.exe enroll" },
 				expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
 				id: "enr-1",
+				install: {
+					default_source: "server",
+					version: "1.2.0",
+					server: { status: "ready", commands: { linux: "install from server", windows: "install from server on windows" } },
+					release: { status: "ready", github: { linux: "install from github", windows: "install from github on windows" }, gitlab: null },
+				},
 				label: "Bravo",
 				server_url: "https://gameweaver.example.test",
 				token: "one-time-token-value",
@@ -26,6 +33,11 @@ test.describe("hosts", () => {
 		await dialog.getByLabel("Name").fill("Bravo");
 		await dialog.getByRole("button", { name: "Create token" }).click();
 		await expect(dialog.getByText("Waiting for Woven to connect...")).toBeVisible();
+		await expect(dialog.getByText("install from server", { exact: true })).toBeVisible();
+		await dialog.getByRole("tab", { name: "From GitHub or GitLab" }).click();
+		await expect(dialog.getByText("install from github", { exact: true })).toBeVisible();
+		const scan = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+		expect(scan.violations.filter((violation) => violation.impact === "serious" || violation.impact === "critical")).toEqual([]);
 
 		const arrived = world.makeHost("Bravo", "00000000-0000-4000-8000-0000000000a2");
 		arrived.status = "offline";

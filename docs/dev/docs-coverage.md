@@ -36,10 +36,10 @@ Cells that say `none` point at a numbered gap below. Command-line installs have 
 | Themes, Gamer Mode and motion | [Choose a theme](../user/themes.md#choose-a-theme) | ![Themes page](../images/screenshots/user-themes.png) |
 | Account settings and avatar | [Change your profile](../user/accounts.md#change-your-profile), [Change display options](../user/accounts.md#change-display-options) | ![Themes page](../images/screenshots/user-themes.png) |
 | Dashboard | [Dashboard](../user/getting-around.md#dashboard) | ![Dashboard of a player](../images/screenshots/user-dashboard.png) |
-| Hosts list and enrollment | [Add a host](../user/hosts.md#add-a-host), [Enroll a host](../user/install-woven.md#enroll-a-host) | ![Hosts page](../images/screenshots/admin-hosts.png) ![Add host dialog](../images/screenshots/admin-add-host.png) |
+| Hosts list and enrollment | [Add a host](../user/hosts.md#add-a-host), [Install Woven with one command](../user/install-woven.md#install-woven-with-one-command), [Enroll a host](../user/install-woven.md#enroll-a-host) | ![Hosts page](../images/screenshots/admin-hosts.png) ![Add host dialog](../images/screenshots/admin-add-host.png) |
 | Host inventory and live metrics | [What a host reports](../user/hosts.md#what-a-host-reports), [Check a host](../user/hosts.md#check-a-host) | ![Host overview](../images/screenshots/admin-host-detail.png) |
 | Host sharing, visibility and limits | [Sharing and limits](../user/hosts.md#sharing-and-limits) | none (gap 1) |
-| Woven install and update | [Install Woven from the server](../user/install-woven.md#install-woven-from-the-server), [Woven updates for hosts](../user/updates.md#woven-updates-for-hosts) | none (gap 1) |
+| Woven install and update | [Install with a downloaded script](../user/install-woven.md#install-with-a-downloaded-script), [Woven updates for hosts](../user/updates.md#woven-updates-for-hosts) | none (gap 1) |
 | Activities and Steam Guard codes | [States](../user/activity.md#states), [Enter a Steam Guard code](../user/steam.md#enter-a-steam-guard-code) | none (gap 1) |
 | Game catalog and Steam sync | [Find a game](../user/games.md#find-a-game), [Steam sync](../user/games.md#steam-sync) | ![Games page](../images/screenshots/admin-games.png) |
 | Game detail and versions | [Manage versions](../user/manual-games.md#manage-versions) | ![Version files dialog](../images/screenshots/admin-version-files.png) |

@@ -20967,7 +20967,7 @@
 			"HostEnrollmentView": {
 				"type": "object",
 				"description": "A new enrollment token. The token is in this response only and works once.",
-				"required": ["id", "token", "label", "expires_at", "server_url", "ca_sha256", "commands"],
+				"required": ["id", "token", "label", "expires_at", "server_url", "ca_sha256", "commands", "install"],
 				"properties": {
 					"ca_sha256": {
 						"type": "string",
@@ -20975,7 +20975,7 @@
 					},
 					"commands": {
 						"$ref": "#/components/schemas/InstallCommands",
-						"description": "Enrollment commands for the new host."
+						"description": "Enrollment commands for a host that has Woven installed."
 					},
 					"expires_at": {
 						"type": "string",
@@ -20984,6 +20984,10 @@
 					"id": {
 						"type": "string",
 						"description": "Token id, as recorded in the audit log."
+					},
+					"install": {
+						"$ref": "#/components/schemas/HostInstall",
+						"description": "Commands that download, check, install and enroll Woven, per source."
 					},
 					"label": {
 						"type": "string",
@@ -20996,6 +21000,29 @@
 					"token": {
 						"type": "string",
 						"description": "The token, 64 hex characters."
+					}
+				}
+			},
+			"HostInstall": {
+				"type": "object",
+				"description": "How to install Woven on a new host, per source.",
+				"required": ["default_source", "version", "server", "release"],
+				"properties": {
+					"default_source": {
+						"$ref": "#/components/schemas/InstallSource",
+						"description": "The source to show first, from the setting `updates.woven_source`."
+					},
+					"release": {
+						"$ref": "#/components/schemas/ReleaseInstall",
+						"description": "Install from the public release of the same version."
+					},
+					"server": {
+						"$ref": "#/components/schemas/ServerInstall",
+						"description": "Install from this server."
+					},
+					"version": {
+						"type": "string",
+						"description": "Woven version the commands install, always the server's own."
 					}
 				}
 			},
@@ -21369,7 +21396,7 @@
 			},
 			"InstallCommands": {
 				"type": "object",
-				"description": "Commands that enroll a host with the token, ready to copy.",
+				"description": "Commands that enroll a host with Woven already installed, ready to copy. They ask for the\ntoken, so it stays out of the shell history and the process list.",
 				"required": ["linux", "linux_package", "windows"],
 				"properties": {
 					"linux": {
@@ -21400,6 +21427,11 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"InstallSource": {
+				"type": "string",
+				"description": "Where a new host gets Woven.",
+				"enum": ["server", "release"]
 			},
 			"InvitationView": {
 				"type": "object",
@@ -23585,6 +23617,21 @@
 					}
 				}
 			},
+			"OsCommands": {
+				"type": "object",
+				"description": "One command per operating system, ready to copy. Neither contains the enrollment token.",
+				"required": ["linux", "windows"],
+				"properties": {
+					"linux": {
+						"type": "string",
+						"description": "For a Linux shell; uses sudo."
+					},
+					"windows": {
+						"type": "string",
+						"description": "For an elevated PowerShell on Windows."
+					}
+				}
+			},
 			"OutboxEntry": {
 				"type": "object",
 				"description": "One entry of the outbound queue. The message body is never part of it.",
@@ -25102,6 +25149,44 @@
 				},
 				"additionalProperties": false
 			},
+			"ReleaseInstall": {
+				"type": "object",
+				"description": "Install commands that download from a public release.",
+				"required": ["status", "github", "gitlab"],
+				"properties": {
+					"github": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/OsCommands",
+								"description": "Commands for the release on GitHub; null when there are none."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"gitlab": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/OsCommands",
+								"description": "Commands for the release on GitLab; null when there are none."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"status": {
+						"$ref": "#/components/schemas/ReleaseInstallStatus",
+						"description": "Whether any of the commands can be used."
+					}
+				}
+			},
+			"ReleaseInstallStatus": {
+				"type": "string",
+				"description": "State of the install from a release.",
+				"enum": ["ready", "unavailable"]
+			},
 			"RenameBody": {
 				"type": "object",
 				"description": "A move or rename.",
@@ -25802,6 +25887,33 @@
 						"minimum": 0
 					}
 				}
+			},
+			"ServerInstall": {
+				"type": "object",
+				"description": "Install commands that download from this server.",
+				"required": ["status", "commands"],
+				"properties": {
+					"commands": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/OsCommands",
+								"description": "The commands; null unless ready."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"status": {
+						"$ref": "#/components/schemas/ServerInstallStatus",
+						"description": "Whether the commands can be used."
+					}
+				}
+			},
+			"ServerInstallStatus": {
+				"type": "string",
+				"description": "State of the install from this server.",
+				"enum": ["ready", "verifying", "unavailable"]
 			},
 			"ServerMetricPoint": {
 				"type": "object",

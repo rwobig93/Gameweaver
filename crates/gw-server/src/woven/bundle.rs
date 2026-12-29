@@ -12,8 +12,9 @@
 //! chain and the files are opened without following links (the update helper's spool rules).
 //! [`BundledWoven::open`] re-hashes a file through the handle it returns, so a file replaced
 //! after start-up fails with `bundle_changed` and flips the bundle to `invalid` until the next
-//! start. The server's check is defense in depth: Woven, the helper and the install scripts
-//! verify the signed bundle manifest and the artifacts themselves.
+//! start. The two install scripts are also kept in memory as they were verified, for the route
+//! that serves them without a token. The server's check is defense in depth: Woven, the helper
+//! and the install scripts verify the signed bundle manifest and the artifacts themselves.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use futures_util::StreamExt;
 use gw_common::fs_meta::{self, FileOwner};
 use gw_common::hash::{HashAlgorithm, digest_reader};
@@ -53,6 +54,8 @@ pub const DIR_NAME: &str = "woven-bundle";
 pub const MAX_NAME_LEN: usize = 128;
 /// Largest bundle file accepted.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Largest install script accepted; both are kept in memory.
+pub const MAX_SCRIPT_BYTES: u64 = 1024 * 1024;
 /// Installer downloads streamed at once (first installs, signed-in and token-gated together).
 pub const MAX_INSTALL_DOWNLOADS: usize = 4;
 /// Reason of a bundle whose file changed after it was verified.
@@ -156,6 +159,24 @@ pub struct BundleEntry {
     pub size: u64,
 }
 
+/// An install script of the verified bundle, kept in memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallScript {
+    /// Lower-case hex SHA-256 of `bytes`, equal to the one the signed manifest lists.
+    pub sha256: String,
+    /// The whole script.
+    pub bytes: Bytes,
+}
+
+/// The install scripts the bundle lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallScripts {
+    /// `install.sh`.
+    pub sh: Option<InstallScript>,
+    /// `install.ps1`.
+    pub ps1: Option<InstallScript>,
+}
+
 /// A bundle whose manifest and every listed file passed verification.
 #[derive(Debug, Clone)]
 pub struct VerifiedBundle {
@@ -165,6 +186,8 @@ pub struct VerifiedBundle {
     pub dir: PathBuf,
     /// Listed files by key.
     pub entries: BTreeMap<ArtifactKey, BundleEntry>,
+    /// The listed install scripts.
+    pub scripts: InstallScripts,
     /// The exact verified bytes of `woven-bundle.json`.
     pub manifest: Vec<u8>,
     /// The exact verified bytes of its signature.
@@ -803,6 +826,7 @@ fn index(
     let mut warnings = Vec::new();
     let mut flagged = spool.1;
     let mut entries = BTreeMap::new();
+    let mut scripts = InstallScripts::default();
     for (key, artifact) in listed {
         if let ArtifactKey::Package { component, .. } = key
             && component == gw_update::Component::Server
@@ -819,9 +843,23 @@ fn index(
             sha256: artifact.sha256().to_owned(),
             size: artifact.size(),
         };
-        match check_file(&spool.0, &entry) {
-            Ok((_, writable)) => flagged |= writable,
+        let file = match check_file(&spool.0, &entry) {
+            Ok((file, writable)) => {
+                flagged |= writable;
+                file
+            }
             Err(reason) => return invalid(format!("{key}: {reason}")),
+        };
+        let slot = match key {
+            ArtifactKey::InstallSh => Some(&mut scripts.sh),
+            ArtifactKey::InstallPs1 => Some(&mut scripts.ps1),
+            ArtifactKey::Package { .. } | ArtifactKey::Verifier(_) => None,
+        };
+        if let Some(slot) = slot {
+            match read_script(file, &entry) {
+                Ok(script) => *slot = Some(script),
+                Err(reason) => return invalid(format!("{key}: {reason}")),
+            }
         }
         entries.insert(key, entry);
     }
@@ -835,6 +873,7 @@ fn index(
         version,
         dir: dir.to_path_buf(),
         entries,
+        scripts,
         manifest,
         signature,
         notes_url,
@@ -866,6 +905,27 @@ fn check_file(spool: &SpoolDir, entry: &BundleEntry) -> Result<(File, bool), Str
     let owner = fs_meta::owner(&file).map_err(|e| e.to_string())?;
     let writable = may_be_writable(&owner, mode_of(&meta));
     Ok((file, writable))
+}
+
+/// Read an install script into memory and check the hash of the bytes that were read, so what
+/// is served later does not depend on the file staying as it was.
+fn read_script(file: File, entry: &BundleEntry) -> Result<InstallScript, String> {
+    if entry.size > MAX_SCRIPT_BYTES {
+        return Err("the script is larger than allowed".to_owned());
+    }
+    let mut bytes = Vec::new();
+    file.take(entry.size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let digest =
+        digest_reader(bytes.as_slice(), HashAlgorithm::Sha256).map_err(|e| e.to_string())?;
+    if digest.to_hex() != entry.sha256 {
+        return Err("the file changed while it was read".to_owned());
+    }
+    Ok(InstallScript {
+        sha256: entry.sha256.clone(),
+        bytes: bytes.into(),
+    })
 }
 
 fn reopen(dir: &Path, entry: &BundleEntry) -> Result<BundleFile, OpenError> {
@@ -968,6 +1028,15 @@ mod tests {
         ] {
             assert!(verified.entry_named(name).is_some(), "{name}");
         }
+        for (script, name, bytes) in [
+            (&verified.scripts.sh, "install-sh", &b"#!/bin/sh\n"[..]),
+            (&verified.scripts.ps1, "install-ps1", &b"param()\n"[..]),
+        ] {
+            let script = script.as_ref().unwrap();
+            assert_eq!(script.bytes, bytes, "{name}");
+            assert_eq!(script.sha256, sha(bytes), "{name}");
+            assert_eq!(script.sha256, verified.entry_named(name).unwrap().sha256);
+        }
         let mut opened = bundle.open(&v("1.3.0"), &key("install-sh")).await.unwrap();
         let mut bytes = Vec::new();
         opened.file.read_to_end(&mut bytes).unwrap();
@@ -1017,6 +1086,19 @@ mod tests {
             bundle.open(&v("1.3.0"), &key("install-sh")).await,
             Err(OpenError::NotListed(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_install_script_makes_the_bundle_invalid() {
+        let (_root, dir) = bundle_dir();
+        let largest = usize::try_from(MAX_SCRIPT_BYTES).unwrap();
+        for (size, accepted) in [(largest, true), (largest + 1, false)] {
+            let set = vec![entry(&dir, "install-sh", "install.sh", &vec![b'#'; size])];
+            let status = BundledWoven::new(None, v("1.3.0"))
+                .load_unsigned_for_tests(dir.clone(), set)
+                .await;
+            assert_eq!(status.verified().is_some(), accepted, "{size}: {status:?}");
+        }
     }
 
     #[tokio::test]

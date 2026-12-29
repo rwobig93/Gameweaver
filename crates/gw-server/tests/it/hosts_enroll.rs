@@ -13,7 +13,7 @@ use axum::http::{Method, StatusCode, header};
 use gw_db::repo::enroll_tokens::{EnrollTokenRepo, SqlEnrollTokenRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
-use gw_db::repo::roles::ADMIN_ROLE_ID;
+use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
 use gw_server::auth::{now, sha256, timestamp};
 use gw_server::jobs::{Job, JobContext, JobDeps, SystemClock};
@@ -246,20 +246,23 @@ async fn a_token_enrolls_one_host_with_a_client_certificate_chained_to_the_ca() 
         assert_eq!(reply.body["ca_sha256"], fingerprint.as_str());
         assert_eq!(
             reply.body["commands"]["linux"],
-            format!("/opt/gameweaver/bin/gw-woven enroll --server {url} --token {token} --ca-sha256 {fingerprint}")
+            format!("/opt/gameweaver/bin/gw-woven enroll --server {url} --ca-sha256 {fingerprint}")
                 .as_str()
         );
         assert_eq!(
             reply.body["commands"]["linux_package"],
-            format!("/usr/bin/gw-woven enroll --server {url} --token {token} --ca-sha256 {fingerprint}")
+            format!("/usr/bin/gw-woven enroll --server {url} --ca-sha256 {fingerprint}")
                 .as_str()
         );
-        assert!(
-            reply.body["commands"]["windows"]
+        assert_eq!(
+            reply.body["commands"]["windows"],
+            format!(r#"& "$env:ProgramFiles\Gameweaver\Woven\gw-woven.exe" enroll --server {url} --ca-sha256 {fingerprint}"#)
                 .as_str()
-                .unwrap()
-                .starts_with(r#"& "$env:ProgramFiles\Gameweaver\Woven\gw-woven.exe" enroll --server "#)
         );
+        // The token is in its own field and in no command.
+        let mut rest = reply.body.clone();
+        rest.as_object_mut().unwrap().remove("token");
+        assert!(!rest.to_string().contains(&token), "{rest}");
 
         // Only the hash is stored.
         let token_id = reply.body["id"].as_str().unwrap().to_owned();
@@ -357,6 +360,102 @@ async fn a_token_enrolls_one_host_with_a_client_certificate_chained_to_the_ca() 
         assert!(actions.contains(&"host.enroll"), "{actions:?}");
         for event in world.app.audit.events() {
             assert!(!event.summary.contains(&token), "{event:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enrolling_alone_is_enough_to_learn_the_install_source() {
+    with_each_backend(|db, _| async move {
+        let (world, settings) = rig(db.clone()).await;
+        let role = world.fresh_role().await;
+        let (roles, id) = (SqlRoleRepo::new(db.clone()), role.clone());
+        db.tx(move |tx| {
+            Box::pin(async move {
+                roles
+                    .set_verbs_in(tx, &id, &["host.enroll".to_owned()])
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+        let (_, password) = world.app.user_with_roles("installer", &[&role]).await;
+        let cookie = world.app.login("installer", &password, 90).await.1.unwrap();
+        let read = world
+            .app
+            .send(Call::get("/api/v1/settings").cookie(&cookie).build())
+            .await;
+        assert_eq!(read.status, StatusCode::FORBIDDEN, "{read:?}");
+
+        let version = env!("CARGO_PKG_VERSION");
+        for source in ["server", "release"] {
+            let change = [("updates.woven_source".to_owned(), json!(source))].into();
+            let prepared = settings.prepare(&change).unwrap();
+            settings.apply(prepared, None).await.unwrap();
+            let reply = create_token(&world.app, &cookie, json!({})).await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{reply:?}");
+            // This build has no release address and this world no verified bundle.
+            assert_eq!(
+                reply.body["install"],
+                json!({
+                    "default_source": source,
+                    "version": version,
+                    "server": { "status": "verifying", "commands": null },
+                    "release": { "status": "unavailable", "github": null, "gitlab": null },
+                })
+            );
+        }
+
+        let member = world.session_for(Who::Operator).await.unwrap();
+        let refused = create_token(&world.app, &member, json!({})).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        assert!(refused.body["install"].is_null(), "{refused:?}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hostile_public_host_never_reaches_a_command() {
+    with_each_backend(|db, _| async move {
+        let (mut world, _) = rig(db).await;
+        let cookie = world.session_for(Who::Admin).await.unwrap();
+        for (host, server) in [
+            ("gw.test; rm -rf /", None),
+            ("$(id)", None),
+            ("`id`", None),
+            ("$env:TEMP", None),
+            ("gw.test' ; calc '", None),
+            ("gw.test\" & calc", None),
+            ("gw.test\nid", None),
+            ("gw|test", None),
+            ("user@gw.test", None),
+            ("gw.test/path", None),
+            // Brackets are a file name pattern in a shell, so an IPv6 address is quoted.
+            ("2001:db8::1", Some("'https://[2001:db8::1]:7443'")),
+            ("192.0.2.1", Some("https://192.0.2.1:7443")),
+        ] {
+            let mut config = (*world.app.state.config).clone();
+            config.woven.public_host = Some(host.into());
+            world.app.state.config = Arc::new(config);
+            world.app.state = gw_server::woven::start(world.app.state.clone())
+                .await
+                .unwrap();
+            let reply = create_token(&world.app, &cookie, json!({})).await;
+            let Some(server) = server else {
+                assert_eq!(reply.status, StatusCode::CONFLICT, "{host:?}: {reply:?}");
+                assert_eq!(reply.body["code"], "woven_public_host_unset");
+                assert!(reply.body["commands"].is_null() && reply.body["install"].is_null());
+                continue;
+            };
+            assert_eq!(reply.status, StatusCode::CREATED, "{host:?}: {reply:?}");
+            for os in ["linux", "linux_package", "windows"] {
+                let command = reply.body["commands"][os].as_str().unwrap();
+                assert!(
+                    command.contains(&format!(" enroll --server {server} --ca-sha256 ")),
+                    "{command}"
+                );
+            }
         }
     })
     .await;

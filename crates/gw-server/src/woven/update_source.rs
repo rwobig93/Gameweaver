@@ -85,6 +85,17 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
     );
 }
 
+/// The value of `updates.woven_source` in `settings`: `release`, or `server` for anything else.
+pub fn configured_source(settings: Option<&Settings>) -> &'static str {
+    match settings
+        .and_then(|s| s.get::<String>(WOVEN_SOURCE).ok())
+        .as_deref()
+    {
+        Some(RELEASE) => RELEASE,
+        _ => SERVER,
+    }
+}
+
 /// The update-target provider honoring `updates.woven_source` and the release fallback.
 #[derive(Debug)]
 pub struct SourceTargets {
@@ -115,10 +126,7 @@ impl SourceTargets {
 
     /// The configured source: `server` or `release`.
     pub fn source(&self) -> &'static str {
-        match self.setting::<String>(WOVEN_SOURCE).as_deref() {
-            Some(RELEASE) => RELEASE,
-            _ => SERVER,
-        }
+        configured_source(self.settings.as_deref())
     }
 
     /// Whether the release fallback is on.

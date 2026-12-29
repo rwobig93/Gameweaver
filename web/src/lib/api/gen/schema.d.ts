@@ -5049,18 +5049,31 @@ export interface components {
 			 *     certificate chains to this key.
 			 */
 			ca_sha256: string;
-			/** @description Enrollment commands for the new host. */
+			/** @description Enrollment commands for a host that has Woven installed. */
 			commands: components["schemas"]["InstallCommands"];
 			/** @description The token is refused at or after this time. */
 			expires_at: string;
 			/** @description Token id, as recorded in the audit log. */
 			id: string;
+			/** @description Commands that download, check, install and enroll Woven, per source. */
+			install: components["schemas"]["HostInstall"];
 			/** @description Label of the token. */
 			label: string;
 			/** @description Where Woven reaches this server. */
 			server_url: string;
 			/** @description The token, 64 hex characters. */
 			token: string;
+		};
+		/** @description How to install Woven on a new host, per source. */
+		HostInstall: {
+			/** @description The source to show first, from the setting `updates.woven_source`. */
+			default_source: components["schemas"]["InstallSource"];
+			/** @description Install from the public release of the same version. */
+			release: components["schemas"]["ReleaseInstall"];
+			/** @description Install from this server. */
+			server: components["schemas"]["ServerInstall"];
+			/** @description Woven version the commands install, always the server's own. */
+			version: string;
 		};
 		/** @description A host and whether the game can be created on it. */
 		HostOption: {
@@ -5244,7 +5257,10 @@ export interface components {
 			/** @description The mod. */
 			mod_id: string;
 		};
-		/** @description Commands that enroll a host with the token, ready to copy. */
+		/**
+		 * @description Commands that enroll a host with Woven already installed, ready to copy. They ask for the
+		 *     token, so it stays out of the shell history and the process list.
+		 */
 		InstallCommands: {
 			/** @description For a Linux shell, after a tarball or `install.sh` install (`/opt/gameweaver`). */
 			linux: string;
@@ -5260,6 +5276,11 @@ export interface components {
 			/** @description A workshop item id or its `steamcommunity.com` link. */
 			workshop?: string | null;
 		};
+		/**
+		 * @description Where a new host gets Woven.
+		 * @enum {string}
+		 */
+		InstallSource: "server" | "release";
 		/** @description A pending invitation. The token is never part of it. */
 		InvitationView: {
 			/** @description When the current link was sent. */
@@ -6379,6 +6400,13 @@ export interface components {
 			/** @description One-line summary. */
 			title: string;
 		};
+		/** @description One command per operating system, ready to copy. Neither contains the enrollment token. */
+		OsCommands: {
+			/** @description For a Linux shell; uses sudo. */
+			linux: string;
+			/** @description For an elevated PowerShell on Windows. */
+			windows: string;
+		};
 		/** @description One entry of the outbound queue. The message body is never part of it. */
 		OutboxEntry: {
 			/** Format: int64 */
@@ -7167,6 +7195,18 @@ export interface components {
 			/** @description Login name of the new account. */
 			username: string;
 		};
+		/** @description Install commands that download from a public release. */
+		ReleaseInstall: {
+			github: components["schemas"]["OsCommands"] | null;
+			gitlab: components["schemas"]["OsCommands"] | null;
+			/** @description Whether any of the commands can be used. */
+			status: components["schemas"]["ReleaseInstallStatus"];
+		};
+		/**
+		 * @description State of the install from a release.
+		 * @enum {string}
+		 */
+		ReleaseInstallStatus: "ready" | "unavailable";
 		/** @description A move or rename. */
 		RenameBody: {
 			/** @description Current relative path. */
@@ -7527,6 +7567,17 @@ export interface components {
 			 */
 			updating: number;
 		};
+		/** @description Install commands that download from this server. */
+		ServerInstall: {
+			commands: components["schemas"]["OsCommands"] | null;
+			/** @description Whether the commands can be used. */
+			status: components["schemas"]["ServerInstallStatus"];
+		};
+		/**
+		 * @description State of the install from this server.
+		 * @enum {string}
+		 */
+		ServerInstallStatus: "ready" | "verifying" | "unavailable";
 		/** @description One point of metric history, averaged over its step. */
 		ServerMetricPoint: {
 			/** @description Start of the step, RFC 3339 UTC. */

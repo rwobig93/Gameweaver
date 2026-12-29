@@ -8,11 +8,14 @@ A host is a machine that runs Woven and your game servers. This page shows how t
 
 1. Open **Hosts** and choose **Add host** (needs `host.enroll`)
 2. Enter a name (optional) and the token lifetime, then choose **Create token**
-3. Pick **Linux** or **Windows** and how Woven is installed
-4. Copy the **Enroll command** and run it on the host
-5. Wait for **Connected**
+3. Choose **From this server** or **From GitHub or GitLab**, then **Linux** or **Windows**
+4. Copy the **Install command** and run it on the new host
+5. Paste the **one-time token** when the script asks for it
+6. Wait for **Connected**
 
-The token works once and is shown only in this dialog. For the full install steps see [install Woven](install-woven.md)
+The one command downloads, installs and configures Woven, in the same version as your server. The token works once and is shown only in this dialog
+
+For the requirements, the choice between the tabs and other ways to install, see [install Woven](install-woven.md#install-woven-with-one-command)
 
 ## Find a host
 

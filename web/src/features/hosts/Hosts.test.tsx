@@ -10,6 +10,7 @@ import { checkPortRanges, formatCountdown, portInRanges } from "./format";
 import { HostCard } from "./HostCard";
 import { HostDetailPage } from "./HostDetailPage";
 import { PortRangesEditor } from "./PortRangesEditor";
+import { wovenInstallersApi } from "./WovenInstallFromServer";
 
 const topics = new Map<string, (payload: EventPayload, seq: number) => void>();
 
@@ -69,6 +70,34 @@ function detail(over: Partial<HostDetail> = {}): HostDetail {
 	} as HostDetail;
 }
 
+type HostInstall = HostEnrollmentView["install"];
+
+function commands(source: string) {
+	return { linux: `install from ${source} on linux`, windows: `install from ${source} on windows` };
+}
+
+function install(over: Partial<HostInstall> = {}): HostInstall {
+	return {
+		default_source: "server",
+		version: "1.2.0",
+		server: { status: "ready", commands: commands("server") },
+		release: { status: "ready", github: commands("github"), gitlab: commands("gitlab") },
+		...over,
+	};
+}
+
+/** Opens the dialog and creates a token for an enrollment with the given install commands. */
+async function createToken(over: Partial<HostInstall> = {}) {
+	const user = userEvent.setup();
+	vi.spyOn(hostsApi, "all").mockResolvedValue([summary()]);
+	const create = vi.spyOn(hostsApi, "createEnrollment").mockResolvedValue(enrollment({ install: install(over) }));
+	await renderWithApp(<AddHostDialog />);
+	await user.click(screen.getByRole("button", { name: "Add host" }));
+	await user.click(screen.getByRole("button", { name: "Create token" }));
+	await screen.findByRole("tablist", { name: "Download source" });
+	return { user, create };
+}
+
 function enrollment(over: Partial<HostEnrollmentView> = {}): HostEnrollmentView {
 	return {
 		id: "t1",
@@ -78,10 +107,11 @@ function enrollment(over: Partial<HostEnrollmentView> = {}): HostEnrollmentView 
 		server_url: "https://gw.test:7443",
 		ca_sha256: "b".repeat(64),
 		commands: {
-			linux: "gw-woven enroll --token TOKEN",
-			linux_package: "/usr/bin/gw-woven enroll --token TOKEN",
-			windows: "gw-woven.exe enroll --token TOKEN",
+			linux: "gw-woven enroll",
+			linux_package: "/usr/bin/gw-woven enroll",
+			windows: "gw-woven.exe enroll",
 		},
+		install: install(),
 		...over,
 	};
 }
@@ -153,13 +183,13 @@ describe("AddHostDialog", () => {
 		await renderWithApp(<AddHostDialog />);
 		await user.click(screen.getByRole("button", { name: "Add host" }));
 		await user.click(screen.getByRole("button", { name: "Create token" }));
-		expect(await screen.findByText("gw-woven enroll --token TOKEN")).toBeInTheDocument();
+		expect(await screen.findByText("install from server on linux")).toBeInTheDocument();
 		expect(screen.getByText(/Token expires in/)).toBeInTheDocument();
 		expect(await screen.findByText("Waiting for Woven to connect...")).toBeInTheDocument();
 
 		vi.spyOn(hostsApi, "all").mockResolvedValue([summary(), summary({ id: "h2", name: "Fresh" })]);
-		await user.click(screen.getByRole("tab", { name: "Windows" }));
-		expect(await screen.findByText("gw-woven.exe enroll --token TOKEN")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Windows" }));
+		expect(await screen.findByText("install from server on windows")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByText("Connected: Fresh")).toBeInTheDocument(), { timeout: 5000 });
 
 		await user.click(screen.getByRole("button", { name: "Done" }));
@@ -168,18 +198,136 @@ describe("AddHostDialog", () => {
 		expect(screen.getByRole("button", { name: "Create token" })).toBeInTheDocument();
 	}, 15_000);
 
-	it("shows the package path of the Linux enroll command when a deb or rpm install is chosen", async () => {
-		const user = userEvent.setup();
+	it.each([
+		["server", "From this server", "install from server on linux"],
+		["release", "From GitHub or GitLab", "install from github on linux"],
+	] as const)("opens on the %s source when it is the default", async (source, tab, command) => {
+		await createToken({ default_source: source });
+		expect(screen.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByText(command)).toBeInTheDocument();
+	});
+
+	it("offers GitHub first, switches to GitLab and keeps the chosen system", async () => {
+		const { user, create } = await createToken({ default_source: "release" });
+		const source = screen.getByRole("combobox", { name: "Download from" });
+		expect(source).toHaveTextContent("GitHub");
+		await user.click(screen.getByRole("button", { name: "Windows" }));
+		expect(screen.getByText("install from github on windows")).toBeInTheDocument();
+		expect(screen.getByText(/elevated PowerShell/)).toBeInTheDocument();
+		await user.click(source);
+		await user.click(await screen.findByRole("option", { name: "GitLab" }));
+		expect(screen.getByText("install from gitlab on windows")).toBeInTheDocument();
+		await user.click(screen.getByRole("tab", { name: "From this server" }));
+		expect(screen.getByText("install from server on windows")).toBeInTheDocument();
+		expect(screen.getByText(/Windows 10 and Server 2019 cannot use this command/)).toHaveTextContent("Use the From GitHub or GitLab tab.");
+		expect(create).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the token out of every command and gives it its own copy button", async () => {
+		const { user } = await createToken();
+		await user.click(screen.getByText("Other ways to install"));
+		expect(screen.getByRole("button", { name: "Copy one-time token" })).toBeInTheDocument();
+		expect(screen.getAllByText("a".repeat(64))).toHaveLength(1);
+	});
+
+	it.each([
+		["github", "gitlab", "GitHub"],
+		["gitlab", "github", "GitLab"],
+	] as const)("preselects the only release host when %s is missing", async (missing, offered, name) => {
+		await createToken({ default_source: "release", release: { status: "ready", github: commands("github"), gitlab: commands("gitlab"), [missing]: null } });
+		expect(screen.getByText(`install from ${offered} on linux`)).toBeInTheDocument();
+		expect(screen.getByText(new RegExp(`${name} is not offered`))).toBeInTheDocument();
+	});
+
+	it.each([
+		["server", "verifying", /still verifying its Woven bundle after starting.*This is temporary/],
+		["server", "unavailable", /No command from this server.*Use the From GitHub or GitLab tab\./],
+		["release", "unavailable", /No command for a release.*Use the From this server tab\./],
+	] as const)("explains why the %s source is %s", async (source, status, notice) => {
+		await createToken({
+			default_source: source,
+			...(source === "server" ? { server: { status, commands: null } } : { release: { status: "unavailable", github: null, gitlab: null } }),
+		});
+		expect(screen.getByRole("note")).toHaveTextContent(notice);
+		expect(screen.queryByRole("button", { name: "Copy install command" })).not.toBeInTheDocument();
+	});
+
+	it("points to the other ways when neither source has a command", async () => {
+		const { user } = await createToken({
+			server: { status: "verifying", commands: null },
+			release: { status: "unavailable", github: null, gitlab: null },
+		});
+		await user.click(screen.getByRole("tab", { name: "From GitHub or GitLab" }));
+		expect(screen.getByRole("note")).toHaveTextContent(/still verifying.*use Other ways to install below/);
+	});
+
+	it("keeps the other ways to install complete", async () => {
+		vi.spyOn(wovenInstallersApi, "list").mockResolvedValue({
+			status: "verified",
+			version: "1.2.0",
+			reason: null,
+			manifest_file: "woven-bundle.json",
+			signature_file: "woven-bundle.json.minisig",
+			files: [
+				{ key: "install-sh", file_name: "install.sh", os: "linux", role: "script", kind: "script", target: "any", size: 1, sha256: "c" },
+				{ key: "tarball", file_name: "gw-woven.tar.gz", os: "linux", role: "woven", kind: "tarball", target: "x86_64", size: 1, sha256: "d" },
+			],
+		} as never);
+		const { user } = await createToken();
+		await user.click(screen.getByText("Other ways to install"));
+		expect(screen.getByRole("link", { name: "release page" })).toBeInTheDocument();
+		expect(screen.getByText("gw-woven enroll")).toBeInTheDocument();
+		await user.click(screen.getByRole("combobox", { name: "Installed from" }));
+		await user.click(await screen.findByRole("option", { name: "deb or rpm package" }));
+		expect(screen.getByText("/usr/bin/gw-woven enroll")).toBeInTheDocument();
+		expect(await screen.findByText(/^sudo sh install\.sh woven --server https:\/\/gw\.test:7443 --ca-sha256 b+$/)).toBeInTheDocument();
+		await user.click(screen.getByRole("combobox", { name: "Method" }));
+		await user.click(await screen.findByRole("option", { name: "Offline copy" }));
+		expect(screen.getByText(/--from-file gw-woven\.tar\.gz --bundle-manifest woven-bundle\.json/)).toBeInTheDocument();
+		expect(screen.getByText("SHA-256 d")).toBeInTheDocument();
+	});
+
+	it("shows no Linux script command for an IPv6 server address and keeps the ones that work", async () => {
+		vi.spyOn(wovenInstallersApi, "list").mockResolvedValue({
+			status: "verified",
+			version: "1.2.0",
+			reason: null,
+			manifest_file: "woven-bundle.json",
+			signature_file: "woven-bundle.json.minisig",
+			files: [
+				{ key: "tarball", file_name: "gw-woven.tar.gz", os: "linux", role: "woven", kind: "tarball", target: "x86_64", size: 1, sha256: "d" },
+				{ key: "zip", file_name: "gw-woven.zip", os: "windows", role: "woven", kind: "zip", target: "x86_64", size: 1, sha256: "e" },
+			],
+		} as never);
 		vi.spyOn(hostsApi, "all").mockResolvedValue([summary()]);
-		vi.spyOn(hostsApi, "createEnrollment").mockResolvedValue(enrollment());
+		vi.spyOn(hostsApi, "createEnrollment").mockResolvedValue(
+			enrollment({
+				server_url: "https://[2001:db8::1]:7443",
+				install: install({ server: { status: "unavailable", commands: null }, release: { status: "unavailable", github: null, gitlab: null } }),
+			}),
+		);
+		const user = userEvent.setup();
 		await renderWithApp(<AddHostDialog />);
 		await user.click(screen.getByRole("button", { name: "Add host" }));
 		await user.click(screen.getByRole("button", { name: "Create token" }));
-		expect(await screen.findByText("gw-woven enroll --token TOKEN")).toBeInTheDocument();
-		await user.click(screen.getByRole("combobox", { name: "Installed from" }));
-		await user.click(await screen.findByRole("option", { name: "deb or rpm package" }));
-		expect(await screen.findByText("/usr/bin/gw-woven enroll --token TOKEN")).toBeInTheDocument();
-		expect(screen.queryByText("gw-woven enroll --token TOKEN")).not.toBeInTheDocument();
+		await user.click(await screen.findByText("Other ways to install"));
+
+		const note = /Linux install script does not accept an IPv6 server address.*woven\.public_host/;
+		expect(await screen.findByText(note)).toBeInTheDocument();
+		expect(screen.queryByText(/install\.sh woven/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/The script asks for the one-time token/)).not.toBeInTheDocument();
+		expect(screen.getByText("gw-woven enroll")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("combobox", { name: "Method" }));
+		await user.click(await screen.findByRole("option", { name: "Offline copy" }));
+		expect(screen.getByText(note)).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "gw-woven.tar.gz" })).toBeInTheDocument();
+		expect(screen.queryByText(/install\.sh woven/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/then run the command there/)).not.toBeInTheDocument();
+
+		await user.click(screen.getAllByRole("button", { name: "Windows" }).at(-1) as HTMLElement);
+		expect(await screen.findByText(/install\.ps1 -Component woven -Server https:\/\/\[2001:db8::1\]:7443/)).toBeInTheDocument();
+		expect(screen.queryByText(note)).not.toBeInTheDocument();
 	});
 
 	it("rejects an out of range lifetime", async () => {

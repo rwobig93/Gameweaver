@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
 import { MdAdd } from "react-icons/md";
 import { Stack } from "@/components/layout";
-import { Alert, Button, CodeBlock, Dialog, DialogClose, Select, Spinner, Tabs, Text, TextField, useToast } from "@/components/ui";
+import { Alert, Button, CodeBlock, Dialog, DialogClose, Select, Spinner, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { PUBLIC_HOST_NOTE } from "./AllotmentPanel";
@@ -10,6 +10,7 @@ import { type HostEnrollmentView, hostsApi } from "./api";
 import { formatCountdown } from "./format";
 import classes from "./Hosts.module.css";
 import { InstallCommand } from "./InstallCommand";
+import { InstallSources, OsChoice, type OsKey } from "./InstallSources";
 import { WovenInstallFromServer } from "./WovenInstallFromServer";
 
 const DEFAULT_TTL = 30;
@@ -29,8 +30,6 @@ interface Created {
 	/** Hosts that existed before the token was made, so the new one can be told apart. */
 	known: ReadonlySet<string>;
 }
-
-type OsKey = "linux" | "windows";
 
 /**
  * Where install methods offered by the server itself are mounted, one slot per system.
@@ -99,7 +98,7 @@ export function AddHostDialog({ triggerLabel = "Add host", triggerVariant = "fil
 			size="lg"
 			description={
 				created
-					? "Run the commands on the new host. The token works once and is shown only here."
+					? "Run one command on the new host. The token works once and is shown only here."
 					: "Create a one-time token that lets a new host enroll with this server."
 			}
 		>
@@ -167,39 +166,11 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 		}
 	}, [connectedName, client, onConnected]);
 
+	const [os, setOs] = useState<OsKey>("linux");
+	const [otherWays, setOtherWays] = useState(false);
 	const [linuxInstall, setLinuxInstall] = useState<"tarball" | "package">("tarball");
-	const enrollCommand = (os: OsKey) =>
+	const enrollCommand =
 		os === "windows" ? enrollment.commands.windows : linuxInstall === "package" ? enrollment.commands.linux_package : enrollment.commands.linux;
-
-	const methods = (os: OsKey) => (
-		<Stack>
-			<h3 className={classes.method}>From the release package</h3>
-			<ol>
-				<li>
-					Download the Woven package for {os === "linux" ? "Linux" : "Windows"} from the{" "}
-					<a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
-						release page
-					</a>{" "}
-					and install it.
-				</li>
-				<li>{os === "linux" ? "Run this as root on the host." : "Run this in an elevated PowerShell on the host."}</li>
-			</ol>
-			{os === "linux" ? (
-				<Select
-					label="Installed from"
-					showLabel
-					value={linuxInstall}
-					onValueChange={(value) => setLinuxInstall(value === "package" ? "package" : "tarball")}
-					options={[
-						{ value: "tarball", label: "Tarball or install script" },
-						{ value: "package", label: "deb or rpm package" },
-					]}
-				/>
-			) : null}
-			<InstallCommand label="Enroll command" command={enrollCommand(os)} />
-			<InstallFromServerSlot os={os} enrollment={enrollment} />
-		</Stack>
-	);
 
 	return (
 		<Stack>
@@ -210,19 +181,50 @@ function EnrollSteps({ created, onConnected }: { created: Created; onConnected: 
 			) : (
 				<Text tone="muted">Token expires in {remaining}</Text>
 			)}
-			<Tabs
-				label="Operating system"
-				tabs={[
-					{ value: "linux", label: "Linux", content: methods("linux") },
-					{ value: "windows", label: "Windows", content: methods("windows") },
-				]}
-			/>
+			<InstallSources install={enrollment.install} os={os} onChange={setOs} />
 			<Stack gap="sm">
 				<Text tone="muted" size="sm">
-					One-time token, for install scripts that ask for it
+					One-time token. The command does not contain it and asks for it at a hidden prompt.
 				</Text>
 				<CodeBlock code={enrollment.token} label="one-time token" />
 			</Stack>
+			<details onToggle={(event) => setOtherWays(event.currentTarget.open)}>
+				<summary>Other ways to install</summary>
+				{otherWays ? (
+					<Stack>
+						<OsChoice os={os} onChange={setOs} />
+						<h3 className={classes.method}>From the release package</h3>
+						<ol>
+							<li>
+								Download the Woven package for {os === "linux" ? "Linux" : "Windows"} from the{" "}
+								<a href={RELEASES_URL} target="_blank" rel="noopener noreferrer">
+									release page
+								</a>{" "}
+								and install it.
+							</li>
+							<li>
+								{os === "linux"
+									? "Run this as root on the host. Without sudo, leave the word sudo out of the commands here."
+									: "Run this, and the commands below, in an elevated PowerShell on the host."}
+							</li>
+						</ol>
+						{os === "linux" ? (
+							<Select
+								label="Installed from"
+								showLabel
+								value={linuxInstall}
+								onValueChange={(value) => setLinuxInstall(value === "package" ? "package" : "tarball")}
+								options={[
+									{ value: "tarball", label: "Tarball or install script" },
+									{ value: "package", label: "deb or rpm package" },
+								]}
+							/>
+						) : null}
+						<InstallCommand label="Enroll command" command={enrollCommand} />
+						<InstallFromServerSlot key={os} os={os} enrollment={enrollment} />
+					</Stack>
+				) : null}
+			</details>
 			<div className={classes.waiting} role="status">
 				{connected ? (
 					<span>Connected: {connected.name}</span>

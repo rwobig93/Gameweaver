@@ -72,7 +72,7 @@ The game pictures in these screenshots are placeholders drawn for the demo, out 
 
 ![Hosts page with three online hosts](images/screenshots/admin-hosts.png)
 
-**Add a host** - run one command on the new machine ([guide](user/install-woven.md#enroll-a-host))
+**Add a host** - run one command on the new machine ([guide](user/install-woven.md#install-woven-with-one-command))
 
 ![Add host dialog with a new token and the command to run](images/screenshots/admin-add-host.png)
 

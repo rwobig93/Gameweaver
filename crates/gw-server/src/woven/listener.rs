@@ -2,7 +2,8 @@
 //! CA, serving the enrollment and renewal routes and the Woven WebSocket.
 //!
 //! TLS offers client authentication but does not require it, so a host without a certificate
-//! can reach `POST /woven/v1/enroll`. Every other route enforces the certificate itself:
+//! can reach `POST /woven/v1/enroll` and the install routes (`woven::install`), which take a
+//! token or, for the two install scripts, nothing. Every other route enforces the certificate:
 //! after the handshake each request's leaf certificate goes through
 //! [`authenticate_peer`], and an admitted host is attached as a [`WovenPeer`] extension.
 //! `GET /woven/v1/ws` answers 401 without one.

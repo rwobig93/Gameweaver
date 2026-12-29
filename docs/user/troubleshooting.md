@@ -23,6 +23,22 @@ The install scripts download from GitHub, and from GitLab when GitHub gives no u
 
 For Docker, see [Docker troubleshooting](install-server-docker.md#troubleshooting)
 
+## The one-line install command fails
+
+These are the commands from **Hosts > Add host**. Messages of the install script are also listed under [an install fails](#an-install-fails) and [enrollment fails](#enrollment-fails)
+
+| Message or symptom | Cause | Fix |
+| --- | --- | --- |
+| `Woven is installed but not enrolled. Retry only the enrollment with: ...` | The token expired or was used, or the server refused or could not be reached after the install | Do not install again. Create a new token in **Add host** if needed, run the command the message shows and paste the token |
+| `the token is invalid, used, expired or over its download limit` | Same, found before anything was installed | Create a new token and run the command from the new dialog |
+| `the token must be 64 hex characters` | The token was cut short or has extra characters | Run the command again and use the copy button of the one-time token |
+| `sha256sum: WARNING: 1 computed checksum did NOT match` or `hash mismatch` | The downloaded script is not the one the dialog was made for, for example after a server update, or it was changed on the way | Copy a new command from a new dialog. If it happens again, do not run the script and check your network and proxy |
+| `download failed`, or `curl` reports an error | The host cannot reach the server or release host. Right after a new release, GitHub can lack the file for a short time | Check the network and firewall. On the second tab choose **GitLab**. On Windows 10 and Server 2019 use **From GitHub or GitLab** |
+| `mkdir` reports that access is denied | PowerShell is not elevated | Start PowerShell with **Run as administrator** |
+| `sudo: command not found` | The system has no `sudo` | Run the command as root without the word `sudo` |
+| `no terminal for the token prompt; set GW_ENROLL_TOKEN` | The script runs without a terminal | Run the command in an interactive shell |
+| The dialog shows no command | The server is still verifying its Woven bundle or has none, its address is IPv6 or cannot be used in a command, or it is a development build | See [when there is no command](install-woven.md#when-there-is-no-command) |
+
 ## Updates are not found or do not download
 
 | Message or symptom | Cause | Fix |
@@ -89,7 +105,7 @@ Woven retries on its own with growing pauses, from 1 second up to 1 minute, so a
 | `the server requires Woven ... or later` | The server is newer than this Woven | Update Woven on the host. Until then it checks once an hour |
 | `the server cannot check the host right now (HTTP 503)` | The server cannot reach its database | Fix the server; the host reconnects by itself |
 | `... is not protected: ...; Woven refuses to use it` | Another account can read an identity file | Restore the permissions as shown in [install-woven](install-woven.md#how-the-host-identity-is-protected) |
-| `client certificate` shows `expired` | The host was offline for longer than the certificate lasts, 90 days | Enroll the host again with a new token and `--force` |
+| `client certificate` shows `expired` | The host was offline for longer than the certificate lasts, 90 days, or its clock is wrong | [Check the clock](#clock-skew). If it is right, enroll the host again with a new token and `--force` |
 
 Woven renews its certificate by itself while it can reach the server, so it only expires when the host is offline for a long time
 
@@ -98,7 +114,7 @@ Woven renews its certificate by itself while it can reach the server, so it only
 
 | Line | Healthy | Problem | What it means |
 | --- | --- | --- | --- |
-| `client certificate` | `valid until ...; renewal due from ...` | `expired ...; enroll the host again with a new token` | The certificate ended while the host was offline. Enroll the host again with `--force` |
+| `client certificate` | `valid until ...; renewal due from ...` | `certificate expired` or `certificate not valid yet` with `the host clock may be wrong` | The host's clock is wrong, or the certificate ended while the host was offline. [Check the clock](#clock-skew) first; if it is right, enroll the host again with `--force` |
 | `server accepts this host` | `TLS 1.3 to ... server trusted and certificate accepted` | a TLS or connection error | The host cannot reach the server's Woven port, or does not trust the server's certificate authority. Check the address, the firewall and the host's clock |
 | `server accepts this host` | | `the server refused the client certificate (401)` | The host was removed or disabled on the server. Enroll it again |
 | `server accepts this host` | | `the server cannot check hosts right now (503)` | The server cannot reach its database. Fix the server; the host reconnects by itself |
@@ -107,7 +123,12 @@ Woven renews its certificate by itself while it can reach the server, so it only
 
 ### Clock skew
 
-TLS checks the certificate's dates against the host's clock. A host whose clock is far off sees the server's or its own certificate as not yet valid or expired, so the connection fails even though `client certificate` shows a valid end date. Compare the host's time with the server's and turn on time synchronization (`timedatectl set-ntp true` on Linux, **Set time automatically** on Windows), then restart the Woven service.
+TLS checks the certificate's dates against the host's clock. A host whose clock is far off sees the server's or its own certificate as not yet valid or expired, so the connection fails. When a check of `diagnose` fails for this reason, its line says `the host clock may be wrong` and shows the time the host has, in UTC
+
+1. Compare that time with the real time
+2. Check time synchronization: `timedatectl status` on Linux, `w32tm /query /status` on Windows
+3. Turn it on if it is off: `timedatectl set-ntp true` on Linux, **Set time automatically** on Windows
+4. Restart the Woven service
 
 ## A server does not start because a port is taken
 

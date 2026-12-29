@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use axum::body::Bytes;
 use gw_common::hash::{HashAlgorithm, digest_reader};
 use gw_update::manifest::ArtifactKey;
 use gw_update::{InstallKind, Version};
@@ -15,7 +16,8 @@ use super::clock::DemoClock;
 use crate::config::ServerConfig;
 use crate::updates::check::{CheckCache, LatestRelease, UpdateCheckResult};
 use crate::updates::{Install, UpdatePaths};
-use crate::woven::bundle::{BundleEntry, VerifiedBundle};
+use crate::woven::bundle::{BundleEntry, InstallScript, InstallScripts, VerifiedBundle};
+use crate::woven::install_commands::ReleaseDownloads;
 
 /// The release a demo server and its up-to-date hosts present.
 pub(super) const RELEASE: &str = "1.4.0";
@@ -24,6 +26,13 @@ const NEXT_RELEASE: &str = "1.5.0";
 /// Makes a server built with the `demo` feature present [`RELEASE`] instead of its own
 /// version, so hosts have an update to show.
 const RELEASE_ENV: &str = "GW_DEMO_RELEASE";
+
+/// Update check addresses of an example project on both release hosts, so the install commands
+/// for a release can be shown.
+const RELEASE_MANIFESTS: [&str; 2] = [
+    "https://github.com/example/gameweaver/releases/latest/download/manifest-github.json",
+    "https://gitlab.example.com/api/v4/projects/1/packages/generic/gameweaver-latest/stable/manifest.json",
+];
 
 /// Listed files of the bundle: key, file name behind `gameweaver-woven-<version>-` for
 /// packages, and size in bytes.
@@ -80,6 +89,16 @@ pub(crate) struct PresentedRelease {
     pub install: Install,
 }
 
+/// The release hosts of the presented release; nothing is downloaded from them.
+pub(super) fn example_downloads() -> ReleaseDownloads {
+    ReleaseDownloads::from_manifest_urls(&RELEASE_MANIFESTS)
+}
+
+/// [`example_downloads`] while a release is presented.
+pub(crate) fn presented_downloads() -> Option<ReleaseDownloads> {
+    presented_release().map(|_| example_downloads())
+}
+
 /// The release to present instead of the built one, when asked for.
 pub(crate) fn presented_release() -> Option<PresentedRelease> {
     if std::env::var_os(RELEASE_ENV).is_none_or(|value| value != "1") {
@@ -115,10 +134,26 @@ impl PresentedRelease {
                 },
             );
         }
+        // The scripts have a made-up hash and no content: the commands can be shown, and no
+        // script can be served or pass their check.
+        let script = |key: &str| {
+            let entry = entries
+                .values()
+                .find(|entry| entry.key.to_string() == key)?;
+            Some(InstallScript {
+                sha256: entry.sha256.clone(),
+                bytes: Bytes::new(),
+            })
+        };
+        let scripts = InstallScripts {
+            sh: script("install-sh"),
+            ps1: script("install-ps1"),
+        };
         Ok(VerifiedBundle {
             version: self.version.clone(),
             dir,
             entries,
+            scripts,
             manifest: Vec::new(),
             signature: Vec::new(),
             notes_url: None,
