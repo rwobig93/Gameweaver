@@ -194,16 +194,22 @@ impl ReleaseDownloads {
     }
 }
 
+/// `url` without these last path segments. They are compared one by one because a whole path here
+/// would put an update check address into every binary, which release assembly refuses.
+fn without_segments<'a>(url: &'a str, segments: &[&str]) -> Option<&'a str> {
+    segments.iter().rev().try_fold(url, |rest, segment| {
+        rest.strip_suffix(segment)?.strip_suffix('/')
+    })
+}
+
 fn github_base(url: &str) -> Option<String> {
-    let base = url.strip_suffix("/latest/download/manifest-github.json")?;
-    let project = base
-        .strip_prefix("https://github.com/")?
-        .strip_suffix("/releases")?;
+    let base = without_segments(url, &["latest", "download", "manifest-github.json"])?;
+    let project = without_segments(base.strip_prefix("https://github.com/")?, &["releases"])?;
     (is_https_url(base) && project.split('/').count() == 2).then(|| format!("{base}/download"))
 }
 
 fn gitlab_base(url: &str) -> Option<String> {
-    let base = url.strip_suffix("/gameweaver-latest/stable/manifest.json")?;
+    let base = without_segments(url, &["gameweaver-latest", "stable", "manifest.json"])?;
     (is_https_url(base) && base.ends_with("/packages/generic")).then(|| base.to_owned())
 }
 
