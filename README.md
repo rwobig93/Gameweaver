@@ -6,6 +6,8 @@ Run game servers on your own Windows and Linux machines, and manage them all fro
 
 Gameweaver is a ground-up rebuild of the [original C# and Blazor version](https://github.com/rwobig93/GameWeaver-OG).
 
+The game pictures in these screenshots are placeholders drawn for the demo, out of respect for the owners of the real artwork. In Gameweaver, pictures come from Steam or are uploaded by the users of your server.
+
 | All your servers on one page | One game server |
 | --- | --- |
 | [![Dashboard with server counts, open problems and four favorite servers](docs/images/screenshots/overview-dashboard.png)](docs/screenshots.md) | [![Page of a running game server with its details and ports](docs/images/screenshots/overview-server.png)](docs/screenshots.md) |

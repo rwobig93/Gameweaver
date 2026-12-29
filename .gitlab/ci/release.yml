@@ -376,7 +376,7 @@ release:test-publish:
 # key generated in dryrun:sign-woven-bundle, which only the dry-run jobs receive (1 day artifact).
 # Release binaries embed only the real keys, so servers from the dry run report the test-key bundle
 # invalid: dryrun:verify checks the signatures with the test key instead.
-# docs/dev/release-dry-run.md, docs/dev/first-release-checklist.md.
+# docs/dev/release-dry-run.md.
 .dryrun-rules:
   rules:
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"

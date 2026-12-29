@@ -42,7 +42,7 @@ The matching `-rgb` tokens changed with them. Custom themes keep the colors the 
 
 ## Keyboard pass
 
-The `a11y: keyboard pass` describe in `a11y.spec.ts` runs on the mocked World in the Dark theme unless noted. Results from the last run are in the table; "owner check" rows cannot be driven without a real host or a second factor.
+The `a11y: keyboard pass` describe in `a11y.spec.ts` runs on the mocked World in the Dark theme unless noted. Results from the last run are in the table; rows that need a real host or a second factor are covered by component tests only.
 
 | Flow | How it is checked | Result |
 | --- | --- | --- |
@@ -54,16 +54,12 @@ The `a11y: keyboard pass` describe in `a11y.spec.ts` runs on the mocked World in
 | Mobile navigation | Enter opens the navigation dialog, focus is inside, Escape closes and focus returns to the button | pass |
 | Touch targets | At 390px wide every header button and link is at least 44px | pass |
 | Focus visibility | The first six tab stops on the servers page have a 2px outline in all four themes | pass |
-| MFA prompt | needs a pending second factor; covered by the component tests in `web/src/features/auth` | owner check with the screen reader pass |
-| Console input, Escape leaves | needs a running game server with a console; covered by `CommandInput` component tests | owner check |
-| Priority reorder buttons | covered by `PriorityReorder` component tests (arrow keys and Move up and Move down buttons) | owner check |
+| MFA prompt | needs a pending second factor; covered by the component tests in `web/src/features/auth` (`MfaChallenge.test.tsx`) | no keyboard pass |
+| Console input, Escape leaves | needs a running game server with a console; covered by `web/src/features/console/Console.test.tsx` | no keyboard pass |
+| Priority reorder buttons | covered by `web/src/features/profiles/PriorityReorder.test.tsx` (arrow keys and Move up and Move down buttons) | no keyboard pass |
 
 Target size at 24px is part of the axe `target-size` rule in the automated run.
 
 ## Screen reader pass (NVDA + Firefox)
 
-Status: pending, manual. The checklist is kept with the owner checks and covers job progress announcements, toasts, status badge text, the console `role=log`, dialogs, table sort, reorder buttons, the mobile navigation and the watch toggles. Record the date, NVDA and Firefox versions and the outcome per row here when done.
-
-| Date | NVDA | Firefox | Outcome |
-| --- | --- | --- | --- |
-| pending | | | |
+No automated test covers screen reader output. After a change to announcements or control names, check with NVDA and Firefox: job progress announcements, toasts, status badge text, the console `role=log`, dialogs, table sort, reorder buttons, the mobile navigation and the watch toggles.

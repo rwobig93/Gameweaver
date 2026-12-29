@@ -89,7 +89,7 @@ Artifacts hold only reports (JUnit, Cobertura) and expire after one week; no job
 
 Windows jobs use no `cache:`. The shell executor keeps one checkout per runner slot, `target/` and `.cache/` survive between jobs (`GIT_CLEAN_FLAGS`), files are overwritten in place, and the daily scheduled `maintenance:windows-sweep` removes `target/` subtrees older than 14 days and unreferenced tool versions. Cargo's automatic cache cleaning removes registry files there that no build has used for one to three months.
 
-### Owner checks on the runner hosts
+### Runner host maintenance
 
 These are runner-side tasks the pipeline cannot do. Schedule them on every linux runner host (docker executor):
 

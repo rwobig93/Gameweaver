@@ -2,7 +2,7 @@
 
 Audience: developers and maintainers
 
-- Status: accepted - the mechanism rests on the ADR 0003 spike evidence and the unit tests below; the rows marked "owner check" are confirmed by the root and Administrator scripts, not by CI
+- Status: accepted - the mechanism rests on the ADR 0003 spike evidence and the unit tests below; the parts marked "manual check" have no automated test ([Checks without an automated test](#checks-without-an-automated-test))
 - Date: 2026-12-18
 - Scope: Woven (`gw-woven`, `src/runtime/isolation*.rs`), `packaging/systemd/gw-game@.service`, `packaging/linux/polkit/50-gameweaver-woven.rules`, `packaging/systemd/gw-steam.socket` and `gw-steam@.service`, `packaging/linux/tmpfiles.d/gameweaver-steam.conf`, the isolation directives of `packaging/systemd/gameweaver-woven.service`, the Linux and Windows installers
 
@@ -48,7 +48,7 @@ Per-server Linux mount namespaces and per-server Windows accounts are the backlo
 | Task as the game account | not supported (see Deviations) | same job, `CreateProcessAsUserW` with that account's token |
 | Task as `gameweaver-steam` (SteamCMD) | a connection to `gw-steam.socket`; systemd starts one `gw-steam@.service` instance as `gameweaver-steam` (see SteamCMD on Linux) | as the game account task, with a `gameweaver-steam` token |
 
-On Windows a launch as another account sets an empty desktop name (`lpDesktop = ""`). With a null name the child asks for Woven's own window station, which the game account cannot open, and any game that loads `user32.dll` fails to start with `0xC0000142`; with an empty name, and no window station handle in the inherited list, Windows connects the process to the window station of the game's own logon session and creates it on first use. ADR 0003's spike game did not load `user32.dll`; the owner check starts a `powershell.exe` child of the game to cover it.
+On Windows a launch as another account sets an empty desktop name (`lpDesktop = ""`). With a null name the child asks for Woven's own window station, which the game account cannot open, and any game that loads `user32.dll` fails to start with `0xC0000142`; with an empty name, and no window station handle in the inherited list, Windows connects the process to the window station of the game's own logon session and creates it on first use. ADR 0003's spike game did not load `user32.dll`; no automated test covers it (manual check: start a `powershell.exe` child of the game).
 
 ### Ownership
 
@@ -120,13 +120,13 @@ The layout comes from `packaging/linux/tmpfiles.d/gameweaver-steam.conf`:
 
 | Property | Linux | Windows |
 | --- | --- | --- |
-| Game runs as the game account | `User=` in the template; ADR 0003 "Shim launched as the game account"; owner check `ps -o user` | ADR 0003 W5; owner check reads the shim's token owner |
-| Game outlives Woven stop, crash and update | ADR 0003 L1 (no `Requires=`, `BindsTo=` or `PartOf=`; template test) | ADR 0003 W5, W6 (no `KILL_ON_JOB_CLOSE`; `server_jobs_keep_running_when_closed_and_task_jobs_do_not`); owner check closes Woven's handles and finds the shim alive |
-| Game cannot read Woven state or the identity key | `InaccessiblePaths=` and the 0700 state dir; owner check `cat .../identity/client.key` fails | state dir DACL has no game entry (`layout_dacls_keep_the_game_account_out_of_private_trees`); owner check |
-| Game cannot read backups, SteamCMD homes or runscripts | `InaccessiblePaths=`, modes 0700 and 0750 without the game group; ADR 0003 L5; owner check `sudo -u gameweaver-game` | backups DACL without the game entry; ADR 0003 W10; owner check |
-| Memory limit kills the game | `MemoryMax=` (cgroup v2); owner check with a drop-in and an allocating process | job memory limit; `job_memory_limits_stop_a_hog` (CI) and owner check |
+| Game runs as the game account | `User=` in the template; ADR 0003 "Shim launched as the game account"; manual check `ps -o user` | ADR 0003 W5; manual check reads the shim's token owner |
+| Game outlives Woven stop, crash and update | ADR 0003 L1 (no `Requires=`, `BindsTo=` or `PartOf=`; template test) | ADR 0003 W5, W6 (no `KILL_ON_JOB_CLOSE`; `server_jobs_keep_running_when_closed_and_task_jobs_do_not`); manual check closes Woven's handles and finds the shim alive |
+| Game cannot read Woven state or the identity key | `InaccessiblePaths=` and the 0700 state dir; manual check `cat .../identity/client.key` fails | state dir DACL has no game entry (`layout_dacls_keep_the_game_account_out_of_private_trees`); manual check |
+| Game cannot read backups, SteamCMD homes or runscripts | `InaccessiblePaths=`, modes 0700 and 0750 without the game group; ADR 0003 L5; manual check `sudo -u gameweaver-game` | backups DACL without the game entry; ADR 0003 W10; manual check |
+| Memory limit kills the game | `MemoryMax=` (cgroup v2); manual check with a drop-in and an allocating process | job memory limit; `job_memory_limits_stop_a_hog` (CI) and manual check |
 | Process and CPU limits | `TasksMax=`, `CPUQuota=` from the template and drop-ins | job active-process limit and hard CPU cap, read back in `server_jobs_keep_running_when_closed_and_task_jobs_do_not` |
-| Woven can only start, stop and kill its game units | polkit rule; `the_polkit_rule_decides_as_documented` evaluates it under Node; ADR 0003 L6; owner check `systemctl start` of another unit and `systemd-run` as `gameweaver-woven` fail | n/a (no service manager grant) |
+| Woven can only start, stop and kill its game units | polkit rule; `the_polkit_rule_decides_as_documented` evaluates it under Node; ADR 0003 L6; manual check `systemctl start` of another unit and `systemd-run` as `gameweaver-woven` fail | n/a (no service manager grant) |
 | Unit cannot be pointed at another program or account | Woven has no grant for `set-property`, drop-ins or transient units (ADR 0003 L6) | the job and process are created by Woven with fixed arguments |
 | Only the secret pipe, the job handle and stdio are inherited | n/a (`LoadCredential=`) | `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` in `spawn`; ADR 0003 W5 |
 | Game sees no other account's processes | `ProtectProc=invisible` | the game token cannot open service or SYSTEM processes |
@@ -171,8 +171,11 @@ The service account cannot change its own service configuration, so `SERVICE_CON
 - Windows: the game account's password is stored, DPAPI-protected, on the host; anyone with Administrator rights can recover it, as they can any secret on the host
 - Windows: a hardening policy that removes "Bypass traverse checking" from Everyone breaks the shim's access to its spec; the drift check does not detect it
 
-## Open checks
+## Checks without an automated test
+
+Manual steps: [how to verify after a change](../security/hardening-report.md#how-to-verify-after-a-change).
 
 - SteamCMD as `gameweaver-steam` through `gw-steam.socket` on Ubuntu 24.04 with a real download, and the game account refused on the Steam paths; on Windows 11, `prepare_steam_layout` and a SteamCMD run as `gameweaver-steam`
-- Root and Administrator checks for each row above, scripted for Ubuntu 24.04 and elevated Windows 11
-- A real Windows host shutdown with a long graceful timeout, once the pre-shutdown hook exists
+- The root and Administrator behavior of each row above on an installed host
+- A real Windows host shutdown with a long graceful timeout
+- Uninstall stopping every `gw-game@*` unit, or every per-server job on Windows, only when the owner asks to remove servers. Otherwise running servers are left running across a Woven removal and reinstall and re-attach afterward (follows from the survival rows)

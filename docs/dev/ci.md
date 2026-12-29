@@ -198,7 +198,7 @@ Env: `GITLAB_URL` (default `https://gitlab.wobig.tech`), `PROJECT_PATH` (default
 
 The "merge checks" section sets `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` to true and verifies `merge_method` is `ff` and `squash_option` is `never`. A second run reports no changes.
 
-Run record: not yet run.
+Read with the GitLab API on 2026-12-29: `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` are `true`, `merge_method` is `ff`, `squash_option` is `never`, `ci_push_repository_for_job_token_allowed` is `true`, and the parent group refuses duplicate generic files except `^gameweaver(-dryrun)?-latest$`.
 
 ## Rust toolchain on linux jobs
 
@@ -267,7 +267,7 @@ Defined in `.gitlab/ci/security.yml`, stage `test`. Details and coverage: [secur
 | `security:gate` | MR, main and develop pushes, web | `scripts/ci/gate-report.sh`; fails on SAST findings at High or above and on any secret |
 | `audit:cargo-deny` | schedule, `main` pushes, release dry run; `develop` pushes with `allow_failure` | `scripts/ci/audit.sh deny`; on the digest-pinned pipeline image; needed by `release:publish` and `dryrun:publish` |
 | `audit:osv` | schedule, `main` pushes, release dry run; `develop` pushes with `allow_failure` | `scripts/ci/audit.sh osv`; same image and needs |
-| `fuzz:run` | schedule only | `scripts/ci/fuzz.sh run`: every cargo-fuzz target in `fuzz/` for `FUZZ_SECONDS` (120) each on the pinned nightly; a crash fails the job and keeps `fuzz/artifacts/` for a week |
+| `fuzz:run` | schedule only | `scripts/ci/fuzz.sh run`: every cargo-fuzz target in `fuzz/` for `FUZZ_SECONDS` (120) each on the pinned nightly; a crash does not stop the other targets; the job fails at the end, names the failed targets and keeps `fuzz/artifacts/` for a week |
 | `container:config-scan` | MR, main and develop pushes, web | `trivy config packaging/docker`; fails on High or Critical misconfigurations |
 | `container:scan` | main and develop pushes, stage `publish` | Trivy on the image `package:docker` pushed, by digest, for `linux/amd64` and `linux/arm64`; fails on High or Critical findings that have a fix |
 | `container:rescan` | schedule only | the same scan of `:develop` and every `:latest-v<major>` tag |
@@ -283,6 +283,7 @@ The `container:*` jobs run `scripts/ci/container-scan.sh` on `$TRIVY_IMAGE` (Tri
 - `container:scan` reads `image-digest.txt` from `package:docker` and scans `<registry>/server@sha256:...`, the image that pipeline just built (`:develop` on develop; `:X.Y.Z` and `:latest-vX` on main), never a moving tag. It uses `--ignore-unfixed --severity HIGH,CRITICAL --image-src remote` (no daemon, nothing is pulled to the runner) with the job's registry credentials in `TRIVY_USERNAME` and `TRIVY_PASSWORD`. Artifacts for one week: `container-scan-<arch>.json` and the CycloneDX `container-scan-<arch>.cdx.json`
 - The scan runs after the push, so a failing main pipeline means the released image needs a fixed rebuild or a base bump; it does not stop the image push, but `release:publish` needs it, so no release is published with a failing scan. On a main push without `VERSION`, or a develop pipeline that did not push because develop moved on, the job skips
 - `container:rescan` lists the repository tags through the registry API with the job token and scans `develop` and each `latest-v<major>`, so a CVE published after the release still fails the daily schedule
+- The rescan tries the registry token request and the tag list request three times each, 10 seconds apart (`GW_SCAN_RETRY_PAUSE`). It fails when either stays unreadable and when the repository has no `develop` or `latest-v<major>` tag; it skips only when the registry answers 404 because the repository does not exist. `scripts/ci/tests/container-scan.sh` covers it in `test:ci-script-fixtures`
 - Findings that cannot be fixed go in `.trivyignore` at the repository root as `CVE-... exp:YYYY-MM-DD` with a comment saying why; pick an expiry a few months out
 - The vulnerability database is downloaded for each run from the public mirrors Trivy defaults to (`mirror.gcr.io/aquasec/trivy-db`, then `ghcr.io/aquasecurity/trivy-db`), so the runners need outbound access to both
 - Locally: `docker run --rm -v "$PWD:/repo:ro" -w /repo --entrypoint sh <TRIVY_IMAGE> scripts/ci/container-scan.sh config`
@@ -297,21 +298,19 @@ The `container:*` jobs run `scripts/ci/container-scan.sh` on `$TRIVY_IMAGE` (Tri
 
 The "hardening" section of `scripts/setup-gitlab-project.sh` verifies the settings below and enforces them when they drift. It reads the project, compares, and sends one `PUT` for project fields plus direct calls to the job token scope API. `--dry-run` prints the intended changes without sending them. A second run reports no changes.
 
-| Setting | Value | Applied through |
-| --- | --- | --- |
-| `ci_allow_fork_pipelines_to_run_in_parent_project` | `false` | Projects API `PUT` (API-only setting); applied 2026-12-17 |
-| `public_jobs` | `false` (job logs and artifacts visible to members only) | Projects API `PUT`; applied 2026-12-17 |
-| `keep_latest_artifact` | `true` | Projects API `PUT`; pending first script run |
-| Job token allowlist | enforced (`inbound_enabled=true`), allowlist holds only this project, no groups | `PATCH /job_token_scope`, `DELETE` on `allowlist` and `groups_allowlist`; pending first script run |
-| Registry cleanup policy | enabled, cadence `1d`, keep 10 tags, remove older than `14d`, keep tags matching `^(v\d+\.\d+\.\d+\|latest\|develop\|main\|buildcache)$` | `container_expiration_policy_attributes` on the Projects API `PUT`; pending first script run |
+| Setting | Value the script sets | Applied through | Read 2026-12-29 |
+| --- | --- | --- | --- |
+| `ci_allow_fork_pipelines_to_run_in_parent_project` | `false` | Projects API `PUT` (API-only setting) | `false` |
+| `public_jobs` | `false` (job logs and artifacts visible to members only) | Projects API `PUT` | `false` |
+| `keep_latest_artifact` | `true` | Projects API `PUT` | `true` |
+| Job token allowlist | enforced (`inbound_enabled=true`), allowlist holds only this project, no groups | `PATCH /job_token_scope`, `DELETE` on `allowlist` and `groups_allowlist` | enforced, only this project, no groups |
+| Registry cleanup policy | enabled, cadence `1d`, `keep_n` unset, remove older than `1d`, name regex `.*`, keep `develop`, `latest-v<major>` and release version tags | `container_expiration_policy_attributes` on the Projects API `PUT` | **disabled** (`enabled: false`); the other fields match |
 
-The cleanup policy uses RE2 and anchors the pattern itself; `latest` is always kept. Verify with `GET /projects/:id`: `ci_allow_fork_pipelines_to_run_in_parent_project`, `public_jobs`, `keep_latest_artifact` and `container_expiration_policy` show the values above, and `GET /projects/:id/job_token_scope` shows `inbound_enabled: true`.
-
-Run record: not yet run. The owner runs the script and records the date and outcome here.
+The cleanup policy uses RE2 and anchors the pattern itself; `latest` is always kept. While the policy is disabled, no tag is removed. Verify with `GET /projects/:id` (`ci_allow_fork_pipelines_to_run_in_parent_project`, `public_jobs`, `keep_latest_artifact`, `container_expiration_policy`) and `GET /projects/:id/job_token_scope`.
 
 ### Manual admin steps
 
-The API script cannot change runner settings. A GitLab admin sets `run_untagged=false` on every runner (Admin > CI/CD > Runners > edit) so a job without tags never lands on the privileged linux or the windows shell runner. Runners are deliberately not protected.
+The API script cannot change runner settings. A GitLab admin sets `run_untagged=false` on every runner (Admin > CI/CD > Runners > edit) so a job without tags never lands on the privileged linux or the windows shell runner. Runners are deliberately not protected. Read with the GitLab API on 2026-12-29: the four runners available to the project have `run_untagged` `false` and access level `not_protected`.
 
 Recommended owner action, not enforced here: place the privileged linux runner on a dedicated VM or VLAN, because privileged dind is root-equivalent on the runner host.
 
@@ -325,6 +324,7 @@ Recommended owner action, not enforced here: place the privileged linux runner o
 - Release secrets (`GW_MINISIGN_SECRET_KEY`, `GW_MINISIGN_PASSWORD`, `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE`) are additionally scoped to environment `production`. Only `release:sign-woven-bundle`, `release:sign`, `release:rpm-woven` and `release:rpm-server` declare it, automatically and on `main` pushes only; `scripts/ci/check-environment-scope.sh` (in `lint:ci-config`) fails any other job or template that names it, a variable environment name, a manual or extra rule on those jobs, a reuse of them through `extends`, `!reference` or anchors, and remote or project includes.
 - `WT_GITHUB_MIRROR_TOKEN` belongs to environment `github`. Only `mirror:github`, `release:github` and `release:github-backfill` may declare it, each with one fixed rule on protected branches and `action: access`; the same script refuses any other job that declares the environment, names the variable or reuses one of those jobs. Token, rotation and refused pushes: [GitHub mirror](#github-mirror)
 - Generated secrets use hex so the value fits the masking charset.
+- Read with the GitLab API on 2026-12-29: the project has these five variables and no other, each protected, masked and hidden with "Expand variable reference" off, in the environments above
 
 ### Accepted residual risks
 
@@ -403,7 +403,7 @@ Defined in `.gitlab/ci/package.yml`, stage `package`, `develop` and `main` pushe
 
 - Wave 2 jobs also list `dryrun:sign-woven-bundle` as an optional need for the release dry run; an optional need of a job that is not in the pipeline is ignored (checked with the lint API dry run on `develop` and `main`). On `main` the server jobs set `REQUIRE_SIGNED_BUNDLE=1`
 - `RUNNER_GENERATE_ARTIFACTS_METADATA` is set globally in `package.yml`, so every job with artifacts gets a `<artifact name>-metadata.json` provenance statement; `release:assemble` collects the ones it downloads and warns when there are none (the runner version that writes them is unverified)
-- `package:docker` uses the `docker:29.5.2-dind` service pinned by digest over TLS (`DOCKER_TLS_CERTDIR=/certs`). The runner must be privileged and share `/certs/client` (`volumes = ["/certs/client"]` in its `config.toml`). The service sets its own `DOCKER_HOST: unix:///var/run/dind.sock`, so its daemon socket stays off `/var/run/docker.sock` and the job works on runners that mount the host socket into every container
+- `package:docker` uses the `docker:29.10.2-dind` service pinned by digest over TLS (`DOCKER_TLS_CERTDIR=/certs`). The runner must be privileged and share `/certs/client` (`volumes = ["/certs/client"]` in its `config.toml`). The service sets its own `DOCKER_HOST: unix:///var/run/dind.sock`, so its daemon socket stays off `/var/run/docker.sock` and the job works on runners that mount the host socket into every container
 - `test:docker-build` (end of `package.yml`, stage `test`, merge requests only) builds the image without pushing, so a change to the image build is proven before merge. It runs only when a merge request changes `scripts/ci/docker-build.sh`, `scripts/lib/package.sh`, `packaging/docker/`, `ci/tool-versions.env`, `ci/image-pins.env` (the dind pin) or `package.yml`; it needs no other job and compiles no Rust. It uses the same dind service, buildx builder, Dockerfile, build context staging and attestations as `package:docker` (`docker-build.sh --no-push` writes an OCI archive instead of pushing), with stand-in `gw-server` files and a stub bundle and license file, because merge requests build no release binaries for both platforms and no bundle. It proves the dind and TLS setup, the builder, both platform builds and the attestations; it does not prove the real binaries, the signed bundle, the registry login, the pushes or the tag rules, which `package:docker` covers on `develop` and `main`.
 - Artifact size: the Woven bundle holds every Woven and helper package, and each server package carries it, so the bundle, server and release artifacts exceed GitLab's 100 MB default. Raise the project's maximum artifact size before the first full pipeline (Settings > CI/CD > General pipelines > Maximum artifacts size, or the instance limit as admin)
 
@@ -414,7 +414,7 @@ The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge req
 | Job | Image | Runs |
 | --- | --- | --- |
 | `test:install-scripts` | Ubuntu 24.04 (index digest) with `curl` and `openssl` installed | `scripts/ci/test-install-scripts.sh` with `GW_REQUIRE_TLS_CASES=1` |
-| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/check-spelling.sh`, `scripts/ci/tests/steam-server-list.mjs` |
+| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/check-spelling.sh`, `scripts/ci/tests/container-scan.sh`, `scripts/ci/tests/steam-server-list.mjs` |
 | `test:nfpm-keys` | Fedora 44 (index digest) | `test-nfpm-packages.sh keys`: throwaway rpm signing keys, artifact `dist/nfpm-test/keys/` |
 | `test:nfpm-build` | `$PIPELINE_IMAGE_DIGEST` | `test-nfpm-packages.sh build`: the deb and rpm packages of three versions, artifact for the two install jobs |
 | `test:nfpm-deb` | Ubuntu 24.04 | `test-nfpm-packages.sh deb`: apt install, upgrade, downgrade, remove and purge as root |
@@ -424,7 +424,7 @@ The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge req
 - No docker-in-docker: every job is a plain container on the linux runner; the package chain passes files through 1 hour artifacts
 - The Ubuntu and Fedora images carry `@sha256:` index digests so `pin-images.sh check` accepts them; refresh a tag and its digest together (`docker buildx imagetools inspect <name:tag>`), they are not in `ci/image-pins.env`
 - The Windows job needs openssl (the Git for Windows copy under `%ProgramFiles%\Git\usr\bin` is found); with `GW_REQUIRE_TLS_CASES=1` a runner without it fails the job loudly
-- The containers run no systemd, so the scripts' systemd branches, polkit and real rollbacks stay owner checks ([hardening report](security/hardening-report.md#owner-checks))
+- The containers run no systemd, so no automated test covers the scripts' systemd branches, polkit or real rollbacks ([how to verify](security/hardening-report.md#how-to-verify-after-a-change))
 
 ## Image pinning
 

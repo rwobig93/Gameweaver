@@ -2,7 +2,7 @@
 
 Audience: developers and maintainers
 
-- Status: accepted - the grants were proven in the ADR 0003 spike; the production helper is `crates/gw-update-helper`, and the checks that need root or an elevated Windows session are listed under [Open checks](#open-checks)
+- Status: accepted - the grants were proven in the ADR 0003 spike; the production helper is `crates/gw-update-helper`, and what needs root or an elevated Windows session is listed under [Not covered by automated tests](#not-covered-by-automated-tests)
 - Date: 2026-12-19
 - Scope: `gw-update-helper`, the `gameweaver-update@.service` unit and polkit rules, the Windows helper services, the update spool contract with the server and Woven
 
@@ -140,9 +140,9 @@ The helper crate has none. Handle-based ACLs (`gw_common::acl::apply_sddl`) and 
 - Linux polkit and Windows SCM grants: [ADR 0003, Update helper](0003-persistent-game-processes.md#update-helper) (spike with a stand-in helper on Debian 13, Rocky 10 and Windows 11)
 - Unprivileged tests in `crates/gw-update-helper`: apply, rollback and recover for every kind against a fake platform with a simulated component (`src/flow_tests.rs`); seeding (signed listings accepted and refused, a seeded deb and rpm rolling back, fixed cache names, links and directories refused); signed-manifest refusals with the `gw-update` test fixtures; link, junction and hard-link refusal; SID and SDDL construction; packaging text (`tests/it/packaging.rs`)
 
-## Open checks
+## Not covered by automated tests
 
-These need root or an elevated Windows session and are run by the owner before release:
+These need root or an elevated Windows session; no automated test in the pipeline covers them ([how to verify after a change](../security/hardening-report.md#how-to-verify-after-a-change)):
 
 - polkit denial for every other unit, verb and account with the production rules
 - root-owned work dir and status file modes, real `dpkg` and `rpm` runs (the ignored `real_package_manager` test; rpm fixture source in `tests/fixtures/rpm/`)

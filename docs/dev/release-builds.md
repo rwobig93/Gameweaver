@@ -118,6 +118,7 @@ Image tags in `$CI_REGISTRY_IMAGE/<image>`:
 
 The project cleanup policy is applied by `scripts/setup-gitlab-project.sh` (see [ci.md](ci.md)): it runs daily and deletes every tag older than one day except `develop`, `latest-v[0-9]+` and semver release tags; `keep_n` is unset so only the keep rule decides
 Patterns are RE2 and match the whole tag name; GitLab itself always keeps a tag named `latest`
+Read with the GitLab API on 2026-12-29, the policy of the project is disabled (`enabled: false`), so no tag is removed until it is enabled
 
 Cleanup policies delete tags only. Overwriting `develop` leaves the previous manifest untagged, and its layers stay on storage until the registry garbage collects them
 

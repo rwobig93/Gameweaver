@@ -8,7 +8,6 @@ Audience: maintainers and developers. How a release goes from a merge into `main
 | Rehearsing the release path on `develop` | [release-dry-run.md](release-dry-run.md) |
 | Signing keys, rotation and compromise | [release-keys.md](release-keys.md) |
 | Job by job pipeline layout | [ci.md](ci.md) |
-| The gate before the first release | [first-release-checklist.md](first-release-checklist.md) |
 
 ## The flow
 
@@ -113,7 +112,7 @@ GW_OUT_DIR=temp/release bash scripts/ci/release-prepare.sh --no-fetch   # real h
 
 File names of a release use `A-Z a-z 0-9 . _ -` only and do not end in a period: GitHub renames other assets, and the signed hashes and URLs would then name a missing file. `release:assemble` and the publishing scripts refuse such a name (`check_release_names`); a snapshot may also use `+`
 
-`min_version_allowed` of every manifest comes from `release/min-version` (a version floor, never above the release; a develop snapshot uses its own version). `released_at` is the commit time, so a rerun writes the same bytes. Record the bundle size and every server package size here after the first release
+`min_version_allowed` of every manifest comes from `release/min-version` (a version floor, never above the release; a develop snapshot uses its own version). `released_at` is the commit time, so a rerun writes the same bytes. The server image of `0.2.0`, compressed (layers plus config, `docker manifest inspect ghcr.io/rwobig93/gameweaver:0.2.0`, 2026-12-28): `linux/amd64` 132,743,290 bytes, `linux/arm64` 132,091,999 bytes. Package and bundle sizes of a dry run: [release-dry-run.md](release-dry-run.md#recorded-sizes)
 
 ### Two manifests and the addresses they use
 
@@ -147,6 +146,16 @@ sha256sum --check --ignore-missing SHA256SUMS
 rpm --import RPM-GPG-KEY-gameweaver && rpm -K gameweaver-server-<v>-x86_64.rpm
 docker buildx imagetools inspect "$(cat image-digest.txt)"   # both platforms and the attestations
 ```
+
+### Check a release on real hosts
+
+No automated test installs a published release on real hosts. After a change to packaging, signing, install scripts or updates:
+
+- `gameweaver-latest/stable/manifest.json` resolves and verifies: `minisign -Vm manifest.json -x manifest.json.minisig2 -p keys/release-signing.pub` on the downloaded pointer files
+- A server installed from the release reports its Woven bundle `verified` (**Settings > Updates**), and with `updates.woven_source = server` it updates an enrolled Woven from that bundle
+- On an Ubuntu host and a Windows 11 host without minisign, `install.sh` and `install.ps1` from the release verify `SHA256SUMS.minisig2` with the published checker, and server mode installs Woven from that server
+- A forced health failure after an update rolls back: [real-package rollback](release-keys.md#real-package-rollback)
+- The container registry holds `:<version>` and `:latest-v<major>` for the release and one `:develop`
 
 ## Publishing
 
@@ -233,12 +242,13 @@ Develop and dry-run images stay on GitLab, so GHCR needs no cleanup. The login i
 
 #### Make the image package public
 
-Once, after the first copy. A new package of a user account is private, and until it is public nobody can pull the image the release notes name
+Once, after the first copy. A new package of a user account is private and not linked to the repository: the repository page shows no package, and the package link answers 404 to everyone but the owner until the package is made public and linked. Until it is public, nobody can pull the image the release notes name
 
 1. On GitHub, open your profile, then **Packages > gameweaver**
 2. Select **Package settings**
 3. Under **Danger Zone**, select **Change visibility**, then **Public**, and confirm with the package name. **This cannot be undone**
-4. Check from a machine without a GHCR login: `docker buildx imagetools inspect ghcr.io/rwobig93/gameweaver:<version>`
+4. On the package page, select **Connect repository** and choose `rwobig93/Gameweaver`
+5. Check from a machine without a GHCR login: `docker buildx imagetools inspect ghcr.io/rwobig93/gameweaver:<version>`
 
 The first copy should be a [backfill](#publish-an-older-release-on-github) from `develop`, so the package is public before `main` publishes the next release
 
@@ -284,12 +294,14 @@ On GitHub, `releases/latest` is the pointer: it skips drafts and pre-releases. O
 
 ### GitLab settings
 
-Set once by a Maintainer or Owner; the pipeline cannot set them
+Set once by a Maintainer or Owner; the pipeline cannot set them. The values named "read" come from the GitLab API on 2026-12-29
 
-1. Job token push: **Settings > CI/CD > Job token permissions > Allow Git push requests to the repository** (`ci_push_repository_for_job_token_allowed`, enabled). `main` and `develop` stay protected, so job tokens cannot push to them
-2. Protected tag `v*`: **Settings > Repository > Protected tags**, allowed to create: the role of the users who merge to `main` (Developers + Maintainers). A job token pushes as the merging user, so a role missing here makes the tag push fail
+1. Job token push: **Settings > CI/CD > Job token permissions > Allow Git push requests to the repository** (`ci_push_repository_for_job_token_allowed`, read `true`). `main` and `develop` stay protected so job tokens cannot push to them (read: push by no one, merge by Developers and Maintainers, no force push)
+2. Protected tag `v*`: **Settings > Repository > Protected tags**, allowed to create: the role of the users who merge to `main` (Developers + Maintainers). A job token pushes as the merging user, so a role missing here makes the tag push fail (read: `v*`, Developers + Maintainers)
 3. Duplicate generic files: the pointer replaces files of the same name. With duplicates refused in the group (**Group > Settings > Packages and registries > Duplicate packages**, generic), add the exception `gameweaver-latest` (also `gameweaver-dryrun-latest` for the dry run); the exception `^gameweaver(-dryrun)?-latest$` has been in place in the group `applications` since 2026-12-21 and `scripts/setup-gitlab-project.sh` keeps it; otherwise the job deletes the old pointer file first, which needs the Maintainer role
-4. Deleting packages needs the Maintainer role: the owner of the pipeline schedule that runs `release:cleanup` must have it
+4. Deleting packages needs the Maintainer role: the owner of the pipeline schedule that runs `release:cleanup` must have it (read: the owner of the one active schedule has the Owner role)
+5. CI/CD variables (**Settings > CI/CD > Variables**): the signing variables ([CI storage](release-keys.md#ci-storage)) and `WT_GITHUB_MIRROR_TOKEN` ([Rotate the GitHub token](#rotate-the-github-token)). No `GITLAB_TOKEN` or test key variable is needed: the release notes call no API and the dry run makes its key in the job
+6. Runner and project: `package:docker` needs a privileged runner that shares `/certs/client`, and the maximum artifact size must exceed the release artifacts ([Packaging and signing](ci.md#packaging-and-signing)). Fork pipelines, job log visibility and runner tags: [Runner and project hardening](ci.md#runner-and-project-hardening)
 
 ### Retry a failed release
 

@@ -52,7 +52,7 @@ Server mode pins the certificate authority with a `System.Net.Http.HttpClient` w
 
 - `just test-windows-packaging` (or `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\ci\test-windows-packaging.ps1`): service SID against the value the helper computes, argument quoting, zip entries outside the target folder, manifest entry checks, `package-zip.ps1` against a fake release (stamps, identical scripts for both targets, bundle checks), and with `openssl` on `PATH` the pinned client against a local TLS 1.3 server (accepted pin, refused pin, refused host name)
 - Rust: `HostHooks` and the SDDL, install-kind and helper selection helpers in `service/windows.rs`
-- Elevated runs (service registration, ACLs, SCM, real upgrade with a running game server, server mode against a test server) are owner checks, because they need an elevated session and, for signed paths, test-key builds
+- Elevated runs (service registration, ACLs, SCM, real upgrade with a running game server, server mode against a test server) have no automated test, because they need an elevated session and, for signed paths, test-key builds ([how to verify](security/hardening-report.md#how-to-verify-after-a-change))
 
 PSScriptAnalyzer is not installed on the development machine; run it on `packaging/windows` and `scripts/ci` before a release.
 

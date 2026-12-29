@@ -9,17 +9,7 @@ Reviewed on 2026-12-21 for v1.0.0. A risk moves from open to accepted only with 
 | ID | Risk | Fix or decision needed | Blocks the first release |
 | --- | --- | --- | --- |
 | O1 | Resolved 2026-12-21 (review item 11-4): `audit:cargo-deny` (advisories, bans, licenses, sources) and `audit:osv` now run in `main` pipelines and `release:publish` needs both, so a failing audit blocks publishing. They also run on the daily schedule and, as a warning (`allow_failure`), on `develop` pushes. Remaining gap: an advisory published after a release is found by the daily schedule only | None | No |
-| O2 | Resolved 2026-12-21 (review item 11-5): the behavioral tests of the install scripts (`scripts/ci/test-install-scripts.sh`, `scripts/ci/test-windows-packaging.ps1`) and of the deb and rpm packages (`scripts/ci/test-nfpm-packages.sh`) run in the pipeline as `test:install-scripts`, `test:nfpm-keys`, `test:nfpm-build`, `test:nfpm-deb`, `test:nfpm-rpm` (`.gitlab/ci/package.yml`) and `test:windows-packaging` (`.gitlab/ci/windows.yml`) on merge requests and protected branches; the TLS cases fail instead of skipping when openssl or curl is missing. Remaining gap: the rpm and deb scripts do not run systemd, so their systemd branches stay owner checks | None | No |
-
-### Owner checks still to run
-
-These controls exist but are proven only by an owner run on a real host or in GitLab. They are not vulnerabilities; record the result where each link points.
-
-- Isolation user run on Linux as root ([security.md](../security.md#isolation-user-manual-record)) and the root and Administrator rows of [ADR 0002](../adr/0002-game-process-isolation.md#open-checks)
-- polkit denial for other units, verbs and accounts, the production SCM DACL, helper work dir and status file modes ([ADR 0004](../adr/0004-privileged-update-helper.md#open-checks))
-- Real deb, rpm and NSIS rollback ([first release checklist](../first-release-checklist.md) 5.4)
-- `scripts/setup-gitlab-project.sh` first run (job token allowlist, `keep_latest_artifact`, registry cleanup policy) and `run_untagged=false` on every runner ([ci.md](../ci.md#runner-and-project-hardening))
-- Protected tag `v*` and protected `main` and `develop` ([first release checklist](../first-release-checklist.md) 2.5 and 2.6)
+| O2 | Resolved 2026-12-21 (review item 11-5): the behavioral tests of the install scripts (`scripts/ci/test-install-scripts.sh`, `scripts/ci/test-windows-packaging.ps1`) and of the deb and rpm packages (`scripts/ci/test-nfpm-packages.sh`) run in the pipeline as `test:install-scripts`, `test:nfpm-keys`, `test:nfpm-build`, `test:nfpm-deb`, `test:nfpm-rpm` (`.gitlab/ci/package.yml`) and `test:windows-packaging` (`.gitlab/ci/windows.yml`) on merge requests and protected branches; the TLS cases fail instead of skipping when openssl or curl is missing. Remaining gap: the rpm and deb scripts do not run systemd, so no automated test covers their systemd branches ([how to verify](hardening-report.md#how-to-verify-after-a-change)) | None | No |
 
 ## Accepted
 

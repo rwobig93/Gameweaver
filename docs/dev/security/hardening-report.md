@@ -59,51 +59,37 @@ docker run --rm -v "$PWD/packaging/systemd:/u:ro" ubuntu:24.04 bash -c '
 - `scripts/ci/test-nfpm-packages.sh` (pipeline jobs `test:nfpm-*`) installs, upgrades, removes and purges the packages as root, and checks the modes of the binaries, configs and directories (not writable by the service accounts)
 - `container:config-scan` runs `trivy config packaging/docker`; `packaging/docker/compose.example.yaml` sets `user: 65532:65532`, `read_only: true`, `cap_drop: ALL` and `no-new-privileges` on both services
 
-## Review steps and where each stands
+## Coverage by area
 
-| Step | Status |
+| Area | Automated coverage |
 | --- | --- |
-| 1. Scores of the server, Woven and game units, `LimitCORE`, `UMask`, capability bounding set | Measured above; asserted by the tests above |
-| 2. polkit rules: only `gameweaver-woven` manages `gw-game@<uuid>.service` with `start`, `stop` and `kill`, no transient units; only `gameweaver` starts `gameweaver-update@server.service` and `gameweaver-woven` starts `gameweaver-update@woven.service` | Rule text and the unit-name pattern are tested (`lifecycle_security_packaging.rs`, `gw-update-helper/tests/it/packaging.rs`); the real denials are an owner check |
-| 3. Linux game isolation (reads, metadata address, `MemoryMax` and `TasksMax` enforcement, writes outside `servers_root`, `fs.protected_hardlinks`) | Unit directives tested; the enforcement is an owner check. Woven warns at start when `fs.protected_hardlinks` or `fs.protected_symlinks` is 0 (`runtime/isolation_linux.rs`); the sysctl value per distro is an owner check |
-| 4. Binary directories not writable by the service accounts | Modes asserted by `test-nfpm-packages.sh` (root-owned `755`); `test -w` as each account is an owner check |
-| 5. Windows services, privileges, ACLs, helper DACLs, game token, Job Object limits, hard links | Owner checks (elevated session) |
-| 6. Runtime IPC ACLs and game continuity across a Woven restart | Owner checks (`8-3` continuity scripts) |
-| 7. Docker | `compose.example.yaml` read statically and `trivy config` in `container:config-scan`; `docker inspect` of a running stack is an owner check |
+| 1. Scores of the server, Woven and game units, `LimitCORE`, `UMask`, capability bounding set | Directives asserted by the tests above; the scores are measured with the [method](#method), no automated test |
+| 2. polkit rules: only `gameweaver-woven` manages `gw-game@<uuid>.service` with `start`, `stop` and `kill`, no transient units; only `gameweaver` starts `gameweaver-update@server.service` and `gameweaver-woven` starts `gameweaver-update@woven.service` | Rule text and the unit-name pattern are tested (`lifecycle_security_packaging.rs`, `gw-update-helper/tests/it/packaging.rs`); no automated test of the real denials |
+| 3. Linux game isolation (reads, metadata address, `MemoryMax` and `TasksMax` enforcement, writes outside `servers_root`, `fs.protected_hardlinks`) | Unit directives tested; no automated test of the enforcement. Woven warns at start when `fs.protected_hardlinks` or `fs.protected_symlinks` is 0 (`runtime/isolation_linux.rs`); no automated test of the sysctl value per distro |
+| 4. Binary directories not writable by the service accounts | Modes asserted by `test-nfpm-packages.sh` (root-owned `755`); no automated test of `test -w` as each account |
+| 5. Windows services, privileges, ACLs, helper DACLs, game token, Job Object limits, hard links | No automated test of an installed host |
+| 6. Runtime IPC ACLs and game continuity across a Woven restart | No automated test of an installed host |
+| 7. Docker | `compose.example.yaml` read statically and `trivy config` in `container:config-scan`; no automated `docker inspect` of a running stack |
 
-## Owner checks
+## How to verify after a change
 
-These need root on a systemd host, an elevated Windows session or a running stack. Run them before the first release; the bullets below are the manual form, and the scripted variants used by the maintainers are listed under [Scripted variants](#scripted-variants). Record each result in the linked ADR or checklist.
+These need root on a systemd host, an elevated Windows session or a running stack. Run the ones a change touches, on a host without Gameweaver installed before the test, and put the result in the merge request.
 
 Linux (Ubuntu 24.04 and Rocky 10 or Fedora, installed from the deb or rpm packages):
 
 - Scores on the installed host: `systemd-analyze security gameweaver-server.service gameweaver-woven.service gameweaver-update@server.service` and, with a server running, `gw-game@<uuid>.service`; expect scores at or below the table above
-- A real update and rollback through the helper under the new directives (owner checks 8-10 and 8-5): the helper must still stop and start the component, run `dpkg` or `rpm`, and create accounts
-- polkit denial: as `gameweaver-woven`, `systemctl start gw-game@<uuid>.service` works, `systemctl start ssh.service`, `systemctl restart gw-game@<uuid>.service` and `systemd-run --unit=x true` are refused; `gameweaver` starts only `gameweaver-update@server.service`, `gameweaver-woven` only `gameweaver-update@woven.service` ([ADR 0004](../adr/0004-privileged-update-helper.md#open-checks), [ADR 0003](../adr/0003-persistent-game-processes.md))
-- Game user (owner check 6-2 and 6-14): cannot read the Woven identity, the server data directory, `backups_root`, the SteamCMD directories or runscripts, cannot reach `169.254.169.254`, is stopped at its `MemoryMax` and `TasksMax`, cannot write outside `servers_root`; writing another server's directory is expected (per-host trust boundary)
+- A real update and rollback through the helper: the helper must stop and start the component, run `dpkg` or `rpm`, and create accounts. Repeat it after a change to the helper unit
+- The rpm package manager test on Rocky 10: build the 1.2.0, 1.3.0 and helper packages from `crates/gw-update-helper/tests/fixtures/rpm/gameweaver-server.spec` (commands in its header), then run `sudo GW_REAL_PKG_KIND=rpm GW_REAL_PKG_OLD=<old> GW_REAL_PKG_NEW=<new> GW_REAL_PKG_HELPER=<helper> cargo test -p gw-update-helper --lib real_package_manager -- --ignored`
+- polkit denial: as `gameweaver-woven`, `systemctl start gw-game@<uuid>.service` works, `systemctl start ssh.service`, `systemctl restart gw-game@<uuid>.service` and `systemd-run --unit=x true` are refused; `gameweaver` starts only `gameweaver-update@server.service`, `gameweaver-woven` only `gameweaver-update@woven.service` ([ADR 0004](../adr/0004-privileged-update-helper.md), [ADR 0003](../adr/0003-persistent-game-processes.md))
+- Game user: cannot read the Woven identity, the server data directory, `backups_root`, the SteamCMD directories or runscripts, cannot reach `169.254.169.254`, is stopped at its `MemoryMax` and `TasksMax`, cannot write outside `servers_root`; writing another server's directory is expected (per-host trust boundary)
 - `sysctl fs.protected_hardlinks fs.protected_symlinks` is 1 on each supported distro, and Woven shows its host warning when set to 0
 - `sudo -u <account> test -w <dir>` fails for `gameweaver`, `gameweaver-woven`, `gameweaver-game` and `gameweaver-steam` on `/opt/gameweaver/bin`, `/opt/gameweaver/libexec`, `/usr/bin/gw-*` and `/usr/libexec/gameweaver`
 
-Windows 11 (elevated, owner checks 4-4, 6-2, 6-3, 8-7, 8-10):
+Windows 11 (elevated):
 
 - The services run as virtual accounts (`sc.exe qc`, `sc.exe qprivs`), with the privileges ADR 0003 lists and no more
 - `icacls` of `%ProgramData%\Gameweaver` and of `%ProgramFiles%\Gameweaver` (not writable by the virtual accounts); `sc.exe sdshow` of the helper services (start only for their component's service SID)
 - Game process token, Job Object limits, no read access to the Woven key file, `backups_root` and the SteamCMD directories; a game-user hard link to a Woven-only file is refused by untrusted reads
+- A game server stays running, and Woven re-attaches to it, across a Woven restart
 
 Docker: `docker inspect` of a stack from `compose.example.yaml` shows `ReadonlyRootfs`, `CapDrop ALL`, `no-new-privileges` and user `65532:65532`.
-
-### Scripted variants
-
-The scripts are kept by the maintainers outside the repository (a local `owner-checks` folder, one directory per check); each prints PASS or FAIL and has a cleanup script to run afterward, also on failure. Run them on a host without Gameweaver installed.
-
-Ubuntu 24.04 (sudo, polkitd):
-
-- Isolation: `bash 6-2/linux-isolation-check.sh`, then `linux-isolation-cleanup.sh`
-- Update helper (also needs `dpkg-deb`): `bash 8-10/linux-update-helper-check.sh`, then `linux-update-helper-cleanup.sh`
-- Deb packages, with `GW_PKG_OLD` and `GW_PKG_NEW` set to directories of packages built by `scripts/ci/package-nfpm.sh` with real binaries: `bash 8-5/linux-package-check.sh`, then `linux-package-cleanup.sh`
-
-Rocky 10 (rpm): build the 1.2.0, 1.3.0 and helper packages from `crates/gw-update-helper/tests/fixtures/rpm/gameweaver-server.spec` (commands in its header), then run `sudo GW_REAL_PKG_KIND=rpm GW_REAL_PKG_OLD=<old> GW_REAL_PKG_NEW=<new> GW_REAL_PKG_HELPER=<helper> cargo test -p gw-update-helper --lib real_package_manager -- --ignored`
-
-Windows 11 (elevated PowerShell, `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <script>`): `4-4\woven-service-check.ps1` then `woven-service-cleanup.ps1`; `6-2\windows-isolation-check.ps1`, `6-3\windows-native-check.ps1`, `6-3\windows-native-cleanup.ps1`, `6-2\windows-isolation-cleanup.ps1` in this order; `8-10\windows-update-helper-check.ps1` then `windows-update-helper-cleanup.ps1`
-
-After the update helper unit gained capability, network and kernel-interface restrictions, repeat a real update and rollback (the update helper and package checks) before release.

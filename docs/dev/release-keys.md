@@ -39,8 +39,9 @@ minisign -G -p release-signing-next.pub -s release-signing-next.key
 | --- | --- |
 | `GW_MINISIGN_SECRET_KEY` | The second line of the secret key file. The signing job rebuilds the file with the first line `untrusted comment: minisign2 encrypted secret key` |
 | `GW_MINISIGN_PASSWORD` | The key password |
+| `GW_RPM_SIGNING_KEY`, `GW_RPM_SIGNING_PASSPHRASE` | The rpm key and its passphrase ([rpm signing](release-builds.md#rpm-signing)) |
 
-- Both are protected, masked, hidden and scoped to the environment `production`
+- All four are protected, masked, hidden, scoped to the environment `production` and have "Expand variable reference" off (read with the GitLab API on 2026-12-29). The `GW_MINISIGN_SECRET_KEY` value is exactly the second line of the secret key file, without a carriage return
 - Protected environments are a Premium feature, so the guard is the main-only rule on the signing jobs plus merge request review of every `.gitlab-ci.yml` and `.gitlab/ci/` change
 - Only the current key is ever in CI. The next key exists only in the offline backup
 
@@ -115,13 +116,7 @@ Manifests do not expire, so an attacker who can intercept the update fetch could
 
 ### Real-package rollback
 
-A forced health failure after updating with the real `.deb`, `.rpm` and NSIS installer of a release candidate must roll back to the previous real package or installer, restore the database snapshot and leave running game servers attached. The cases need release artifacts and Linux VMs or Windows 11, so the owner runs them during the release dry run:
-
-| Install kind | Result |
-| --- | --- |
-| deb (Ubuntu 24.04) | Not run yet |
-| rpm (best effort) | Not run yet |
-| NSIS (Windows 11) | Not run yet |
+A forced health failure after updating with the real `.deb`, `.rpm` and NSIS installer of a release candidate must roll back to the previous real package or installer, restore the database snapshot and leave running game servers attached. The cases need release artifacts and Linux VMs or Windows 11, and no automated test in the pipeline runs them with the real packages. After a change to the helper, its unit or the packages, repeat the case for deb (Ubuntu 24.04), rpm (best effort) and NSIS (Windows 11)
 
 ### Not covered by code tests
 

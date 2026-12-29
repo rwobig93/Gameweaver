@@ -4,6 +4,8 @@ Audience: everyone.
 
 The images show demo data, in the Dark theme unless the caption says otherwise. They are generated: do not edit them by hand, but [take them again](dev/setup.md#regenerate-the-screenshots) when the UI changes.
 
+The game pictures in these screenshots are placeholders drawn for the demo, out of respect for the owners of the real artwork. In Gameweaver, pictures come from Steam or are uploaded by the users of your server.
+
 ## Highlights
 
 **Dashboard** - every server and host at a glance, with what needs attention on top

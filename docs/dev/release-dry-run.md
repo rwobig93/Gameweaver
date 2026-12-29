@@ -1,6 +1,6 @@
 # Release dry run
 
-Audience: maintainers. A dry run exercises the whole `main` release path on `develop` without publishing a release: `release:prepare`, the release builds, both packaging waves, both signing points, the image and its scan, the upload, the tag and the release calls, and checks of the results. Run it before the first `develop` to `main` merge and before any release that changes the pipeline; the gate before the first release is [first-release-checklist.md](first-release-checklist.md). The release flow itself: [release.md](release.md).
+Audience: maintainers. A dry run exercises the whole `main` release path on `develop` without publishing a release: `release:prepare`, the release builds, both packaging waves, both signing points, the image and its scan, the upload, the tag and the release calls, and checks of the results. Run it before any release that changes the pipeline, on the commit that will be merged. The release flow itself: [release.md](release.md).
 
 ## Start it
 
@@ -16,7 +16,7 @@ Only this button works: the dry-run rules match `$CI_PIPELINE_SOURCE == "web"` o
 | --- | --- |
 | `release:prepare` | Runs on `develop`; fails unless it wrote a `VERSION` of the form `X.Y.Z` |
 | `build:linux-release`, `build:windows`, `package:*`, `release:sbom*`, `release:assemble`, `container:scan` | The same jobs, with the rules and variables of the `main` path: release binaries (only the real keys embedded), rpms unsigned (the rpm key is never used), every URL of `manifest.json`, install script stamp and upload under `gameweaver-dryrun`, the update URL baked into the binaries is `gameweaver-dryrun-latest`, without a fallback, so a dry-run server never looks at a real release. `manifest-github.json` has the GitHub URLs the release would get; nothing in the dry run reads them |
-| `package:docker` | Pushes only `:dryrun` (`docker-build.sh` with `GW_REGISTRY_PACKAGE=gameweaver-dryrun`), never `:X.Y.Z`, `:latest-vX` or `:develop`; the registry cleanup policy removes it after a day |
+| `package:docker` | Pushes only `:dryrun` (`docker-build.sh` with `GW_REGISTRY_PACKAGE=gameweaver-dryrun`), never `:X.Y.Z`, `:latest-vX` or `:develop`; the registry cleanup policy, when enabled ([ci.md](ci.md#runner-and-project-hardening)), removes it after a day |
 | `dryrun:sign-woven-bundle` | Signing point 1 after `package:woven-bundle` and before every server package: creates a throwaway unencrypted test key and signs `woven-bundle.json` with it |
 | `dryrun:sign` | Signing point 2: `SHA256SUMS`, `manifest.json` and `manifest-github.json` with the same test key |
 | `dryrun:publish` | Deletes the previous dry-run upload, uploads `dist/release` and `CHANGELOG.md` to `gameweaver-dryrun/<version>` and the manifest to `gameweaver-dryrun-latest/stable` (real requests), and runs `create-tag.sh` and `create-release.sh` with `--dry-run` (print only). The output is `dryrun-publish.log` |
@@ -56,14 +56,16 @@ Read these job logs besides the report: `release:prepare` (the version), `packag
 ## Retry and cleanup
 
 - Retry a failed `dryrun:*` job from the pipeline page: `dryrun:publish` clears and re-uploads
-- Start a new pipeline after a code change; a dry run is only evidence for the commit it ran on
+- A `dryrun:verify` `FAIL` names the check: fix the cause, push to `develop` and start a new pipeline. A dry run is only evidence for the commit it ran on
+- A `SKIP` is not a pass: do the manual check it names
+- Never work around a failing dry run by merging to `main`: the same jobs run there with the real keys, and a failed release is recovered as described in [release.md](release.md#retry-a-failed-release)
 - To clear the upload by hand, delete the `gameweaver-dryrun` and `gameweaver-dryrun-latest` packages in **Deploy > Package registry**; the `:dryrun` image tag is removed by the container cleanup policy
 
 ## Recorded sizes
 
-Copy the sizes `dryrun:verify` prints ("sizes for docs/dev/release-dry-run.md") and `release:assemble` logs from the dry run that gates the first release, with its date, then state whether the owner accepts the release storage they imply (the first release checklist asks for it)
+To update the table, copy the sizes `dryrun:verify` prints ("sizes for docs/dev/release-dry-run.md") and `release:assemble` logs, with the date of the dry run. Every release adds about the whole release directory to the generic package registry, plus two image platforms
 
-Dry run pipeline 1611 on commit `29823f8`, 2026-12-25, owner acceptance: pending
+Dry run pipeline 1611 on commit `29823f8`, 2026-12-25
 
 | Item | Bytes |
 | --- | --- |

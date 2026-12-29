@@ -77,7 +77,7 @@ Source: the handler POSTs `{command_id}` to `/woven/v1/steam/source` over mTLS. 
 | `steamcmd_bootstrap_failed`, `steamcmd_unavailable`, `steamcmd_script_failed`, `steamcmd_failed` | download or unpack, no way to run as `gameweaver-steam`, runscript not loaded, other non-zero exit |
 | `steam_link_planted`, `steam_manifest_missing`, `steam_source_unavailable`, `steam_account_forbidden` | as above |
 
-Tests: `steamcmd/runner/tests.rs` and `steamcmd/tests.rs` run a fake SteamCMD (the test binary re-run with `GW_FAKE_STEAMCMD`) through the real launcher: progress, failure mapping, the runscript deleted on success and failure, the Steam Guard pause, credentials absent from arguments and environment, `HOME`, retries, the disk pre-flight, links before and after, and the archive pin. `steamcmd/relay/tests.rs` and the `isolation` tests cover the socket protocol, closing the connection and the hand-over on Linux. Real downloads and Steam Guard are owner checks.
+Tests: `steamcmd/runner/tests.rs` and `steamcmd/tests.rs` run a fake SteamCMD (the test binary re-run with `GW_FAKE_STEAMCMD`) through the real launcher: progress, failure mapping, the runscript deleted on success and failure, the Steam Guard pause, credentials absent from arguments and environment, `HOME`, retries, the disk pre-flight, links before and after, and the archive pin. `steamcmd/relay/tests.rs` and the `isolation` tests cover the socket protocol, closing the connection and the hand-over on Linux. No automated test covers real downloads or Steam Guard.
 
 ## Mods
 
@@ -103,7 +103,7 @@ Server side (`gw-server/src/mods/`, `api/mods.rs`, `gw-db/src/repo/mods.rs`): `m
 
 Backups live under `backups_root` and are never touched by the uninstall. The executor runs `backup_delete` and `backup_read` for servers it no longer knows, so the server can delete or read the archives of a deleted server. The handler runs to the end once begun (a cancel only stops it before the first step) and touches the watchdog every 5 s.
 
-`src/exec/handlers/uninstall/tests.rs` covers a running server stopped, removed and forgotten while another server and its launch files stay, links out of the server directory (a symlink on Linux, a junction on Windows) removed and never followed, a server directory replaced by a link, an install directory outside `servers_root` left alone, `delete_data: false`, a failed stop that removes nothing followed by a repeat that completes, unknown servers (nothing, a leftover directory, a repeat), a recorded launch of an unknown server refused, a missing `servers_root`, and the host layout. Real systemd and Windows hosts are owner checks.
+`src/exec/handlers/uninstall/tests.rs` covers a running server stopped, removed and forgotten while another server and its launch files stay, links out of the server directory (a symlink on Linux, a junction on Windows) removed and never followed, a server directory replaced by a link, an install directory outside `servers_root` left alone, `delete_data: false`, a failed stop that removes nothing followed by a repeat that completes, unknown servers (nothing, a leftover directory, a repeat), a recorded launch of an unknown server refused, a missing `servers_root`, and the host layout. No automated test covers real systemd or Windows hosts.
 
 - Deleted servers: with `delete_backups`, a backup still being written is canceled (`CommandService::cancel_unneeded`) and its row removed; without it the backup finishes and stays.
 

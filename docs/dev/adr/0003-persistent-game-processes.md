@@ -2,7 +2,7 @@
 
 Audience: developers and maintainers
 
-- Status: accepted - every row of the pass/fail table passes on Linux (Debian 13, Rocky 10) and Windows 11 x64; the best-effort checks (arm64 Windows, SELinux enforcing) are listed under [Open checks](#open-checks)
+- Status: accepted - every row of the pass/fail table passes on Linux (Debian 13, Rocky 10) and Windows 11 x64; the best-effort checks (arm64 Windows, SELinux enforcing) are listed under [Unverified cases](#unverified-cases)
 - Date: 2026-12-17
 - Scope: Woven (`gw-woven`), the per-server shim `gw-shim`, the Linux and Windows packages and installers, the update helper
 
@@ -197,7 +197,7 @@ Residual risk (both OSes): a game-planted link still redirects SteamCMD's writes
 
 **Chosen mitigation** (owner decision): before every SteamCMD run Woven walks `force_install_dir` without following links and removes every planted link it finds. Reparse points (junction, symlink, mount point) on Windows and symlinks on Linux are removed as links, never through them, so their targets are untouched. A regular file with a link count above 1 (`st_nlink > 1` on Linux) has that directory entry removed, and SteamCMD downloads a fresh copy. Each removal is logged and audited with the server id and path. After the run Woven walks the tree again; a link found then fails the command and is removed the same way. `fs.protected_symlinks` and `fs.protected_hardlinks` stay enabled. The pre-run removal has a time-of-check-to-time-of-use window while SteamCMD runs: a hostile game process can plant a link after the walk. This window is an **owner-accepted residual risk** (accepted 2026-12-17) under the single-owner trust boundary (all servers on a host share one trust boundary with the host owner). Woven implements the check before every run.
 
-**Rocky 10 cannot run SteamCMD natively.** `linux32/steamcmd` is a 32-bit ELF, and Enterprise Linux 10 ships no i686 packages: `dnf list --available glibc.i686` returns "No matching Packages", and the binary fails with "cannot execute: required file not found". Rocky/RHEL/EL is a best-effort platform (see Open checks), so Woven reports the missing-libraries error clearly and adds no container path.
+**Rocky 10 cannot run SteamCMD natively.** `linux32/steamcmd` is a 32-bit ELF, and Enterprise Linux 10 ships no i686 packages: `dnf list --available glibc.i686` returns "No matching Packages", and the binary fails with "cannot execute: required file not found". Rocky/RHEL/EL is a best-effort platform (see [Unverified cases](#unverified-cases)), so Woven reports the missing-libraries error clearly and adds no container path.
 
 ## Update helper
 
@@ -264,14 +264,14 @@ The scheduled-task fallback was not needed.
 - Uninstall on Linux removes the polkit rule before the template unit. The transient guard covers the gap if the order is ever broken
 - Uninstall stops every `gw-game@*` unit, or every per-server job on Windows, only when the owner asks to remove servers. Otherwise running servers are left running across a Woven removal and reinstall and re-attach afterward (follows from the survival rows; not run as an uninstall test)
 
-## Open checks
+## Unverified cases
 
-The spike harness is deleted, so these are re-checks by the owning items rather than reruns.
+The spike harness is deleted, so none of its runs can be repeated as they were.
 
 Tested platforms (owner decision, 2026-12-17): "Windows on ARM, Rocky linux and all other OS's we don't have for testing are best effort, code is written but only Windows 11, Ubuntu and the Alpine docker container for the server are tested and validated". The server container is the distroless image (owner decision, 2026-12-17). Ubuntu was not part of the spike: the Linux mechanism was proven on Debian 13 and Rocky 10. Ubuntu validation happens in the Woven implementation work on the unit, polkit rule and privileges and on detached start and re-attach.
 
-- Replacing a running Windows shim through the versioned copy under Woven's state dir: `crates/gw-shim/tests/it/shim.rs` places a new version while a game runs from the old copy and removes the old copy once that game has stopped. A full Woven update with a running game is still to be checked once the supervisor and installer use it
-- The package tests re-run the transient denial on Ubuntu (a validated platform); systemd and polkit versions there are unverified by the spike
+- Replacing a running Windows shim through the versioned copy under Woven's state dir: `crates/gw-shim/tests/it/shim.rs` places a new version while a game runs from the old copy and removes the old copy once that game has stopped. No automated test covers a full Woven update with a running game
+- The transient unit denial on Ubuntu (a validated platform) has no automated test, and its systemd and polkit versions are unverified by the spike
 - arm64 Windows (best effort): unverified and not validated
 - SELinux enforcing on Rocky 10 (best effort): unverified for the credential source file, socket connect and SteamCMD under `/var/lib`; not validated
 - systemd versions before 257 and polkit versions other than 125 and 126 on other distributions (best effort): not validated

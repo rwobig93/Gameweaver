@@ -6,7 +6,7 @@ Sign-in, sessions, second factor, API tokens, identity providers, permission che
 
 ## Threat model and residual risks
 
-[security/threat-model.md](security/threat-model.md) maps every threat per trust boundary to its control, code and test, and lists the controls that still lack a test. [security/residual-risks.md](security/residual-risks.md) holds the open, proposed and accepted risks with the owner decisions behind them. [security/hardening-report.md](security/hardening-report.md) records the `systemd-analyze security` scores of the Linux units, what was tightened and the owner checks of the OS hardening. Update both when a control changes.
+[security/threat-model.md](security/threat-model.md) maps every threat per trust boundary to its control, code and test, and lists the controls that still lack a test. [security/residual-risks.md](security/residual-risks.md) holds the open, proposed and accepted risks with the owner decisions behind them. [security/hardening-report.md](security/hardening-report.md) records the `systemd-analyze security` scores of the Linux units, what was tightened and how to verify the OS hardening by hand. Update both when a control changes.
 
 ## Coverage
 
@@ -271,9 +271,9 @@ The game life cycle (console and RCON, files, backups, SteamCMD, mods, schedules
 
 The Windows named-pipe, hard-link and ownership cases run in `test:rust-windows` with the rest of these binaries.
 
-### Isolation user (manual record)
+### Isolation user (manual check)
 
-Running a game or SteamCMD as the isolation user needs root and systemd, so no automated test does it in the default run (`crates/gw-shim/tests/it/systemd.rs` is root-only and covers the unit mechanics). After a change to the units or the isolation code, run them on a Linux host as root and record the result in the merge request: the game process runs as `gameweaver-game`, cannot read `backups_root`, `/var/lib/gameweaver-woven`, the SteamCMD runscript directory or sentry files, and SteamCMD runs as `gameweaver-steam` with its per-account home.
+Running a game or SteamCMD as the isolation user needs root and systemd, so no automated test does it in the default run (`crates/gw-shim/tests/it/systemd.rs` is root-only and covers the unit mechanics). After a change to the units or the isolation code, run them on a Linux host as root and check that the game process runs as `gameweaver-game`, cannot read `backups_root`, `/var/lib/gameweaver-woven`, the SteamCMD runscript directory or sentry files, and SteamCMD runs as `gameweaver-steam` with its per-account home.
 
 ## Catalog untrusted input
 

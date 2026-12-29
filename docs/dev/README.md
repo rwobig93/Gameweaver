@@ -25,7 +25,7 @@ Start with [setup.md](setup.md): `just setup` then `just test` gives a working c
 | Server query probes (A2S, Minecraft) | [query-probes.md](query-probes.md) |
 | Setup, first test run, tasks and common problems | [setup.md](setup.md) |
 | CI: pipelines and jobs; runners and caches | [ci.md](ci.md), [ci-runners.md](ci-runners.md) |
-| Release flow, builds and packages, dry run, keys, first release | [release.md](release.md), [release-builds.md](release-builds.md), [release-dry-run.md](release-dry-run.md), [release-keys.md](release-keys.md), [first-release-checklist.md](first-release-checklist.md) |
+| Release flow, builds and packages, dry run, keys | [release.md](release.md), [release-builds.md](release-builds.md), [release-dry-run.md](release-dry-run.md), [release-keys.md](release-keys.md) |
 | Windows zip install, services and packaging | [windows-packaging.md](windows-packaging.md) |
 | Linux tarball install, deb and rpm packages, units and packaging | [linux-packaging.md](linux-packaging.md) |
 | Dependency policy, licenses, supply-chain settings and review checklist | [dependencies.md](dependencies.md) |
