@@ -249,7 +249,7 @@ The job builds `gw-server`, so it uses the Rust toolchain template with its own 
 
 ## Rustdoc
 
-`docs:rustdoc` (`.gitlab/ci/docs.yml`, stage `build`, `develop` pushes and web runs) runs `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, so a broken intra-doc link, an invalid HTML tag in a doc comment or a link from public docs to a private item fails the job. Its artifact `rustdoc` holds `target/doc/` for one week.
+`docs:rustdoc` (`.gitlab/ci/docs.yml`, stage `build`, merge requests, `develop` pushes and web runs) runs `cargo doc --workspace --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`, so a broken intra-doc link, an invalid HTML tag in a doc comment or a link from public docs to a private item fails the job. Its artifact `rustdoc` holds `target/doc/` for one week.
 
 - Read it by downloading the artifact from the job page and opening `target/doc/gw_server/index.html` in a browser; the other crates sit beside it. No docs site is published: GitLab Pages availability on this instance is unverified
 - Locally: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --open` writes the same tree to `target/doc/`

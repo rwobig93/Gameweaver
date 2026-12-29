@@ -323,6 +323,6 @@ Navigation entries are append-only in `app/nav.ts`; each entry names the global 
 
 | Reference | Source | Where to read it |
 | --- | --- | --- |
-| Rust API (rustdoc) | Doc comments of every workspace crate; `missing_docs` is a workspace lint, so clippy `-D warnings` rejects undocumented public items | The `docs:rustdoc` artifact of a `develop` pipeline, or `cargo doc --workspace --no-deps --open`: [ci.md](ci.md#rustdoc) |
+| Rust API (rustdoc) | Doc comments of every workspace crate; `missing_docs` is a workspace lint, so clippy `-D warnings` rejects undocumented public items | The `docs:rustdoc` artifact of a `develop` or merge request pipeline, or `cargo doc --workspace --no-deps --open`: [ci.md](ci.md#rustdoc) |
 | REST API (OpenAPI) | `#[utoipa::path]` handlers merged in `crates/gw-server/src/api/openapi.rs` | `web/src/lib/api/gen/openapi.json` and `GET /api/openapi.json` on a running server: [api.md](api.md) |
 | Wire types | `gw-protocol` | `web/src/lib/protocol/gen`: [protocol.md](protocol.md) |

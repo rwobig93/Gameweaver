@@ -7,7 +7,7 @@
 //! enrollment token; the script asks for it.
 //!
 //! The commands are pasted into a root shell. Every value in them has to match a strict pattern
-//! first ([`Values::new`], [`ReleaseDownloads`]); one that does not means no command.
+//! first (`Values::new`, [`ReleaseDownloads`]); one that does not means no command.
 
 use gw_protocol::listener::{INSTALL_PS1_PATH, INSTALL_SH_PATH};
 use gw_update::Version;
