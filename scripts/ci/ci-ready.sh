@@ -314,13 +314,15 @@ run_inside_fast() {
 # The web typecheck, lint and unit tests, the same pnpm scripts as check-web.sh and test-web.sh,
 # run side by side on a copy of web/ in the container filesystem: the bind mounted checkout makes
 # every file read several times slower. node_modules stays on its volume.
+# docs/user goes along because a test checks the guide links against its pages.
 run_web_fast() {
-    local work=/tmp/web-ci logs job rc=0 start
+    local tree=/tmp/web-ci work=/tmp/web-ci/web logs job rc=0 start
     local -a jobs=(typecheck lint test) pids=()
     (cd web && pnpm install --frozen-lockfile) || return 1
-    rm -rf "$work"
-    mkdir -p "$work"
+    rm -rf "$tree"
+    mkdir -p "$work" "$tree/docs"
     tar -C web --exclude=node_modules --exclude=dist -cf - . | tar -C "$work" -xf -
+    cp -r docs/user "$tree/docs/user"
     ln -s "$GW_ROOT/web/node_modules" "$work/node_modules"
     logs="$(mktemp -d)"
     cd "$work" || return 1
