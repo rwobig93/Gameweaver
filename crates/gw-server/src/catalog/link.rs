@@ -310,7 +310,8 @@ pub(super) fn moved_files(old: &Definition, next: &Definition, source: &str) -> 
 
 /// What differs between two definitions, the older one with the present names, so that servers may
 /// no longer find or read the files they have: the folder a launch step starts in, the file that is
-/// made before the first start, and the Steam branch. A step that only one of them has moves nothing, unless it is the game itself.
+/// made before the first start, the files that make it unnecessary, and the Steam branch. A step
+/// that only one of them has moves nothing, unless it is the game itself.
 pub(super) fn changed_ground(old: &Definition, next: &Definition) -> Vec<String> {
     let mut changed = Vec::new();
     for (name, os) in [("Windows", Os::Windows), ("Linux", Os::Linux)] {
@@ -332,19 +333,23 @@ pub(super) fn changed_ground(old: &Definition, next: &Definition) -> Vec<String>
             pairs.push((was.clone(), is.clone()));
         }
         // A server whose world has another name would get a new one next to it.
-        let makes = |d| {
-            Some(
-                first_start_step(d, os)?
-                    .first_start
-                    .as_ref()?
-                    .creates
-                    .as_str(),
-            )
-        };
-        if let Some(is) = makes(next).filter(|is| makes(old) != Some(*is)) {
-            let was = makes(old).unwrap_or("none");
+        let first = |d| first_start_step(d, os)?.first_start.as_ref();
+        let (was, is) = (first(old), first(next));
+        if let Some(is) = is.filter(|is| was.is_none_or(|was| was.creates != is.creates)) {
+            let was = was.map_or("none", |was| &was.creates);
             changed.push(format!(
-                "file made before the first start on {name}: {was} is now {is}"
+                "file made before the first start on {name}: {was} is now {}",
+                is.creates
+            ));
+        }
+        // So would one whose world has counted instead. New ones that count only save a run.
+        let counted = was.and_then(|was| was.unless.as_deref());
+        if let (Some(was), Some(is)) = (counted, is)
+            && is.unless.as_deref() != Some(was)
+        {
+            let is = is.unless.as_deref().unwrap_or("none");
+            changed.push(format!(
+                "files that make a first start unnecessary on {name}: {was} is now {is}"
             ));
         }
         for (was, is) in pairs {

@@ -685,7 +685,8 @@ impl Comparison<'_> {
         {
             problems.push(
                 "the save or backup paths, the folder a step starts in, the file made before the \
-                 first start or the Steam branch change; raise paths_revision to confirm"
+                 first start, the files that make it unnecessary or the Steam branch change; raise \
+                 paths_revision to confirm"
                     .to_owned(),
             );
         }

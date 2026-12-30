@@ -864,6 +864,30 @@ fn compare_keeps_what_servers_depend_on() {
         let said = first(Some("saves/one.zip"), 1);
         assert_eq!(compare(&old, &said), Vec::<String>::new());
     }
+    // Or for one whose world has counted instead until now.
+    let unless = |unless: Option<&str>, revision: u32| {
+        Catalog::with(|e| {
+            e["paths_revision"] = json!(revision);
+            let mut step = e["definition"]["launch"][0].clone();
+            step["key"] = json!("create");
+            step["first_start"] = json!({ "creates": "saves/one.zip" });
+            if let Some(unless) = unless {
+                step["first_start"]["unless"] = json!(unless);
+            }
+            e["definition"]["launch"].as_array_mut().unwrap().push(step);
+        })
+    };
+    let zips = unless(Some("saves/*.zip"), 0);
+    assert_eq!(compare(&one, &zips), Vec::<String>::new());
+    for other in [None, Some("saves/a*.zip")] {
+        assert_finding(&compare(&zips, &unless(other, 0)), ENTRY, "unnecessary");
+        assert_eq!(compare(&zips, &unless(other, 1)), Vec::<String>::new());
+    }
+    // Without the step no world is made.
+    let gone = Catalog::with(|e| {
+        e["changes"] = json!({ "removed": [{ "type": "step", "key": "create" }] });
+    });
+    assert_eq!(compare(&zips, &gone), Vec::<String>::new());
 
     let empty = Catalog::new();
     std::fs::remove_dir_all(empty.path().join("games")).unwrap();

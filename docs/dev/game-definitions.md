@@ -297,7 +297,7 @@ Some games need a file that a separate command makes, such as the save of Factor
 - Nothing else runs it: no schedule, update, mod change, restore, restart after a crash or of the host, and no request with an API token. It fails with `first_start_needed`, so a lost world is not replaced by a new one unless somebody asks for a start. What would stop a running server first is refused before the stop
 - Refused: `creates` outside the install dir or in `.gameweaver`, the same for the folder of `unless`, `unless` without a folder, with `*` or `?` in it or with `**`, `timeout_secs` outside 1 to 1800 (300 without one), and `primary: true` or `stop` on the step
 - It starts a program, so the admin rules for steps hold in full: a shared profile or a server adds, changes or removes such a step only through `define` or `remove`. Everybody who may start the server runs it
-- It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0. An entry that adds `first_start` or names another file raises `paths_revision`, and the catalog update waits until somebody accepts it: a server whose world has another name would get a new world next to it
+- It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0. An entry that adds `first_start` or names another file raises `paths_revision`, and the catalog update waits until somebody accepts it: a server whose world has another name would get a new world next to it. The same goes for an entry that changes `unless` or takes it away, because a save that has counted would not any more. Adding `unless` needs neither: it can only make the step run less often
 
 ### .NET rules
 
@@ -616,7 +616,7 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 | --- | --- | --- |
 | `new_issues` | A server would get an issue it does not have | Change the profile that causes it |
 | `missing_ports` | The host has no free port for a new role, or another server holds the port of a role for a protocol the role speaks from now on | Assign one, or widen the port range |
-| `paths_changed` | Files the server already has would be looked for elsewhere (another path of a backed up resource, `archive_folder`, `profile_folder` or `working_dir` of a step), the file of `first_start` is new or another, or `steam_branch` changes | Move the files if needed, then accept the update |
+| `paths_changed` | Files the server already has would be looked for elsewhere (another path of a backed up resource, `archive_folder`, `profile_folder` or `working_dir` of a step), the file of `first_start` is new or another, its `unless` is another or gone, or `steam_branch` changes | Move the files if needed, then accept the update |
 | `refused` | A rule refuses the entry | See the details |
 
 `GET /api/v1/catalog/updates` (`game.manage`) lists them. `POST /api/v1/games/{id}/catalog-update` with the `digest` accepts `paths_changed` only; anything else answers 409 `catalog_update_held`. Admins get one notice per version and reason.
@@ -688,7 +688,7 @@ An entry is the same document as a built-in game. Unknown fields are refused.
 | `eula` | Optional `url` and `placeholder` (`eula_accepted`). The game then needs an acceptance for each server, whether or not the definition uses the placeholder ([License](#license)) |
 | `version_check` | Optional, manual games only: `allowed_download_hosts`, `auto_fetch` (default false) and `config` |
 | `tested` | List of `{game_version, os, date}` (`os` is `windows` or `linux`, `date` is `YYYY-MM-DD`). Empty means untested |
-| `paths_revision` | Number, default 0; raised when save or backup paths, `archive_folder`, `profile_folder`, the `working_dir` of a step, the file of `first_start` or `steam_branch` change |
+| `paths_revision` | Number, default 0; raised when save or backup paths, `archive_folder`, `profile_folder`, the `working_dir` of a step, the file of `first_start`, its `unless` (another or gone) or `steam_branch` change |
 | `changes` | `renamed` and `removed` records, see [Changes to an entry](#changes-to-an-entry) |
 | `definition` | The [definition](#schema) of the default profile |
 
@@ -805,7 +805,7 @@ A finding is printed as `file: message` without control or format characters. Th
 - The save or backup paths: `save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`
 - `archive_folder` or `profile_folder`
 - The `working_dir` of a step that both versions have, or of the primary step. A new helper step with a folder of its own is no change
-- The file that `first_start` makes, when it is new or another
+- The file that `first_start` makes, when it is new or another, and its `unless`, when it is another or gone
 - `steam_branch`. Leaving it out and naming `public` is the same
 
 It also refuses another `content` for a configuration file that both versions have at the same path, whatever resource names it, such as INI that becomes JSON. A start edits the file that is on the host and keeps its other settings, so it could not read the old format: the start would fail with `profile_not_applied` and the server would stay on its previous profile. No `paths_revision` allows that. Use another path, or `"load_existing": false`, which writes the whole file at every start and drops everything else in it.
