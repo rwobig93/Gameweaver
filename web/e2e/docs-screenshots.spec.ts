@@ -404,7 +404,7 @@ test.describe("documentation screenshots", () => {
 
 	test("admin-audit", async () => {
 		await page.goto("/admin/audit?actor=alex.morgan&action=setting.update");
-		await expect(page.getByText("setting security.autoblock.threshold")).toBeVisible();
+		await expect(page.getByRole("cell", { name: "setting security.autoblock.threshold", exact: true })).toBeVisible();
 		await page
 			.getByRole("row", { name: /security\.autoblock\.threshold/ })
 			.getByRole("button", { name: "Open" })
