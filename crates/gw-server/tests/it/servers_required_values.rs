@@ -28,7 +28,22 @@ async fn need_admin_password(world: &World, generate: bool) {
     set_definition(world, &definition).await;
 }
 
+/// The host has a Woven that knows such definitions, and announces `capabilities`.
+async fn connected(world: &World, capabilities: &str) {
+    let hello = HostHello {
+        os: "linux",
+        arch: "x86_64",
+        woven_version: "0.3.0",
+        failed_versions: "[]",
+        capabilities,
+    };
+    let host = &world.entities.host_own;
+    let hosts = SqlHostRepo::new(world.db().clone());
+    hosts.set_hello(host, &hello).await.unwrap();
+}
+
 async fn set_definition(world: &World, definition: &Value) {
+    connected(world, "[]").await;
     let db = world.db().clone();
     let profiles = SqlProfileRepo::new(db.clone());
     let mut row = profiles.default_for_game(GAME).await.unwrap().unwrap();
@@ -257,15 +272,7 @@ async fn a_host_that_cannot_take_a_setting_out_gets_no_empty_one() {
         assert_eq!(status, StatusCode::ACCEPTED, "nothing to take out: {body}");
 
         let hosts = SqlHostRepo::new(world.db().clone());
-        let hello = HostHello {
-            os: "linux",
-            arch: "x86_64",
-            woven_version: "0.3.0",
-            failed_versions: "[]",
-            capabilities: r#"["config_remove"]"#,
-        };
-        let host = &world.entities.host_own;
-        hosts.set_hello(host, &hello).await.unwrap();
+        connected(&world, r#"["config_remove"]"#).await;
         change(&world, &server, "admin_password", json!({ "value": null })).await;
         let (status, body) = act(&world, &server, "restart").await;
         assert_eq!(status, StatusCode::ACCEPTED, "{body}");

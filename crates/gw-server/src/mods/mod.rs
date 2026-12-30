@@ -338,6 +338,9 @@ impl Mods {
                 let newest = manual::newest(&self.db, &row.game_id, &name)
                     .await?
                     .unwrap_or(file);
+                self.servers
+                    .check_format(&row.host_id, &newest.format)
+                    .await?;
                 let source = manual::source_of(&newest)?;
                 let folder = manual::folder_of(&name, manual::is_archive(&newest)).to_owned();
                 let (mod_row, new) = match found {
@@ -387,6 +390,7 @@ impl Mods {
     /// The install source of an existing mod, at its newest version.
     async fn source_of(
         &self,
+        row: &GameServerRow,
         spec: &ModSpec,
         mod_row: &ModRow,
     ) -> Result<(ModSource, String), ApiError> {
@@ -414,6 +418,9 @@ impl Mods {
                             "the game has no file of this mod any more",
                         )
                     })?;
+                self.servers
+                    .check_format(&row.host_id, &file.format)
+                    .await?;
                 let folder =
                     manual::folder_of(&mod_row.external_id, manual::is_archive(&file)).to_owned();
                 Ok((manual::source_of(&file)?, folder))
@@ -483,7 +490,7 @@ impl Mods {
                 .await
                 .map_err(db_error)?
                 .ok_or_else(|| ApiError::NotFound("no such mod".into()))?;
-            let (source, folder) = self.source_of(&spec, &mod_row).await?;
+            let (source, folder) = self.source_of(row, &spec, &mod_row).await?;
             let target = Self::target(&spec, &root, &folder)?;
             activities.push(
                 self.queue_install(authz, row, &mod_row, false, source, target, ip)

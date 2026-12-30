@@ -137,6 +137,7 @@ The first update after that cannot tell which files the last version brought, so
 | `install_target_unknown` | The game definition must name exactly one program for a single-file version |
 | `definition_invalid` | Fix the errors in the server's profiles |
 | `java_missing`, `java_too_old` | Install the Java version the game needs and set it in `woven.toml` |
+| `woven_too_old` | The host needs a newer Woven for this game, its profile or a tar.xz archive. [Update Woven](updates.md#woven-updates-for-hosts), or upload the file as zip or tar.gz |
 | `archive_folder_missing` | The archive has another structure than the game definition expects. Correct `archive_folder` in the game's default profile |
 | `dotnet_missing` | Install the .NET runtime the game needs, or set `dotnet` in `woven.toml` |
 | `hash_mismatch` | The download was damaged or altered. Nothing was changed; try again |

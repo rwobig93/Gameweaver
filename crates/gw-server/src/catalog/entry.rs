@@ -33,10 +33,20 @@ const MAX_TESTED: usize = 32;
 const MAX_TESTED_VERSION: usize = 100;
 const MAX_CHANGES: usize = 1000;
 const MAX_KEY: usize = 256;
+/// The first Woven that unpacks a tar.xz archive.
+pub const TAR_XZ_WOVEN_VERSION: &str = "0.3.0";
+
+/// Where a feature shows.
+enum Used {
+    /// In the definition, which can also come from a game without an entry or from a profile.
+    Definition(fn(&Definition) -> bool),
+    /// In the rest of the entry.
+    Entry(fn(&Entry) -> bool),
+}
 
 /// Something an entry uses that older releases cannot handle.
 struct Feature {
-    used: fn(&Entry) -> bool,
+    used: Used,
     server: &'static str,
     woven: &'static str,
 }
@@ -46,104 +56,112 @@ struct Feature {
 const FEATURES: &[Feature] = &[
     // Addresses and versions built from what the check selected, and hash files.
     Feature {
-        used: |entry| {
+        used: Used::Entry(|entry| {
             let check = entry.version_check.as_ref();
             check.is_some_and(|c| c.config.builds_addresses())
-        },
+        }),
         server: "0.3.0",
         woven: BASE_WOVEN_VERSION,
     },
     // XML elements picked by an attribute.
     Feature {
-        used: |entry| {
-            entry.parsed().is_some_and(|definition| {
-                let mut xml = xml_items(&definition);
-                xml.any(|(_, item)| formats::xml::selects(&item.id()))
-            })
-        },
+        used: Used::Definition(|definition| {
+            let mut xml = xml_items(definition);
+            xml.any(|(_, item)| formats::xml::selects(&item.id()))
+        }),
         server: "0.3.0",
         woven: "0.3.0",
     },
     // Server files in a tar.xz archive.
     Feature {
-        used: |entry| entry.version_check.as_ref().is_some_and(fetches_tar_xz),
+        used: Used::Entry(|entry| entry.version_check.as_ref().is_some_and(fetches_tar_xz)),
         server: "0.3.0",
-        woven: "0.3.0",
+        woven: TAR_XZ_WOVEN_VERSION,
     },
     // A text file that is written line by line.
     Feature {
-        used: writes_lines,
+        used: Used::Definition(writes_lines),
         server: "0.3.0",
         woven: "0.3.0",
     },
     // A folder inside the archive.
     Feature {
-        used: picks_archive_folder,
+        used: Used::Definition(|definition| definition.archive_folder.is_some()),
         server: "0.3.0",
         woven: "0.3.0",
     },
     // Programs that run on .NET.
     Feature {
-        used: |entry| {
-            entry.parsed().is_some_and(|definition| {
-                let mut steps = definition.launch.iter();
-                steps.any(|step| step.interpreter == Some(Interpreter::Dotnet))
-            })
-        },
+        used: Used::Definition(|definition| {
+            let mut steps = definition.launch.iter();
+            steps.any(|step| step.interpreter == Some(Interpreter::Dotnet))
+        }),
         server: "0.3.0",
         woven: "0.3.0",
     },
     // Items and options left out while their value is empty.
     Feature {
-        used: |entry| entry.parsed().is_some_and(|d| d.omits_when_empty()),
+        used: Used::Definition(Definition::omits_when_empty),
         server: "0.3.0",
         woven: "0.3.0",
     },
     // Values the user chooses. The server writes them into the definition it hands to a host.
     Feature {
-        used: |entry| {
-            let definition = entry.parsed();
-            definition.is_some_and(|d| !d.variables.is_empty() || d.used_variables().count() > 0)
-        },
+        used: Used::Definition(|definition| {
+            !definition.variables.is_empty() || definition.used_variables().count() > 0
+        }),
         server: "0.3.0",
         woven: BASE_WOVEN_VERSION,
     },
     // What the game needs of the values of a server, and a token of its company.
     Feature {
-        used: |entry| {
-            let definition = entry.parsed();
-            definition.is_some_and(|d| !d.values.is_empty() || d.uses(Placeholder::GameToken))
-        },
+        used: Used::Definition(|definition| {
+            !definition.values.is_empty() || definition.uses(Placeholder::GameToken)
+        }),
         server: "0.3.0",
         woven: "0.3.0",
     },
 ];
 
-/// Whether a file is written from several numbered lines, which start with an empty file.
-fn writes_lines(entry: &Entry) -> bool {
-    let beyond_first = |item: &ConfigItem| {
+fn version(text: &str) -> semver::Version {
+    semver::Version::parse(text).unwrap_or_else(|_| semver::Version::new(u64::MAX, 0, 0))
+}
+
+/// The lowest Woven version that can run a server with `definition`.
+pub fn woven_for(definition: &Definition) -> semver::Version {
+    let used = FEATURES.iter().filter(|f| match f.used {
+        Used::Definition(used) => used(definition),
+        Used::Entry(_) => false,
+    });
+    used.fold(version(BASE_WOVEN_VERSION), |woven, f| {
+        woven.max(version(f.woven))
+    })
+}
+
+/// Whether numbered lines may be written past the end of a file. An older Woven adds only one:
+/// more than the first need a newer one when the file starts empty, and two in a row when it
+/// may exist, because it can be missing or end before the first of them.
+fn writes_lines(definition: &Definition) -> bool {
+    let number = |item: &ConfigItem| {
         let locator = if item.path.is_empty() {
             &item.key
         } else {
             &item.path
         };
-        locator.starts_with("line:") && locator != "line:1"
+        locator.strip_prefix("line:")?.parse::<usize>().ok()
     };
-    let definition = entry.parsed();
-    definition.is_some_and(|d| {
-        let mut resources = d.resources.iter();
-        resources.any(|resource| {
-            resource.content == ContentType::Raw
-                && !resource.load_existing
-                && resource.items.iter().any(beyond_first)
+    let files = definition.resources.iter();
+    files
+        .filter(|file| file.content == ContentType::Raw)
+        .any(|file| {
+            let lines: HashSet<usize> = file.items.iter().filter_map(number).collect();
+            let mut each = lines.iter();
+            if file.load_existing {
+                each.any(|line| lines.contains(&line.saturating_add(1)))
+            } else {
+                each.any(|line| *line > 1)
+            }
         })
-    })
-}
-
-/// Whether the definition names a folder inside the archive.
-fn picks_archive_folder(entry: &Entry) -> bool {
-    let definition = entry.parsed();
-    definition.is_some_and(|d| d.archive_folder.is_some())
 }
 
 /// Whether the check downloads an archive that only a newer Woven unpacks.
@@ -622,12 +640,14 @@ impl Entry {
 
     /// The lowest server and Woven version that can use this entry.
     pub fn minimum_versions(&self) -> (semver::Version, semver::Version) {
-        let parse = |text: &str| {
-            semver::Version::parse(text).unwrap_or_else(|_| semver::Version::new(u64::MAX, 0, 0))
-        };
-        FEATURES.iter().filter(|f| (f.used)(self)).fold(
-            (parse(BASE_SERVER_VERSION), parse(BASE_WOVEN_VERSION)),
-            |(server, woven), f| (server.max(parse(f.server)), woven.max(parse(f.woven))),
+        let definition = self.parsed();
+        let used = FEATURES.iter().filter(|f| match f.used {
+            Used::Definition(used) => definition.as_ref().is_some_and(used),
+            Used::Entry(used) => used(self),
+        });
+        used.fold(
+            (version(BASE_SERVER_VERSION), version(BASE_WOVEN_VERSION)),
+            |(server, woven), f| (server.max(version(f.server)), woven.max(version(f.woven))),
         )
     }
 

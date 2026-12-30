@@ -25,7 +25,7 @@ use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError};
-use gw_gamedef::{Definition, Placeholder, ProfileOverlay};
+use gw_gamedef::{Definition, Os, Placeholder, ProfileOverlay};
 use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
 use gw_protocol::envelope::capability;
 use secrecy::{ExposeSecret, SecretString};
@@ -855,11 +855,11 @@ impl ServerService {
             created_at: at.clone(),
             updated_at: at,
         };
-        self.check_woven(&game.id, &host).await?;
         let (manual, profile) = {
             let layers = self.layers(&row).await?;
             let effective = layers.effective(&stored_overlay(&override_profile)?);
             let definition = effective.resolved.to_definition();
+            self.check_woven(&game.id, &definition, &host).await?;
             request.limits.require(&definition)?;
             if row.game_token_secret_id.is_some() {
                 check_takes_token(&definition)?;
@@ -880,7 +880,7 @@ impl ServerService {
                 ApiError::internal(anyhow::anyhow!("host os {} is not known", host.os))
             })?;
             (
-                install_plan::manual_plan(&self.db, &game, &row, os, &effective).await?,
+                self.manual_plan(&game, &row, os, &effective).await?,
                 SentProfile {
                     hash: layers.process_hash(&effective),
                     definition: definition_hash(&effective.resolved),
@@ -1130,11 +1130,38 @@ impl ServerService {
             return Ok(None);
         }
         let os = self.os_of(&row.host_id).await?;
-        Ok(
-            install_plan::manual_plan(&self.db, &game, row, os, &state.effective)
-                .await?
-                .map(|plan| (plan, state.to_send(row, os))),
-        )
+        Ok(self
+            .manual_plan(&game, row, os, &state.effective)
+            .await?
+            .map(|plan| (plan, state.to_send(row, os))))
+    }
+
+    /// [`install_plan::manual_plan`] for a file that the host of `row` can unpack.
+    async fn manual_plan(
+        &self,
+        game: &GameRow,
+        row: &GameServerRow,
+        os: Os,
+        effective: &EffectiveConfig,
+    ) -> Result<Option<gw_protocol::install::ManualInstallPlan>, ApiError> {
+        let Some((plan, format)) =
+            install_plan::manual_plan(&self.db, game, row, os, effective).await?
+        else {
+            return Ok(None);
+        };
+        self.check_format(&row.host_id, &format).await?;
+        Ok(Some(plan))
+    }
+
+    /// Refuse to bring the definition of `row` to a `host` whose Woven cannot run it.
+    async fn check_woven_for(&self, row: &GameServerRow, host: &HostRow) -> Result<(), ApiError> {
+        let definition = match self.effective_config(row).await {
+            Ok(effective) => effective.resolved.to_definition(),
+            // Steam installs work without a definition.
+            Err(ApiError::Coded { .. }) => Definition::empty(),
+            Err(error) => return Err(error),
+        };
+        self.check_woven(&row.game_id, &definition, host).await
     }
 
     /// Refuse a rollback of a server that cannot have files kept by a manual install.
@@ -1233,7 +1260,7 @@ impl ServerService {
                     self.host(&row.host_id).await?,
                 );
                 Systems::of(&game).check_host(&game.name, &host.os)?;
-                self.check_woven(&row.game_id, &host).await?;
+                self.check_woven_for(row, &host).await?;
                 let (plan, profile) = self.install_plan(row, false).await?.unzip();
                 sent = profile;
                 CommandKind::ServerInstall {
@@ -1244,8 +1271,8 @@ impl ServerService {
                 }
             }
             ServerAction::Update { validate } => {
-                self.check_woven(&row.game_id, &self.host(&row.host_id).await?)
-                    .await?;
+                let host = self.host(&row.host_id).await?;
+                self.check_woven_for(row, &host).await?;
                 follow = self.start_after_update(row).await?;
                 let (plan, profile) = self.install_plan(row, follow.is_some()).await?.unzip();
                 sent = profile;

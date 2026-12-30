@@ -189,7 +189,7 @@ A `config_apply` command lists `files`, each with a `path` relative to the serve
 - When a part cannot be applied, Woven puts back what it changed and fails with `profile_not_applied`. The server still starts as before.
 - When it cannot put everything back, or stops in between, the rest is kept sealed and the next start finishes it first. A start that cannot do so fails with `profile_incomplete`, and so does every later one until the rest is applied or replaced by a whole profile.
 - A server that is running already keeps its profile: the start answers `profile_held` only when definition, files and values are the same as those the host has.
-- The server also refuses a create, install or update with 409 `woven_too_old` when the catalog entry of the game needs a newer Woven.
+- The server also refuses a create, install or update with 409 `woven_too_old` when the catalog entry of the game, the resolved definition of the server (`entry::woven_for`) or the format of the file (tar.xz, also of a mod) needs a newer Woven. This happens before anything is queued, so a running server is not stopped for it.
 
 ### Manual install plan
 

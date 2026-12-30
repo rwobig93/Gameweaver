@@ -327,6 +327,52 @@ fn patch_body(_: &authz::Ctx) -> Value {
 }
 
 #[tokio::test]
+async fn a_mod_that_the_host_cannot_unpack_is_refused() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone(), false).await;
+        let id = gw_db::new_id();
+        let mut row = file_row(&id, "Better Rocks.tar.xz", "1.0", "tar_xz", OLD);
+        row.game_id = GAME.to_owned();
+        let files = SqlGameFileRepo::new(db.clone());
+        db.tx(move |tx| Box::pin(async move { files.create_in(tx, &row).await }))
+            .await
+            .unwrap();
+        let path = format!("/api/v1/servers/{}/mods", world.entities.server_own);
+        for (version, status) in [
+            ("0.2.0", StatusCode::CONFLICT),
+            ("0.3.0", StatusCode::ACCEPTED),
+        ] {
+            let host = &world.entities.host_own;
+            match &db {
+                Db::Sqlite(p) => {
+                    sqlx::query("UPDATE hosts SET woven_version = ? WHERE id = ?")
+                        .bind(version)
+                        .bind(host)
+                        .execute(&p.writer)
+                        .await
+                        .unwrap();
+                }
+                Db::Postgres(p) => {
+                    sqlx::query("UPDATE hosts SET woven_version = $1 WHERE id = $2")
+                        .bind(version)
+                        .bind(host)
+                        .execute(&p.pool)
+                        .await
+                        .unwrap();
+                }
+            }
+            let body = json!({ "file_id": id });
+            let reply = send(&world, Who::Admin, Method::POST, &path, Some(body)).await;
+            assert_eq!(reply.status, status, "{version}: {}", reply.body);
+            if status == StatusCode::CONFLICT {
+                assert_eq!(reply.body["code"], "woven_too_old");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn mods_follow_server_view_and_files_write() {
     with_each_backend(|db, _| async move {
         let world = setup(db.clone(), false).await;

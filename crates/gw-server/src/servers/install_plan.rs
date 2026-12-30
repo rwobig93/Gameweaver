@@ -119,15 +119,16 @@ fn current_file(files: Vec<GameFileRow>, os: Os) -> Result<GameFileRow, ApiError
 }
 
 /// The plan for installing `game` on `row`'s host (`os`) with the effective configuration
-/// `effective`; `None` for a game that is not manual. Refuses before anything is queued when
-/// the license is not accepted, the game has no file or the definition cannot be used.
+/// `effective`, with the format of its file; `None` for a game that is not manual. Refuses before
+/// anything is queued when the license is not accepted, the game has no file or the definition
+/// cannot be used.
 pub async fn manual_plan(
     db: &Db,
     game: &GameRow,
     row: &GameServerRow,
     os: Os,
     effective: &EffectiveConfig,
-) -> Result<Option<ManualInstallPlan>, ApiError> {
+) -> Result<Option<(ManualInstallPlan, String)>, ApiError> {
     if !is_manual(game) {
         return Ok(None);
     }
@@ -196,7 +197,7 @@ pub async fn manual_plan(
             format!("the install plan cannot be sent: {e}"),
         )
     })?;
-    Ok(Some(plan))
+    Ok(Some((plan, file.format)))
 }
 
 #[cfg(test)]

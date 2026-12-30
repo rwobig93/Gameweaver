@@ -272,9 +272,9 @@ fn a_built_download_address_follows_the_same_rules() {
     });
     assert_eq!(notify_only.findings(), Vec::<String>::new());
     // Only a newer Woven unpacks a tar.xz.
-    assert_eq!(lowest_versions(&notify_only).1, "0.3.0");
+    assert_eq!(lowest_woven(&notify_only), "0.3.0");
     let other = catalog(&|c| c["file_name_template"] = json!("factorio-{version}.tar.gz"));
-    assert_eq!(lowest_versions(&other).1, "0.1.0");
+    assert_eq!(lowest_woven(&other), "0.1.0");
 }
 
 #[test]
@@ -406,15 +406,16 @@ fn the_index_is_reproducible_and_lists_every_file() {
     assert!(!broken.path().join("index.json").exists());
 }
 
-/// The lowest server and Woven version the index names for the entry of `catalog`.
-fn lowest_versions(catalog: &Catalog) -> (String, String) {
+/// The lowest Woven version the index names for the entry of `catalog`. The server version says
+/// nothing yet: every feature so far came with the first server that reads a catalog.
+fn lowest_woven(catalog: &Catalog) -> String {
     let stamp = IndexStamp::new(1, "2026-12-29T10:00:00Z", COMMIT).unwrap();
     let scan = catalog.open().write_index(&stamp).unwrap();
     assert_eq!(lines(&scan), Vec::<String>::new());
     let index = std::fs::read(catalog.path().join("index.json")).unwrap();
     let game = &serde_json::from_slice::<Value>(&index).unwrap()["games"][0];
-    let version = |field: &str| game[field].as_str().unwrap().to_owned();
-    (version("min_server_version"), version("min_woven_version"))
+    assert_eq!(game["min_server_version"], "0.3.0");
+    game["min_woven_version"].as_str().unwrap().to_owned()
 }
 
 fn xml_resource(path: &str) -> Value {
@@ -432,12 +433,9 @@ fn an_xml_selector_is_checked_and_needs_a_newer_woven() {
         })
     };
     let plain = catalog("ServerSettings/port/@value");
-    assert_eq!(lowest_versions(&plain).1, "0.1.0");
+    assert_eq!(lowest_woven(&plain), "0.1.0");
     let selector = catalog("ServerSettings/property[@name='ServerPort']/@value");
-    assert_eq!(
-        lowest_versions(&selector),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&selector), "0.3.0");
     assert_finding(
         &catalog("ServerSettings/property[@name=ServerPort]/@value").findings(),
         ENTRY,
@@ -457,8 +455,8 @@ fn a_dotnet_step_is_checked_and_needs_a_newer_woven() {
         })
     };
     assert_eq!(
-        lowest_versions(&catalog(json!(["--roll-forward", "Major"]))),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
+        lowest_woven(&catalog(json!(["--roll-forward", "Major"]))),
+        "0.3.0"
     );
     assert_finding(
         &catalog(json!(["--additionalprobingpath", "mods"])).findings(),
@@ -469,9 +467,10 @@ fn a_dotnet_step_is_checked_and_needs_a_newer_woven() {
 
 #[test]
 fn a_file_of_numbered_lines_needs_a_newer_woven() {
-    let lowest = |lines: usize, load_existing: bool| {
-        lowest_versions(&Catalog::with(|e| {
-            let items: Vec<Value> = (1..=lines)
+    let lowest = |lines: &[usize], load_existing: bool| {
+        lowest_woven(&Catalog::with(|e| {
+            let items: Vec<Value> = lines
+                .iter()
                 .map(|n| json!({"path": format!("line:{n}"), "value": format!("key{n} 1")}))
                 .collect();
             let resources = e["definition"]["resources"].as_array_mut().unwrap();
@@ -480,11 +479,14 @@ fn a_file_of_numbered_lines_needs_a_newer_woven() {
                 "path_linux": "Server.cfg", "load_existing": load_existing,
             }));
         }))
-        .1
     };
-    assert_eq!(lowest(2, false), "0.3.0");
-    assert_eq!(lowest(1, false), "0.1.0");
-    assert_eq!(lowest(2, true), "0.1.0");
+    assert_eq!(lowest(&[1, 2], false), "0.3.0");
+    assert_eq!(lowest(&[1], false), "0.1.0");
+    // The file may be missing or end before the first of them.
+    assert_eq!(lowest(&[2, 1], true), "0.3.0");
+    assert_eq!(lowest(&[7, 8], true), "0.3.0");
+    // One line past the end was always possible.
+    assert_eq!(lowest(&[1, 4], true), "0.1.0");
 }
 
 #[test]
@@ -501,10 +503,7 @@ fn needed_values_are_checked_and_need_a_newer_woven() {
     let needed = json!({ "required": true, "generate": true });
     let used = catalog("{{gw.admin_password}}", needed.clone());
     assert_eq!(used.findings(), Vec::<String>::new());
-    assert_eq!(
-        lowest_versions(&used),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&used), "0.3.0");
     assert_finding(
         &catalog("x", needed).findings(),
         ENTRY,
@@ -528,20 +527,14 @@ fn variables_work_with_every_woven_and_a_default_needs_a_newer_one() {
     };
     let entry = chosen("-map={{gw.var.map}}");
     assert_eq!(entry.findings(), Vec::<String>::new());
-    assert_eq!(
-        lowest_versions(&entry),
-        ("0.3.0".to_owned(), "0.1.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&entry), "0.1.0");
     assert_finding(&chosen("-x").findings(), ENTRY, "variables.map");
     let limit = Catalog::with(|e| {
         e["definition"]["values"] = json!({ "max_players": { "default": 20 } });
         e["definition"]["launch"][0]["args"] = json!(["-players={{gw.max_players}}"]);
     });
     assert_eq!(limit.findings(), Vec::<String>::new());
-    assert_eq!(
-        lowest_versions(&limit),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&limit), "0.3.0");
 }
 
 #[test]
@@ -555,10 +548,7 @@ fn a_game_token_needs_a_page_to_get_it_and_a_newer_woven() {
     let told = json!({ "help": "Create one per server", "url": "https://example.com/tokens" });
     let entry = catalog(json!({ "game_token": told }));
     assert_eq!(entry.findings(), Vec::<String>::new());
-    assert_eq!(
-        lowest_versions(&entry),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&entry), "0.3.0");
     for silent in [json!({}), json!({ "game_token": { "required": true } })] {
         assert_finding(&catalog(silent).findings(), ENTRY, "values.game_token");
     }
@@ -575,10 +565,7 @@ fn an_option_left_out_while_empty_needs_a_newer_woven() {
     };
     let used = catalog("{{gw.password}}");
     assert_eq!(used.findings(), Vec::<String>::new());
-    assert_eq!(
-        lowest_versions(&used),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&used), "0.3.0");
     assert_finding(&catalog("-x").findings(), ENTRY, "omit_when_empty");
 }
 
@@ -587,10 +574,7 @@ fn an_archive_folder_is_checked_and_needs_a_newer_woven() {
     let catalog = |folder: &str| {
         Catalog::with(|e| e["definition"]["archive_folder"] = json!({"linux": folder}))
     };
-    assert_eq!(
-        lowest_versions(&catalog("*/Linux")),
-        ("0.3.0".to_owned(), "0.3.0".to_owned())
-    );
+    assert_eq!(lowest_woven(&catalog("*/Linux")), "0.3.0");
     assert_finding(&catalog("../x").findings(), ENTRY, "archive_folder.linux");
 }
 

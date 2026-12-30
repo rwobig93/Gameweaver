@@ -338,7 +338,7 @@ Files such as `serverName My server` (The Forest, Holdfast), `Commands.dat` of U
 }
 ```
 
-- A Woven before 0.3.0 writes only one line past the end of a file and refuses this one, so such an entry needs Woven 0.3.0
+- A Woven before 0.3.0 writes only one line past the end of a file. An entry with more than `line:1`, or with two lines in a row when `load_existing` is `true` (the file can be missing or shorter), needs Woven 0.3.0
 - Each line is an item, so a profile can change one line by its number. The numbers must have no gap, and an entry that moves a line changes what those profile changes mean: add new lines at the end
 - The file belongs to Gameweaver. Lines that the game or a user adds are gone after the next config apply. Merging into such a file (`load_existing: true`) works by line number only, not by key
 - Put text in quotes where the game allows it: `hostname "{{gw.server_name}}"`. A value with a `"` or with a backslash at its end is then refused, so a server name cannot end the quotes and add a console command. Without quotes, the `;` of a value starts a new command in Source games. Raw text escapes nothing else

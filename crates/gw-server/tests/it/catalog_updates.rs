@@ -35,11 +35,11 @@ use uuid::Uuid;
 
 /// The default profile and version check as v0.1.0 and v0.2.0 added them.
 const RELEASED: &str = include_str!("../../src/catalog/released/minecraft-java-0.1.0.json");
-const UPDATE: &str = "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-update";
+pub(crate) const UPDATE: &str = "/api/v1/games/00000000-0000-7000-8000-0000000000e1/catalog-update";
 const UPDATES: &str = "/api/v1/catalog/updates";
 const STATUS: &str = "/api/v1/catalog/status";
 
-fn plain() -> Value {
+pub(crate) fn plain() -> Value {
     json!({ "schema_version": 1 })
 }
 
@@ -53,7 +53,7 @@ async fn source(db: &Db, default: &Value) -> Source {
 }
 
 /// The same with the game linked to the entry of publish 1.
-async fn linked(db: &Db) -> Source {
+pub(crate) async fn linked(db: &Db) -> Source {
     let source = source(db, &released()).await;
     source.publish("github", &Publish::new(1));
     let report = source.run().await;
@@ -69,7 +69,7 @@ async fn server_row(db: &Db, id: &str) -> GameServerRow {
     SqlGameServerRepo::new(db.clone()).get(id).await.unwrap()
 }
 
-async fn effective(world: &World, server: &str) -> Value {
+pub(crate) async fn effective(world: &World, server: &str) -> Value {
     let path = format!("/api/v1/servers/{server}/effective-config");
     let (status, body) = admin(world)(Method::GET, &path, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -93,7 +93,7 @@ async fn message(world: &World, server: &str) -> (String, String) {
 }
 
 /// Publish `sequence` with a changed Minecraft entry.
-fn changed(sequence: u64, change: impl FnOnce(&mut Value)) -> Publish {
+pub(crate) fn changed(sequence: u64, change: impl FnOnce(&mut Value)) -> Publish {
     Publish::new(sequence).edit(ENTRY, change)
 }
 
@@ -628,14 +628,14 @@ async fn a_game_of_the_upstream_is_not_touched_and_both_jobs_go_side_by_side() {
 }
 
 /// A host whose Woven takes a whole profile with a start, or an older one.
-struct Host {
-    woven: FakeWoven,
+pub(crate) struct Host {
+    pub(crate) woven: FakeWoven,
     handle: gw_server::woven::listener::ListenerHandle,
-    id: String,
+    pub(crate) id: String,
 }
 
 impl Host {
-    async fn connect(world: &World, version: &str, whole: bool) -> Self {
+    pub(crate) async fn connect(world: &World, version: &str, whole: bool) -> Self {
         let (port, handle) = serve(world).await;
         let identity = Identity::enroll(world, 44).await;
         let mut greeting = hello(version);
@@ -659,13 +659,17 @@ impl Host {
         Self { woven, handle, id }
     }
 
-    async fn close(self, world: &World) {
+    pub(crate) async fn close(self, world: &World) {
         self.woven.close().await;
         stop(world, self.handle).await;
     }
 
     /// The next start and what was sent before it.
-    async fn start(&mut self, world: &World, server: &str) -> (Vec<CommandKind>, CommandKind) {
+    pub(crate) async fn start(
+        &mut self,
+        world: &World,
+        server: &str,
+    ) -> (Vec<CommandKind>, CommandKind) {
         let path = format!("/api/v1/servers/{server}/start");
         let (status, body) = admin(world)(Method::POST, &path, None).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{body}");
@@ -696,7 +700,7 @@ impl Host {
 }
 
 impl Host {
-    async fn act(&self, world: &World, server: &str, action: &str) {
+    pub(crate) async fn act(&self, world: &World, server: &str, action: &str) {
         let path = format!("/api/v1/servers/{server}/{action}");
         let (status, body) = admin(world)(Method::POST, &path, None).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{action}: {body}");
@@ -823,7 +827,7 @@ async fn a_start_on_an_older_woven_is_not_announced() {
     .await;
 }
 
-fn profile_in(kind: &CommandKind) -> Option<&StartProfile> {
+pub(crate) fn profile_in(kind: &CommandKind) -> Option<&StartProfile> {
     match kind {
         CommandKind::ServerStart { profile, .. } => profile.as_deref(),
         _ => None,
@@ -837,7 +841,7 @@ fn other_process(entry: &mut Value) {
     entry["definition"]["resources"][2]["items"][2]["value"] = json!("catalog");
 }
 
-async fn wait_until_current(world: &World, server: &str) {
+pub(crate) async fn wait_until_current(world: &World, server: &str) {
     for _ in 0..200 {
         let config = effective(world, server).await;
         if config["update_needed"] == false && config["applies_at_start"] == false {

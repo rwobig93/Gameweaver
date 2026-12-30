@@ -51,6 +51,8 @@ use super::config::host_os;
 use super::service::coded;
 use crate::auth::hex;
 use crate::catalog::collection::satisfies;
+use crate::catalog::entry::{TAR_XZ_WOVEN_VERSION, woven_for};
+use crate::catalog::manual::files::FileFormat;
 use crate::catalog::profiles::{EffectiveConfig, ProfileLayers};
 use crate::error::ApiError;
 
@@ -230,6 +232,23 @@ pub(super) enum StartWith {
     Held,
 }
 
+/// Whether the Woven of `host` is older than `wanted`. A host that never connected has no
+/// version to compare.
+fn is_older(host: &HostRow, wanted: &semver::Version) -> bool {
+    semver::Version::parse(&host.woven_version).is_ok_and(|own| !satisfies(&own, wanted))
+}
+
+fn woven_too_old(host: &HostRow, wanted: &semver::Version, what: &str) -> ApiError {
+    coded(
+        StatusCode::CONFLICT,
+        "woven_too_old",
+        format!(
+            "{what} needs Woven {wanted} or newer and the host has {}; update the host first",
+            host.woven_version
+        ),
+    )
+}
+
 fn is_start(kind: &str) -> bool {
     matches!(kind, "server_start" | "server_restart")
 }
@@ -353,9 +372,11 @@ impl ServerService {
         let takes_profiles = self
             .announces(&row.host_id, capability::START_PROFILE)
             .await?;
+        let definition = effective.resolved.to_definition();
+        let wanted = self.woven_wanted(&row.game_id, &definition, &host).await?;
         Ok(HostState {
             os: host_os(&host.os),
-            starts_whole: takes_profiles && self.woven_wanted(&row.game_id, &host).await?.is_none(),
+            starts_whole: takes_profiles && wanted.is_none(),
             game_default: layers.game_default.clone(),
             hash: layers.process_hash(&effective),
             definition: definition_hash(&effective.resolved),
@@ -378,39 +399,49 @@ impl ServerService {
             .is_ok_and(|all| all.iter().any(|c| c == name)))
     }
 
-    /// The Woven version the entry of `game` needs when `host` has an older one. A host that
-    /// never connected has none to compare.
+    /// The Woven version that `definition` and the entry of `game` need when `host` has an older
+    /// one.
     async fn woven_wanted(
         &self,
         game: &str,
+        definition: &Definition,
         host: &HostRow,
     ) -> Result<Option<semver::Version>, ApiError> {
         let record = SqlCatalogRepo::new(self.db.clone())
             .game(game)
             .await
             .map_err(ApiError::internal)?;
-        let wanted = record.and_then(|r| semver::Version::parse(&r.min_woven_version).ok());
-        let own = semver::Version::parse(&host.woven_version).ok();
-        Ok(match (wanted, own) {
-            (Some(wanted), Some(own)) if !satisfies(&own, &wanted) => Some(wanted),
-            _ => None,
-        })
+        let listed = record.and_then(|r| semver::Version::parse(&r.min_woven_version).ok());
+        let used = woven_for(definition);
+        let wanted = listed.map_or_else(|| used.clone(), |listed| listed.max(used.clone()));
+        Ok(is_older(host, &wanted).then_some(wanted))
     }
 
-    /// Refuse to install a game on a host whose Woven cannot run its catalog entry.
-    pub(super) async fn check_woven(&self, game: &str, host: &HostRow) -> Result<(), ApiError> {
-        match self.woven_wanted(game, host).await? {
+    /// Refuse to install a game on a host whose Woven cannot run it with `definition`.
+    pub(super) async fn check_woven(
+        &self,
+        game: &str,
+        definition: &Definition,
+        host: &HostRow,
+    ) -> Result<(), ApiError> {
+        match self.woven_wanted(game, definition, host).await? {
             None => Ok(()),
-            Some(wanted) => Err(coded(
-                StatusCode::CONFLICT,
-                "woven_too_old",
-                format!(
-                    "the game needs Woven {wanted} or newer and the host has {}; update the host \
-                     first",
-                    host.woven_version
-                ),
-            )),
+            Some(wanted) => Err(woven_too_old(host, &wanted, "the game")),
         }
+    }
+
+    /// Refuse a file in an archive format that the Woven of `host` cannot unpack, before the
+    /// server is stopped for it.
+    pub async fn check_format(&self, host: &str, format: &str) -> Result<(), ApiError> {
+        let wanted = semver::Version::parse(TAR_XZ_WOVEN_VERSION).map_err(ApiError::internal)?;
+        if FileFormat::parse(format) != Some(FileFormat::TarXz) {
+            return Ok(());
+        }
+        let host = self.host(host).await?;
+        if is_older(&host, &wanted) {
+            return Err(woven_too_old(&host, &wanted, "a tar.xz archive"));
+        }
+        Ok(())
     }
 
     /// Everything a start of `row` needs, with the record of handing it over. `None` when the
