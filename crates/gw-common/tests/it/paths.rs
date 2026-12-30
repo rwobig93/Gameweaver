@@ -291,7 +291,7 @@ fn find_files_names_regular_files_up_to_a_limit() {
         c.create(&format!("a/{name}")).unwrap();
     }
     let find = |rel: &str, limit: usize| {
-        let (mut names, all) = c.find_files(rel, limit, |n| n.ends_with(".txt"))?;
+        let (mut names, all) = c.find_files(rel, limit, |n| n.ends_with("txt"))?;
         names.sort();
         Ok::<_, FsError>((names, all))
     };
