@@ -107,6 +107,8 @@ pub struct NetClientBuilder {
     https_only: bool,
     proxy: Option<String>,
     user_agent: String,
+    #[cfg(any(test, feature = "test-support"))]
+    trusted: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
 impl std::fmt::Debug for NetClientBuilder {
@@ -137,7 +139,18 @@ impl NetClientBuilder {
                 " (+https://github.com/rwobig93/Gameweaver)"
             )
             .to_owned(),
+            #[cfg(any(test, feature = "test-support"))]
+            trusted: Vec::new(),
         }
+    }
+
+    /// Accept certificates of the authority `root` too, for tests that serve https on this
+    /// machine.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn trust(mut self, root: rustls::pki_types::CertificateDer<'static>) -> Self {
+        self.trusted.push(root);
+        self
     }
 
     /// Restrict every request and redirect hop to `hosts`.
@@ -187,6 +200,8 @@ impl NetClientBuilder {
     /// Build the client.
     pub fn build(self) -> Result<NetClient, NetError> {
         let tls = tls_config()?;
+        #[cfg(any(test, feature = "test-support"))]
+        let tls = trusting(tls, self.trusted.clone())?;
         let resolver = GuardedResolver::new(self.allow.clone(), Arc::clone(&self.lookup));
         let (allow, caller, max) = (self.allow.clone(), self.caller.clone(), self.max_redirects);
         let https_only = self.https_only;
@@ -250,6 +265,23 @@ fn tls_config() -> Result<rustls::ClientConfig, NetError> {
         .with_platform_verifier()
         .map_err(|e| NetError::Setup(e.to_string()))?
         .with_no_client_auth();
+    Ok(config)
+}
+
+/// `config` accepting the authorities `roots` besides those of the platform.
+#[cfg(any(test, feature = "test-support"))]
+fn trusting(
+    mut config: rustls::ClientConfig,
+    roots: Vec<rustls::pki_types::CertificateDer<'static>>,
+) -> Result<rustls::ClientConfig, NetError> {
+    if roots.is_empty() {
+        return Ok(config);
+    }
+    let provider = Arc::clone(config.crypto_provider());
+    let verifier = rustls_platform_verifier::Verifier::new_with_extra_roots(roots, provider)
+        .map_err(|e| NetError::Setup(e.to_string()))?;
+    let verifier = Arc::new(verifier);
+    config.dangerous().set_certificate_verifier(verifier);
     Ok(config)
 }
 

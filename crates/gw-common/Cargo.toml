@@ -25,6 +25,9 @@ fs = [
     "dep:flate2",
     "dep:lzma-rust2",
 ]
+# Lets tests serve https on this machine with an authority of their own. Never enabled in release
+# builds.
+test-support = []
 
 [dependencies]
 thiserror.workspace = true

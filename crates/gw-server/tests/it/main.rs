@@ -104,6 +104,7 @@ mod update_security;
 mod update_sources;
 mod updates;
 mod users_admin;
+mod version_check_https;
 mod version_check_templates;
 mod web;
 mod woven_auto_rollout;

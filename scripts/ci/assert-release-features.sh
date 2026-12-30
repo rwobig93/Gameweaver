@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Fails when a dist build could carry test-only code: the gw-update / gw-verify `test-keys`
 # feature (test release keys), the gw-update `fuzzing` feature (unsigned manifest parser), the gw-server `demo` feature (seed data and
-# fake hosts) or the gw-server `test-support` feature (indexes unsigned Woven bundles,
-# accepts other keys and addresses for the game catalog).
+# fake hosts) or the `test-support` feature of gw-server (indexes unsigned Woven bundles,
+# accepts other keys and addresses for the game catalog) or gw-common (trusts a test authority).
 #
 # Usage: scripts/ci/assert-release-features.sh [<gw-verify binary>...]
 #
 # Checks:
 #   1. `cargo tree -e normal,build,features --target all` for every shipped crate (gw-server,
-#      gw-woven, gw-shim, gw-update-helper, gw-verify) lists no `test-keys` or `fuzzing` feature, and
-#      gw-server lists no `demo` or `test-support` feature. Dev-dependency edges are left out: they enable
+#      gw-woven, gw-shim, gw-update-helper, gw-verify) lists no `test-keys` or `fuzzing` feature, no
+#      `test-support` feature of gw-server or gw-common, and gw-server lists no `demo` feature. Dev-dependency edges are left out: they enable
 #      test-keys and test-support for the crates' own tests and never reach a dist build.
 #   2. Each given gw-verify binary (from a dist build; run only when it can execute on this host)
 #      prints `current <ID>` and `next <ID>` equal to the key IDs in keys/release-signing.pub and
@@ -40,8 +40,8 @@ check_features() {
             log_error "gw-server: the demo feature is enabled in its dist dependency graph"
             failed=1
         fi
-        if [[ "$crate" == gw-server ]] && grep -E '^gw-server .*(feature "test-support"|[[,]test-support[],])' <<<"$tree" >/dev/null; then
-            log_error "gw-server: the test-support feature is enabled in its dist dependency graph"
+        if grep -E '^gw-(server|common) .*(feature "test-support"|[[,]test-support[],])' <<<"$tree" >/dev/null; then
+            log_error "$crate: the test-support feature of gw-server or gw-common is enabled in its dist dependency graph"
             failed=1
         fi
         if [[ "$crate" == gw-server ]] && grep -E '^gw-testkit ' <<<"$tree" >/dev/null; then
@@ -50,7 +50,7 @@ check_features() {
         fi
     done
     [[ "$failed" == 0 ]] || die "test-only features reach a dist build"
-    log_ok "no test-keys or fuzzing feature in ${CRATES[*]}; no demo or test-support feature in gw-server"
+    log_ok "no test-keys or fuzzing feature in ${CRATES[*]}; no test-support feature; no demo feature in gw-server"
 }
 
 check_binary() { # gw-verify path

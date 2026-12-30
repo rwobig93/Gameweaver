@@ -12,8 +12,9 @@ workspace = true
 
 [features]
 # Lets integration tests load a Woven bundle without its signature, because no new bundle may
-# be signed for them. Never enabled in release builds; the tests enable it below.
-test-support = []
+# be signed for them, and serve https with an authority of their own. Never enabled in release
+# builds; the tests enable it below.
+test-support = ["gw-common/test-support"]
 
 # Seed data and fake hosts for the documentation screenshots (`gw-server demo seed`). Never
 # enabled in release or dist builds; the release feature assertion checks it.
