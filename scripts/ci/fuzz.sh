@@ -9,7 +9,9 @@
 #   run     runs each target for FUZZ_SECONDS (default 120) starting from the committed seeds in
 #           fuzz/corpus/<target>; new inputs go to fuzz/work/corpus/<target> (not committed) and a
 #           crash is written to fuzz/artifacts/<target>/. A failed target does not stop the others: the
-#           run goes on, names every failed target at the end and exits with 1.
+#           run goes on, names every failed target at the end and exits with 1. The output of each
+#           target (build and fuzzer) goes to fuzz/work/logs/<target>.log; the console gets the
+#           libFuzzer summary, and for a failure the report lines and the end of that file.
 #
 # Environment: FUZZ_SECONDS (time per target), FUZZ_SANITIZER (default `address`), CARGO_FUZZ_VERSION
 # (installed with --locked when the `cargo fuzz` subcommand is missing or another version). The
@@ -27,6 +29,9 @@ readonly CARGO_FUZZ_VERSION="${CARGO_FUZZ_VERSION:-0.13.2}"
 readonly FUZZ_SECONDS="${FUZZ_SECONDS:-120}"
 readonly MAX_LEN=65536
 readonly RSS_LIMIT_MB=2048
+# GitLab cuts a job log off at 4 MiB, so only this much of a failed target is printed.
+readonly FAILURE_LINES=60
+readonly LINE_WIDTH=400
 
 usage() { die "usage: fuzz.sh list | build [target...] | run [target...] | repro <target> <file>"; }
 
@@ -96,18 +101,32 @@ build_targets() {
     done < <(resolve_targets "$@")
 }
 
+# The lines naming the fault (a long stack trace pushes them out of the tail) and the end of the
+# output with the input and the reproducer. A crashing input can make single lines huge.
+report_failure() { # log file
+    log_error "report lines:"
+    grep -E -A2 -m5 'panicked at|ERROR: |^SUMMARY: ' "$1" | cut -c "1-$LINE_WIDTH" || true
+    log_error "last $FAILURE_LINES lines of the output:"
+    tail -n "$FAILURE_LINES" "$1" | cut -c "1-$LINE_WIDTH"
+}
+
 run_targets() {
-    local target san work
+    local target san work log
     local -a failed=()
     san="$(sanitizer)"
     cd "$FUZZ_DIR"
     while IFS= read -r target; do
         work="$FUZZ_DIR/work/corpus/$target"
-        mkdir -p "$work" "$FUZZ_DIR/corpus/$target"
+        log="$FUZZ_DIR/work/logs/$target.log"
+        mkdir -p "$work" "$FUZZ_DIR/corpus/$target" "${log%/*}"
         log_info "fuzz $target for ${FUZZ_SECONDS}s (sanitizer: $san)"
-        if ! cargo fuzz run --sanitizer "$san" "$target" "$work" "$FUZZ_DIR/corpus/$target" -- \
-            -max_total_time="$FUZZ_SECONDS" -max_len="$MAX_LEN" -rss_limit_mb="$RSS_LIMIT_MB" -timeout=10; then
-            log_error "$target failed; artifacts are in fuzz/artifacts/$target/"
+        if cargo fuzz run --sanitizer "$san" "$target" "$work" "$FUZZ_DIR/corpus/$target" -- \
+            -max_total_time="$FUZZ_SECONDS" -max_len="$MAX_LEN" -rss_limit_mb="$RSS_LIMIT_MB" -timeout=10 \
+            -print_final_stats=1 >"$log" 2>&1 </dev/null; then
+            grep -E '^(Done [0-9]+ runs|stat::)' "$log" || log_warn "$target printed no summary; see fuzz/work/logs/$target.log"
+        else
+            report_failure "$log"
+            log_error "$target failed; artifacts are in fuzz/artifacts/$target/, the whole output in fuzz/work/logs/$target.log"
             log_error "reproduce: scripts/ci/fuzz.sh repro $target fuzz/artifacts/$target/<file>"
             failed+=("$target")
         fi

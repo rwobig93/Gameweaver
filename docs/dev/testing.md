@@ -327,7 +327,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 
 - Seeds are committed in `fuzz/corpus/<target>/` (small files built from the test fixtures); a run writes new inputs to `fuzz/work/`, which is not committed. Add a seed when a target needs a shape it cannot reach on its own.
 - The run uses the address sanitizer and needs a glibc host with a C++ compiler: libFuzzer crashes on musl, so `fuzz.sh` refuses to run on the default pipeline image or on Alpine. The pipeline job uses `FUZZ_IMAGE`; locally use a Linux or WSL host with `build-essential`, or `docker run --rm -it -v "$PWD":/src -w /src rust:1.100.1-bookworm bash scripts/ci/fuzz.sh run csr_parse`.
-- `fuzz:run` runs every target for 120 s on the scheduled pipeline, goes on after a crash, fails at the end with the names of the failed targets and keeps `fuzz/artifacts/` for a week. Fuzz artifacts can hold hostile input: do not commit them. Minimize a crash with `cargo fuzz tmin`, fix the code and add the minimized input as a seed in `fuzz/corpus/<target>/`, where the replay test picks it up.
+- `fuzz:run` runs every target for 120 s on the scheduled pipeline, goes on after a crash, fails at the end with the names of the failed targets and keeps `fuzz/artifacts/` for a week. `run` writes the output of each target to `fuzz/work/logs/<target>.log` and prints a summary; the job keeps those files too. Fuzz artifacts can hold hostile input: do not commit them. Minimize a crash with `cargo fuzz tmin`, fix the code and add the minimized input as a seed in `fuzz/corpus/<target>/`, where the replay test picks it up.
 - `gw-update` has a `fuzzing` feature that exposes the unsigned manifest parser to the targets and property tests. It is enabled only through a dev-dependency and the fuzz crate, and `scripts/ci/assert-release-features.sh` fails a dist build that enables it.
 - A new parser of untrusted input needs a property test, and a fuzz target when it can run on arbitrary bytes: add the check in `fuzz/checks/<name>.rs`, the target in `fuzz/fuzz_targets/<name>.rs`, a `[[bin]]` entry in `fuzz/Cargo.toml`, seeds, and a test in the crate's `tests/it/fuzz_corpus.rs`.
 
@@ -340,7 +340,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 | `test:web` | Merge requests, `main` and `develop` | JUnit in the merge request test widget |
 | `test:web-ui` | `main` pushes and web runs; merge requests and `develop` pushes that change `web/` or the job | Difference images in `temp/playwright/` on failure |
 | `test:rust-coverage` | scheduled pipelines only | Cobertura coverage of the SQLite run; a second, instrumented build kept out of push and merge request pipelines |
-| `fuzz:run` | Schedule only | `fuzz/artifacts/` when a target crashes (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |
+| `fuzz:run` | Schedule only | `fuzz/work/logs/` and, when a target crashes, `fuzz/artifacts/` (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |
 
 Reports expire after one week. Tests must not need network access or secrets.
 

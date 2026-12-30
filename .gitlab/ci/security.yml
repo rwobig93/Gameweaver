@@ -171,7 +171,8 @@ container:rescan:
 # image pinned by digest in ci/image-pins.env): libFuzzer crashes on musl, which the default
 # pipeline image is. The pinned nightly of fuzz/rust-toolchain.toml and cargo-fuzz (CARGO_FUZZ_VERSION
 # in scripts/ci/fuzz.sh) are installed per job. A crash fails the job and keeps the input as an
-# artifact for a week. Property tests are ordinary tests and run in test:rust.
+# artifact for a week, next to the whole output of every target (the job log holds a summary only).
+# Property tests are ordinary tests and run in test:rust.
 
 fuzz:run:
   extends: [.schedule-only]
@@ -189,6 +190,7 @@ fuzz:run:
   artifacts:
     name: fuzz-crashes
     expire_in: 1 week
-    when: on_failure
+    when: always
     paths:
       - fuzz/artifacts/
+      - fuzz/work/logs/
