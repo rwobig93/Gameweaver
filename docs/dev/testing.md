@@ -96,9 +96,20 @@ Every stage prints its duration and the run ends with `ci-ready PASS` or `ci-rea
 | A comment in one `web/src` file | 225 s (typecheck, lint and tests in parallel, 197 s) |
 | No changes | 8 s |
 
+The fast check builds incrementally: `ci-ready.sh` passes `GW_CARGO_INCREMENTAL=1` into the container, and `scripts/lib/common.sh` turns it into `CARGO_INCREMENTAL`. Without it `common.sh` sets 0, so pipelines, `just`, release builds and `--full` are not incremental. Run `GW_CARGO_INCREMENTAL=0 just ci-ready` to compare.
+
 A cold cargo cache, or a change that rebuilds the dependency graph (a changed profile or feature set, or the first `docs/` change, which builds the `gw-server` and `gw-woven` test binaries with a different feature set), takes several minutes to well over ten; later runs are warm.
 
 Measured on the same host with another build running: a cold cache with a `gw-server` comment change did not finish in 20 minutes (the clippy stage alone took 1001 s); the next run, with the dependencies cached, still did not finish the `gw-server` test build in 20 minutes (the crate compiles single-threaded for most of that time, so extra cores do not help); a one-line change in `gw-common` on the filled cache took 179 s (clippy 58 s, tests 69 s). The 5 minute target holds for small crates; a `gw-server` change is not reliably under it, so rely on the pipeline for that crate or narrow the run with `--filter` after the first build. The run prints `cargo cache: cold` with a hint at the start when the cargo target volume has not yet seen a passing Rust run, and `cargo cache cold|warm` in the final `PASS` or `FAIL` line.
+
+The times above were measured without incremental builds. Two different `gw-server` edits with a warm cache, with and without them:
+
+| Edit | `CARGO_INCREMENTAL` | Clippy | Test build | Total | Peak memory | Target volume size |
+| --- | --- | --- | --- | --- | --- | --- |
+| First | 0 | not measured | not measured | not measured | not measured | not measured |
+| First | 1 | not measured | not measured | not measured | not measured | not measured |
+| Second | 0 | not measured | not measured | not measured | not measured | not measured |
+| Second | 1 | not measured | not measured | not measured | not measured | not measured |
 
 ### Full check (one-off)
 
@@ -112,7 +123,7 @@ Any failing stage or test run fails the check; it lists the failing tests with t
 
 `--postgres` adds the PostgreSQL run after the SQLite run, as `test:rust` does on merge requests targeting `develop`: it starts a throwaway PostgreSQL container with the CI service's image digest and flags and trust auth, on a private docker network shared only with the test container (no published port), and removes the container, its data volume and the network on exit, including on an interrupt. The failing-test list names the backend of each failure.
 
-The repository is mounted into the container, while the cargo target, cargo registry and `web/node_modules` live in docker volumes named `gw-ci-ready-*`, so the host `target/` is untouched and reruns are warm. The target volume is `gw-ci-ready-target-<toolchain channel>`, one per toolchain and shared by every branch and worktree (the container always builds at `/work`, so cargo reuses the artifacts); a toolchain change creates a new volume and removes the old ones. The first run builds everything from scratch. Remove the cache with `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`.
+The repository is mounted into the container, while the cargo target, cargo registry and `web/node_modules` live in docker volumes named `gw-ci-ready-*`, so the host `target/` is untouched and reruns are warm. The target volume is `gw-ci-ready-target-<toolchain channel>`, one per toolchain and shared by every branch and worktree (the container always builds at `/work`, so cargo reuses the artifacts); a toolchain change creates a new volume and removes the old ones. The first run builds everything from scratch. Incremental builds grow the target volume: when it is larger than 30 GB at the start of a run, the run deletes the incremental folders in it and says so (`ci-cache.sh incremental-prune`; skipped while another container uses the volume). Remove the cache with `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`.
 
 Quote a filter that contains parentheses so PowerShell passes it on: `just ci-ready --filter "'package(gw-protocol)'"`. A single failure in any repetition is a real flake to fix, not to retry.
 

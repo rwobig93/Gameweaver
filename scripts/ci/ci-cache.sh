@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keeps the pipeline's cargo and pnpm caches bounded so runner storage does not grow over time.
+# Keeps the cargo and pnpm caches bounded so runner and developer storage does not grow over time.
 # The cache keys in .gitlab/ci/templates.yml are stable, so each save replaces the previous
 # entry; this script keeps that entry to what the next job can reuse.
 #
@@ -15,6 +15,9 @@
 #                  printing the sizes before and after
 #   pnpm-prune     before the cache is saved (.pnpm-cache after_script): when the job saves the
 #                  cache, runs pnpm store prune and prints the store size
+#   incremental-prune
+#                  before a local ci-ready run (ci-ready.sh): when the target directory is larger
+#                  than GW_TARGET_LIMIT_GB, deletes its incremental folders, which nothing else does
 #
 # Env:
 #   CARGO_CACHE_POLICY     the job's cargo cache policy; only pull-push changes files
@@ -23,6 +26,8 @@
 #   CARGO_HOME             cargo home holding registry/ and git/, default ~/.cargo
 #   PNPM_STORE_DIR         pnpm store, default .cache/pnpm
 #   GW_CACHE_MAX_AGE_DAYS  target generation age that forces a clean start, default 14
+#   GW_TARGET_LIMIT_GB     target directory size (GiB) above which incremental-prune deletes,
+#                          default 30
 #
 # Workspace crates always rebuild in CI: cargo checks path packages by source file mtimes,
 # and a fresh checkout makes every source newer than the cached outputs. Their outputs are
@@ -177,9 +182,22 @@ pnpm_prune() {
     log_info "pnpm cache saved: store $before -> $(size_of "$pnpm_store")"
 }
 
+incremental_prune() {
+    [[ -d "$target_dir" ]] || return 0
+    local limit="${GW_TARGET_LIMIT_GB:-30}" used
+    [[ "$limit" =~ ^[0-9]{1,6}$ ]] || die "GW_TARGET_LIMIT_GB must be a whole number of GiB"
+    used="$(du -sk "$target_dir" | cut -f1)"
+    ((used > 10#$limit * 1048576)) || return 0
+    log_info "cargo target is $((used / 1048576)) GiB, above $limit GiB: deleting the incremental folders"
+    # <profile>/, <triple>/<profile>/ and llvm-cov-target/<triple>/<profile>/.
+    find "$target_dir" -mindepth 2 -maxdepth 4 -type d -name incremental -prune -exec rm -rf {} +
+    log_info "cargo target is now $(size_of "$target_dir")"
+}
+
 case "${1:-}" in
     cargo-prepare) cargo_prepare ;;
     cargo-prune) cargo_prune ;;
     pnpm-prune) pnpm_prune ;;
-    *) die "usage: ci-cache.sh cargo-prepare | cargo-prune | pnpm-prune" ;;
+    incremental-prune) incremental_prune ;;
+    *) die "usage: ci-cache.sh cargo-prepare | cargo-prune | pnpm-prune | incremental-prune" ;;
 esac

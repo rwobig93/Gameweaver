@@ -100,7 +100,7 @@ Not run on every pipeline:
 
 | Variable | Value | Purpose |
 | --- | --- | --- |
-| `CARGO_INCREMENTAL` | `0` | No incremental builds in CI |
+| `CARGO_INCREMENTAL` | `0` | No incremental builds in CI. The scripts set the same through `scripts/lib/common.sh`; only the fast [ci-ready](testing.md#fast-check-default) check overrides it |
 | `CARGO_TERM_COLOR` | `always` | Colored logs |
 | `CARGO_NET_RETRY` | `5` | Retry registry fetches |
 | `CARGO_HOME` | `$CI_PROJECT_DIR/.cache/cargo` | Project-local registry so it can be cached; installed cargo tools stay on `PATH` from the image |
@@ -239,7 +239,7 @@ A release pipeline runs its release builds and its tests on the same Linux runne
 
 ## Rust test memory
 
-`just ci-ready --full` reproduces these limits locally as a one-off; the default `just ci-ready` is the fast pre-push check and runs without them (warm: 107 s for a small one-crate change, 225 s for a web-only change, 8 s without changes; a `gw-server` change exceeds 20 minutes even with warm dependencies; see [testing.md](testing.md#check-readiness-before-pushing)). It keeps one cargo target volume per toolchain, `gw-ci-ready-target-<channel>`, shared by every branch and worktree, prints `cargo cache: cold` with a hint when that volume has not yet seen a passing Rust run and ends with `ci-ready PASS (<s>s, cargo cache cold|warm)`.
+`just ci-ready --full` reproduces these limits locally as a one-off; the default `just ci-ready` is the fast pre-push check and runs without them (warm: 107 s for a small one-crate change, 225 s for a web-only change, 8 s without changes; a `gw-server` change exceeds 20 minutes even with warm dependencies, measured without incremental builds, which the fast check now uses and which are not measured yet; see [testing.md](testing.md#check-readiness-before-pushing)). It keeps one cargo target volume per toolchain, `gw-ci-ready-target-<channel>`, shared by every branch and worktree, prints `cargo cache: cold` with a hint when that volume has not yet seen a passing Rust run and ends with `ci-ready PASS (<s>s, cargo cache cold|warm)`.
 
 The compiling Rust test jobs, `test:rust` and `test:rust-coverage`, extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. The pipeline run of `test-rust.sh` ends with an `[info]` line giving the job cgroup's peak memory in MiB. `test:rust` alone trials `CARGO_BUILD_JOBS=8`: compare its peak memory with the other jobs' and revert to 4 if it nears the runner limit or any job is OOM-killed. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
 

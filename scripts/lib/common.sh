@@ -4,7 +4,8 @@
 
 set -euo pipefail
 
-export CARGO_INCREMENTAL=0
+# Off unless a caller that keeps its target directory asks for it (the fast mode of ci-ready.sh).
+export CARGO_INCREMENTAL="${GW_CARGO_INCREMENTAL:-0}"
 export CARGO_TERM_COLOR=always
 
 # Absolute path of the repository root, resolved from this file's location.

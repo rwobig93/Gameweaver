@@ -679,7 +679,8 @@ test:install-scripts:
     - bash scripts/ci/test-install-scripts.sh
 
 # Fixture tests of CI guard scripts (the production environment scope guard, the spelling check,
-# the container rescan) and of the fuzz runner's log handling.
+# the container rescan) and of the fuzz runner's log handling and the
+# pruning of incremental build data.
 test:ci-script-fixtures:
   extends: [.package-test]
   needs: []
@@ -689,6 +690,7 @@ test:ci-script-fixtures:
     - bash scripts/ci/tests/check-spelling.sh
     - bash scripts/ci/tests/container-scan.sh
     - bash scripts/ci/tests/fuzz.sh
+    - bash scripts/ci/tests/ci-cache.sh
     - node --test scripts/ci/tests/update-catalog.mjs
 
 # The four jobs below form one chain: throwaway rpm signing keys (Fedora has gpg), the packages

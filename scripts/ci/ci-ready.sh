@@ -53,6 +53,9 @@
 # untouched and reruns are warm. The target volume is gw-ci-ready-target-<toolchain channel>, shared
 # by every branch and worktree; the run prints whether it started with a cold or warm cargo cache
 # (a cold gw-server run compiles every dependency and takes several times the warm time).
+# The fast mode builds incrementally (GW_CARGO_INCREMENTAL=0 turns that off; --full and the
+# pipelines never do). A target volume above 30 GB loses its incremental folders at the start of
+# a run that no other container shares it with.
 # Remove them with
 # `docker volume rm $(docker volume ls -q -f name=gw-ci-ready)`. In a git worktree the git
 # directories are mounted so git works inside the container.
@@ -492,6 +495,13 @@ else
     log_warn "cargo cache: cold ($target_volume): the first Rust build compiles every dependency (about 10 minutes for a small crate, over 20 for gw-server); every later run, on any branch, reuses the volume"
 fi
 
+# Not while another run builds in the volume: its incremental folders are in use.
+if [[ -z "$(docker ps -q --filter "volume=$target_volume")" ]]; then
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$target_volume":/cache/target -v "$GW_ROOT:/work:ro" \
+        -e CARGO_TARGET_DIR=/cache/target --entrypoint bash "$image" /work/scripts/ci/ci-cache.sh incremental-prune ||
+        log_warn "could not prune $target_volume; continuing"
+fi
+
 container_name="gw-ci-ready-$$"
 pg_name="gw-ci-ready-pg-$$"
 network="gw-ci-ready-$$"
@@ -549,7 +559,7 @@ if ((full)); then
     limit_args=(--cpus "$cpus" --memory "$memory" -e CARGO_BUILD_JOBS=4)
     log_info "docker run $image --full (cpus $cpus, memory $memory, runs $runs)"
 else
-    limit_args=()
+    limit_args=(-e "GW_CARGO_INCREMENTAL=${GW_CARGO_INCREMENTAL:-1}")
     log_info "docker run $image (fast, no limits)"
 fi
 container_rc=0
