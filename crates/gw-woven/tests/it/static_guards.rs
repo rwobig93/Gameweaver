@@ -389,6 +389,10 @@ fn processes_start_only_in_the_audited_launchers() {
                 "src/steamcmd/relay.rs",
                 "runs the SteamCMD binary with the private runscript",
             ),
+            (
+                "src/test_support.rs",
+                "compiled for unit tests only: creates a junction, which has no function in std",
+            ),
         ],
     );
 }

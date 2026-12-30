@@ -550,18 +550,23 @@ impl Applier {
                     entry.id(),
                     outcome.servers
                 );
-                let mut event = AuditEvent::new(action, AuditActor::System { name: JOB_NAME })
-                    .target("game", &game.id);
+                let mut lost = None;
                 if !outcome.not_moved.is_empty() {
-                    let lost = NotKept {
+                    let not_kept = NotKept {
                         game_name: game.name.clone(),
                         changes: outcome.not_moved,
                     };
                     summary.push_str("; local changes that no profile can keep are lost");
-                    event = event.changes(lost.audited());
-                    applied.not_kept.push(lost);
+                    lost = Some(not_kept.audited());
+                    applied.not_kept.push(not_kept);
                 }
-                self.auth.audit(event.summary(summary));
+                let mut event = AuditEvent::new(action, AuditActor::System { name: JOB_NAME })
+                    .target("game", &game.id)
+                    .summary(summary);
+                if let Some(changes) = lost {
+                    event = event.changes(changes);
+                }
+                self.auth.audit(event);
             }
             Ok(Attempt::Held(held)) => applied.held.push(held),
             // Somebody changed the game at the same time.
