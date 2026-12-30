@@ -601,6 +601,54 @@ async fn a_hostile_plan_is_refused_before_any_work() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Execute bits
+
+/// The layout of the vendor's Terraria zip, whose Linux program has no execute bit.
+#[cfg(unix)]
+#[tokio::test]
+async fn only_the_programs_of_the_definition_become_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let definition: Definition = serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "launch": [
+            { "key": "l", "os": "linux", "executable": "1462/Linux/TerrariaServer.bin.x86_64" },
+            { "key": "w", "os": "windows", "executable": "1462/Windows/TerrariaServer.exe" },
+            { "key": "s", "os": "linux", "executable": "start.sh", "interpreter": "bash" },
+            { "key": "m", "os": "linux", "executable": "not/in/the/archive" },
+        ],
+    }))
+    .unwrap();
+    let rig = Rig::new().await;
+    let files = [
+        "1462/Linux/TerrariaServer.bin.x86_64",
+        "1462/Linux/monoconfig",
+        "1462/Windows/TerrariaServer.exe",
+        "start.sh",
+    ];
+    let archive = zip_of(&files.map(|name| (name, &b"x"[..])));
+    let run = |data: Vec<u8>, layout| {
+        let plan = rig.plan(&data, layout);
+        let (installer, definition) = (rig.installer(&MemorySource::new(&data)), &definition);
+        async move {
+            let id = Uuid::new_v4();
+            installer.install(id, &plan, definition, &NoProgress).await
+        }
+    };
+    let runs = |name: &str| {
+        let meta = std::fs::metadata(rig.install_dir().join(name)).unwrap();
+        meta.permissions().mode() & 0o111 != 0
+    };
+    run(archive, archive_layout()).await.unwrap();
+    assert_eq!(files.map(runs), [true, false, false, false]);
+
+    for (path, expected) in [(files[0], true), ("server.jar", false)] {
+        let layout = Layout::Binary { path: path.into() };
+        run(b"single".to_vec(), layout).await.unwrap();
+        assert_eq!(runs(path), expected, "{path}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Update, previous files and rollback
 
 #[tokio::test]

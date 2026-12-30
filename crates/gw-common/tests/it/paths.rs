@@ -506,6 +506,50 @@ fn open_read_untrusted_rejects_directories() {
 
 #[cfg(unix)]
 #[test]
+fn make_executable_changes_one_regular_file_and_follows_no_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let fx = Fixture::new();
+    let c = fx.confined();
+    let set = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    fs::create_dir(fx.root.join("bin")).unwrap();
+    let file = fx.root.join("bin/server");
+    fs::write(&file, b"elf").unwrap();
+    for (before, after, changed) in [
+        (0o640, 0o750, true),
+        (0o644, 0o755, true),
+        (0o600, 0o700, true),
+        (0o744, 0o744, false),
+    ] {
+        set(&file, before);
+        assert_eq!(c.make_executable("bin/server").unwrap(), changed);
+        assert_eq!(mode(&file), after, "{before:o}");
+    }
+
+    let secret = fx.outside.join("secret.txt");
+    set(&secret, 0o644);
+    symlink(&secret, fx.root.join("link")).unwrap();
+    symlink(&fx.outside, fx.root.join("out")).unwrap();
+    symlink(fx.root.join("bin"), fx.root.join("inside")).unwrap();
+    fs::hard_link(&secret, fx.root.join("hard")).unwrap();
+    set(&file, 0o640);
+    for rel in [
+        "link",
+        "out/secret.txt",
+        "inside/server",
+        "hard",
+        "bin",
+        "../x",
+    ] {
+        assert!(c.make_executable(rel).is_err(), "{rel}");
+    }
+    assert_eq!((mode(&secret), mode(&file)), (0o644, 0o640));
+}
+
+#[cfg(unix)]
+#[test]
 fn open_read_untrusted_does_not_block_on_a_planted_fifo() {
     let fx = Fixture::new();
     let c = fx.confined();

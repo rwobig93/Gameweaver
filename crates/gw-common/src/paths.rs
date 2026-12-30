@@ -480,6 +480,44 @@ mod confined {
                 .map_err(|e| self.classify(&rel, e))
         }
 
+        /// Lets everyone who may read the regular file `rel` also run it, when nobody may run
+        /// it yet. Returns whether the mode changed. No component of the path may be a link and
+        /// the file may have no second hard link, so the mode of another file never changes.
+        #[cfg(unix)]
+        pub fn make_executable(&self, rel: &str) -> Result<bool, FsError> {
+            use std::os::unix::fs::PermissionsExt;
+            let rel = validate_relative(rel)?;
+            let failed = |e| self.classify(&rel, e);
+            let (parent, name) = split_parent(&rel);
+            let mut dir = self.dir.try_clone().map_err(failed)?;
+            for part in parent.into_iter().flat_map(|parent| parent.split('/')) {
+                dir = dir.open_dir_nofollow(part).map_err(failed)?;
+            }
+            let mut opts = OpenOptions::new();
+            opts.read(true).follow(FollowSymlinks::No).nonblock(true);
+            let file = dir.open_with(name, &opts).map_err(failed)?.into_std();
+            let info = fs_meta::handle_info(&file).map_err(failed)?;
+            let reason = match info.kind {
+                EntryKind::File if info.links > 1 => Some(UntrustedReason::HardLinked(info.links)),
+                EntryKind::File => None,
+                EntryKind::Link => Some(UntrustedReason::Link),
+                EntryKind::Dir | EntryKind::Other => Some(UntrustedReason::NotRegular),
+            };
+            if let Some(reason) = reason {
+                return Err(FsError::Untrusted {
+                    path: rel.clone(),
+                    reason,
+                });
+            }
+            let mode = file.metadata().map_err(failed)?.permissions().mode() & 0o777;
+            if mode & 0o111 != 0 {
+                return Ok(false);
+            }
+            let wanted = std::fs::Permissions::from_mode(mode | (mode & 0o444) >> 2);
+            file.set_permissions(wanted).map_err(failed)?;
+            Ok(true)
+        }
+
         /// Creates the directory `rel` and any missing parents.
         pub fn create_dir_all(&self, rel: &str) -> Result<(), FsError> {
             let rel = validate_relative(rel)?;

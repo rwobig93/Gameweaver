@@ -10,6 +10,7 @@
 //! 4. The verified artifact is placed into the server directory through `Confined`: a binary
 //!    is copied with the hash checked again as it is written, an archive is extracted with
 //!    `gw_common::archive` (zip-slip, links, entry and size caps, ratio cap).
+//!    On Linux the programs of the definition then get execute bits when the artifact has none.
 //! 5. Entries the new files replace move to `.gameweaver/previous` first, with a manifest, so
 //!    [`ManualInstaller::rollback`] can put them back. Files the game wrote that the artifact
 //!    does not contain (worlds, saves, configuration) are never touched.
@@ -23,7 +24,7 @@ use gw_common::archive::{self, ArchiveKind, ExtractOptions, Limits, LinkPolicy};
 use gw_common::atomic::{self, AtomicFile};
 use gw_common::hash::{self, Digest, HashAlgorithm};
 use gw_common::paths::{Confined, FsError, validate_relative};
-use gw_gamedef::Definition;
+use gw_gamedef::{Definition, Os};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -371,6 +372,7 @@ impl ManualInstaller {
         let placed = {
             let (staging, install) = (Arc::clone(staging), Arc::clone(install));
             let (rel, command, layout) = (artifact_rel, command.to_owned(), plan.layout.clone());
+            let programs = programs_to_run(record)?;
             let expected = Digest::from_hex(hash_algorithm(artifact.hash_kind), &artifact.hash)
                 .map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
             let max_download = artifact.max_bytes;
@@ -383,6 +385,7 @@ impl ManualInstaller {
                     &expected,
                     max_download,
                     &command,
+                    &programs,
                     previous_version,
                 )
             })
@@ -474,6 +477,40 @@ struct Placed {
     previous_kept: bool,
 }
 
+/// The files of the server directory that the definition runs as programs on this host. A script
+/// or jar is only read by its interpreter.
+fn programs_to_run(record: &ServerRecord) -> Result<Vec<String>, InstallError> {
+    let definition =
+        launch::definition(record).map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
+    let steps = definition.launch.iter();
+    let mut programs = steps
+        .filter(|step| step.interpreter.is_none())
+        .filter(|step| step.os.is_none_or(|os| os == Os::current()))
+        .map(|step| validate_relative(&step.executable).map_err(|e| FsError::from(e).into()))
+        .collect::<Result<Vec<_>, InstallError>>()?;
+    programs.sort_unstable();
+    programs.dedup();
+    Ok(programs)
+}
+
+/// Gives the staged `file` execute bits, if it was part of the artifact and has none. Zip files
+/// made on Windows and single files carry none.
+#[cfg(unix)]
+fn allow_running(install: &Confined, file: &str) -> Result<(), InstallError> {
+    match install.make_executable(file) {
+        Ok(_) => Ok(()),
+        Err(FsError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+const fn allow_running(_: &Confined, _: &str) -> Result<(), InstallError> {
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn place(
     install: &Confined,
     mut file: std::fs::File,
@@ -481,6 +518,7 @@ fn place(
     expected: &Digest,
     max_download: u64,
     command: &str,
+    programs: &[String],
     previous_version: Option<String>,
 ) -> Result<Placed, InstallError> {
     install.create_dir_all(STAGING_DIR)?;
@@ -501,7 +539,11 @@ fn place(
                 FsError::HashMismatch { .. } => InstallError::HashMismatch,
                 other => other.into(),
             })?;
-            vec![(staged, validate_relative(path).map_err(FsError::from)?)]
+            let path = validate_relative(path).map_err(FsError::from)?;
+            if programs.contains(&path) {
+                allow_running(install, &staged)?;
+            }
+            vec![(staged, path)]
         }
         Layout::Archive {
             strip_components,
@@ -528,6 +570,9 @@ fn place(
             }
             if entries.iter().any(|e| is_reserved(&e.name)) {
                 return Err(InstallError::ReservedPath);
+            }
+            for program in programs {
+                allow_running(install, &format!("{stage}/{program}"))?;
             }
             entries
                 .into_iter()
