@@ -12,7 +12,7 @@
 //! restart before the server is stopped.
 //!
 //! The runtime call runs in its own task, so a canceled or aborted command never leaves a
-//! stop half done. A start can be canceled
+//! stop half done. The task keeps the server's lock until it ends. A start can be canceled
 //! before it launches, also during the step before the first start; a stop, restart or kill
 //! that has begun runs to the end, but for that step. A kill never waits for anything.
 
@@ -192,7 +192,9 @@ impl Handler for Lifecycle {
                 || launch::graceful_timeout(&server),
                 |secs| Duration::from_secs(u64::from(secs)),
             );
+            let hold = ctx.hold();
             let task = tokio::spawn(async move {
+                let _hold = hold;
                 match op {
                     Op::Start => start(&state, &runtime, &profiles, &server, begin).await,
                     Op::Stop => {

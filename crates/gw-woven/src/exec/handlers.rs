@@ -22,6 +22,7 @@ pub mod start_profile;
 pub mod uninstall;
 pub mod woven_update;
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -137,6 +138,25 @@ impl Drop for DrainGuard {
     }
 }
 
+/// What a command keeps from others while it works, such as the lock of its server. It lasts
+/// until the last clone is gone, so work that goes on after the command was given up takes one
+/// along.
+#[derive(Clone, Default)]
+pub struct Hold(#[allow(dead_code)] Option<Arc<dyn Any + Send + Sync>>);
+
+impl std::fmt::Debug for Hold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Hold").field(&self.0.is_some()).finish()
+    }
+}
+
+impl Hold {
+    /// Keeps `what` until the last clone is dropped.
+    pub fn of(what: impl Any + Send + Sync) -> Self {
+        Self(Some(Arc::new(what)))
+    }
+}
+
 /// What a running handler can use besides its payload.
 pub struct CommandContext {
     pub(super) command_id: Uuid,
@@ -144,6 +164,7 @@ pub struct CommandContext {
     pub(super) cancel: CancellationToken,
     pub(super) shared: Arc<Shared>,
     pub(super) steam_guard: Mutex<mpsc::Receiver<Sensitive<String>>>,
+    pub(super) hold: Hold,
 }
 
 impl std::fmt::Debug for CommandContext {
@@ -179,6 +200,19 @@ impl CommandContext {
     /// A token that fires when the command is asked to stop, for work in a task of its own.
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
+    }
+
+    /// What the command keeps from others. A handler moves a clone into every task that goes on
+    /// when the command is given up.
+    pub fn hold(&self) -> Hold {
+        self.hold.clone()
+    }
+
+    /// The same command, keeping `hold`.
+    #[must_use]
+    pub fn holding(mut self, hold: Hold) -> Self {
+        self.hold = hold;
+        self
     }
 
     /// Woven's local state.

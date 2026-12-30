@@ -172,6 +172,8 @@ A step with [`first_start`](game-definitions.md#step-before-the-first-start) run
 
 The marker also covers a run whose end Woven did not see: the attach at boot stops the step, and the next start with the flag sets its file aside and runs the step again. A marker counts only for the file it names. An upload, a rename and a restore that put the file there remove it, so a world somebody brought is never set aside.
 
+The lock of the server lasts until the work of a command has ended, also when the command was canceled and answered before that: the task takes a `Hold` along (`CommandContext::hold`).
+
 ### Stop and kill
 
 - Stop: nothing to do when no launch runs (a crashed server settles as stopped). Otherwise the RCON stop commands when there is a client, then the shim's graceful stop over IPC, or `systemctl stop` when the shim is not connected (Linux; Windows has no equivalent and goes to the kill). Woven waits the graceful timeout plus 15 s, then kills: the shim's kill, then after 5 s `systemctl kill` or the job's `TerminateJobObject`. The record is cleared when the launch is gone

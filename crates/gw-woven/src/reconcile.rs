@@ -35,7 +35,8 @@ use uuid::Uuid;
 
 use crate::exec::handlers::start_profile::StartProfiles;
 use crate::exec::{
-    CommandContext, CommandError, Handler, HandlerRegistry, HandlerResult, OutboxWriter, codes,
+    CommandContext, CommandError, Handler, HandlerRegistry, HandlerResult, Hold, OutboxWriter,
+    codes,
 };
 use crate::runtime::{ActualState, AttachOutcome, Condition, Runtime, RuntimeError};
 use crate::state::{Outbox, OutboxClass, ServerRecord, StateError, StateStore, unix_now};
@@ -51,6 +52,8 @@ pub const DESIRED_STOPPED: &str = "stopped";
 pub const INTERVAL: Duration = Duration::from_secs(10);
 /// How long a server may run against a stopped desired state before Woven reports it.
 pub const DRIFT_GRACE_SECS: i64 = 30;
+/// How often a command that waits for its server tells the watchdog it is alive.
+const WAIT_TOUCH: Duration = Duration::from_secs(5);
 /// Prefix of boot ids derived from the boot time, on hosts without a kernel boot id.
 const BOOT_TIME_PREFIX: &str = "boot_time:";
 /// Boot times are derived from the uptime, so two readings of one boot can differ slightly.
@@ -1130,20 +1133,34 @@ impl Handler for Gated {
         let exclusive = self.exclusive;
         Box::pin(async move {
             let server = kind.server_id();
-            let _guard = match server.filter(|_| exclusive) {
-                Some(id) => tokio::select! {
-                    biased;
-                    () = ctx.canceled() => return Err(CommandError::canceled()),
-                    guard = reconciler.gate().lock(id) => Some(guard),
-                },
+            let guard = match server.filter(|_| exclusive) {
+                Some(id) => {
+                    let mut lock = std::pin::pin!(reconciler.gate().lock(id));
+                    loop {
+                        tokio::select! {
+                            biased;
+                            () = ctx.canceled() => return Err(CommandError::canceled()),
+                            guard = &mut lock => break Some(guard),
+                            // Work of a command that was given up can keep the lock for long.
+                            () = tokio::time::sleep(WAIT_TOUCH) => ctx.touch(),
+                        }
+                    }
+                }
                 None => None,
             };
-            // Dropped before the lock, so the next pass knows of it.
-            let _ending = server.filter(|_| exclusive).map(|server| Ending {
-                reconciler: reconciler.clone(),
-                server,
-                start: (intent_of(&kind) == Some(true)).then(|| ctx.command_id()),
+            // Fields drop in order: the end is noted before the lock is free, so the next pass
+            // knows of it.
+            let kept = server.zip(guard).map(|(server, guard)| {
+                let ending = Ending {
+                    reconciler: reconciler.clone(),
+                    server,
+                    start: (intent_of(&kind) == Some(true)).then(|| ctx.command_id()),
+                };
+                Hold::of((ending, guard))
             });
+            // Kept here too: a handler may drop its context early.
+            let hold = kept.unwrap_or_default();
+            let ctx = ctx.holding(hold.clone());
             ctx.touch();
             if let (Some(id), Some(running)) = (server, intent_of(&kind)) {
                 reconciler
@@ -1152,6 +1169,7 @@ impl Handler for Gated {
                     .map_err(|e| CommandError::state(&e))?;
             }
             let result = handler.run(ctx, kind).await;
+            drop(hold);
             reconciler.wake();
             result
         })

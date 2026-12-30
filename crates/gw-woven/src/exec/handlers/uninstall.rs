@@ -311,8 +311,11 @@ impl Handler for Uninstall {
             }
             // Runs to the end once begun: every step can be repeated, but a stop or a removal
             // cut short helps nobody.
-            let task =
-                tokio::spawn(async move { uninstaller.uninstall(server_id, delete_data).await });
+            let hold = ctx.hold();
+            let task = tokio::spawn(async move {
+                let _hold = hold;
+                uninstaller.uninstall(server_id, delete_data).await
+            });
             let mut task = std::pin::pin!(task);
             let outcome = loop {
                 tokio::select! {

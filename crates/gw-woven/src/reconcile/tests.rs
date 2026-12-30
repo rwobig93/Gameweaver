@@ -726,6 +726,7 @@ fn start_of(server_id: Uuid) -> CommandKind {
     CommandKind::ServerStart {
         server_id,
         profile: None,
+        first_start: false,
     }
 }
 
@@ -1166,6 +1167,7 @@ fn every_kind() -> Vec<CommandKind> {
         CommandKind::ServerStart {
             server_id: s,
             profile: None,
+            first_start: false,
         },
         CommandKind::ServerStop {
             server_id: s,
@@ -1175,6 +1177,7 @@ fn every_kind() -> Vec<CommandKind> {
             server_id: s,
             graceful_timeout_secs: 1,
             profile: None,
+            first_start: false,
         },
         CommandKind::ServerKill { server_id: s },
         CommandKind::ConfigApply {
@@ -1344,4 +1347,56 @@ fn exclusive_kinds_are_the_kinds_serialized_per_server() {
     let mut exclusive = EXCLUSIVE_KINDS.to_vec();
     exclusive.sort_unstable();
     assert_eq!(serialized, exclusive);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_canceled_start_keeps_the_server_to_itself_until_its_step_has_ended() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_STOPPED, "stopped").await;
+    rig.runtime.slow_first_start(id);
+    let mut registry = HandlerRegistry::new();
+    let runtime = Arc::clone(&rig.runtime) as Arc<dyn Runtime>;
+    crate::exec::handlers::lifecycle::register(&mut registry, &rig.state, &runtime, None);
+    rig.reconciler.install(&mut registry);
+    let stop = CancellationToken::new();
+    let config = ExecConfig {
+        cancel_grace: Duration::from_millis(20),
+        watchdog_tick: Duration::from_millis(10),
+        ..ExecConfig::default()
+    };
+    let exec = Exec::start(
+        rig.state.clone(),
+        registry,
+        Arc::new(Offline),
+        config,
+        &stop,
+    )
+    .await
+    .unwrap();
+
+    let (start, frame) = command(CommandKind::ServerStart {
+        server_id: id,
+        profile: None,
+        first_start: true,
+    });
+    exec.on_event(frame).await;
+    until("the step", async || rig.runtime.first_starts(id) == 1).await;
+    let (_, frame) = command(CommandKind::Cancel { command_id: start });
+    exec.on_event(frame).await;
+    until("the end of the command", async || {
+        rig.bodies().await.iter().any(
+            |b| matches!(b, Body::Result(r) if r.command_id == start && r.outcome == Outcome::Canceled),
+        )
+    })
+    .await;
+    // Another command, such as a restore, waits for the step.
+    assert!(rig.runtime.is_slow(id));
+    let _lock = tokio::time::timeout(WAIT, rig.reconciler.gate().lock(id))
+        .await
+        .unwrap();
+    assert!(!rig.runtime.is_slow(id));
+    assert_eq!(rig.runtime.starts(id), 0);
+    stop.cancel();
+    exec.shutdown().await;
 }

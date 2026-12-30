@@ -35,7 +35,7 @@ use crate::runtime::RuntimeError;
 use crate::state::{StateError, StateStore};
 
 pub use executor::Executor;
-pub use handlers::{CommandContext, Handler, HandlerRegistry, HandlerResult};
+pub use handlers::{CommandContext, Handler, HandlerRegistry, HandlerResult, Hold};
 pub use outbox_pump::{OutboxPump, OutboxWriter};
 
 /// Stable failure codes Woven reports in `failed` results.

@@ -693,6 +693,7 @@ impl Executor {
                         cancel,
                         shared: Arc::clone(&shared),
                         steam_guard: tokio::sync::Mutex::new(steam_rx),
+                        hold: super::handlers::Hold::default(),
                     };
                     handler.run(ctx, kind).await
                 }
