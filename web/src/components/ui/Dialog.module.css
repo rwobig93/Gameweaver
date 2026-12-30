@@ -50,6 +50,7 @@
 	.description {
 		margin: 0;
 		color: var(--gw-text-muted);
+		overflow-wrap: anywhere;
 	}
 
 	.body {

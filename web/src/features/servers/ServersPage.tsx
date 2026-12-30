@@ -6,11 +6,12 @@ import { z } from "zod";
 import { type DataColumn, DataTable, type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
 import { PageHeader, PageLayout } from "@/components/layout";
 import { GameName, gameLabel, StatusBadge } from "@/components/status";
-import { Button, Card, Checkbox, EmptyState, GameArt, Text, useToast } from "@/components/ui";
+import { Button, Card, Checkbox, GameArt, Text, useToast } from "@/components/ui";
 import { dashboardApi } from "@/features/dashboard/api";
 import { serverStatus } from "@/features/dashboard/format";
 import { hostsApi } from "@/features/hosts/api";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { GuideEmptyState } from "@/features/shell/GuideEmptyState";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { useTopic } from "@/lib/ws/useTopic";
@@ -171,7 +172,8 @@ export function ServersPage() {
 	];
 
 	const empty = (
-		<EmptyState
+		<GuideEmptyState
+			guide="docs/user/game-servers.md"
 			title="No game servers"
 			description="Create a server to run a game on one of your hosts."
 			action={

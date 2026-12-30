@@ -6,6 +6,7 @@ import { PageHeader, PageLayout } from "@/components/layout";
 import { Button, Card, EmptyState, ErrorState, SegmentedControl, Skeleton } from "@/components/ui";
 import { useStoredPreference } from "@/features/games/useStoredPreference";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { GuideEmptyState } from "@/features/shell/GuideEmptyState";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { AddHostDialog } from "./AddHostDialog";
@@ -58,7 +59,8 @@ export function HostsPage() {
 	const error = query.isError ? describeError(query.error) : null;
 	const hosts = query.data?.items;
 	const empty = (
-		<EmptyState
+		<GuideEmptyState
+			guide="docs/user/hosts.md"
 			title="No hosts"
 			description="A host runs your game servers. Add one to get started."
 			action={<AddHostDialog triggerVariant="outlined" />}

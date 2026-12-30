@@ -8,6 +8,7 @@ import { SystemList } from "@/components/status";
 import { Badge, Button, Card, EmptyState, ErrorState, SegmentedControl, Skeleton, Switch } from "@/components/ui";
 import { ImportExportDialog } from "@/features/profiles/ImportExportDialog";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { GuideEmptyState } from "@/features/shell/GuideEmptyState";
 import { useCan } from "@/features/shell/useCan";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -107,7 +108,13 @@ export function GamesPage() {
 	});
 	const error = query.isError ? describeError(query.error) : null;
 	const games = query.data?.items;
-	const empty = <EmptyState title="No games" description="Create a game, import a catalog bundle or run the Steam sync to fill the catalog." />;
+	const empty = (
+		<GuideEmptyState
+			guide="docs/user/games.md"
+			title="No games"
+			description="Create a game, import a catalog bundle or run the Steam sync to fill the catalog."
+		/>
+	);
 
 	return (
 		<PageLayout>

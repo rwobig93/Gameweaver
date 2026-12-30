@@ -61,6 +61,7 @@
 	.content {
 		z-index: 1400;
 		min-width: var(--radix-select-trigger-width);
+		max-width: var(--radix-select-content-available-width);
 		max-height: var(--radix-select-content-available-height);
 		overflow: hidden;
 		background: var(--gw-surface-overlay);
@@ -80,6 +81,7 @@
 		gap: var(--gw-space-3);
 		min-height: 32px;
 		padding: var(--gw-space-1) var(--gw-space-3);
+		overflow-wrap: anywhere;
 		color: var(--gw-text);
 		border-radius: var(--gw-radius);
 		cursor: pointer;

@@ -26,7 +26,7 @@ export function EmptyState({ title, description, action, docsHref, docsLabel = "
 			<p className={classes.description}>{description}</p>
 			{action}
 			{docsHref ? (
-				<a href={docsHref} className={classes.docs}>
+				<a href={docsHref} className={classes.docs} target="_blank" rel="noreferrer" aria-label={`${docsLabel} (opens in a new tab)`}>
 					{docsLabel}
 				</a>
 			) : null}

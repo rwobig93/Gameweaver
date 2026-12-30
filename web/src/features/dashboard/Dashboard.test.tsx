@@ -23,6 +23,7 @@ vi.mock("@/lib/ws/useTopic", () => ({
 
 vi.mock("@tanstack/react-router", () => ({
 	useRouterState: () => [],
+	useRouteContext: () => ({}),
 	Link: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
 		<a href={to} {...rest}>
 			{children}

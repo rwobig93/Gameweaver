@@ -93,7 +93,7 @@ describe("EmptyState", () => {
 		expect(screen.getByRole("region", { name: "No servers yet" })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "No servers yet" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Add server" })).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "Read the documentation" })).toHaveAttribute("href", "/docs/servers");
+		expect(screen.getByRole("link", { name: "Read the documentation (opens in a new tab)" })).toHaveAttribute("href", "/docs/servers");
 		expect(await axeViolations()).toEqual([]);
 	});
 });

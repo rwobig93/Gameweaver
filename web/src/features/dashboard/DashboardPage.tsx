@@ -3,8 +3,9 @@ import { Link } from "@tanstack/react-router";
 import { MdAdd, MdDns } from "react-icons/md";
 import { CardGrid } from "@/components/data";
 import { PageHeader, PageLayout, Section } from "@/components/layout";
-import { Button, EmptyState, ErrorState, Skeleton, Text } from "@/components/ui";
+import { Button, ErrorState, Skeleton, Text } from "@/components/ui";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { GuideEmptyState } from "@/features/shell/GuideEmptyState";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
 import { AttentionList } from "./AttentionList";
@@ -42,7 +43,8 @@ function ServerSection({ scope, title, games }: { scope: ServerScope; title: str
 				<ErrorState {...describe(query.error)} onRetry={() => void query.refetch()} retryPending={query.isFetching} />
 			) : ordered.length === 0 ? (
 				scope === "owned" ? (
-					<EmptyState
+					<GuideEmptyState
+						guide="docs/user/first-game-server.md"
 						level={3}
 						title="No servers yet"
 						description="Create a game server on one of your hosts."
@@ -77,7 +79,8 @@ function HostSection() {
 			) : query.isError ? (
 				<ErrorState {...describe(query.error)} onRetry={() => void query.refetch()} retryPending={query.isFetching} />
 			) : ordered.length === 0 ? (
-				<EmptyState
+				<GuideEmptyState
+					guide="docs/user/hosts.md"
 					level={3}
 					title="No hosts yet"
 					description="A host runs your game servers. Enroll the first one to get started."
