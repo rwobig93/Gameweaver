@@ -846,3 +846,81 @@ fn atomic_write_preserves_the_read_only_flag() {
     c.remove("locked.ini").unwrap();
     assert_eq!(c.kind("locked.ini").unwrap(), None);
 }
+
+/// Runs `open` on another thread and panics when it does not come back.
+#[cfg(unix)]
+fn without_waiting<T: Send + 'static>(open: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(open()));
+    result
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the open waits for another process")
+}
+
+#[cfg(unix)]
+#[test]
+fn no_open_waits_on_a_planted_fifo() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let fx = Fixture::new();
+    let fifo = fx.root.join("console.log");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("console.log", fx.root.join("latest.log")).unwrap();
+    let untrusted = |result: Result<fs::File, FsError>, rel: &str| {
+        assert!(
+            matches!(
+                &result,
+                Err(FsError::Untrusted {
+                    reason: UntrustedReason::NotRegular,
+                    ..
+                })
+            ),
+            "{rel}: {result:?}"
+        );
+    };
+    for rel in ["console.log", "latest.log"] {
+        let c = fx.confined();
+        untrusted(without_waiting(move || c.open_read(rel)), rel);
+    }
+    let c = fx.confined();
+    assert!(without_waiting(move || c.create("console.log")).is_err());
+    // With a reader at the other end the open itself would succeed.
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).unwrap())
+        .open(&fifo)
+        .unwrap();
+    let c = fx.confined();
+    untrusted(without_waiting(move || c.create("console.log")), "create");
+    drop(reader);
+    // A folder is no file either.
+    fs::create_dir(fx.root.join("folder")).unwrap();
+    untrusted(fx.confined().open_read("folder"), "folder");
+}
+
+#[test]
+fn rename_new_never_replaces_what_is_there() {
+    let fx = Fixture::new();
+    let c = fx.confined();
+    let root = |rel: &str| fx.root.join(rel);
+    fs::write(root("from"), "new").unwrap();
+    fs::write(root("to"), "old").unwrap();
+    fs::create_dir(root("folder")).unwrap();
+    for taken in ["to", "folder"] {
+        assert!(matches!(
+            c.rename_new("from", taken),
+            Err(FsError::Exists { path }) if path == taken
+        ));
+    }
+    assert_eq!(fs::read(root("to")).unwrap(), b"old");
+    c.rename_new("from", "free").unwrap();
+    assert_eq!(fs::read(root("free")).unwrap(), b"new");
+    assert!(!root("from").exists());
+}

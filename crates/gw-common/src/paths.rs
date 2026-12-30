@@ -419,15 +419,19 @@ mod confined {
             Ok(Self { root, dir })
         }
 
-        /// Opens `rel` for reading. Links inside the root are followed.
+        /// Opens the regular file `rel` for reading. Links inside the root are followed.
+        /// Anything else fails with [`FsError::Untrusted`]; the open never waits, so a planted
+        /// FIFO cannot stall the caller.
         pub fn open_read(&self, rel: &str) -> Result<File, FsError> {
             let rel = validate_relative(rel)?;
             let mut opts = OpenOptions::new();
-            opts.read(true);
-            self.dir
+            opts.read(true).nonblock(true);
+            let file = self
+                .dir
                 .open_with(&rel, &opts)
-                .map(cap_std::fs::File::into_std)
-                .map_err(|e| FsError::io(&rel, e))
+                .map_err(|e| FsError::io(&rel, e))?
+                .into_std();
+            regular(file, &rel)
         }
 
         /// Opens `rel` for reading on behalf of Woven inside a tree the game user can write.
@@ -452,8 +456,8 @@ mod confined {
             }
         }
 
-        /// Creates or truncates `rel` for writing. The parent must exist; a link at `rel` is
-        /// refused. New files get mode 0640 on Unix.
+        /// Creates or truncates `rel` for writing. The parent must exist; a link or special
+        /// file at `rel` is refused without waiting for it. New files get mode 0640 on Unix.
         pub fn create(&self, rel: &str) -> Result<File, FsError> {
             self.create_with(rel, false)
         }
@@ -466,7 +470,7 @@ mod confined {
         fn create_with(&self, rel: &str, new: bool) -> Result<File, FsError> {
             let rel = validate_relative(rel)?;
             let mut opts = OpenOptions::new();
-            opts.write(true).follow(FollowSymlinks::No);
+            opts.write(true).follow(FollowSymlinks::No).nonblock(true);
             if new {
                 opts.create_new(true);
             } else {
@@ -474,10 +478,12 @@ mod confined {
             }
             #[cfg(unix)]
             cap_std::fs::OpenOptionsExt::mode(&mut opts, NEW_FILE_MODE);
-            self.dir
+            let file = self
+                .dir
                 .open_with(&rel, &opts)
-                .map(cap_std::fs::File::into_std)
-                .map_err(|e| self.classify(&rel, e))
+                .map_err(|e| self.classify(&rel, e))?
+                .into_std();
+            regular(file, &rel)
         }
 
         /// Lets everyone who may read the regular file `rel` also run it, when nobody may run
@@ -634,6 +640,28 @@ mod confined {
                 true,
             )
             .map_err(|e| FsError::io(&from, e))
+        }
+
+        /// Renames `from` to `to`, where nothing may be yet: [`FsError::Exists`] otherwise.
+        /// Both parents must exist.
+        pub fn rename_new(&self, from: &str, to: &str) -> Result<(), FsError> {
+            let from = validate_relative(from)?;
+            let to = validate_relative(to)?;
+            let (from_parent, from_name) = split_parent(&from);
+            let (to_parent, to_name) = split_parent(&to);
+            let from_dir = self.parent_dir(from_parent, &from)?;
+            let to_dir = self.parent_dir(to_parent, &to)?;
+            rename_entry(
+                &from_dir,
+                OsStr::new(from_name),
+                &to_dir,
+                OsStr::new(to_name),
+                false,
+            )
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::AlreadyExists => FsError::Exists { path: to },
+                _ => FsError::io(&from, e),
+            })
         }
 
         /// Walks `rel` (`""` for the root) without following links and removes every link
@@ -835,6 +863,20 @@ mod confined {
         }
     }
 
+    /// `file` when it is a regular file. Reads and writes of one ignore the non-blocking flag it
+    /// was opened with.
+    fn regular(file: File, rel: &str) -> Result<File, FsError> {
+        let info = fs_meta::handle_info(&file).map_err(|e| FsError::io(rel, e))?;
+        if info.kind == EntryKind::File {
+            Ok(file)
+        } else {
+            Err(FsError::Untrusted {
+                path: rel.to_owned(),
+                reason: UntrustedReason::NotRegular,
+            })
+        }
+    }
+
     /// Opens the single component `name` of `dir` for an untrusted read and runs the checks
     /// on the open handle. The outer error is an I/O failure; the inner one a failed check.
     fn open_untrusted_entry(
@@ -972,8 +1014,7 @@ mod confined {
     }
 
     /// Renames the single component `from` of `from_dir` to `to` in `to_dir` without resolving
-    /// either path again; a link is moved as a link. Without `replace`, an existing `to` fails
-    /// (on Unix an empty directory at `to` may still be replaced).
+    /// either path again; a link is moved as a link. Without `replace`, an existing `to` fails.
     pub(crate) fn rename_entry(
         from_dir: &Dir,
         from: &OsStr,
@@ -983,7 +1024,20 @@ mod confined {
     ) -> io::Result<()> {
         #[cfg(unix)]
         {
-            if !replace && to_dir.symlink_metadata(to).is_ok() {
+            if replace {
+                return from_dir.rename(from, to_dir, to);
+            }
+            #[cfg(target_os = "linux")]
+            {
+                use rustix::fs::{RenameFlags, renameat_with};
+                use rustix::io::Errno;
+                match renameat_with(from_dir, from, to_dir, to, RenameFlags::NOREPLACE) {
+                    // The file system does not know the flag.
+                    Err(Errno::INVAL | Errno::NOSYS) => {}
+                    done => return done.map_err(io::Error::from),
+                }
+            }
+            if to_dir.symlink_metadata(to).is_ok() {
                 return Err(io::Error::from(io::ErrorKind::AlreadyExists));
             }
             from_dir.rename(from, to_dir, to)
