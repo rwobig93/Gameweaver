@@ -598,6 +598,10 @@ fn apply_items(
             continue;
         }
         let inherited_name = first.and_then(|i| res.items[i].item.friendly_name.clone());
+        let omit_when_empty = res
+            .items
+            .iter()
+            .any(|i| i.item.omit_when_empty && i.item.id() == id);
         let mut replacement = Vec::with_capacity(members.len());
         for patch in members {
             let Some(value) = &patch.value else {
@@ -619,6 +623,7 @@ fn apply_items(
                         .friendly_name
                         .clone()
                         .or_else(|| inherited_name.clone()),
+                    omit_when_empty,
                 },
                 provenance: layer,
             });

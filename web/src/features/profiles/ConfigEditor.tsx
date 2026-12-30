@@ -78,6 +78,7 @@ export function ConfigEditor({ rows, onChange, onReset, errors, readOnly = false
 															value={row.value}
 															readOnly={readOnly}
 															error={errors?.get(row.id)}
+															hint={row.omittedWhenEmpty ? "Left out while its password or limit is not set" : undefined}
 															autoComplete="off"
 															spellCheck={false}
 															onChange={(event) => onChange(row, event.target.value)}

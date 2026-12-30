@@ -23,6 +23,7 @@ pub fn item(path: &str, category: &str, key: &str, value: &str) -> RenderedItem 
         },
         value: value.to_owned(),
         duplicate_key: false,
+        remove: false,
     }
 }
 

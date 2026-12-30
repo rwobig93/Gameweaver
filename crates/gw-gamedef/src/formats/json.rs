@@ -7,6 +7,9 @@
 //!
 //! When a later item replaces a value that an earlier item sits in, a merge is refused unless the
 //! earlier item still fits into the new value, because the next apply starts from that file.
+//! An item to remove takes its member out of the object it sits in. An element of an array is only
+//! removed when an earlier item of the set has written the array: in an array that stays from one
+//! apply to the next, the same index would hit another element each time.
 //! A document nested deeper than the reader accepts is not written.
 //!
 //! The document is held as an ordered tree, so member order and numbers (`1.0`, `1e3`) of
@@ -54,6 +57,13 @@ impl Format for Json {
         for item in items {
             let id = item.id.to_string();
             let tokens = pointer_tokens(&item.id)?;
+            if item.remove {
+                let written = edits
+                    .iter()
+                    .any(|(_, upper, _): &(String, Vec<String>, Node)| is_above(upper, &tokens));
+                remove(&mut root, &tokens, written, &id)?;
+                continue;
+            }
             let value = parse_document(&item.value).map_err(|_| FormatError::Value {
                 item: id.clone(),
                 reason: "not a JSON value".to_owned(),
@@ -246,6 +256,85 @@ fn set(node: &mut Node, tokens: &[String], value: Node, id: &str) -> Result<(), 
             "a value that is not an object or array is in the way",
         )),
     }
+}
+
+fn is_above(upper: &[String], lower: &[String]) -> bool {
+    upper.len() < lower.len() && lower.starts_with(upper)
+}
+
+fn array_index(token: &str) -> Option<usize> {
+    let digits = !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| token.parse().ok()).flatten()
+}
+
+/// Takes the value at `tokens` out of `node`. `written` says that this apply has set a value
+/// above it. Nothing happens when there is no such value.
+fn remove(node: &mut Node, tokens: &[String], written: bool, id: &str) -> Result<(), FormatError> {
+    let Some((token, rest)) = tokens.split_first() else {
+        return Err(FormatError::Locator {
+            item: id.to_owned(),
+            reason: "the whole document cannot be removed".to_owned(),
+        });
+    };
+    match node {
+        Node::Object(members) if rest.is_empty() => members.retain(|(name, _)| name != token),
+        Node::Object(members) => {
+            if let Some((_, child)) = members.iter_mut().find(|(name, _)| name == token) {
+                return remove(child, rest, written, id);
+            }
+        }
+        Node::Array(elements) => {
+            let Some(index) = array_index(token).filter(|index| *index < elements.len()) else {
+                return Ok(());
+            };
+            if !rest.is_empty() {
+                return remove(&mut elements[index], rest, written, id);
+            }
+            if !written {
+                return Err(FormatError::Conflict {
+                    item: id.to_owned(),
+                    reason: ARRAY_ELEMENT.to_owned(),
+                });
+            }
+            elements.remove(index);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+const ARRAY_ELEMENT: &str =
+    "an array element can only be left out below an earlier item that sets the array";
+
+/// See [`super::unfit_omissions`].
+pub(super) fn unfit_omissions(items: &[ConfigItem]) -> Vec<Overlap> {
+    let pointers: Vec<Option<Vec<String>>> = items
+        .iter()
+        .map(|item| pointer_tokens(&item.id()).ok())
+        .collect();
+    let reason = |index: usize| {
+        let tokens = pointers[index].as_ref()?;
+        let Some(last) = tokens.last() else {
+            return Some("the whole document cannot be left out");
+        };
+        let element = last == "-" || array_index(last).is_some();
+        let set = pointers[..index]
+            .iter()
+            .flatten()
+            .any(|upper| is_above(upper, tokens));
+        (element && !set).then_some(ARRAY_ELEMENT)
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.omit_when_empty)
+        .filter_map(|(item, _)| {
+            Some(Overlap {
+                item,
+                reason: reason(item)?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Checks `text` with `serde_json` (RFC 8259, depth limited), then builds the ordered tree.

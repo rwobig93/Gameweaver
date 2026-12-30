@@ -9,6 +9,7 @@ use authz::{Who, World};
 use axum::http::{Method, StatusCode};
 use gw_db::repo::commands::CommandRepo;
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
+use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use harness::with_each_backend;
 use serde_json::{Value, json};
@@ -24,6 +25,10 @@ async fn need_admin_password(world: &World, generate: bool) {
         spec["generate"] = json!(true);
     }
     definition["values"] = json!({ "admin_password": spec });
+    set_definition(world, &definition).await;
+}
+
+async fn set_definition(world: &World, definition: &Value) {
     let db = world.db().clone();
     let profiles = SqlProfileRepo::new(db.clone());
     let mut row = profiles.default_for_game(GAME).await.unwrap().unwrap();
@@ -223,6 +228,44 @@ async fn a_password_that_is_not_generated_can_be_set_after_the_creation() {
         let typed = json!({ "value": uuid::Uuid::new_v4().simple().to_string() });
         change(&world, id, "admin_password", typed).await;
         assert_eq!(act(&world, id, "start").await.0, StatusCode::ACCEPTED);
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_cannot_take_a_setting_out_gets_no_empty_one() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let server = world.entities.server_own.clone();
+        let mut definition = default_definition();
+        definition["resources"][0]["items"] = json!([{
+            "category": "Server", "key": "Admin", "value": "{{gw.admin_password}}",
+            "omit_when_empty": true,
+        }]);
+        set_definition(&world, &definition).await;
+
+        let (status, refused) = act(&world, &server, "start").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "woven_too_old");
+        let typed = json!({ "value": uuid::Uuid::new_v4().simple().to_string() });
+        change(&world, &server, "admin_password", typed).await;
+        let (status, body) = act(&world, &server, "start").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "nothing to take out: {body}");
+
+        let hosts = SqlHostRepo::new(world.db().clone());
+        let hello = HostHello {
+            os: "linux",
+            arch: "x86_64",
+            woven_version: "0.3.0",
+            failed_versions: "[]",
+            capabilities: r#"["config_remove"]"#,
+        };
+        let host = &world.entities.host_own;
+        hosts.set_hello(host, &hello).await.unwrap();
+        change(&world, &server, "admin_password", json!({ "value": null })).await;
+        let (status, body) = act(&world, &server, "restart").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
         world.app.state.shutdown.cancel();
     })
     .await;

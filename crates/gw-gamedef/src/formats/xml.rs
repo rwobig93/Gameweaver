@@ -59,6 +59,7 @@ impl Format for Xml {
         items: &[RenderedItem],
         mode: Mode,
     ) -> Result<String, FormatError> {
+        super::refuse_removals(items, "XML")?;
         let existing = prepare(existing, items, mode)?;
         let (bom, body) = match existing.strip_prefix('\u{feff}') {
             Some(rest) => (true, rest),

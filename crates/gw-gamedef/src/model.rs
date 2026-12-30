@@ -369,6 +369,10 @@ pub struct ConfigItem {
     /// Display name in the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friendly_name: Option<String>,
+    /// Keep the item out of the file while a password or limit in its value is unset or empty.
+    /// INI and JSON only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub omit_when_empty: bool,
 }
 
 impl ConfigItem {
@@ -475,6 +479,9 @@ pub struct LaunchOption {
     /// Display name in the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friendly_name: Option<String>,
+    /// Leave the arguments out while a password or limit in them is unset or empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub omit_when_empty: bool,
 }
 
 /// How a server is asked to stop before it is killed.

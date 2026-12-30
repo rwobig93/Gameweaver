@@ -944,6 +944,7 @@ fn item(path: &str, category: &str, key: &str, value: &str) -> gw_gamedef::Rende
         },
         value: value.to_owned(),
         duplicate_key: false,
+        remove: false,
     }
 }
 

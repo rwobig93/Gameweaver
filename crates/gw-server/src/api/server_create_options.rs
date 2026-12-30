@@ -178,6 +178,7 @@ const MEMORY_MB: (i64, i64) = (64, 1_048_576);
 
 fn settings_of(definition: &Definition) -> Vec<SettingOption> {
     let used = |p: Placeholder| definition.uses(p);
+    let needed = |p: Placeholder| definition.needs(p);
     let mut out = Vec::new();
     if used(Placeholder::MaxPlayers) {
         out.push(SettingOption {
@@ -187,7 +188,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             min: MAX_PLAYERS.0,
             max: MAX_PLAYERS.1,
             default: 20,
-            required: true,
+            required: needed(Placeholder::MaxPlayers),
             advanced: false,
         });
     }
@@ -199,7 +200,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             min: MEMORY_MB.0,
             max: MEMORY_MB.1,
             default: 2048,
-            required: true,
+            required: needed(Placeholder::MemoryMax),
             advanced: false,
         });
     }
@@ -211,7 +212,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             min: MEMORY_MB.0,
             max: MEMORY_MB.1,
             default: 1024,
-            required: true,
+            required: needed(Placeholder::MemoryMin),
             advanced: false,
         });
     }

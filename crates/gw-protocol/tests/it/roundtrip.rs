@@ -1341,6 +1341,7 @@ fn config_edit_items_round_trip_and_are_sensitive_fields() {
                         key: "K".into(),
                         value: Sensitive::new("v".into()),
                         duplicate_key: false,
+                        remove: true,
                     }],
                     max_bytes: Some(1024),
                     restart_required: true,

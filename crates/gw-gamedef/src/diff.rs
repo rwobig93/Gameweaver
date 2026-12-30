@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::launch::launch_order;
 use crate::model::{
-    Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep, Os, PortRole, ProfileOverlay,
-    ProgramPatch, QueryProtocol, QuerySpec, ReadinessPatch, Resource, ResourceFile, ResourcePatch,
-    StepDefinition, StopPatch,
+    ConfigItem, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep, Os, PortRole,
+    ProfileOverlay, ProgramPatch, QueryProtocol, QuerySpec, ReadinessPatch, Resource, ResourceFile,
+    ResourcePatch, StepDefinition, StopPatch,
 };
 use crate::resolve::resolve;
 
@@ -255,6 +255,23 @@ fn resource_patch(
 
     let mut items = Vec::new();
     if old.content == new.content {
+        let omits = |resource: &Resource, id: &ItemId| {
+            let mut items = resource.items.iter();
+            items.any(|i| i.omit_when_empty && i.id() == *id)
+        };
+        for id in new
+            .items
+            .iter()
+            .map(ConfigItem::id)
+            .collect::<BTreeSet<_>>()
+        {
+            if omits(old, &id) != omits(new, &id) {
+                lost.push(Difference::new(
+                    format!("resources.{}.items", new.key),
+                    format!("the game decides whether `{id}` is left out while its value is empty"),
+                ));
+            }
+        }
         let before: BTreeMap<_, _> = groups(items_as_patches(old)).into_iter().collect();
         let after = groups(items_as_patches(new));
         let present: BTreeSet<ItemId> = after.iter().map(|(id, _)| id.clone()).collect();

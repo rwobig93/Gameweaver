@@ -401,6 +401,7 @@ impl Woven {
             capabilities: vec![
                 capability::CONSOLE_STEPS.to_owned(),
                 capability::START_PROFILE.to_owned(),
+                capability::CONFIG_REMOVE.to_owned(),
             ],
             update_outcome,
             failed_versions,

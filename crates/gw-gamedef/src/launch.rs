@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::model::{Definition, Interpreter, LaunchStep, Os};
+use crate::model::{Definition, Interpreter, LaunchOption, LaunchStep, Os};
 use crate::placeholders::{Escape, Placeholder, PlaceholderValues, RenderError, Template};
 use crate::validate::{ValidationErrors, arg_escape, validate_definition, validate_relative_path};
 
@@ -241,7 +241,10 @@ fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCom
         }
     };
     render_list("args", &step.args, escape, &mut args)?;
-    for option in step.options.iter().filter(|o| o.enabled) {
+    let left_out = |option: &LaunchOption| {
+        option.omit_when_empty && option.args.iter().any(|a| a.lacks_user_value(values))
+    };
+    for option in step.options.iter().filter(|o| o.enabled && !left_out(o)) {
         render_list(
             &format!("options.{}.args", option.key),
             &option.args,

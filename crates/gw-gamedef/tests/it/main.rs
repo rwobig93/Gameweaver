@@ -9,6 +9,7 @@ mod fuzz_corpus;
 mod hostile_definitions;
 mod launch_steps;
 mod minecraft;
+mod omit_when_empty;
 mod placeholders;
 mod prop_definitions;
 mod prop_formats;

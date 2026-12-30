@@ -16,6 +16,7 @@ fn rendered(path: String, category: String, key: String, value: String, dup: boo
         },
         value,
         duplicate_key: dup,
+        remove: false,
     }
 }
 

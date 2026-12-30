@@ -118,10 +118,9 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 				inputMode="numeric"
 				autoComplete="off"
 				value={values[key]}
-				placeholder={setting.required ? undefined : String(setting.default)}
 				required={setting.required}
 				error={errors[key]}
-				hint={`Between ${setting.min} and ${setting.max}`}
+				hint={`Between ${setting.min} and ${setting.max}${setting.required ? "" : ". Leave empty for none"}`}
 				onChange={(event) => change({ [key]: event.target.value })}
 				onBlur={() => blur(key)}
 			/>
@@ -300,7 +299,7 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 					),
 					row("Host", hostName, "host"),
 					row("Profile", profileName, "settings"),
-					...settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || `${setting.default} (suggested)`, "settings")),
+					...settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || "None", "settings")),
 					row("Name", values.name.trim(), "access"),
 					row("Join password", values.password ? "Set" : unset("password"), "access"),
 					row("Admin password", values.adminPassword ? "Set" : unset("admin_password"), "access"),

@@ -547,6 +547,7 @@ impl LegacyConverter {
                 value,
                 duplicate_key: item.duplicate_key,
                 friendly_name: (!friendly.is_empty()).then(|| friendly.to_owned()),
+                omit_when_empty: false,
             });
         }
         out

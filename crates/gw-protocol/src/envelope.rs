@@ -71,6 +71,9 @@ pub mod capability {
     /// start and answer with [`crate::event::ResultData::ProfileHeld`]. A Woven without it
     /// starts what it has and answers without data.
     pub const START_PROFILE: &str = "start_profile";
+    /// `config_apply` honors the `remove` field of an item. A Woven without it would write an
+    /// empty value where the item has to go.
+    pub const CONFIG_REMOVE: &str = "config_remove";
 }
 
 /// Woven's opening message.

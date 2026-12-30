@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { MdAdd, MdDelete, MdEdit } from "react-icons/md";
 import { Section, Stack } from "@/components/layout";
 import {
@@ -216,13 +216,15 @@ export function StartupOptions({ steps, overlay, onToggle, readOnly = false }: S
 				<CheckboxGroup key={step.key} label={`${step.key} options`}>
 					{(step.options ?? []).length === 0 ? <Text tone="muted">No options</Text> : null}
 					{(step.options ?? []).map((option) => (
-						<Switch
-							key={option.key}
-							label={option.friendly_name?.trim() || option.key}
-							disabled={readOnly}
-							checked={DefinitionEdit.optionState(overlay, step.key, option.key) ?? option.enabled ?? false}
-							onCheckedChange={(enabled) => onToggle(step.key, option.key, enabled)}
-						/>
+						<Fragment key={option.key}>
+							<Switch
+								label={option.friendly_name?.trim() || option.key}
+								disabled={readOnly}
+								checked={DefinitionEdit.optionState(overlay, step.key, option.key) ?? option.enabled ?? false}
+								onCheckedChange={(enabled) => onToggle(step.key, option.key, enabled)}
+							/>
+							{option.omit_when_empty ? <Text tone="muted">Left out while its password or limit is not set</Text> : null}
+						</Fragment>
 					))}
 				</CheckboxGroup>
 			))}

@@ -134,6 +134,7 @@ impl Format for Raw {
         items: &[RenderedItem],
         mode: Mode,
     ) -> Result<String, FormatError> {
+        super::refuse_removals(items, "raw")?;
         let existing = prepare(existing, items, mode)?;
 
         let mut whole: Option<&str> = None;

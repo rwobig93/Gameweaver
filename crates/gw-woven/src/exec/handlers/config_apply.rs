@@ -299,6 +299,7 @@ fn render_edit(
             },
             value: i.value.expose().clone(),
             duplicate_key: i.duplicate_key,
+            remove: i.remove,
         })
         .collect();
     let existing = match (mode, existing) {

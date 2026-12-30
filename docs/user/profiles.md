@@ -38,6 +38,8 @@ The **Startup** tab lists the processes in start order
 - On the default profile: drag a step, or use **Move up** and **Move down**. Add one with **Add launch step**
 - On a shared profile: switch each step's options on or off
 
+Some settings and options say **Left out while its password or limit is not set**. The game gets them only when the server has that password or limit
+
 A game can have up to 4 steps per operating system. They stop in reverse order
 
 ## Edit files and JSON

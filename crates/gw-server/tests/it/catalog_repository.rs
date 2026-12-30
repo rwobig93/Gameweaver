@@ -519,6 +519,24 @@ fn needed_values_are_checked_and_need_a_newer_woven() {
 }
 
 #[test]
+fn an_option_left_out_while_empty_needs_a_newer_woven() {
+    let catalog = |argument: &str| {
+        Catalog::with(|e| {
+            e["definition"]["launch"][0]["options"] = json!([{
+                "key": "join", "enabled": true, "omit_when_empty": true, "args": [argument],
+            }]);
+        })
+    };
+    let used = catalog("{{gw.password}}");
+    assert_eq!(used.findings(), Vec::<String>::new());
+    assert_eq!(
+        lowest_versions(&used),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+    assert_finding(&catalog("-x").findings(), ENTRY, "omit_when_empty");
+}
+
+#[test]
 fn an_archive_folder_is_checked_and_needs_a_newer_woven() {
     let catalog = |folder: &str| {
         Catalog::with(|e| e["definition"]["archive_folder"] = json!({"linux": folder}))

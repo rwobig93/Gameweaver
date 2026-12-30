@@ -80,7 +80,7 @@ impl ServerLimits {
         Ok(())
     }
 
-    /// The limits `definition` uses and this set does not hold, by field name.
+    /// The limits `definition` needs and this set does not hold, by field name.
     pub fn missing(&self, definition: &Definition) -> Vec<&'static str> {
         [
             (Placeholder::MaxPlayers, "max_players", self.max_players),
@@ -88,12 +88,12 @@ impl ServerLimits {
             (Placeholder::MemoryMax, "memory_max_mb", self.memory_max_mb),
         ]
         .into_iter()
-        .filter(|(placeholder, _, value)| value.is_none() && definition.uses(*placeholder))
+        .filter(|(placeholder, _, value)| value.is_none() && definition.needs(*placeholder))
         .map(|(_, name, _)| name)
         .collect()
     }
 
-    /// Refuses a set that lacks a limit `definition` uses.
+    /// Refuses a set that lacks a limit `definition` needs.
     pub fn require(&self, definition: &Definition) -> Result<(), ApiError> {
         let missing = self.missing(definition);
         if missing.is_empty() {

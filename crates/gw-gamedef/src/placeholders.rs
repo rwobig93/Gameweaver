@@ -800,6 +800,8 @@ pub struct RenderedItem {
     pub value: String,
     /// The key may repeat.
     pub duplicate_key: bool,
+    /// Take the item out of the file; `value` is empty.
+    pub remove: bool,
 }
 
 impl fmt::Debug for RenderedItem {
@@ -809,11 +811,13 @@ impl fmt::Debug for RenderedItem {
             .field("id", &self.id)
             .field("value", &"<redacted>")
             .field("duplicate_key", &self.duplicate_key)
+            .field("remove", &self.remove)
             .finish()
     }
 }
 
-/// Renders every item of a resource with the escaping for its content type.
+/// Renders every item of a resource with the escaping for its content type. An item that is left
+/// out while its value is empty comes back as one to remove.
 pub fn render_resource(
     resource: &Resource,
     values: &PlaceholderValues,
@@ -829,18 +833,23 @@ pub fn render_resource(
         .iter()
         .map(|item| {
             let id = item.id();
-            let value = item
-                .value
-                .render(values, escape)
-                .map_err(|e| RenderError::Item {
-                    resource: resource.key.clone(),
-                    item: id.to_string(),
-                    source: Box::new(e),
-                })?;
+            let remove = item.omit_when_empty && item.value.lacks_user_value(values);
+            let value = if remove {
+                String::new()
+            } else {
+                item.value
+                    .render(values, escape)
+                    .map_err(|e| RenderError::Item {
+                        resource: resource.key.clone(),
+                        item: id.to_string(),
+                        source: Box::new(e),
+                    })?
+            };
             Ok(RenderedItem {
                 id,
                 value,
                 duplicate_key: item.duplicate_key,
+                remove,
             })
         })
         .collect()

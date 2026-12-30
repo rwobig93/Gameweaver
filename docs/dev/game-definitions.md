@@ -35,7 +35,7 @@ A definition has:
 - `values` - optional map of the values the game cannot start without, see [Values the game needs](#values-the-game-needs). Overlays cannot change it.
 - `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`).
 
-Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key` and `friendly_name`. Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
+Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key`, `friendly_name` and `omit_when_empty` (see [Settings left out while empty](#settings-left-out-while-empty)). Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
 
 The original `VisualBasic`, `Lua` and `Python` content types are dropped because no allowlisted interpreter runs them. `shell` is added for `.sh` scripts. When importing original definitions, map those types to `raw` on non-script resources and report them on script resources. The original per-resource `Startup`, `StartupPriority` and `Args` fields move to launch steps, and the macOS path is dropped.
 
@@ -143,6 +143,22 @@ A template with an unset password renders with empty text. For some games that i
 - A required password cannot be cleared
 - Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
 - `values` counts for `definition_hash` when there are any. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
+
+## Settings left out while empty
+
+`"omit_when_empty": true` on a config item or a launch option leaves it out while a password or limit in it is unset or empty. Without the mark an empty password renders as empty text, for example `-password ""`.
+
+```json
+{ "path": "/userGroups/1", "value": "{\"name\":\"Admin\",\"password\":\"{{gw.admin_password}}\"}", "omit_when_empty": true }
+```
+
+- An argument needs a launch option for it: `{ "key": "join", "enabled": true, "omit_when_empty": true, "args": ["-password", "{{gw.password}}"] }`. All arguments of the option go together
+- Items work in INI and JSON files only. When the file stays (`load_existing`), the item is taken out of it: an INI key with all its lines, an INI tuple sub-key, or a JSON member. Of an INI key that repeats, only the marked lines go
+- A JSON array element needs an earlier item that sets the whole array. In an array that stays from one apply to the next, the same index would take out another element each time
+- The value must hold a password, `max_players`, `memory_min` or `memory_max`. Everything else is always there
+- A limit that is only used in such places may stay unset when a server is created
+- Profiles cannot set the mark. An item whose value a profile changes keeps it
+- The server marks such items with `remove` in `config_apply`, only for a Woven that announces `config_remove`. Other hosts get 409 `woven_too_old` while a value is empty. An entry with the mark needs Woven 0.3.0
 
 ## Launch rules
 

@@ -14,6 +14,8 @@
 //! | JSON | `path` is an RFC 6901 pointer, `key` an optional final member name appended to it |
 //! | Raw | `path` is `line:N`, `insert:N`, `delete:N` or `content`; see [`raw`] |
 //!
+//! An item with `remove` is taken out of an INI or JSON file; what is not there stays that way.
+//!
 //! Item values are the fragments [`crate::render_resource`] produces: INI and raw text as is,
 //! a JSON value, or entity-escaped XML character data that is written without escaping again.
 
@@ -144,6 +146,36 @@ pub fn overlaps(content: ContentType, items: &[ConfigItem]) -> Vec<Overlap> {
         ContentType::Json => json::overlaps(items),
         ContentType::Xml => xml::overlaps(items),
         _ => Vec::new(),
+    }
+}
+
+/// The items marked `omit_when_empty` that a file of type `content` cannot be without, or that a
+/// second apply would take out again and with them something else.
+pub fn unfit_omissions(content: ContentType, items: &[ConfigItem]) -> Vec<Overlap> {
+    let marked = items.iter().enumerate().filter(|(_, i)| i.omit_when_empty);
+    match content {
+        ContentType::Ini => Vec::new(),
+        ContentType::Json => json::unfit_omissions(items),
+        _ => marked
+            .map(|(item, _)| Overlap {
+                item,
+                reason: "only an item of an INI or JSON file can be left out".to_owned(),
+            })
+            .collect(),
+    }
+}
+
+/// Refuses items to remove, for the formats that have no way to.
+pub(crate) fn refuse_removals(
+    items: &[RenderedItem],
+    format: &'static str,
+) -> Result<(), FormatError> {
+    match items.iter().find(|i| i.remove) {
+        None => Ok(()),
+        Some(item) => Err(FormatError::Locator {
+            item: item.id.to_string(),
+            reason: format!("an item of a {format} file cannot be removed"),
+        }),
     }
 }
 

@@ -1,8 +1,8 @@
 use gw_gamedef::formats::{self, Mode};
 use gw_gamedef::{ContentType, ItemId, RenderedItem};
 
-/// The first byte picks the format, the rest is split on NUL into the existing file, then the
-/// locator, key and value of one item.
+/// The first byte picks the format and whether the item is set or taken out. The rest is split on
+/// NUL into the existing file, then the locator, key and value of one item.
 pub fn check(data: &[u8]) {
     let Some((&selector, rest)) = data.split_first() else {
         return;
@@ -26,6 +26,7 @@ pub fn check(data: &[u8]) {
         },
         value: parts.next().unwrap_or_default().to_owned(),
         duplicate_key: selector & 0x80 != 0,
+        remove: selector & 0x40 != 0,
     };
     // A `-` step appends to an array on every apply by design (docs/dev/game-definitions.md), so
     // only the first apply is checked, for panics.

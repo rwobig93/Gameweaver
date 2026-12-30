@@ -26,6 +26,7 @@ fn config_item(path: &str, category: &str, key: &str, value: &str) -> ConfigItem
         value: Template::parse(value).unwrap(),
         duplicate_key: false,
         friendly_name: None,
+        omit_when_empty: false,
     }
 }
 

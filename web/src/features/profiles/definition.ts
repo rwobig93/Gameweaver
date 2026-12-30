@@ -25,6 +25,7 @@ export interface ConfigItem {
 	value: string;
 	duplicate_key?: boolean;
 	friendly_name?: string | null;
+	omit_when_empty?: boolean;
 }
 
 export interface Resource {
@@ -43,6 +44,7 @@ export interface LaunchOption {
 	args: string[];
 	enabled?: boolean;
 	friendly_name?: string | null;
+	omit_when_empty?: boolean;
 }
 
 export interface LaunchStep {
@@ -139,6 +141,8 @@ export interface ConfigRow {
 	provenance: Layer;
 	/** The row's value comes from this profile's own layer and can be reset to the inherited one. */
 	resettable: boolean;
+	/** The item stays out of the file while a password or limit in it is not set. */
+	omittedWhenEmpty?: boolean;
 }
 
 const SEPARATOR = "\u0000";
@@ -186,6 +190,7 @@ export const DefinitionEdit = {
 				value: item.value,
 				provenance: "game_default" as const,
 				resettable: false,
+				...(item.omit_when_empty ? { omittedWhenEmpty: true } : {}),
 			})),
 		);
 	},
@@ -209,6 +214,7 @@ export const DefinitionEdit = {
 						value: patched ? (patch.value ?? item.value) : item.value,
 						provenance: patched ? ("shared_profile" as const) : provenance,
 						resettable: patched || provenance === "shared_profile",
+						...(item.omit_when_empty ? { omittedWhenEmpty: true } : {}),
 					};
 				}),
 			);

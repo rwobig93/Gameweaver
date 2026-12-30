@@ -66,6 +66,7 @@ struct Group {
     category: String,
     key: String,
     sub: String,
+    /// The values to write; none takes the key or sub-key out of the file.
     values: Vec<String>,
     duplicate: bool,
 }
@@ -123,14 +124,19 @@ fn groups(items: &[RenderedItem]) -> Result<Vec<Group>, FormatError> {
         match found {
             Some(group) => {
                 group.duplicate |= item.duplicate_key;
-                group.values.push(item.value.clone());
+                if !item.remove {
+                    group.values.push(item.value.clone());
+                }
             }
             None => out.push(Group {
                 id,
                 category: category.to_owned(),
                 key: key.to_owned(),
                 sub: sub.to_owned(),
-                values: vec![item.value.clone()],
+                values: (!item.remove)
+                    .then(|| item.value.clone())
+                    .into_iter()
+                    .collect(),
                 duplicate: item.duplicate_key,
             }),
         }
@@ -313,6 +319,10 @@ impl Doc {
 
     fn apply_group(&mut self, group: &Group) -> Result<(), FormatError> {
         let positions = self.pairs(&group.category, &group.key);
+        if group.values.is_empty() {
+            self.remove_group(group, &positions);
+            return Ok(());
+        }
         if !group.sub.is_empty() {
             return self.apply_sub(group, &positions);
         }
@@ -346,6 +356,30 @@ impl Doc {
             set_value(&mut self.lines[at], merged.as_deref().unwrap_or(value));
         }
         Ok(())
+    }
+
+    fn remove_group(&mut self, group: &Group, positions: &[usize]) {
+        if group.sub.is_empty() {
+            for at in positions.iter().rev() {
+                self.lines.remove(*at);
+            }
+            return;
+        }
+        for at in positions {
+            let old = current_value(&self.lines[*at].text).unwrap_or_default();
+            let Some(mut entries) = parse_tuple(old) else {
+                continue;
+            };
+            let before = entries.len();
+            entries.retain(|entry| {
+                entry_split(entry)
+                    .is_none_or(|split| !entry[..split].trim().eq_ignore_ascii_case(&group.sub))
+            });
+            if entries.len() < before {
+                let rendered = render_tuple(&entries);
+                set_value(&mut self.lines[*at], &rendered);
+            }
+        }
     }
 
     fn apply_duplicates(&mut self, group: &Group, positions: &[usize]) {

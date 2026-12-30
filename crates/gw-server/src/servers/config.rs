@@ -248,7 +248,7 @@ impl ConfigBuilder {
                 continue;
             } else {
                 let skipped_before = plan.skipped.len();
-                let items = Self::render(&resource, values, &mut plan.skipped)?;
+                let mut items = Self::render(&resource, values, &mut plan.skipped)?;
                 if !resource.load_existing && plan.skipped.len() > skipped_before {
                     // An overwrite replaces the whole file; with items missing it would
                     // write a partial file, so the file stays as it is.
@@ -261,6 +261,10 @@ impl ConfigBuilder {
                 if items.is_empty() {
                     // Everything was left out; an overwrite of nothing would empty the file.
                     continue;
+                }
+                if !resource.load_existing {
+                    // An overwrite starts from nothing, so there is nothing to take out.
+                    items.retain(|item| !item.remove);
                 }
                 items
             };
@@ -325,6 +329,7 @@ impl ConfigBuilder {
                 key: item.id.key,
                 value: Sensitive::new(item.value),
                 duplicate_key: item.duplicate_key,
+                remove: item.remove,
             })
             .collect())
     }
@@ -407,6 +412,32 @@ mod tests {
             }]
         );
         assert!(!format!("{plan:?}").contains("pw1"));
+    }
+
+    #[test]
+    fn an_item_without_its_password_is_taken_out_of_a_file_that_stays() {
+        let plan_of = |load_existing: bool| {
+            let json = serde_json::json!({
+                "schema_version": 1,
+                "resources": [{
+                    "key": "ini", "kind": "config_file", "content": "ini", "path_linux": "a.ini",
+                    "load_existing": load_existing,
+                    "items": [{ "key": "a", "value": "{{gw.password}}", "omit_when_empty": true }]
+                }]
+            });
+            let definition = Definition::from_json(&json.to_string()).expect("definition");
+            let overlay = ProfileOverlay::default();
+            let values = PlaceholderValues::new().with_password("");
+            let resolved = resolve(&definition, None, &overlay);
+            ConfigBuilder::plan(&resolved, Os::Linux, &values, 4096).expect("plan")
+        };
+        let merged = plan_of(true);
+        let items = &merged.files[0].edit.as_ref().expect("edit").items;
+        assert!(items[0].remove && items[0].value.expose().is_empty());
+        assert_eq!(merged.skipped, []);
+        // The file is written from nothing, so an older Woven writes it as well.
+        let whole = plan_of(false);
+        assert_eq!(whole.files[0].edit.as_ref().expect("edit").items, []);
     }
 
     #[test]

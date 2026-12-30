@@ -27,6 +27,7 @@ use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError};
 use gw_gamedef::ProfileOverlay;
 use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
+use gw_protocol::envelope::capability;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use uuid::Uuid;
@@ -1034,6 +1035,22 @@ impl ServerService {
                 placeholder = item.placeholder,
                 "a config item has no value and is left out"
             );
+        }
+        let removes = |file: &ConfigFile| {
+            let edit = file.edit.as_ref();
+            edit.is_some_and(|e| e.items.iter().any(|item| item.remove))
+        };
+        if files.iter().any(removes)
+            && !self
+                .announces(&row.host_id, capability::CONFIG_REMOVE)
+                .await?
+        {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "woven_too_old",
+                "the game's configuration leaves settings out while their value is empty and the \
+                 host's Woven cannot do that; update the host first",
+            ));
         }
         Ok(files)
     }

@@ -19,6 +19,7 @@ fn item(category: &str, key: &str, value: &str) -> ConfigEditItem {
         key: key.into(),
         value: Sensitive::new(value.into()),
         duplicate_key: false,
+        remove: false,
     }
 }
 
@@ -243,6 +244,18 @@ fn unmergeable_files_are_reported_and_left_untouched() {
     let err = apply(&root, &[json]).unwrap_err();
     assert_eq!(err.code, "config_invalid");
     assert_eq!(read(&dir, "a.json"), "{ broken");
+}
+
+#[test]
+fn an_item_to_remove_leaves_the_file() {
+    let (dir, root) = root();
+    std::fs::write(dir.path().join("a.ini"), "[S]\nA=1\nB=2\n").unwrap();
+    let gone = ConfigEditItem {
+        remove: true,
+        ..item("S", "A", "")
+    };
+    apply(&root, &[ini("a.ini", vec![gone])]).unwrap();
+    assert_eq!(read(&dir, "a.ini"), "[S]\nB=2\n");
 }
 
 #[test]

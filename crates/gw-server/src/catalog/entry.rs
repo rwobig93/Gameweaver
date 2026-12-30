@@ -91,6 +91,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // Items and options left out while their value is empty.
+    Feature {
+        used: |entry| entry.parsed().is_some_and(|d| d.omits_when_empty()),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // Values the game cannot start without.
     Feature {
         used: |entry| entry.parsed().is_some_and(|d| !d.values.is_empty()),

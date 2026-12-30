@@ -737,6 +737,8 @@ fn check_stop_patch(c: &mut Collector, stop: &StopPatch) {
     }
 }
 
+const NOTHING_TO_LEAVE_EMPTY: &str = "needs a password or limit in the value that can be empty";
+
 fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
     c.key(&format!("{loc}.key"), &res.key);
     check_paths(
@@ -774,6 +776,13 @@ fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
         if let Some(escape) = escape {
             c.template(&format!("{item_loc}.value"), &item.value, escape);
         }
+        if item.omit_when_empty && !item.value.has_user_value() {
+            c.push(
+                format!("{item_loc}.omit_when_empty"),
+                IssueCode::InvalidValue,
+                NOTHING_TO_LEAVE_EMPTY,
+            );
+        }
         let entry = groups.entry(item.id()).or_insert((0, true));
         entry.0 += 1;
         entry.1 &= item.duplicate_key;
@@ -786,6 +795,13 @@ fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
                 format!("item `{id}` repeats without duplicate_key on every entry"),
             );
         }
+    }
+    for unfit in formats::unfit_omissions(res.content, &res.items) {
+        c.push(
+            format!("{loc}.items[{}].omit_when_empty", unfit.item),
+            IssueCode::InvalidValue,
+            unfit.reason,
+        );
     }
     // Woven validates the stored definition before every start, so a set that only the next
     // config apply refuses must not become an error here.
@@ -1043,6 +1059,13 @@ fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
                 c.text(&format!("{oloc}.friendly_name"), name, MAX_KEY_BYTES);
             }
             check_args(c, &format!("{oloc}.args"), &option.args, escape);
+            if option.omit_when_empty && !option.args.iter().any(Template::has_user_value) {
+                c.push(
+                    format!("{oloc}.omit_when_empty"),
+                    IssueCode::InvalidValue,
+                    NOTHING_TO_LEAVE_EMPTY,
+                );
+            }
         }
     }
     if c.count(&format!("{loc}.env"), step.env.len(), MAX_ENV) {

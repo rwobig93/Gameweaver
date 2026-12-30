@@ -338,13 +338,9 @@ impl ServerService {
         effective: EffectiveConfig,
     ) -> Result<HostState, ApiError> {
         let host = self.host(&row.host_id).await?;
-        let capabilities = SqlHostRepo::new(self.db.clone())
-            .telemetry(&row.host_id)
-            .await
-            .map_err(ApiError::internal)?
-            .capabilities;
-        let takes_profiles = serde_json::from_str::<Vec<String>>(&capabilities)
-            .is_ok_and(|all| all.iter().any(|c| c == capability::START_PROFILE));
+        let takes_profiles = self
+            .announces(&row.host_id, capability::START_PROFILE)
+            .await?;
         Ok(HostState {
             os: host_os(&host.os),
             starts_whole: takes_profiles && self.woven_wanted(&row.game_id, &host).await?.is_none(),
@@ -358,6 +354,16 @@ impl ServerService {
                 .await
                 .map_err(ApiError::internal)?,
         })
+    }
+
+    /// Whether the Woven of `host` announced `name` when it last connected.
+    pub(super) async fn announces(&self, host: &str, name: &str) -> Result<bool, ApiError> {
+        let telemetry = SqlHostRepo::new(self.db.clone())
+            .telemetry(host)
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(serde_json::from_str::<Vec<String>>(&telemetry.capabilities)
+            .is_ok_and(|all| all.iter().any(|c| c == name)))
     }
 
     /// The Woven version the entry of `game` needs when `host` has an older one. A host that

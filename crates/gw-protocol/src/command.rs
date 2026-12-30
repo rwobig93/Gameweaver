@@ -635,6 +635,10 @@ pub struct ConfigEditItem {
     /// The key may repeat.
     #[serde(default)]
     pub duplicate_key: bool,
+    /// Take the item out of the file; `value` is empty. Only for a Woven that announces
+    /// [`crate::envelope::capability::CONFIG_REMOVE`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove: bool,
 }
 
 /// Which log a `LogFetch` reads.
