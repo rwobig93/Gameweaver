@@ -66,8 +66,9 @@ web:build:
   variables:
     PREFLIGHT_TOOLS: "rust cargo zig cargo-zigbuild cargo-auditable git"
     RUST_COMPONENTS: ""
-    # The runner shares memory between jobs.
-    CARGO_BUILD_JOBS: "4"
+    # The runner shares memory between jobs and both targets can share one runner host: go back to
+    # 4 when a job is killed for memory.
+    CARGO_BUILD_JOBS: "8"
   artifacts:
     name: dist-$TARGET
     paths:
@@ -136,8 +137,6 @@ build:linux-release:
     # Default update check URL (release.yml); release:assemble checks every release gw-server for
     # it and for the fallback, which only the main rule sets.
     GW_UPDATE_MANIFEST_URL: $GW_RELEASE_MANIFEST_URL
-    # Thin LTO links need far less memory than fat LTO; both targets can share one runner host.
-    CARGO_BUILD_JOBS: "8"
   parallel:
     matrix:
       - TARGET: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]

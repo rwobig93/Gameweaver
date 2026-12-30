@@ -58,15 +58,17 @@ Every pipeline that gates a merge or a release (merge request, `develop` push, `
 
 | Pipeline | Longest chain | Wall clock |
 | --- | --- | --- |
-| Merge request | `test:rust` (build, doc tests, SQLite and PostgreSQL runs); the Windows jobs finish earlier | 714 s measured (pipeline 1566) |
+| Merge request | `test:rust` (build, doc tests, SQLite and PostgreSQL runs); the Windows jobs finish earlier | 714 to 1153 s measured (pipelines 1566, 1656, 1723 and 1727) |
 | Merge request that changes a build input | `test:rust` beside `web:build` and `build:linux-smoke` | est. 15 to 18 min |
-| `develop` push | `web:build`, `build:linux`, the Woven packages and bundle, wave 2, `release:assemble`, `release:snapshot` | 1834 s measured (pipeline 1567); est. 27 min on a cold cache, 20 min on a warm one |
-| `main` push and release dry run | `build:linux-release` and `build:windows` (`dist` profile, no cache), packaging, signing, publishing | not measured since `dist` moved to thin LTO |
+| `develop` push | `web:build`, `build:linux`, the Woven packages and bundle, wave 2, `release:assemble`, `release:snapshot` | 1504 to 1898 s measured (pipelines 1567, 1602 and 1657) |
+| `main` push and release dry run | `build:linux-release` and `build:windows` (`dist` profile, no cache), packaging, signing, publishing | `main`: 1758 s measured (pipeline 1619), 3769 s when a Windows build waited 1748 s for a runner (1651). Dry run: 2130 s (1611) |
+
+Merge requests stay inside the budget. `develop`, `main` and the dry run do not: they run 5 to 16 minutes over when nothing waits for a runner. The release builds use no cache by design, and the rest of the gap is below.
 
 Where the time goes:
 
 - `gw-server` compiles alone for 7 to 8 minutes in every Linux build and is the largest step of `test:rust`; splitting the crate is in the backlog
-- Runner caches are local to each host and concurrent slot, so most `build:linux` jobs start with an empty `target/` (998 to 1164 s cold, 723 s warm). A cache that every slot shares would fix it, which is a runner change
+- Runner caches are local to each host and concurrent slot, so most `build:linux` jobs start with an empty `target/` (998 to 1164 s cold, 723 s warm). The caches stay local, so cold builds are part of the gap
 - `release:snapshot` uploads about 1.5 GB at about 13 MB/s; every server package carries the 115 MB Woven bundle
 
 What keeps pipelines inside the budget:
@@ -81,7 +83,7 @@ What keeps pipelines inside the budget:
 | NSIS | `package-nsis.sh` builds both architectures' setups at once |
 | Windows release builds first | On `main` and in the dry run, `lint:rust-windows` and `test:rust-windows` start after both `build:windows` jobs (`rules:needs`), so the release builds do not queue behind them for the two Windows runners (one build queued 1748 s in pipeline 1651). The gain is not measured |
 
-Build job counts: `build:linux` keeps `CARGO_BUILD_JOBS=4` (peak 4356 to 5278 MiB, and both targets can share one 15.5 GB host). Trying 8 is the next lever; revert on any OOM kill. Release builds use thin LTO with 16 codegen units and `CARGO_BUILD_JOBS=8` on `build:linux-release` (owner decision, 2026-12-23); do not raise it above 8. The Windows builds set no cap.
+Build job counts: every Linux build uses `CARGO_BUILD_JOBS=8`; do not raise it. Both targets can share one 15.5 GB host. The release builds peak at 4284 to 5020 MiB with 8 jobs, `build:linux` peaked at 4356 to 6241 MiB with 4. Go back to 4 when a job is killed for memory. Release builds use thin LTO with 16 codegen units. The Windows builds set no cap.
 
 Considered and rejected: `opt-level = 0` workspace crates in `snapshot` (larger packages), `opt-level = 1` third-party crates there (helps only cold caches and invalidates every cached target), parallel uploads in `release:snapshot` (concurrent first uploads can make two package records) and dropping the `develop` aarch64 or rpm packages (their only `develop` coverage).
 
