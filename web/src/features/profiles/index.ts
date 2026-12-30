@@ -7,3 +7,4 @@ export { ProfileList, profilesSearchSchema } from "./ProfileList";
 export { RawFileEditor } from "./RawFileEditor";
 export { ResourceList } from "./ResourceList";
 export { UnsavedGuard } from "./UnsavedGuard";
+export { VariablesEditor } from "./VariablesEditor";

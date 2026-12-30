@@ -99,6 +99,15 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // Values the user chooses. The server writes them into the definition it hands to a host.
+    Feature {
+        used: |entry| {
+            let definition = entry.parsed();
+            definition.is_some_and(|d| !d.variables.is_empty() || d.used_variables().count() > 0)
+        },
+        server: "0.3.0",
+        woven: BASE_WOVEN_VERSION,
+    },
     // What the game needs of the values of a server, and a token of its company.
     Feature {
         used: |entry| {
@@ -676,6 +685,15 @@ impl Entry {
                     "definition: values.{value}: no config item, argument or environment variable \
                      uses it"
                 ));
+            }
+            let chosen: HashSet<&str> = definition.used_variables().collect();
+            for name in definition.variables.keys() {
+                if !chosen.contains(name.as_str()) {
+                    problems.push(format!(
+                        "definition: variables.{name}: no config item, argument or environment \
+                         variable uses it"
+                    ));
+                }
             }
             let token = definition.values.get(&Placeholder::GameToken);
             if definition.uses(Placeholder::GameToken)

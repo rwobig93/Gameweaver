@@ -48,6 +48,26 @@ pub struct Kept {
 pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
     let mut lost = Vec::new();
     let mut overlay = ProfileOverlay::default();
+    let mut fixed = BTreeMap::new();
+    for (name, variable) in &target.variables {
+        let value = &variable.default;
+        match base.variables.get(name) {
+            Some(now) if now.default == *value => {}
+            Some(now) if now.takes(value) => {
+                overlay.variables.insert(name.clone(), value.clone());
+            }
+            _ => {
+                fixed.insert(name.clone(), value.clone());
+                lost.push(Difference::new(
+                    format!("variables.{name}"),
+                    format!("no longer a choice of the user; `{value}` stays"),
+                ));
+            }
+        }
+    }
+    let mut target = target.clone();
+    target.fill_variables(&fixed);
+    let target = &target;
     for old in &base.resources {
         let patch = match target.resource(&old.key) {
             Some(new) => resource_patch(old, new, &mut lost),
@@ -441,6 +461,11 @@ impl ProfileOverlay {
             stop,
             query: self.query.or(lower.query),
             backup: self.backup.or(lower.backup),
+            variables: {
+                let mut variables = lower.variables;
+                variables.extend(self.variables);
+                variables
+            },
         };
         Kept {
             overlay: overlay.normalized(),

@@ -131,6 +131,9 @@ struct SettingOption {
     max: i64,
     /// A suggested value.
     default: i64,
+    /// What the game gets when the setting is left empty.
+    #[schema(required = true)]
+    game_default: Option<i64>,
     /// Whether the game cannot start without it.
     required: bool,
     /// Shown under "Advanced" in the wizard.
@@ -188,6 +191,7 @@ const MEMORY_MB: (i64, i64) = (64, 1_048_576);
 fn settings_of(definition: &Definition) -> Vec<SettingOption> {
     let used = |p: Placeholder| definition.uses(p);
     let needed = |p: Placeholder| definition.needs(p);
+    let fallback = |p: Placeholder| definition.default_of(p).map(i64::from);
     let mut out = Vec::new();
     if used(Placeholder::MaxPlayers) {
         out.push(SettingOption {
@@ -197,6 +201,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             min: MAX_PLAYERS.0,
             max: MAX_PLAYERS.1,
             default: 20,
+            game_default: fallback(Placeholder::MaxPlayers),
             required: needed(Placeholder::MaxPlayers),
             advanced: false,
         });
@@ -209,6 +214,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             min: MEMORY_MB.0,
             max: MEMORY_MB.1,
             default: 2048,
+            game_default: fallback(Placeholder::MemoryMax),
             required: needed(Placeholder::MemoryMax),
             advanced: false,
         });
@@ -221,6 +227,7 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
             min: MEMORY_MB.0,
             max: MEMORY_MB.1,
             default: 1024,
+            game_default: fallback(Placeholder::MemoryMin),
             required: needed(Placeholder::MemoryMin),
             advanced: false,
         });

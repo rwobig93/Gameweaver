@@ -96,6 +96,8 @@ export interface Overlay {
 	schema_version: number;
 	resources: ResourcePatch[];
 	launch: LaunchPatch[];
+	/** Chosen values of the variables the game declares. */
+	variables?: Record<string, string>;
 	[other: string]: unknown;
 }
 
@@ -115,6 +117,13 @@ export interface ResolvedLaunchStep {
 	extra_args_provenance: Layer;
 }
 
+/** A value the game lets the user choose, with the one in effect. */
+export interface ResolvedVariable {
+	spec: { label?: string; default: string; choices?: string[]; help?: string };
+	value: string;
+	provenance: Layer;
+}
+
 /** A change of a layer that found nothing to apply to or hides something of a lower layer. */
 export interface ResolveWarning {
 	layer: Layer;
@@ -125,6 +134,7 @@ export interface ResolveWarning {
 export interface Resolved {
 	resources: ResolvedResource[];
 	launch: ResolvedLaunchStep[];
+	variables?: Record<string, ResolvedVariable>;
 	warnings?: ResolveWarning[];
 }
 
@@ -275,6 +285,14 @@ export const DefinitionEdit = {
 						Boolean(resource.path_windows || resource.path_linux),
 				),
 		};
+	},
+
+	/** Records the chosen value of a variable; `null` drops it, so the inherited one applies. */
+	setVariable(overlay: Overlay, name: string, value: string | null): Overlay {
+		const { variables, ...rest } = overlay;
+		const others = Object.entries(variables ?? {}).filter(([existing]) => existing !== name);
+		const next = value === null ? others : [...others, [name, value] as const];
+		return next.length === 0 ? rest : { ...rest, variables: Object.fromEntries(next) };
 	},
 
 	optionState(overlay: Overlay, stepKey: string, optionKey: string): boolean | undefined {

@@ -267,6 +267,9 @@ pub struct ValueHelp {
     name: &'static str,
     /// The game does not start without it.
     required: bool,
+    /// The limit the game gets while none is set.
+    #[schema(required = true)]
+    default: Option<u32>,
     /// What it is for and where to get it.
     #[schema(required = true)]
     help: Option<String>,
@@ -280,6 +283,7 @@ impl ValueHelp {
         Self {
             name: field_of(value),
             required: spec.required,
+            default: spec.default,
             help: spec.help,
             url: spec.url,
         }

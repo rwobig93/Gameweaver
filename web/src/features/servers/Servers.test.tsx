@@ -349,7 +349,7 @@ describe("ServerDetailPage", () => {
 		stub(
 			server({
 				missing_values: ["game_token"],
-				value_help: [{ name: "game_token", required: true, help: "Create one per server", url: "https://example.com/tokens" }],
+				value_help: [{ name: "game_token", required: true, default: null, help: "Create one per server", url: "https://example.com/tokens" }],
 			}),
 		);
 		await renderWithApp(page("config"));

@@ -21,6 +21,9 @@ pub struct ValueSpec {
     /// A new server gets a random value unless its creator sets one. Passwords only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generate: bool,
+    /// The limit while the user sets none: players, or megabytes of memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u32>,
     /// Where a user finds the value and what it is for, in one or two sentences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
@@ -53,6 +56,15 @@ pub fn is_page_address(url: &str) -> bool {
 }
 
 impl Placeholder {
+    /// The accepted values of a limit: players, or megabytes of memory.
+    pub const fn limit_range(self) -> Option<(u32, u32)> {
+        match self {
+            Self::MaxPlayers => Some((1, 100_000)),
+            Self::MemoryMin | Self::MemoryMax => Some((64, 1_048_576)),
+            _ => None,
+        }
+    }
+
     /// Whether a user sets the value per server, so a definition can say what it needs of it.
     pub const fn is_user_value(self) -> bool {
         matches!(
@@ -119,9 +131,17 @@ impl Definition {
             .any(|(t, _)| t.placeholders().any(|used| used == value))
     }
 
+    /// The limit the game gets while the user sets none.
+    pub fn default_of(&self, value: Placeholder) -> Option<u32> {
+        self.values.get(&value).and_then(|spec| spec.default)
+    }
+
     /// Whether a server has to have `value`: the definition says so, or a template that is not
-    /// left out uses it.
+    /// left out uses it and there is no default.
     pub fn needs(&self, value: Placeholder) -> bool {
+        if self.default_of(value).is_some() {
+            return false;
+        }
         self.required_values().any(|required| required == value)
             || self
                 .templates()

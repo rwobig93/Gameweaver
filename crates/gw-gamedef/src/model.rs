@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::placeholders::{Placeholder, Template};
 use crate::values::ValueSpec;
+use crate::variables::Variable;
 
 /// Schema version of definitions, and the lowest one of overlays.
 pub const SCHEMA_VERSION: u16 = 1;
@@ -83,6 +84,9 @@ pub struct Definition {
     /// What the game needs of the values of a server, by placeholder name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
+    /// Values the user chooses, by name; templates use them as `{{gw.var.<name>}}`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, Variable>,
 }
 
 /// A folder inside an archive per operating system. Its content goes into the install dir,
@@ -167,6 +171,7 @@ impl Definition {
             backup: None,
             archive_folder: None,
             values: BTreeMap::new(),
+            variables: BTreeMap::new(),
         }
     }
 
@@ -687,6 +692,9 @@ pub struct ProfileOverlay {
     /// Replaces the backup spec (requires an admin); an empty one means the default content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::BackupSpec>,
+    /// Chosen values of the variables the definition declares.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, String>,
 }
 
 impl Default for ProfileOverlay {
@@ -699,6 +707,7 @@ impl Default for ProfileOverlay {
             stop: None,
             query: None,
             backup: None,
+            variables: BTreeMap::new(),
         }
     }
 }
@@ -720,6 +729,7 @@ impl ProfileOverlay {
         let newer = self.stop.is_some()
             || self.query.is_some()
             || self.backup.is_some()
+            || !self.variables.is_empty()
             || self.readiness.as_ref().is_some_and(|r| r.checks.is_some())
             || self
                 .resources
@@ -751,6 +761,7 @@ impl ProfileOverlay {
             stop,
             query,
             backup,
+            variables,
         } = self;
         resources.is_empty()
             && launch.is_empty()
@@ -758,6 +769,7 @@ impl ProfileOverlay {
             && stop.is_none()
             && query.is_none()
             && backup.is_none()
+            && variables.is_empty()
     }
 }
 

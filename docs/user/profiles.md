@@ -31,6 +31,16 @@ If someone else saved in the meantime, you are asked to discard your changes and
 
 ![Profile editor with the settings of a game](../images/screenshots/admin-profile.png)
 
+## Choose the options of a game
+
+Some games offer values of their own, for example the map. They are under **Game options** in the **Config** tab, on a shared profile and on a server
+
+1. Select **Edit** on a server, or open a shared profile
+2. Pick or enter the value
+3. Save
+
+**Reset to inherited** goes back to the value of the game or the shared profile. A change applies when the server starts next
+
 ## Change start steps
 
 The **Startup** tab lists the processes in start order

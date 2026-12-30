@@ -8287,6 +8287,11 @@ export interface components {
 			 * @description A suggested value.
 			 */
 			default: number;
+			/**
+			 * Format: int64
+			 * @description What the game gets when the setting is left empty.
+			 */
+			game_default: number | null;
 			/** @description Label to show. */
 			label: string;
 			/**
@@ -8975,6 +8980,11 @@ export interface components {
 		};
 		/** @description What the game says about one value of a server. */
 		ValueHelp: {
+			/**
+			 * Format: int32
+			 * @description The limit the game gets while none is set.
+			 */
+			default: number | null;
 			/** @description What it is for and where to get it. */
 			help: string | null;
 			/**

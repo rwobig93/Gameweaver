@@ -12,12 +12,15 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{ContentType, ItemId, PortRole, Resource};
+use crate::variables::{is_name, is_value};
 
 /// Maximum template length in bytes.
 pub const MAX_TEMPLATE_BYTES: usize = 64 * 1024;
 
 const OPEN: &str = "{{gw.";
 const CLOSE: &str = "}}";
+/// What comes before the name of a variable.
+const VARIABLE: &str = "var.";
 const LEGACY_DELIM: &str = "%%%";
 
 /// A value the server or Woven substitutes at render time.
@@ -184,6 +187,7 @@ pub enum TemplateError {
 enum Seg {
     Literal(std::ops::Range<usize>),
     Placeholder(Placeholder),
+    Variable(std::ops::Range<usize>),
 }
 
 /// One piece of a parsed template.
@@ -193,6 +197,8 @@ pub enum Segment<'a> {
     Literal(&'a str),
     /// A placeholder.
     Placeholder(Placeholder),
+    /// A value the definition lets the user choose, by its name.
+    Variable(&'a str),
 }
 
 /// A validated string template with `{{gw.<name>}}` placeholders.
@@ -221,13 +227,19 @@ impl Template {
                 return Err(TemplateError::Unterminated(start));
             };
             let name = &raw[name_start..name_start + len];
-            let Some(placeholder) = Placeholder::from_name(name) else {
-                return Err(TemplateError::UnknownPlaceholder(name.to_owned()));
+            let variable = name.strip_prefix(VARIABLE).filter(|n| is_name(n));
+            let seg = match (Placeholder::from_name(name), variable) {
+                (Some(placeholder), _) => Seg::Placeholder(placeholder),
+                (None, Some(variable)) => {
+                    let end = name_start + len;
+                    Seg::Variable(end - variable.len()..end)
+                }
+                (None, None) => return Err(TemplateError::UnknownPlaceholder(name.to_owned())),
             };
             if start > pos {
                 segs.push(Seg::Literal(pos..start));
             }
-            segs.push(Seg::Placeholder(placeholder));
+            segs.push(seg);
             pos = name_start + len + CLOSE.len();
         }
         if pos < raw.len() {
@@ -281,6 +293,7 @@ impl Template {
         self.segs.iter().map(|s| match s {
             Seg::Literal(r) => Segment::Literal(&self.raw[r.clone()]),
             Seg::Placeholder(p) => Segment::Placeholder(*p),
+            Seg::Variable(r) => Segment::Variable(&self.raw[r.clone()]),
         })
     }
 
@@ -288,13 +301,47 @@ impl Template {
     pub fn placeholders(&self) -> impl Iterator<Item = Placeholder> + '_ {
         self.segs.iter().filter_map(|s| match s {
             Seg::Placeholder(p) => Some(*p),
-            Seg::Literal(_) => None,
+            Seg::Literal(_) | Seg::Variable(_) => None,
         })
+    }
+
+    /// The names of the variables used, in order of appearance.
+    pub fn variables(&self) -> impl Iterator<Item = &str> {
+        self.segments().filter_map(|s| match s {
+            Segment::Variable(name) => Some(name),
+            Segment::Literal(_) | Segment::Placeholder(_) => None,
+        })
+    }
+
+    /// Writes `values` in place of the variables they name; the others stay. A value that
+    /// [`crate::variables::is_value`] refuses counts as none.
+    pub fn fill(&mut self, values: &BTreeMap<String, String>) {
+        let value_of = |name: &str| values.get(name).filter(|v| is_value(v));
+        if !self.variables().any(|name| value_of(name).is_some()) {
+            return;
+        }
+        let mut raw = String::with_capacity(self.raw.len());
+        for seg in self.segments() {
+            match seg {
+                Segment::Literal(text) => raw.push_str(text),
+                Segment::Placeholder(p) => raw.push_str(&p.token()),
+                Segment::Variable(name) => match value_of(name) {
+                    Some(value) => raw.push_str(value),
+                    None => {
+                        let _ = write!(raw, "{OPEN}{VARIABLE}{name}{CLOSE}");
+                    }
+                },
+            }
+        }
+        // Only a template that grows past the limit fails here; validation refuses what stays.
+        if let Ok(filled) = Self::parse(raw) {
+            *self = filled;
+        }
     }
 
     /// Whether the template is a single literal without placeholders.
     pub fn is_literal(&self) -> bool {
-        self.placeholders().next().is_none()
+        self.segs.iter().all(|s| matches!(s, Seg::Literal(_)))
     }
 
     /// Checks that the template's structure is safe for `escape` without any values: the
@@ -334,6 +381,14 @@ impl Template {
                     // the output, not on the segment index.
                     let at_start = out.is_empty();
                     state.push_value(p, value, at_start, &mut out)?;
+                }
+                Segment::Variable(name) => {
+                    if values.is_some() {
+                        return Err(RenderError::Variable(name.to_owned()));
+                    }
+                    if escape == Escape::Json && state.json != JsonState::InString {
+                        return Err(RenderError::UnquotedVariable(name.to_owned()));
+                    }
                 }
             }
         }
@@ -379,7 +434,8 @@ impl JsonSchema for Template {
             "type": "string",
             "maxLength": MAX_TEMPLATE_BYTES,
             "description": format!(
-                "Text with placeholders `{{{{gw.<name>}}}}`; names: {}",
+                "Text with placeholders `{{{{gw.<name>}}}}`, and `{{{{gw.var.<name>}}}}` for a \
+                 variable of the definition; names: {}",
                 names.join(", ")
             ),
         })
@@ -393,6 +449,32 @@ pub struct PlaceholderValues {
 }
 
 impl PlaceholderValues {
+    /// Gives the limits that are not set the defaults of the definition. A default for the
+    /// memory gives way to the bound that is set: a minimum above the maximum starts no game.
+    #[must_use]
+    pub fn with_defaults(
+        mut self,
+        specs: &BTreeMap<Placeholder, crate::values::ValueSpec>,
+    ) -> Self {
+        let set = |values: &Self, bound| {
+            let megabytes = values.get(bound).and_then(|text| text.strip_suffix('M'));
+            megabytes.and_then(|text| text.parse::<u32>().ok())
+        };
+        let (min, max) = (
+            set(&self, Placeholder::MemoryMin),
+            set(&self, Placeholder::MemoryMax),
+        );
+        for (value, default) in specs.iter().filter_map(|(v, s)| Some((*v, s.default?))) {
+            let text = match value {
+                Placeholder::MemoryMin => format!("{}M", max.map_or(default, |m| m.min(default))),
+                Placeholder::MemoryMax => format!("{}M", min.map_or(default, |m| m.max(default))),
+                _ => default.to_string(),
+            };
+            self.values.entry(value).or_insert(text);
+        }
+        self
+    }
+
     /// No values.
     pub fn new() -> Self {
         Self::default()
@@ -525,6 +607,12 @@ impl Escape {
 /// A rendering failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RenderError {
+    /// A variable that nothing gave a value: the definition does not declare it.
+    #[error("unknown variable `{0}`")]
+    Variable(String),
+    /// A variable outside a string of a JSON value.
+    #[error("variable `{0}` needs to be inside a JSON string")]
+    UnquotedVariable(String),
     /// No value was supplied for a placeholder in the template.
     #[error("no value for placeholder `{0}`")]
     MissingValue(Placeholder),

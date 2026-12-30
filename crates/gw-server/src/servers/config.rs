@@ -246,6 +246,7 @@ impl ConfigBuilder {
         values: &PlaceholderValues,
         max_bytes: u64,
     ) -> Result<ConfigPlan, ApiError> {
+        let values = &values.clone().with_defaults(&resolved.values);
         let mut plan = ConfigPlan::default();
         for resolved_resource in &resolved.resources {
             let resource = resolved_resource.to_resource();
@@ -484,6 +485,19 @@ mod tests {
         assert_eq!(merge.mode, ConfigMode::Merge);
         assert_eq!(merge.items.len(), 1);
         assert_eq!(plan.skipped.len(), 2, "{plan:?}");
+
+        // A limit with a default is never missing, and the one of the user wins.
+        let mut with_default = resolved;
+        let spec = r#"{"max_players":{"default":16}}"#;
+        with_default.values = serde_json::from_str(spec).expect("values");
+        let text = |values: &PlaceholderValues| {
+            let plan = ConfigBuilder::plan(&with_default, Os::Linux, values, 4096).expect("plan");
+            assert_eq!(plan.skipped, []);
+            let edit = plan.files[0].edit.as_ref().expect("edit");
+            edit.items[1].value.expose().clone()
+        };
+        assert_eq!(text(&values), "b=16");
+        assert_eq!(text(&values.clone().with_max_players(4)), "b=4");
     }
 
     #[test]

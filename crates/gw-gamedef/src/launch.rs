@@ -112,6 +112,7 @@ pub fn build_launch(
     values: &PlaceholderValues,
 ) -> Result<Vec<LaunchCommand>, LaunchError> {
     validate_definition(def)?;
+    let values = &values.clone().with_defaults(&def.values);
     let is_set = |value| values.get(value).is_some_and(|text| !text.is_empty());
     if let Some(value) = def.required_values().find(|value| !is_set(*value)) {
         return Err(LaunchError::ValueRequired(value));

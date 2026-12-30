@@ -519,6 +519,32 @@ fn needed_values_are_checked_and_need_a_newer_woven() {
 }
 
 #[test]
+fn variables_work_with_every_woven_and_a_default_needs_a_newer_one() {
+    let chosen = |argument: &str| {
+        Catalog::with(|e| {
+            e["definition"]["variables"] = json!({ "map": { "default": "Island" } });
+            e["definition"]["launch"][0]["args"] = json!([argument]);
+        })
+    };
+    let entry = chosen("-map={{gw.var.map}}");
+    assert_eq!(entry.findings(), Vec::<String>::new());
+    assert_eq!(
+        lowest_versions(&entry),
+        ("0.3.0".to_owned(), "0.1.0".to_owned())
+    );
+    assert_finding(&chosen("-x").findings(), ENTRY, "variables.map");
+    let limit = Catalog::with(|e| {
+        e["definition"]["values"] = json!({ "max_players": { "default": 20 } });
+        e["definition"]["launch"][0]["args"] = json!(["-players={{gw.max_players}}"]);
+    });
+    assert_eq!(limit.findings(), Vec::<String>::new());
+    assert_eq!(
+        lowest_versions(&limit),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+}
+
+#[test]
 fn a_game_token_needs_a_page_to_get_it_and_a_newer_woven() {
     let catalog = |values: serde_json::Value| {
         Catalog::with(|e| {

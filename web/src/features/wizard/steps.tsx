@@ -121,7 +121,7 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 				value={values[key]}
 				required={setting.required}
 				error={errors[key]}
-				hint={`Between ${setting.min} and ${setting.max}${setting.required ? "" : ". Leave empty for none"}`}
+				hint={`Between ${setting.min} and ${setting.max}${setting.required ? "" : `. Leave empty for ${setting.game_default ?? "none"}`}`}
 				onChange={(event) => change({ [key]: event.target.value })}
 				onBlur={() => blur(key)}
 			/>

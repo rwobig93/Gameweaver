@@ -17,6 +17,7 @@ use crate::model::{
 };
 use crate::placeholders::Placeholder;
 use crate::values::ValueSpec;
+use crate::variables::{Variable, fill_step};
 
 /// The layer a value came from.
 #[derive(
@@ -242,6 +243,10 @@ pub enum WarningCode {
     UnknownPort,
     /// A query check without a query; the check was dropped.
     CheckWithoutQuery,
+    /// The variable does not exist.
+    UnknownVariable,
+    /// The definition does not offer the value of the variable; the one below it applies.
+    ValueNotOffered,
 }
 
 /// A patch that resolution skipped, or one that hides something of a lower layer.
@@ -253,6 +258,17 @@ pub struct ResolveWarning {
     pub code: WarningCode,
     /// What the patch targeted.
     pub target: String,
+}
+
+/// A variable with the value the layers give it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResolvedVariable {
+    /// What the game default says about it.
+    pub spec: Variable,
+    /// Effective value.
+    pub value: String,
+    /// Layer that set the value.
+    pub provenance: Layer,
 }
 
 /// The effective definition with provenance.
@@ -294,6 +310,9 @@ pub struct Resolved {
     /// What the game needs of the values of a server (game default only).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
+    /// The variables by name. Their values are already in the resources and launch steps.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, ResolvedVariable>,
     /// Effective backup spec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::BackupSpec>,
@@ -327,6 +346,23 @@ impl Resolved {
             backup: self.backup.clone(),
             archive_folder: self.archive_folder.clone(),
             values: self.values.clone(),
+            variables: BTreeMap::new(),
+        }
+    }
+
+    fn fill_variables(&mut self) {
+        let values: BTreeMap<String, String> = self
+            .variables
+            .iter()
+            .map(|(name, variable)| (name.clone(), variable.value.clone()))
+            .collect();
+        for resource in &mut self.resources {
+            for item in &mut resource.items {
+                item.item.value.fill(&values);
+            }
+        }
+        for step in &mut self.launch {
+            fill_step(&mut step.step, &values);
         }
     }
 }
@@ -364,6 +400,18 @@ pub fn resolve(
         mods: game_default.mods.clone(),
         archive_folder: game_default.archive_folder.clone(),
         values: game_default.values.clone(),
+        variables: game_default
+            .variables
+            .iter()
+            .map(|(name, spec)| {
+                let variable = ResolvedVariable {
+                    spec: spec.clone(),
+                    value: spec.default.clone(),
+                    provenance: base,
+                };
+                (name.clone(), variable)
+            })
+            .collect(),
         backup: game_default.backup.clone(),
         backup_provenance: base,
         removals: Vec::new(),
@@ -374,11 +422,22 @@ pub fn resolve(
         apply_overlay(&mut out, shared, Layer::SharedProfile);
     }
     apply_overlay(&mut out, server_override, Layer::ServerOverride);
+    out.fill_variables();
     out.drop_dangling();
     out
 }
 
 fn apply_overlay(out: &mut Resolved, overlay: &ProfileOverlay, layer: Layer) {
+    for (name, value) in &overlay.variables {
+        match out.variables.get_mut(name) {
+            Some(variable) if variable.spec.takes(value) => {
+                variable.value.clone_from(value);
+                variable.provenance = layer;
+            }
+            Some(_) => out.warn(layer, WarningCode::ValueNotOffered, name),
+            None => out.warn(layer, WarningCode::UnknownVariable, name),
+        }
+    }
     for patch in &overlay.resources {
         let index = out.resources.iter().position(|r| r.key == patch.key);
         if patch.remove {

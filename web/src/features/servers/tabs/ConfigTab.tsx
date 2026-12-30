@@ -5,6 +5,7 @@ import { Alert, Button, CodeBlock, ErrorState, Skeleton, Switch, Text, TextField
 import { ConfigEditor } from "@/features/profiles/ConfigEditor";
 import { DefinitionEdit } from "@/features/profiles/definition";
 import { ProfileWarnings } from "@/features/profiles/ProfileWarnings";
+import { VariablesEditor } from "@/features/profiles/VariablesEditor";
 import { SecretField } from "@/features/wizard/SecretField";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -109,6 +110,12 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 	);
 }
 
+/** What the game gets while the limit is empty, when its definition says so. */
+function limitHint(server: Server, name: string): string | undefined {
+	const fallback = server.value_help.find((value) => value.name === name)?.default;
+	return typeof fallback === "number" ? `Empty for ${fallback}` : undefined;
+}
+
 export interface ConfigTabProps {
 	server: Server;
 	draft: ServerDraft;
@@ -141,7 +148,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						inputMode="numeric"
 						value={fields.maxPlayers}
 						readOnly={readOnly}
-						hint="Empty for the game's default"
+						hint={limitHint(server, "max_players") ?? "Empty for the game's default"}
 						error={invalid.has("maxPlayers") ? "Enter a whole number" : undefined}
 						onChange={(event) => draft.setField("maxPlayers", event.target.value)}
 					/>
@@ -150,6 +157,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						inputMode="numeric"
 						value={fields.memoryMin}
 						readOnly={readOnly}
+						hint={limitHint(server, "memory_min")}
 						error={invalid.has("memoryMin") ? "Enter a whole number" : undefined}
 						onChange={(event) => draft.setField("memoryMin", event.target.value)}
 					/>
@@ -158,6 +166,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						inputMode="numeric"
 						value={fields.memoryMax}
 						readOnly={readOnly}
+						hint={limitHint(server, "memory_max")}
 						error={invalid.has("memoryMax") ? "Enter a whole number" : undefined}
 						onChange={(event) => draft.setField("memoryMax", event.target.value)}
 					/>
@@ -212,6 +221,12 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 							<Alert tone="warning">The server&apos;s own overrides could not be loaded, so values cannot be edited here.</Alert>
 						) : null}
 						{draft.editing && overlay === null && !draft.overlayUnavailable ? <Skeleton shape="text" /> : null}
+						<VariablesEditor
+							variables={config.data.resolved.variables}
+							overlay={overlay}
+							readOnly={!editableConfig}
+							onChange={(name, value) => draft.setOverlay(DefinitionEdit.setVariable(overlay ?? DefinitionEdit.emptyOverlay(), name, value))}
+						/>
 						<ConfigEditor
 							rows={rows}
 							readOnly={!editableConfig}

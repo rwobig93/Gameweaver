@@ -227,7 +227,7 @@ fn commands(world: &World) -> Arc<CommandService> {
     Arc::clone(world.app.state.woven.as_ref().unwrap().commands())
 }
 
-async fn send_with(
+pub(crate) async fn send_with(
     world: &World,
     who: Who,
     method: Method,

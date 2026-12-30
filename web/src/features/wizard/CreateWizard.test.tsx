@@ -27,7 +27,7 @@ const OPTIONS: CreateOptions = {
 	acceptances: [{ kind: "eula", required: true }],
 	passwords: [],
 	currency: null,
-	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, required: true, advanced: false }],
+	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, game_default: null, required: true, advanced: false }],
 };
 const CREATED = { server: { id: "s1", version: 1 }, activity_id: "a1" } as unknown as CreateAccepted;
 const PASSWORD = crypto.randomUUID();
@@ -121,7 +121,7 @@ describe("CreateWizard", () => {
 	});
 
 	it("fills the required settings with their defaults as values, with initial memory in view", async () => {
-		const memory = { unit: "MB", min: 64, max: 8192, required: true, advanced: false };
+		const memory = { unit: "MB", min: 64, max: 8192, game_default: null, required: true, advanced: false };
 		vi.spyOn(wizardApi, "options").mockResolvedValue({
 			...OPTIONS,
 			settings: [

@@ -39,6 +39,10 @@ export function describeWarning({ layer, code, target }: ResolveWarning): string
 			return `${who} uses the port ${target}, which the game does not have, so the check or query is left out`;
 		case "check_without_query":
 			return `${who} waits for a query answer, but the server has no query, so the check is left out`;
+		case "unknown_variable":
+			return `${who} sets the option ${target}, which the game does not have, so the change does nothing`;
+		case "value_not_offered":
+			return `${who} sets the option ${target} to a value the game does not offer, so the change does nothing`;
 		default:
 			return `${who} has a change that does not apply: ${target}`;
 	}

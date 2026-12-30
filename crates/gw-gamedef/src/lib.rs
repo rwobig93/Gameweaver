@@ -22,6 +22,7 @@ pub mod placeholders;
 pub mod resolve;
 pub mod validate;
 pub mod values;
+pub mod variables;
 
 pub use admin::{AdminKind, AdminPatch, AdminReason};
 pub use diff::{Difference, Kept, overlay_between};

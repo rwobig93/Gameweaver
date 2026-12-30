@@ -27573,7 +27573,7 @@
 			"SettingOption": {
 				"type": "object",
 				"description": "A value the game's definition needs from the creator.",
-				"required": ["name", "label", "unit", "min", "max", "default", "required", "advanced"],
+				"required": ["name", "label", "unit", "min", "max", "default", "game_default", "required", "advanced"],
 				"properties": {
 					"advanced": {
 						"type": "boolean",
@@ -27583,6 +27583,11 @@
 						"type": "integer",
 						"format": "int64",
 						"description": "A suggested value."
+					},
+					"game_default": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "What the game gets when the setting is left empty."
 					},
 					"label": {
 						"type": "string",
@@ -28977,8 +28982,14 @@
 			"ValueHelp": {
 				"type": "object",
 				"description": "What the game says about one value of a server.",
-				"required": ["name", "required", "help", "url"],
+				"required": ["name", "required", "default", "help", "url"],
 				"properties": {
+					"default": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "The limit the game gets while none is set.",
+						"minimum": 0
+					},
 					"help": {
 						"type": ["string", "null"],
 						"description": "What it is for and where to get it."

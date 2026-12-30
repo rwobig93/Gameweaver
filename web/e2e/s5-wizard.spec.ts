@@ -21,7 +21,7 @@ const OPTIONS = {
 	acceptances: [{ kind: "eula", required: true }],
 	passwords: [],
 	currency: null,
-	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, required: true, advanced: false }],
+	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, game_default: null, required: true, advanced: false }],
 };
 
 test.describe("create-server wizard", () => {

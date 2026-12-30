@@ -293,10 +293,15 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
             }
             answers.push(send(&world, Method::GET, &path, None).await.1.to_string());
             answers.push(
-                send(&world, Method::GET, &format!("{path}/config"), None)
-                    .await
-                    .1
-                    .to_string(),
+                send(
+                    &world,
+                    Method::GET,
+                    &format!("{path}/effective-config"),
+                    None,
+                )
+                .await
+                .1
+                .to_string(),
             );
 
             let mut browser = String::new();

@@ -52,7 +52,7 @@ Overlays (`ProfileOverlay`) can:
 - Override `readiness.stall_timeout_secs` and replace `readiness.checks`.
 - Replace the paths of a resource, the program, arguments and environment of a step, `stop`, `query` and `backup`, and add or remove launch steps.
 
-Overlays cannot change ports, `requires`, `mods`, `archive_folder` or `values`. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
+Overlays cannot change ports, `requires`, `mods`, `archive_folder` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
 
 ### Who may write a patch
 
@@ -67,7 +67,7 @@ Overlays cannot change ports, `requires`, `mods`, `archive_folder` or `values`. 
 | `program`, `args`, `env` of a launch step | 2 | Admin | Admin |
 | `stop.method`, `stop.command` | 2 | Admin | Admin |
 | `backup` | 2 | Admin | Admin |
-| `stop.graceful_timeout_secs`, `readiness.checks`, `query` | 2 | Every editor of the profile | Every editor of the server |
+| `stop.graceful_timeout_secs`, `readiness.checks`, `query`, `variables` | 2 | Every editor of the profile | Every editor of the server |
 
 "Admin" is a holder of `settings.manage`. An editor without it may save a profile that holds such patches as long as they stay as they are: `admin_changes` compares with the stored overlay and reports each added or changed patch, and each removed one of schema 2. The routes use `authorize_overlay` (create, edit, clone, import, server override, discovery, link) and `authorize_assign` (server create, and a PATCH that changes the shared profile) of `catalog/profiles.rs`. The last column holds for taking a shared profile away too, with `null` or another profile: the server would lose what an admin set. A new `AdminKind` or a new route that takes a profile needs an entry in the table of `tests/it/profile_layers_api.rs`, or that test fails.
 
@@ -122,7 +122,7 @@ Values are untrusted. Each context escapes or rejects them:
 | Batch argument | As argument, plus none of `% ! ^ & \| < > " ( )`. |
 | Environment | No control characters except tab. |
 
-`Template::check(escape)` validates the template structure without values, which validation uses. Secrets are masked in `Debug` output of `PlaceholderValues`, `RenderedItem` and `LaunchCommand`. Effective-config previews show the placeholder text, never values.
+`{{gw.var.<name>}}` stands for a [value the user chooses](#values-the-user-chooses). `Template::check(escape)` validates the template structure without values, which validation uses. Secrets are masked in `Debug` output of `PlaceholderValues`, `RenderedItem` and `LaunchCommand`. Effective-config previews show the placeholder text, never values.
 
 ## Values the game needs
 
@@ -135,6 +135,7 @@ A template with an unset password renders with empty text. For some games that i
 | Field | Meaning |
 | --- | --- |
 | `required` | No start while the value is unset or empty. Allowed for the three passwords, `game_token`, `max_players`, `memory_min` and `memory_max` |
+| `default` | The number the game gets while the user sets none: `max_players`, or `memory_min` and `memory_max` in megabytes. Not together with `required` |
 | `generate` | A new server gets a random value unless its creator sets one. Passwords only |
 | `help` | What the value is for and where to get it, up to 500 bytes on one line. Shown next to the field |
 | `url` | The official page about it: `https`, a host name, no user name and no port |
@@ -143,8 +144,9 @@ A template with an unset password renders with empty text. For some games that i
 - A generated password has 24 letters and digits from the random source of the operating system and is sealed like every other one (`servers/required_values.rs`). `game_servers.*_password_generated` remembers which ones were made up. Only those can be shown again, see [Generated passwords](api.md#generated-passwords)
 - Generating happens at the creation only. When a new version of the definition needs a password that an existing server lacks, the server keeps running and nothing is made up: a password nobody knows about would lock out its players or hide who is admin. Start and restart are refused with 409 `value_required` until somebody sets a value or asks for a generated one. An update of a server that should run is refused as well, before it is stopped, because it ends with a start
 - A required password cannot be cleared
+- Without a default, a limit in an argument or file must be set when a server is created. With one it may stay empty. The server fills it in for files and Woven for arguments, both from the definition. When the user sets only one of the two memory limits, the default of the other gives way to it, so the minimum never ends up above the maximum
 - Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
-- The required values count for `definition_hash`, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
+- The required values and the defaults count for `definition_hash`, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
 
 ### Tokens of the game's company
 
@@ -165,6 +167,25 @@ Some games start or show up in the server list only with a token that the user g
 - A catalog entry that uses the token needs `help` and `url`, and Woven 0.3.0
 - The server sends the launch value `game_token` only while a token is set, because a Woven before 0.3.0 refuses a set with a name it does not know
 - An argument of a process can be read by accounts on the host that may list processes. Prefer a file when the game reads the token from one
+
+## Values the user chooses
+
+`variables` (`src/variables.rs`) declares values that belong to one game only, such as the map. Templates of config items, arguments, options and environment variables use them as `{{gw.var.<name>}}`:
+
+```json
+"variables": {
+  "map": { "label": "Map", "default": "TheIsland", "choices": ["TheIsland", "Ragnarok"], "help": "Loaded at the next start" }
+}
+```
+
+- A shared profile or the override of a server sets them: `"variables": { "map": "Ragnarok" }`. Every editor of the profile may, because the game author decides where the value goes
+- A value has up to 64 letters, digits, single spaces, `_`, `-` and `.`, no `..`, and starts and ends with a letter or digit. No context gives such text a meaning, so it needs no escaping. Values are not secret
+- `choices` limits the values further, up to 128
+- `resolve` writes the value into the templates as text. Woven gets a definition without variables, so an entry with them needs server 0.3.0 and any Woven
+- A value the game does not offer, for example after an update of the game, is skipped with the warning `value_not_offered`, and the value below it applies
+- A change reaches the arguments with the next start, like every change of the definition
+- Not allowed in `interpreter_args`, and in JSON only inside a string
+- A definition has up to 32 variables. A catalog entry with one that nothing uses is refused
 
 ## Settings left out while empty
 

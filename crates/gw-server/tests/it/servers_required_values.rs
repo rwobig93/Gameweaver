@@ -2,11 +2,11 @@
 //! and shown again only when Gameweaver made them up.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::servers_api::{GAME, default_definition, send, setup};
+use crate::servers_api::{GAME, default_definition, send, send_with, setup};
 use crate::{authz, harness};
 
 use authz::{Who, World};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, StatusCode, header};
 use gw_db::repo::commands::CommandRepo;
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
@@ -337,6 +337,69 @@ async fn a_token_is_only_for_a_game_that_takes_one_and_is_never_shown() {
         let (status, made) = send(&world, Who::Owner, Method::POST, SERVERS, Some(body)).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{made}");
         assert_eq!(made["server"]["game_token_set"], true);
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_with_a_default_may_stay_unset_and_a_variable_is_open_to_editors() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let server = world.entities.server_own.clone();
+        let path = format!("{SERVERS}/{server}");
+        let mut definition = default_definition();
+        definition["launch"][0]["args"] = json!(["{{gw.var.map}}?MaxPlayers={{gw.max_players}}"]);
+        definition["values"] = json!({ "max_players": { "default": 20 } });
+        definition["variables"] = json!({
+            "map": { "default": "Island", "choices": ["Island", "Desert"] },
+        });
+        set_definition(&world, &definition).await;
+
+        let options = format!("{SERVERS}/create-options?game_id={GAME}");
+        let (_, options) = send(&world, Who::Owner, Method::GET, &options, None).await;
+        let limit = &options["settings"][0];
+        assert_eq!(limit["name"], "max_players");
+        assert_eq!(
+            (&limit["required"], &limit["game_default"]),
+            (&json!(false), &json!(20))
+        );
+        let body = json!({
+            "name": "Defaults", "host_id": world.entities.host_own, "game_id": GAME,
+        });
+        let (status, made) = send(&world, Who::Owner, Method::POST, SERVERS, Some(body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{made}");
+        assert_eq!(made["server"]["max_players"], Value::Null);
+
+        let choose = async |variables: Value| {
+            let (_, read) = send(&world, Who::Owner, Method::GET, &path, None).await;
+            let document = json!({
+                "schema_version": 2, "resources": [], "launch": [], "variables": variables,
+            });
+            let version = format!("\"{}\"", read["version"]);
+            let (status, body, _) = send_with(
+                &world,
+                Who::Owner,
+                Method::PATCH,
+                &path,
+                Some(json!({ "override": document })),
+                &[(header::IF_MATCH, &version)],
+            )
+            .await;
+            (status, body)
+        };
+        let (status, saved) = choose(json!({ "map": "Desert" })).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let config = format!("{path}/effective-config");
+        let (_, config) = send(&world, Who::Owner, Method::GET, &config, None).await;
+        let resolved = &config["resolved"];
+        assert_eq!(resolved["variables"]["map"]["value"], "Desert", "{config}");
+        assert_eq!(
+            resolved["launch"][0]["step"]["args"][0],
+            "Desert?MaxPlayers={{gw.max_players}}"
+        );
+        let (status, _) = choose(json!({ "map": "a\" -x" })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
         world.app.state.shutdown.cancel();
     })
     .await;

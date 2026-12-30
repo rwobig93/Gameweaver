@@ -110,6 +110,11 @@ pub fn process_hash(game_default: &Definition, resolved: &Resolved) -> String {
     for step in removed {
         parts.push(json!(["removed", step]));
     }
+    for (name, variable) in &resolved.variables {
+        if variable.provenance != base {
+            parts.push(json!(["variable", name, variable.value]));
+        }
+    }
     if resolved.stop_method_provenance != base {
         parts.push(json!(["stop", resolved.stop.method, resolved.stop.command]));
     }
@@ -151,8 +156,8 @@ pub fn definition_hash(resolved: &Resolved) -> String {
     let needed: Vec<_> = resolved
         .values
         .iter()
-        .filter(|(_, spec)| spec.required)
-        .map(|(value, _)| value)
+        .filter(|(_, spec)| spec.required || spec.default.is_some())
+        .map(|(value, spec)| json!([value, spec.required, spec.default]))
         .collect();
     if !needed.is_empty() {
         parts.push(json!(needed));

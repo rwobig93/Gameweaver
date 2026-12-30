@@ -16,8 +16,9 @@ use crate::model::{
     ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StepDefinition, StopMethod,
     StopPatch,
 };
-use crate::placeholders::{Escape, Segment, Template};
+use crate::placeholders::{Escape, Placeholder, Segment, Template};
 use crate::values::{MAX_HELP_BYTES, ValueSpec, is_page_address};
+use crate::variables::{MAX_CHOICES, MAX_VARIABLES, is_name, is_value};
 
 pub use crate::admin::AdminReason;
 pub use gw_common::paths::{MAX_PATH_BYTES, MAX_PATH_DEPTH};
@@ -470,6 +471,8 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
     check_mods(&mut c, def);
     check_archive_folder(&mut c, def);
     check_values(&mut c, def);
+    check_memory_defaults(&mut c, def);
+    check_variables(&mut c, def);
     for (location, message) in crate::backup::BackupSpec::issues(def) {
         c.push(location, IssueCode::InvalidValue, message);
     }
@@ -546,6 +549,17 @@ pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, Validatio
         );
     }
 
+    if c.count("variables", overlay.variables.len(), MAX_VARIABLES) {
+        for (name, value) in &overlay.variables {
+            if !is_name(name) || !is_value(value) {
+                c.push(
+                    format!("variables.{name}"),
+                    IssueCode::InvalidValue,
+                    VALUE_RULE,
+                );
+            }
+        }
+    }
     if c.count("resources", overlay.resources.len(), MAX_RESOURCES) {
         let mut keys = BTreeSet::new();
         for (i, patch) in overlay.resources.iter().enumerate() {
@@ -1098,7 +1112,7 @@ fn check_jvm_option(c: &mut Collector, loc: &str, arg: &Template) {
     let mut segments = arg.segments();
     let leading = match segments.next() {
         Some(Segment::Literal(text)) => text,
-        Some(Segment::Placeholder(_)) | None => "",
+        Some(Segment::Placeholder(_) | Segment::Variable(_)) | None => "",
     };
     let whole = segments.next().is_none();
     let allowed = (whole && JVM_ALLOWED_FLAGS.contains(&leading))
@@ -1169,11 +1183,117 @@ fn check_values(c: &mut Collector, def: &Definition) {
                 "needs an https address with a host name and without a port or user name",
             );
         }
+        if let Some(default) = spec.default {
+            let fits = value
+                .limit_range()
+                .is_some_and(|(low, high)| (low..=high).contains(&default));
+            if !fits {
+                c.push(
+                    format!("{loc}.default"),
+                    IssueCode::InvalidValue,
+                    "needs a limit: 1 to 100000 players or 64 to 1048576 MB of memory",
+                );
+            }
+            if spec.required {
+                c.push(
+                    format!("{loc}.required"),
+                    IssueCode::Conflict,
+                    "a value with a default is never missing",
+                );
+            }
+        }
         if *spec == ValueSpec::default() {
             c.push(loc, IssueCode::InvalidValue, "says nothing");
         }
     }
 }
+
+/// Without this a server that sets no memory could not start.
+fn check_memory_defaults(c: &mut Collector, def: &Definition) {
+    let (min, max) = (Placeholder::MemoryMin, Placeholder::MemoryMax);
+    if let (Some(min), Some(max)) = (def.default_of(min), def.default_of(max))
+        && min > max
+    {
+        c.push(
+            "values.memory_min.default",
+            IssueCode::Conflict,
+            "is above the default of `memory_max`",
+        );
+    }
+}
+
+/// The declarations of the variables and the templates that use them. A definition that was
+/// resolved has neither.
+fn check_variables(c: &mut Collector, def: &Definition) {
+    if !c.count("variables", def.variables.len(), MAX_VARIABLES) {
+        return;
+    }
+    for (name, variable) in &def.variables {
+        let loc = format!("variables.{name}");
+        if !is_name(name) {
+            c.push(
+                loc.as_str(),
+                IssueCode::InvalidKey,
+                "a name has up to 32 lower-case letters, digits and `_`",
+            );
+        }
+        if let Some(label) = &variable.label {
+            c.text(&format!("{loc}.label"), label, MAX_KEY_BYTES);
+        }
+        if let Some(help) = &variable.help {
+            c.text(&format!("{loc}.help"), help, MAX_HELP_BYTES);
+        }
+        if c.count(
+            &format!("{loc}.choices"),
+            variable.choices.len(),
+            MAX_CHOICES,
+        ) {
+            for (j, choice) in variable.choices.iter().enumerate() {
+                if !is_value(choice) {
+                    c.push(
+                        format!("{loc}.choices[{j}]"),
+                        IssueCode::InvalidValue,
+                        VALUE_RULE,
+                    );
+                }
+            }
+        }
+        if !variable.takes(&variable.default) {
+            c.push(
+                format!("{loc}.default"),
+                IssueCode::InvalidValue,
+                format!("{VALUE_RULE}, and one of the choices when there are any"),
+            );
+        }
+    }
+    let unknown: BTreeSet<&str> = def
+        .used_variables()
+        .filter(|name| !def.variables.contains_key(*name))
+        .collect();
+    for name in unknown {
+        c.push(
+            format!("variables.{name}"),
+            IssueCode::Template,
+            "used in a template and not declared",
+        );
+    }
+    for step in &def.launch {
+        // The options of an interpreter are an allowlist that is checked as literal text.
+        if step
+            .interpreter_args
+            .iter()
+            .any(|arg| arg.variables().next().is_some())
+        {
+            c.push(
+                format!("launch.{}.interpreter_args", step.key),
+                IssueCode::Launch,
+                "variables are not allowed here",
+            );
+        }
+    }
+}
+
+const VALUE_RULE: &str = "a value has up to 64 letters, digits, spaces, `_`, `-` and `.`, with a letter or digit at both ends";
 
 /// `dotnet` takes `--roll-forward <setting>` and `--fx-version <version>`, each as two literal
 /// arguments. Everything else of the host names files to load code or dependencies from

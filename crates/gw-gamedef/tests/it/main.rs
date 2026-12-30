@@ -15,4 +15,5 @@ mod prop_definitions;
 mod prop_formats;
 mod prop_layers;
 mod resolve;
+mod user_choices;
 mod validate;

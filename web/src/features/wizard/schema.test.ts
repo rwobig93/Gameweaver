@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { SettingOption } from "./api";
 import { EMPTY_VALUES, persistedSchema, type StepContext, validateStep, type WizardValues } from "./schema";
 
-const MAX_PLAYERS: SettingOption = { name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, required: true, advanced: false };
+const MAX_PLAYERS: SettingOption = {
+	name: "max_players",
+	label: "Max players",
+	unit: null,
+	min: 1,
+	max: 100,
+	default: 20,
+	game_default: null,
+	required: true,
+	advanced: false,
+};
 
 function context(overrides: Partial<StepContext> = {}): StepContext {
 	return { settings: [], passwords: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };

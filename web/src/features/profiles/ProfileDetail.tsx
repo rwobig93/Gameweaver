@@ -21,6 +21,7 @@ import { ProfileWarnings } from "./ProfileWarnings";
 import { RawFileEditor } from "./RawFileEditor";
 import { ResourceList } from "./ResourceList";
 import { StartupEditor, StartupOptions } from "./StartupEditor";
+import { VariablesEditor } from "./VariablesEditor";
 
 export const PROFILE_TABS = ["config", "expert", "startup", "transfer"] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
@@ -240,12 +241,20 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	) : previewQuery.isError || !resolved ? (
 		<ErrorState message={describeError(previewQuery.error).message} onRetry={() => void previewQuery.refetch()} />
 	) : (
-		<ConfigEditor
-			level={2}
-			rows={rows}
-			onChange={(row, value) => setDoc(DefinitionEdit.setOverlayValue(overlay, row, value))}
-			onReset={(row) => setDoc(DefinitionEdit.resetOverlayValue(overlay, row))}
-		/>
+		<Stack gap="lg">
+			<VariablesEditor
+				level={2}
+				variables={resolved.variables}
+				overlay={overlay}
+				onChange={(name, value) => setDoc(DefinitionEdit.setVariable(overlay, name, value))}
+			/>
+			<ConfigEditor
+				level={2}
+				rows={rows}
+				onChange={(row, value) => setDoc(DefinitionEdit.setOverlayValue(overlay, row, value))}
+				onReset={(row) => setDoc(DefinitionEdit.resetOverlayValue(overlay, row))}
+			/>
+		</Stack>
 	);
 
 	const expert = (
