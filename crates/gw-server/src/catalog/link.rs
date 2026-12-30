@@ -286,6 +286,28 @@ fn changed_folders(
     changed
 }
 
+/// Everything between two definitions of a game from `source`, the older one with the present
+/// names, that may move the files its servers have.
+pub(super) fn moved_files(old: &Definition, next: &Definition, source: &str) -> Vec<String> {
+    let mut moved = changed_paths(old, next);
+    moved.extend(changed_ground(old, next));
+    if source == GameSource::Manual.as_str() {
+        moved.extend(changed_folders(
+            "server files",
+            "the whole archive",
+            [old, next],
+            |d, os| d.archive_folder.as_ref()?.for_os(os),
+        ));
+    }
+    moved.extend(changed_folders(
+        "user profile of the game",
+        "none",
+        [old, next],
+        |d, os| d.profile_folder.as_ref()?.for_os(os),
+    ));
+    moved
+}
+
 /// What differs between two definitions, the older one with the present names, so that servers may
 /// no longer find or read the files they have: the folder a launch step starts in, the file that is
 /// made before the first start, and the Steam branch. A step that only one of them has moves nothing, unless it is the game itself.
@@ -375,22 +397,7 @@ impl Plan {
         let names = Names::new(&target.entry.changes, &old, next);
         let known = before.followed.record.as_ref();
         let renamed = names.renamed(old.clone());
-        outcome.paths_changed = changed_paths(&renamed, next);
-        outcome.paths_changed.extend(changed_ground(&renamed, next));
-        if game.source_kind == GameSource::Manual.as_str() {
-            outcome.paths_changed.extend(changed_folders(
-                "server files",
-                "the whole archive",
-                [&old, next],
-                |d, os| d.archive_folder.as_ref()?.for_os(os),
-            ));
-        }
-        outcome.paths_changed.extend(changed_folders(
-            "user profile of the game",
-            "none",
-            [&old, next],
-            |d, os| d.profile_folder.as_ref()?.for_os(os),
-        ));
+        outcome.paths_changed = moved_files(&renamed, next, &game.source_kind);
         if outcome.paths_changed.is_empty()
             && i64::from(target.entry.paths_revision) > known.map_or(0, |r| r.paths_revision)
         {

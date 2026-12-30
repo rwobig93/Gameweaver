@@ -156,6 +156,8 @@ To let others read yours without an account, turn on **Public catalog export**. 
 
 The import adds new games and updates the ones it finds here, by the Steam app ID or the short name. From then on they follow the upstream and their default profile is read only. Games that follow the catalog, and games you unlinked, stay as they are
 
+When the upstream moves the saves or other files of a game that has servers here, its new default profile is held back and admins are notified. It is taken once the game has no servers. To use it anyway, unlink the game and import it from a file
+
 A private upstream host must be in **Allowed private hosts**
 
 ## API
@@ -164,7 +166,7 @@ A private upstream host must be in **Allowed private hosts**
 | --- | --- | --- |
 | `GET /api/v1/catalog/changes?since=<time>` | `game.view` | Games changed since a time (default 26 hours) |
 | `GET /api/v1/catalog/export?games=<slug>,<slug>` | `game.view` | The catalog, or up to 200 named games |
-| `POST /api/v1/catalog/import` | `game.manage` | Import a bundle, JSON or gzip; `?dry_run=true` only reports |
+| `POST /api/v1/catalog/import` | `game.manage` | Import a bundle, JSON or gzip; `?dry_run=true` only reports. `warnings` names files that a new profile moves away from |
 | `GET /api/v1/catalog/status` | `settings.manage` | How the last sync of the game catalog went, and which copy is in use |
 | `GET /api/v1/catalog/updates` | `game.manage` | Updates that wait, with the reason and the servers |
 | `POST /api/v1/games/<id>/catalog-update` | `game.manage` | Accept an update that changes paths; takes its `digest` |

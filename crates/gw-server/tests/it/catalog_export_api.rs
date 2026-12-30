@@ -816,3 +816,95 @@ async fn a_shared_game_keeps_its_license_question() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_of_servers_move_only_when_somebody_looks_at_the_import() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db.clone()).await;
+        let creates = |world: Option<&str>| {
+            let mut definition = definition();
+            if let Some(world) = world {
+                definition["launch"].as_array_mut().unwrap().push(json!({
+                    "key": "create", "executable": "bin/game", "args": ["--create", world],
+                    "first_start": { "creates": world }
+                }));
+            }
+            definition
+        };
+        let game = |name: &str, world: Option<&str>| manual("world", name, Some(&creates(world)));
+        let made = async || {
+            stored_definition(&db, "world").await["launch"][1]["first_start"]["creates"].clone()
+        };
+
+        let signed = |game: Value| bundle(&[game]).to_string().into_bytes();
+        let mock = Mock(Arc::new(Mutex::new((
+            signed(game("World", None)),
+            String::new(),
+        ))));
+        let base = serve(&mock).await;
+        let sync = upstream(&world);
+        let run = async |game: Value| {
+            mock.0.lock().unwrap().0 = signed(game);
+            sync.fetch_and_import(&base, None, OLD).await.unwrap()
+        };
+        run(game("World", None)).await;
+        // Without servers there is nothing to lose.
+        run(game("World", Some("saves/one.zip"))).await;
+        assert_eq!(made().await, "saves/one.zip");
+
+        let id = games(&db)
+            .await
+            .into_iter()
+            .find(|g| g.slug == "world")
+            .unwrap()
+            .id;
+        crate::woven_support::exec(
+            &db,
+            "UPDATE game_servers SET game_id = ?1 WHERE id = ?2",
+            "UPDATE game_servers SET game_id = $1 WHERE id = $2",
+            &id,
+            &world.entities.server_own,
+        )
+        .await;
+        for _ in 0..2 {
+            let report = run(game("Renamed", Some("saves/two.zip"))).await;
+            let entry = report.held().next().unwrap();
+            assert_eq!(entry.name, "Renamed");
+            assert!(entry.held[0].contains("saves/two.zip"), "{entry:?}");
+            assert!(report.summary().contains("1 held"));
+            assert_eq!(made().await, "saves/one.zip");
+        }
+        // The rest of the game is up to date.
+        assert!(games(&db).await.iter().any(|g| g.name == "Renamed"));
+
+        // A person who imports a file sees it, before anything is written too.
+        import_with(&db, false, &[manual("own", "Own", Some(&creates(None)))]).await;
+        let own = games(&db)
+            .await
+            .into_iter()
+            .find(|g| g.slug == "own")
+            .unwrap()
+            .id;
+        crate::woven_support::exec(
+            &db,
+            "UPDATE game_servers SET game_id = ?1 WHERE id = ?2",
+            "UPDATE game_servers SET game_id = $1 WHERE id = $2",
+            &own,
+            &world.entities.server_own,
+        )
+        .await;
+        let file = bundle(&[manual("own", "Own", Some(&creates(Some("saves/two.zip"))))]);
+        for dry_run in [true, false] {
+            let raw = RawBundle::parse(file.to_string().as_bytes(), 1 << 20).unwrap();
+            let report = Importer::from_settings(db.clone(), None, false)
+                .import(raw, dry_run)
+                .await
+                .unwrap();
+            let entry = &report.updated[0];
+            assert_eq!(entry.changed, ["default_profile"]);
+            assert_eq!(entry.held, Vec::<String>::new());
+            assert!(entry.warnings[0].contains("saves/two.zip"), "{entry:?}");
+        }
+    })
+    .await;
+}

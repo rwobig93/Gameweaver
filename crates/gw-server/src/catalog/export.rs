@@ -22,13 +22,14 @@ use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
 };
+use gw_gamedef::Definition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::checks::{CheckedGame, GameDraft};
 use super::games::{ImagePolicy, Slug, is_steam_default, list_from_json, store_url};
-use super::link::Links;
+use super::link::{Links, moved_files};
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
 use super::source::GameSource;
 use super::systems::{Systems, in_use_reason, system_in_use};
@@ -262,7 +263,7 @@ pub fn parse_since(raw: Option<&str>) -> Result<String, ApiError> {
     Ok(timestamp(at))
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub(super) fn clip(text: &str, max: usize) -> String {
     text.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
@@ -395,8 +396,12 @@ pub struct ImportEntry {
     /// Fields that change (`default_profile` for the profile); empty for new and unchanged
     /// games.
     pub changed: Vec<String>,
-    /// Things the importer adjusted, such as stripped extra arguments.
+    /// Things the importer adjusted, such as stripped extra arguments, and the files of the
+    /// game's servers that the new default profile moves.
     pub warnings: Vec<String>,
+    /// What keeps the new default profile out: it moves files that servers of the game have.
+    /// Only an import that nobody looks at (the upstream) holds one back.
+    pub held: Vec<String>,
 }
 
 /// One game the import turned down.
@@ -424,10 +429,20 @@ pub struct ImportReport {
 }
 
 impl ImportReport {
+    /// The games whose new default profile was held back.
+    pub fn held(&self) -> impl Iterator<Item = &ImportEntry> {
+        let known = self.updated.iter().chain(&self.unchanged);
+        known.filter(|entry| !entry.held.is_empty())
+    }
+
     /// One line for logs and job reports.
     pub fn summary(&self) -> String {
+        let held = match self.held().count() {
+            0 => String::new(),
+            held => format!(", {held} held"),
+        };
         format!(
-            "{} new, {} updated, {} unchanged, {} rejected{}",
+            "{} new, {} updated, {} unchanged, {} rejected{held}{}",
             self.new.len(),
             self.updated.len(),
             self.unchanged.len(),
@@ -500,6 +515,10 @@ impl Index {
             index.push(row);
         }
         index
+    }
+
+    fn has_servers(&self, game: &str) -> bool {
+        self.in_use.iter().any(|(id, _)| id == game)
     }
 
     /// Take the game at `at` out of the index.
@@ -1066,6 +1085,29 @@ impl Importer {
             }
         }
 
+        let moved = match (&checked, &current) {
+            (Some(checked), Some(current)) if index.has_servers(&row.id) => {
+                let read = |json: &str| Definition::from_json(json);
+                match (read(&current.definition_json), read(&checked.json)) {
+                    (Ok(old), Ok(next)) => moved_files(&old, &next, &row.source_kind),
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        };
+        let mut held = Vec::new();
+        let checked = if self.upstream && !moved.is_empty() {
+            held = moved;
+            None
+        } else {
+            warnings.extend(
+                moved
+                    .into_iter()
+                    .map(|what| format!("the game has servers, and their files stay: {what}")),
+            );
+            checked
+        };
+
         let profile = match (checked, current) {
             (Some(checked), None) => {
                 changed.push("default_profile".to_owned());
@@ -1115,6 +1157,7 @@ impl Importer {
             name: String::new(),
             changed: if is_new { Vec::new() } else { changed },
             warnings,
+            held,
         };
         match existing_at {
             Some(at) => index.replace(at, row.clone()),

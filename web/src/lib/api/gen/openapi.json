@@ -22360,7 +22360,7 @@
 			"ImportEntry": {
 				"type": "object",
 				"description": "One game the import accepted.",
-				"required": ["slug", "name", "changed", "warnings"],
+				"required": ["slug", "name", "changed", "warnings", "held"],
 				"properties": {
 					"changed": {
 						"type": "array",
@@ -22368,6 +22368,13 @@
 							"type": "string"
 						},
 						"description": "Fields that change (`default_profile` for the profile); empty for new and unchanged\ngames."
+					},
+					"held": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "What keeps the new default profile out: it moves files that servers of the game have.\nOnly an import that nobody looks at (the upstream) holds one back."
 					},
 					"name": {
 						"type": "string",
@@ -22382,7 +22389,7 @@
 						"items": {
 							"type": "string"
 						},
-						"description": "Things the importer adjusted, such as stripped extra arguments."
+						"description": "Things the importer adjusted, such as stripped extra arguments, and the files of the\ngame's servers that the new default profile moves."
 					}
 				}
 			},

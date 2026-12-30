@@ -16,7 +16,7 @@ use gw_common::net::{
     CallerHosts, HostAllowlist, NetClientBuilder, NetError, SharedAllowlist, Url, encode_component,
 };
 use gw_db::Db;
-use gw_db::repo::job_runs::{JobRunRepo, SqlJobRunRepo, outcome};
+use gw_db::repo::job_runs::{JobRunRepo, JobRunRow, SqlJobRunRepo, outcome};
 use gw_db::repo::roles::{ADMIN_ROLE_ID, RoleRepo, SqlRoleRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo};
 use gw_protocol::browser::NotificationLevel;
@@ -24,12 +24,12 @@ use minisign_verify::{Error, PublicKey, Signature};
 use serde_json::json;
 
 use super::export::{
-    DEFAULT_MAX_IMPORT_BYTES, ImportReport, Importer, MAX_IMPORT_SETTING, RawBundle,
+    DEFAULT_MAX_IMPORT_BYTES, ImportReport, Importer, MAX_IMPORT_SETTING, RawBundle, clip,
 };
 use super::images::GameImages;
 use crate::audit::{AuditActor, AuditEvent};
-use crate::auth::AuthState;
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
+use crate::auth::{AuthState, hex, sha256};
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
@@ -43,12 +43,17 @@ pub const UPSTREAM_KEY_SETTING: &str = "catalog.upstream_minisign_pubkey";
 /// Start of the message of every run that reached the upstream; the next run's window
 /// starts at the latest such run.
 const REPORT_PREFIX: &str = "upstream: ";
+/// Start of the message of a run that held a new default profile back. It starts no window, so
+/// the next run gets the same games again and applies them once nothing is in the way.
+const HELD_PREFIX: &str = "held back ";
 const FIRST_SINCE: &str = "1970-01-01T00:00:00.000Z";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const JOB_TIMEOUT: Duration = Duration::from_mins(10);
 /// An SLH-DSA signature file is about 10.6 KB.
 const SIGNATURE_CAP: usize = 16 * 1024;
 const MAX_URL: usize = 512;
+/// Longest list of held games in a notification, in characters.
+const MAX_HELD_TEXT: usize = 1500;
 
 /// Register the upstream settings.
 pub fn register_settings(registry: &mut SettingsRegistry) {
@@ -394,16 +399,61 @@ impl UpstreamImport {
         }
     }
 
-    /// The start of the window: the latest run that reached the upstream, or the epoch.
-    async fn since(&self) -> String {
-        let runs = SqlJobRunRepo::new(self.db.clone())
+    /// The successful runs, the latest one first.
+    async fn runs(&self) -> Vec<JobRunRow> {
+        let mut runs = SqlJobRunRepo::new(self.db.clone())
             .list_runs(self.name(), 30)
             .await
             .unwrap_or_default();
-        runs.into_iter()
-            .find(|r| r.outcome == outcome::SUCCESS && r.message.starts_with(REPORT_PREFIX))
-            .map_or_else(|| FIRST_SINCE.to_owned(), |r| r.started_at)
+        runs.retain(|run| run.outcome == outcome::SUCCESS);
+        runs
     }
+
+    /// The start of the window: the latest run that took everything the upstream had, or the
+    /// epoch.
+    fn since(runs: &[JobRunRow]) -> String {
+        runs.iter()
+            .find(|run| run.message.starts_with(REPORT_PREFIX))
+            .map_or_else(|| FIRST_SINCE.to_owned(), |run| run.started_at.clone())
+    }
+
+    /// The message of the run with `report`. Admins hear of what was held back when it differs
+    /// from what the run before them held.
+    async fn message(&self, report: &ImportReport, runs: &[JobRunRow]) -> String {
+        let summary = format!("{REPORT_PREFIX}{}", report.summary());
+        let Some((mark, held)) = held_back(report) else {
+            return summary;
+        };
+        if !runs
+            .first()
+            .is_some_and(|run| run.message.starts_with(&mark))
+        {
+            let shown = clip(&held, MAX_HELD_TEXT);
+            let body = format!(
+                "The upstream catalog moves files that servers of these games have, so their default profile stays as it is until the games have no servers. To use the new one anyway, unlink the game and import it from a file.\n{shown}"
+            );
+            self.sync
+                .alert_admins("Catalog update held back", &body)
+                .await;
+        }
+        format!("{mark}{summary}")
+    }
+}
+
+/// How a run with `report` starts its message and what it held back, one game per line; `None`
+/// when it took everything.
+fn held_back(report: &ImportReport) -> Option<(String, String)> {
+    let mut held: Vec<String> = report
+        .held()
+        .map(|entry| format!("{}: {}", entry.name, entry.held.join("; ")))
+        .collect();
+    if held.is_empty() {
+        return None;
+    }
+    held.sort();
+    let held = held.join("\n");
+    let digest = hex(&sha256(held.as_bytes())[..6]);
+    Some((format!("{HELD_PREFIX}({digest}) "), held))
 }
 
 impl Job for UpstreamImport {
@@ -428,8 +478,8 @@ impl Job for UpstreamImport {
             if !self.sync.configured() {
                 return Ok(JobReport::new("no upstream catalog configured"));
             }
-            let since = self.since().await;
-            match self.sync.sync(&since).await {
+            let runs = self.runs().await;
+            match self.sync.sync(&Self::since(&runs)).await {
                 Ok(report) => {
                     if !report.new.is_empty() || !report.updated.is_empty() {
                         self.auth.audit(
@@ -448,10 +498,7 @@ impl Job for UpstreamImport {
                             images.request_run();
                         }
                     }
-                    Ok(JobReport::new(format!(
-                        "{REPORT_PREFIX}{}",
-                        report.summary()
-                    )))
+                    Ok(JobReport::new(self.message(&report, &runs).await))
                 }
                 Err(error) => Err(error.into()),
             }
@@ -461,7 +508,42 @@ impl Job for UpstreamImport {
 
 #[cfg(test)]
 mod tests {
+    use super::super::export::ImportEntry;
     use super::*;
+
+    #[test]
+    fn a_run_that_held_something_back_gets_the_same_games_again() {
+        let entry = |held: &str| ImportEntry {
+            slug: "game".to_owned(),
+            name: "Game".to_owned(),
+            changed: Vec::new(),
+            warnings: Vec::new(),
+            held: vec![held.to_owned()],
+        };
+        let report = |held: &str| ImportReport {
+            unchanged: vec![entry(held)],
+            ..ImportReport::default()
+        };
+        assert_eq!(held_back(&ImportReport::default()), None);
+        let (mark, text) = held_back(&report("saves on Linux: a is now b")).unwrap();
+        assert_eq!(text, "Game: saves on Linux: a is now b");
+        assert_ne!(held_back(&report("another")).unwrap().0, mark);
+
+        let run = |at: &str, message: String| JobRunRow {
+            id: at.to_owned(),
+            job: "catalog.upstream".to_owned(),
+            started_at: at.to_owned(),
+            finished_at: None,
+            outcome: outcome::SUCCESS.to_owned(),
+            message,
+            trigger_kind: String::new(),
+        };
+        let took = |at| run(at, format!("{REPORT_PREFIX}1 new"));
+        let held = |at| run(at, format!("{mark}{REPORT_PREFIX}1 new"));
+        assert_eq!(UpstreamImport::since(&[]), FIRST_SINCE);
+        assert_eq!(UpstreamImport::since(&[held("3"), took("2")]), "2");
+        assert_eq!(UpstreamImport::since(&[took("4"), held("3")]), "4");
+    }
 
     #[test]
     fn upstream_urls_must_be_plain_https() {

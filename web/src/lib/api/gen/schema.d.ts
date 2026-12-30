@@ -5603,11 +5603,19 @@ export interface components {
 			 *     games.
 			 */
 			changed: string[];
+			/**
+			 * @description What keeps the new default profile out: it moves files that servers of the game have.
+			 *     Only an import that nobody looks at (the upstream) holds one back.
+			 */
+			held: string[];
 			/** @description The game's name. */
 			name: string;
 			/** @description The game's slug in this catalog. */
 			slug: string;
-			/** @description Things the importer adjusted, such as stripped extra arguments. */
+			/**
+			 * @description Things the importer adjusted, such as stripped extra arguments, and the files of the
+			 *     game's servers that the new default profile moves.
+			 */
 			warnings: string[];
 		};
 		/** @description One game the import turned down. */
