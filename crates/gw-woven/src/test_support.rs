@@ -22,3 +22,11 @@ pub(crate) fn dir_link(target: &Path, link: &Path) {
         assert!(status.success(), "mklink /J failed");
     }
 }
+
+/// Makes a named pipe, as a game can in its own folder. Nobody holds its other end, so a
+/// blocking open of it never returns.
+#[cfg(unix)]
+pub(crate) fn fifo(path: &std::path::Path) {
+    let (kind, mode) = (rustix::fs::FileType::Fifo, rustix::fs::Mode::RUSR);
+    rustix::fs::mknodat(rustix::fs::CWD, path, kind, mode, 0).unwrap();
+}

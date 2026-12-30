@@ -160,4 +160,19 @@ mod tests {
             "steam_manifest_missing"
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_place_of_the_manifest_does_not_stall_the_reader() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("steamapps")).unwrap();
+        crate::test_support::fifo(&tmp.path().join(manifest_path(1)));
+        let root = Confined::open_root(tmp.path()).unwrap();
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(read_build_id(&root, 1)));
+        let result = result
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the read waits for another process");
+        assert_eq!(result.unwrap_err().code(), "steam_manifest_missing");
+    }
 }

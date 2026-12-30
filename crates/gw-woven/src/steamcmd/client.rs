@@ -12,6 +12,7 @@
 use std::io::{self, Read as _};
 use std::path::Path;
 
+use gw_common::fs_meta::EntryKind;
 use gw_common::paths::Confined;
 
 #[cfg(unix)]
@@ -52,10 +53,15 @@ pub struct Placed {
     pub missing: usize,
 }
 
-/// The library at `rel`; `None` when there is none.
+/// The library at `rel`; `None` when there is none. Anything there but a file is refused: the
+/// game can write its own folder, and a link would pass for a copy.
 fn read(root: &Confined, rel: &str) -> io::Result<Option<Vec<u8>>> {
-    if root.kind(rel).map_err(io::Error::other)?.is_none() {
-        return Ok(None);
+    match root.kind(rel).map_err(io::Error::other)? {
+        None => return Ok(None),
+        Some(EntryKind::File) => {}
+        Some(_) => {
+            return Err(io::Error::other(format!("`{rel}` is not a regular file")));
+        }
     }
     let mut bytes = Vec::new();
     root.open_read(rel)
@@ -74,9 +80,29 @@ fn is_library(bytes: &[u8], class: u8) -> bool {
     bytes.starts_with(b"\x7fELF") && bytes.get(4) == Some(&class)
 }
 
+/// The library `library` that `root` holds, for a copy; without a usable one what was copied
+/// before stays.
+fn source_of(root: &Confined, library: &Library) -> Option<Vec<u8>> {
+    match read(root, library.source) {
+        Ok(Some(bytes)) if is_library(&bytes, library.class) => Some(bytes),
+        Ok(None) => None,
+        Ok(Some(_)) => {
+            tracing::warn!(
+                file = library.source,
+                "not a library for this system; not copied"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(file = library.source, %error, "cannot read a Steam client library; not copied");
+            None
+        }
+    }
+}
+
 /// Copies the libraries of the `SteamCMD` in `<root>/<home>` to `<root>/client`, readable for
 /// Woven. Runs as the `SteamCMD` account after each run; what is there already is not written
-/// again.
+/// again, and stays when the `SteamCMD` has nothing usable.
 #[cfg(unix)]
 pub fn publish(root: &Path, home: &str) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -87,34 +113,44 @@ pub fn publish(root: &Path, home: &str) -> io::Result<()> {
         std::fs::set_permissions(root.join(rel), std::fs::Permissions::from_mode(mode))
     };
     for library in &LIBRARIES {
-        let Some(bytes) = read(&from, library.source)? else {
-            continue;
-        };
-        if !is_library(&bytes, library.class) {
-            tracing::warn!(
-                file = library.source,
-                "not a library for this system; not published"
-            );
-            continue;
-        }
         let rel = format!("{}/{}", SteamLayout::CLIENT, library.source);
-        if read(&steam, &rel)?.as_ref() == Some(&bytes) {
+        let folder = rel.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let there = steam.kind(&rel).map_err(io::Error::other)?;
+        let bytes = source_of(&from, library);
+        if bytes.is_none() && there != Some(EntryKind::File) {
             continue;
         }
-        let folder = rel.rsplit_once('/').map_or("", |(folder, _)| folder);
         steam.create_dir_all(folder).map_err(io::Error::other)?;
-        // The umask of the task closes both to Woven.
+        // The umask of the task closes both to Woven. A run that ended early may have left them
+        // closed, so the modes are set every time.
         open_to_all(SteamLayout::CLIENT, 0o755)?;
         open_to_all(folder, 0o755)?;
-        gw_common::atomic::write(&steam, &rel, &bytes).map_err(io::Error::other)?;
+        if let Some(bytes) = bytes
+            && !matches!(read(&steam, &rel), Ok(Some(old)) if old == bytes)
+        {
+            gw_common::atomic::write(&steam, &rel, &bytes).map_err(io::Error::other)?;
+        }
         open_to_all(&rel, 0o644)?;
     }
     Ok(())
 }
 
+/// Where the copies are below the home folder `home`. They come back at every start, so nothing
+/// has to keep them.
+pub fn copies(home: &str) -> impl Iterator<Item = String> {
+    LIBRARIES.iter().map(move |library| {
+        if home.is_empty() {
+            library.target.to_owned()
+        } else {
+            format!("{home}/{}", library.target)
+        }
+    })
+}
+
 /// Brings the libraries in the home folder `home` (relative to `install_dir`, empty for the
-/// folder itself) up to date with those in `published`, and gives them to the game. A link in
-/// the way is refused. A library that is not published leaves the copy that is there alone.
+/// folder itself) up to date with those in `published`, and gives them to the game. A link or
+/// special file in the way is refused. A library that is not published, or that Woven cannot
+/// read, leaves the copy that is there alone.
 pub fn place(
     published: &Path,
     install_dir: &Path,
@@ -128,17 +164,11 @@ pub fn place(
     };
     let root = Confined::open_root(install_dir).map_err(io::Error::other)?;
     let mut placed = Placed::default();
-    for library in &LIBRARIES {
-        let target = if home.is_empty() {
-            library.target.to_owned()
-        } else {
-            format!("{home}/{}", library.target)
-        };
-        let bytes = match &source {
-            Some(source) => read(source, library.source)?,
-            None => None,
-        };
-        let Some(bytes) = bytes.filter(|bytes| is_library(bytes, library.class)) else {
+    for (library, target) in LIBRARIES.iter().zip(copies(home)) {
+        let bytes = source
+            .as_ref()
+            .and_then(|source| source_of(source, library));
+        let Some(bytes) = bytes else {
             placed.missing += usize::from(root.kind(&target).map_err(io::Error::other)?.is_none());
             continue;
         };
@@ -228,6 +258,105 @@ mod tests {
         std::os::unix::fs::symlink(&outside, server.join(".steam/sdk64")).unwrap();
         assert!(place(&client, &server, "", &GameOwnerHandBack::default()).is_err());
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_regular_file_counts_as_the_copy_and_nothing_waits_for_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (client, server) = (tmp.path().join("client"), tmp.path().join("server"));
+        write(&client.join("linux64/steamclient.so"), &library(2, "one"));
+        write(&server.join("own.so"), &library(2, "one"));
+        let target = server.join(".steam/sdk64/steamclient.so");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let refused = || {
+            let (client, server) = (client.clone(), server.clone());
+            let (done, result) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                done.send(place(&client, &server, "", &GameOwnerHandBack::default()))
+            });
+            let result = result
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the start waits for another process");
+            result.unwrap_err().to_string()
+        };
+        crate::test_support::fifo(&target);
+        assert!(refused().contains("not a regular file"));
+        std::fs::remove_file(&target).unwrap();
+        // The same bytes behind a link are no copy.
+        std::os::unix::fs::symlink("../../own.so", &target).unwrap();
+        assert!(refused().contains("not a regular file"));
+        assert!(std::fs::symlink_metadata(&target).unwrap().is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_published_library_becomes_readable_again_and_survives_a_bad_source() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mode = |rel: &str| {
+            let meta = std::fs::metadata(root.join(rel)).unwrap();
+            meta.permissions().mode() & 0o777
+        };
+        let close = |rel: &str, mode: u32| {
+            std::fs::set_permissions(root.join(rel), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        };
+        let (source, copy) = (
+            root.join("anonymous/linux64/steamclient.so"),
+            root.join("client/linux64/steamclient.so"),
+        );
+        write(&source, &library(2, "one"));
+        write(
+            &root.join("anonymous/linux32/steamclient.so"),
+            &library(1, "one"),
+        );
+        publish(root, "anonymous").unwrap();
+        // A run that ended between the write and the modes, and then the same library again.
+        close("client/linux64/steamclient.so", 0o600);
+        close("client/linux64", 0o700);
+        close("client", 0o700);
+        publish(root, "anonymous").unwrap();
+        assert_eq!(mode("client"), 0o755);
+        assert_eq!(mode("client/linux64"), 0o755);
+        assert_eq!(mode("client/linux64/steamclient.so"), 0o644);
+
+        // A source that is no file keeps the copy, opens it, and does not stop the next one.
+        std::fs::remove_file(&source).unwrap();
+        crate::test_support::fifo(&source);
+        close("client/linux64/steamclient.so", 0o600);
+        write(
+            &root.join("anonymous/linux32/steamclient.so"),
+            &library(1, "two"),
+        );
+        publish(root, "anonymous").unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), library(2, "one"));
+        assert_eq!(mode("client/linux64/steamclient.so"), 0o644);
+        let other = std::fs::read(root.join("client/linux32/steamclient.so")).unwrap();
+        assert_eq!(other, library(1, "two"));
+
+        // Woven that cannot read the published one leaves the copy of the game alone.
+        let server = root.join("server");
+        write(
+            &server.join(".steam/sdk64/steamclient.so"),
+            &library(2, "old"),
+        );
+        std::fs::remove_file(&copy).unwrap();
+        crate::test_support::fifo(&copy);
+        let placed = place(
+            &root.join("client"),
+            &server,
+            "",
+            &GameOwnerHandBack::default(),
+        );
+        assert_eq!(
+            (placed.as_ref().unwrap().written, placed.unwrap().missing),
+            (1, 0)
+        );
+        let kept = std::fs::read(server.join(".steam/sdk64/steamclient.so")).unwrap();
+        assert_eq!(kept, library(2, "old"));
     }
 
     #[cfg(unix)]
