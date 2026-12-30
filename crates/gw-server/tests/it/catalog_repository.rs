@@ -159,6 +159,21 @@ fn every_entry_rule_has_a_failing_case() {
             "allowed_download_hosts",
         ),
         (
+            "/version_check/config/hash_file",
+            json!({"url_template": "https://piston-data.mojang.com/{version}.sha1"}),
+            "config.hash_file: not together with hash_selector",
+        ),
+        (
+            "/version_check/config/download_url_template",
+            json!("https://piston-data.mojang.com/{version}.jar"),
+            "not together with download_url_selector",
+        ),
+        (
+            "/version_check/config/values",
+            json!({"Build": "$.b"}),
+            "config.values",
+        ),
+        (
             "/definition/launch/0/extra_args",
             json!(["-x"]),
             "extra_args are not allowed",
@@ -202,6 +217,60 @@ fn every_entry_rule_has_a_failing_case() {
     });
     assert_finding(&systems.findings(), ENTRY, "game: ");
     assert_finding(&systems.findings(), ENTRY, "tested[0].os");
+}
+
+#[test]
+fn a_built_download_address_follows_the_same_rules() {
+    let hosts = json!(["factorio.com", "dl.factorio.com"]);
+    let config = json!({
+        "url": "https://factorio.com/api/latest-releases",
+        "version_selector": "$.stable.headless",
+        "download_url_template": "https://factorio.com/get-download/{version}/headless/linux64",
+        "file_name_template": "factorio-headless_linux_{version}.tar.xz",
+        "hash_file": {"url_template": "https://factorio.com/download/sha256sums/"},
+    });
+    let catalog = |edit: &dyn Fn(&mut Value)| {
+        Catalog::with(|e| {
+            let mut config = config.clone();
+            edit(&mut config);
+            e["version_check"] =
+                json!({"allowed_download_hosts": hosts, "auto_fetch": true, "config": config});
+        })
+    };
+    assert_eq!(catalog(&|_| ()).findings(), Vec::<String>::new());
+    for (field, value, part) in [
+        (
+            "download_url_template",
+            json!("http://factorio.com/get-download/{version}/headless/linux64"),
+            "https",
+        ),
+        (
+            "download_url_template",
+            json!("https://example.com/{version}"),
+            "its host is not in allowed_download_hosts",
+        ),
+        (
+            "download_url_template",
+            json!("https://{version}.factorio.com/a"),
+            "download_url_template",
+        ),
+        (
+            "hash_file",
+            json!({"url_template": "http://factorio.com/download/sha256sums/"}),
+            "https",
+        ),
+        ("hash_file", Value::Null, "auto_fetch: "),
+        ("file_name_template", json!("../{version}.zip"), "file_name"),
+    ] {
+        let found = catalog(&|c| c[field] = value.clone()).findings();
+        assert_finding(&found, ENTRY, part);
+    }
+    let notify_only = Catalog::with(|e| {
+        let mut config = config.clone();
+        config.as_object_mut().unwrap().remove("hash_file");
+        e["version_check"] = json!({"allowed_download_hosts": hosts, "config": config});
+    });
+    assert_eq!(notify_only.findings(), Vec::<String>::new());
 }
 
 #[test]

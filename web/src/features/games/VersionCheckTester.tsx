@@ -33,6 +33,7 @@ export function VersionCheckTester({ gameId, setup }: VersionCheckTesterProps) {
 								items={[
 									{ label: "Version", value: report.version ?? "not found" },
 									{ label: "Download URL", value: report.download_url ?? "not selected" },
+									...(report.file_name ? [{ label: "File name", value: report.file_name }] : []),
 									{ label: "Published hash", value: report.hash ?? "not selected" },
 									...(report.follow_url ? [{ label: "Second request", value: report.follow_url }] : []),
 								]}

@@ -40,7 +40,17 @@ struct Feature {
 
 /// Features newer than the base versions. A change to the format that an older server or
 /// Woven cannot read adds its row here.
-const FEATURES: &[Feature] = &[];
+const FEATURES: &[Feature] = &[
+    // Addresses and versions built from what the check selected, and hash files.
+    Feature {
+        used: |entry| {
+            let check = entry.version_check.as_ref();
+            check.is_some_and(|c| c.config.builds_addresses())
+        },
+        server: "0.3.0",
+        woven: BASE_WOVEN_VERSION,
+    },
+];
 
 /// Catalog metadata of a game.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, JsonSchema)]

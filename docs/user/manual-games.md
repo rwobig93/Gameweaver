@@ -31,13 +31,19 @@ The current file of a game with servers cannot be deleted. Make another one curr
 
 1. Open the game and find **Version check**
 2. Enter **URL to fetch** and **Version selector**
-3. Optional: add the **Download URL selector** and **Hash selector**
-4. Enter **Allowed download hosts**, one per line. The URL's own host must be on it
+3. Optional: name the download with **Download URL selector** or **Download URL**, and its hash with **Hash selector** or **Hash file URL**
+4. Enter **Allowed download hosts**, one per line. Every host the check uses must be on it, also those a download is redirected to
 5. Choose **Test the check** to see what each selector finds. Nothing is saved
 6. Turn on **Check hourly**, and **Download new versions automatically** if you want
 7. Choose **Save version check**
 
-You are notified of a new version. An automatic download is checked against the hash and made current. A file that does not match is deleted and the check shows the error. Prefer SHA-256: SHA-1 only detects a damaged download
+You are notified of a new version. An automatic download is checked against the hash and made current. A file that does not match is deleted and the check shows the error
+
+### What the hash proves
+
+Without a published hash nothing is downloaded: you are notified, get the file yourself and upload it
+
+A matching hash shows that the file arrived as the publisher's site describes it. It does not show that the file is safe: whoever controls that site can change the file and the hash together. SHA-1 only detects a damaged download, so prefer SHA-256
 
 ### Selectors
 
@@ -48,7 +54,25 @@ You are notified of a new version. An automatic download is checked against the 
 | `versions[].id` | The first entry of a list |
 | `$.versions[?@.id=='1.21.4'].url` | A JSONPath query |
 
-**Second request selector** reads a URL from the first answer and fetches it too; `{version}` stands for the version found. The download selectors then read the second answer
+In every selector after the first, `{version}` stands for the version found. A hash may start with `sha256:` or `sha1:`, as on GitHub
+
+**Second request selector** reads a URL from the first answer and fetches it too. **Second request URL** builds that URL instead. The download selectors then read the second answer
+
+### Build addresses from the version
+
+Use these fields when the answer names only a version:
+
+| Field | Example |
+| --- | --- |
+| **Download URL** | `https://example.com/server-{version}.zip` |
+| **Hash file URL** | `https://example.com/server-{version}.zip.sha256` |
+| **File name** | `server-{version}.zip`, when the download URL does not end with it |
+| **More values** | `build = $.builds[0].id`, to use `{build}` in the fields of this table |
+| **Version to record** | `{version}-{build}`, when one version has several builds |
+
+- The host is fixed, on **Allowed download hosts**, and always `https`
+- A value may contain letters, digits and `. _ + -` only
+- The hash file holds only the hash, or a list with a hash and a file name per line. The line of the download's file name counts
 
 The check refuses private addresses unless the host is in **Allowed private hosts**
 
@@ -115,6 +139,14 @@ curl -X POST "https://gameweaver.example.com/api/v1/games/<game id>/files" \
   -F version=1.21.4 -F make_current=true -F file=@server.jar
 ```
 
-A version check body holds `enabled`, `auto_fetch`, `allowed_download_hosts` and `config` (`url`, `version_selector`, `follow.url_selector`, `download_url_selector`, `hash_selector`, `hash_algo`)
+A version check body holds `enabled`, `auto_fetch`, `allowed_download_hosts` and `config`:
+
+| Field of `config` | In the form |
+| --- | --- |
+| `url`, `version_selector` | **URL to fetch**, **Version selector** |
+| `follow.url_selector` or `follow.url_template` | **Second request selector** or **Second request URL** |
+| `download_url_selector` or `download_url_template` | **Download URL selector** or **Download URL** |
+| `hash_selector` or `hash_file.url_template`, and `hash_algo` | **Hash selector** or **Hash file URL**, and the algorithm |
+| `file_name_template`, `version_template`, `values` | **File name**, **Version to record**, **More values** |
 
 Back to the [user guide](README.md)

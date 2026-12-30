@@ -16,6 +16,7 @@
 
 use crate::{auth_support, authz, harness, woven_support};
 
+use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
@@ -284,6 +285,11 @@ fn setup(url: &str, hosts: &[&str]) -> CheckSetup {
             hash_selector: None,
             hash_algo: gw_server::catalog::manual::files::HashAlgo::Sha256,
             follow: None,
+            values: BTreeMap::new(),
+            version_template: None,
+            download_url_template: None,
+            file_name_template: None,
+            hash_file: None,
         },
     }
 }
@@ -611,7 +617,8 @@ async fn a_manifest_cannot_point_the_follow_request_at_an_internal_host() {
         );
         check.config.version_selector = "latest".into();
         check.config.follow = Some(Follow {
-            url_selector: selector.to_owned(),
+            url_selector: Some(selector.to_owned()),
+            url_template: None,
         });
         let report = fetcher(&["127.0.0.1"], None).evaluate(&check).await;
         assert!(

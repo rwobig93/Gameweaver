@@ -41,7 +41,7 @@ const UNKNOWN_FILE: &str = "00000000-0000-7000-8000-00000000beef";
 const BOUNDARY: &str = "gw-test-boundary";
 const MIB: usize = 1024 * 1024;
 
-async fn send(
+pub async fn send(
     world: &World,
     who: Who,
     method: Method,
@@ -59,7 +59,7 @@ async fn send(
     (reply.status, reply.body)
 }
 
-async fn new_game(world: &World, name: &str) -> String {
+pub async fn new_game(world: &World, name: &str) -> String {
     let (status, game) = send(
         world,
         Who::Admin,
@@ -155,7 +155,7 @@ async fn upload(
     .await
 }
 
-async fn files(world: &World, game: &str) -> Vec<Value> {
+pub async fn files(world: &World, game: &str) -> Vec<Value> {
     let (status, list) = send(
         world,
         Who::Admin,
@@ -168,7 +168,7 @@ async fn files(world: &World, game: &str) -> Vec<Value> {
     list.as_array().unwrap().clone()
 }
 
-async fn set_setting(world: &World, key: &str, value: Value) {
+pub async fn set_setting(world: &World, key: &str, value: Value) {
     let (status, body) = send(
         world,
         Who::Admin,
@@ -656,13 +656,13 @@ async fn sqlx_finish_installs(world: &World, host: &str) {
 // ---------------------------------------------------------------------------------------
 // Version checks against a local server
 
-struct Reply {
-    status: u16,
-    location: Option<String>,
-    body: Vec<u8>,
+pub struct Reply {
+    pub status: u16,
+    pub location: Option<String>,
+    pub body: Vec<u8>,
 }
 
-fn reply(body: impl Into<Vec<u8>>) -> Reply {
+pub fn reply(body: impl Into<Vec<u8>>) -> Reply {
     Reply {
         status: 200,
         location: None,
@@ -679,7 +679,7 @@ fn redirect(to: &str) -> Reply {
 }
 
 /// A local HTTP server answering `GET path` from `routes(port, path)`.
-async fn serve(routes: impl Fn(u16, &str) -> Reply + Send + Sync + 'static) -> u16 {
+pub async fn serve(routes: impl Fn(u16, &str) -> Reply + Send + Sync + 'static) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let routes = Arc::new(routes);
@@ -960,7 +960,7 @@ async fn version_check_setups_are_validated() {
     .await;
 }
 
-fn job(world: &World, settings: Arc<gw_server::settings::Settings>) -> VersionCheckJob {
+pub fn job(world: &World, settings: Arc<gw_server::settings::Settings>) -> VersionCheckJob {
     let state = &world.app.state;
     let deps = JobDeps::new(
         world.app.db.clone(),
@@ -973,7 +973,7 @@ fn job(world: &World, settings: Arc<gw_server::settings::Settings>) -> VersionCh
     VersionCheckJob::new(&deps)
 }
 
-async fn run(job: &VersionCheckJob) -> String {
+pub async fn run(job: &VersionCheckJob) -> String {
     let ctx = JobContext {
         run_id: "test".into(),
         cancel: CancellationToken::new(),

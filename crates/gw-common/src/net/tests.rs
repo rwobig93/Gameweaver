@@ -244,3 +244,20 @@ fn forms_are_percent_encoded() {
         "a%20b=c%26d%3De&x=%C3%BC%2F~"
     );
 }
+
+#[tokio::test]
+async fn https_only_refuses_plain_http_on_a_listed_host() {
+    let stub = Stub::start(|_, _| ok("hello")).await;
+    let url = format!("http://127.0.0.1:{}/x", stub.port);
+    let client = NetClientBuilder::new(allow(&["127.0.0.1"]))
+        .https_only(true)
+        .build()
+        .unwrap();
+    let refused = client.get(&url).unwrap_err();
+    assert!(refused.is_blocked(), "{refused}");
+    assert_eq!(stub.connections(), 0);
+    // Redirects go through the same check.
+    let plain = Url::parse("http://127.0.0.1/x").unwrap();
+    assert!(check_scheme(&plain, true).is_err());
+    assert!(check_scheme(&plain, false).is_ok());
+}

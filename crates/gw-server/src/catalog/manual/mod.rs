@@ -2,10 +2,12 @@
 //! versions.
 //!
 //! [`files`] stores and hashes files, [`selectors`] picks values out of version check
-//! responses and [`version_check`] runs the guarded checks and the hourly job.
+//! responses, [`templates`] builds addresses from them and [`version_check`] runs the guarded
+//! checks and the hourly job.
 
 pub mod files;
 pub mod selectors;
+pub mod templates;
 pub mod version_check;
 
 use serde_json::json;

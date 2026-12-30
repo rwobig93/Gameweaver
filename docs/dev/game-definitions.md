@@ -401,7 +401,33 @@ An entry passes the checks an import applies (name, slug, description, image hos
 
 - The version check URL, the license URL, the store page and images are `https`
 - No `extra_args` in any launch step
-- `auto_fetch` needs `download_url_selector` and `hash_selector`, so only where the vendor publishes a hash
+- `auto_fetch` needs a download URL (`download_url_selector` or `download_url_template`) and its hash (`hash_selector` or `hash_file`), so only where the vendor publishes one. Without a hash the check only notifies
+
+#### Version checks
+
+`catalog/manual/version_check.rs` makes at most three requests: `url`, one `follow` request and `hash_file`. `version_selector` reads the first response; the other selectors read the second one when there is one. `catalog/manual/templates.rs` fills the templates.
+
+```json
+"version_check": {
+  "allowed_download_hosts": ["factorio.com", "dl.factorio.com"],
+  "auto_fetch": true,
+  "config": {
+    "url": "https://factorio.com/api/latest-releases",
+    "version_selector": "$.stable.headless",
+    "download_url_template": "https://factorio.com/get-download/{version}/headless/linux64",
+    "file_name_template": "factorio-headless_linux_{version}.tar.xz",
+    "hash_file": { "url_template": "https://factorio.com/download/sha256sums/" }
+  }
+}
+```
+
+- `values` names further selectors (at most 8) for the templates, such as `{build}`. `{version}` also works in every selector after the first.
+- A value must pass `clean_version`, and may not consist of dots only. A built URL is `https`, has the host and the number of path segments of its template, no credentials and no fragment, and its host is one of `allowed_download_hosts`. The built URL and the hash file never use plain http, also not on a host of `net.allowed_private_hosts` and not after a redirect.
+- `hash_file` answers with the hash alone or with a list in the format of `sha256sum`. In a list the line of the file name counts (`file_name_template`, else the last path segment of the download URL); no such line, or two different ones, is an error.
+- A hash may carry the prefix of its algorithm (`sha256:`), as GitHub's `digest` does. Another prefix than `hash_algo` is refused.
+- The hash comes from the vendor, often from the same host as the file. It shows a damaged or mixed-up transfer, not a compromised publisher.
+
+#### Lowest versions
 
 The index holds the lowest server and Woven version of each entry: 0.3.0 and 0.1.0, raised by the features in `FEATURES` (`entry.rs`). A change to the format that an older server or Woven cannot read adds a row there.
 

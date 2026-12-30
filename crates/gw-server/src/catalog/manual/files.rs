@@ -100,6 +100,22 @@ impl HashAlgo {
             Self::Sha256 => 64,
         }
     }
+
+    /// What some vendors write before the digest.
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1:",
+            Self::Sha256 => "sha256:",
+        }
+    }
+
+    /// Name for people.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "SHA-1",
+            Self::Sha256 => "SHA-256",
+        }
+    }
 }
 
 /// A version text: 1 to 128 characters of letters, digits and `. _ + -`. The limit keeps the

@@ -3,7 +3,8 @@
 //!
 //! [`NetClient`] wraps `reqwest` and enforces:
 //!
-//! - `https` only; plain `http` only for hosts or addresses in the admin allowlist
+//! - `https` only; plain `http` only for hosts or addresses in the admin allowlist, and never
+//!   with [`NetClientBuilder::https_only`]
 //! - connect-time address filtering in [`resolver::GuardedResolver`], so the connection uses
 //!   exactly the addresses that passed the check; IP-literal URLs are judged by the same
 //!   rules before the request ([`ssrf::check_url`])
@@ -103,6 +104,7 @@ pub struct NetClientBuilder {
     caller: Option<CallerHosts>,
     timeout: Duration,
     max_redirects: usize,
+    https_only: bool,
     proxy: Option<String>,
     user_agent: String,
 }
@@ -126,8 +128,15 @@ impl NetClientBuilder {
             caller: None,
             timeout: DEFAULT_TIMEOUT,
             max_redirects: DEFAULT_MAX_REDIRECTS,
+            https_only: false,
             proxy: None,
-            user_agent: concat!("gameweaver/", env!("CARGO_PKG_VERSION")).to_owned(),
+            // Some download services refuse clients that do not say where to reach them.
+            user_agent: concat!(
+                "gameweaver/",
+                env!("CARGO_PKG_VERSION"),
+                " (+https://github.com/rwobig93/Gameweaver)"
+            )
+            .to_owned(),
         }
     }
 
@@ -160,6 +169,13 @@ impl NetClientBuilder {
         self
     }
 
+    /// Refuse plain `http` also for hosts on the allowlist, in redirects too.
+    #[must_use]
+    pub fn https_only(mut self, only: bool) -> Self {
+        self.https_only = only;
+        self
+    }
+
     /// Send every request through the proxy at `url`. The guard then only sees the proxy's
     /// address; a private proxy must be on the allowlist.
     #[must_use]
@@ -173,6 +189,7 @@ impl NetClientBuilder {
         let tls = tls_config()?;
         let resolver = GuardedResolver::new(self.allow.clone(), Arc::clone(&self.lookup));
         let (allow, caller, max) = (self.allow.clone(), self.caller.clone(), self.max_redirects);
+        let https_only = self.https_only;
         let policy = if max == 0 {
             // The 3xx answer reaches the caller; nothing is resent anywhere.
             redirect::Policy::none()
@@ -181,7 +198,9 @@ impl NetClientBuilder {
                 if attempt.previous().len() > max {
                     return attempt.error(Blocked(format!("more than {max} redirects")));
                 }
-                match check_url(attempt.url(), &allow.get(), caller.as_ref()) {
+                match check_scheme(attempt.url(), https_only)
+                    .and_then(|()| check_url(attempt.url(), &allow.get(), caller.as_ref()))
+                {
                     Ok(()) => attempt.follow(),
                     Err(blocked) => attempt.error(blocked),
                 }
@@ -208,8 +227,17 @@ impl NetClientBuilder {
             inner,
             allow: self.allow,
             caller: self.caller,
+            https_only,
         })
     }
+}
+
+/// With `https_only` plain `http` is refused whatever the allowlist says.
+fn check_scheme(url: &Url, https_only: bool) -> Result<(), Blocked> {
+    if https_only && url.scheme() != "https" {
+        return Err(Blocked("only https is allowed for this address".into()));
+    }
+    Ok(())
 }
 
 /// rustls client config with the aws-lc-rs provider and the platform verifier.
@@ -231,6 +259,7 @@ pub struct NetClient {
     inner: reqwest::Client,
     allow: SharedAllowlist,
     caller: Option<CallerHosts>,
+    https_only: bool,
 }
 
 impl NetClient {
@@ -241,7 +270,9 @@ impl NetClient {
 
     fn checked(&self, url: &str) -> Result<Url, NetError> {
         let url = Url::parse(url).map_err(|_| NetError::InvalidUrl)?;
-        check_url(&url, &self.allow.get(), self.caller.as_ref()).map_err(NetError::Blocked)?;
+        check_scheme(&url, self.https_only)
+            .and_then(|()| check_url(&url, &self.allow.get(), self.caller.as_ref()))
+            .map_err(NetError::Blocked)?;
         Ok(url)
     }
 

@@ -121,6 +121,11 @@ impl Body {
         let json = serde_json::from_slice(bytes).ok();
         Self { text, json }
     }
+
+    /// The body as text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@ describe("VersionCheckTester", () => {
 			version: "1.21.4",
 			download_url: "https://piston-data.mojang.com/v1/objects/abc/server.jar",
 			hash: "c".repeat(40),
+			file_name: null,
 			follow_url: null,
 			errors: [],
 		});
@@ -42,6 +43,7 @@ describe("VersionCheckTester", () => {
 			version: null,
 			download_url: null,
 			hash: null,
+			file_name: null,
 			follow_url: null,
 			errors: ["version_selector: nothing matched"],
 		});

@@ -5,8 +5,13 @@
 //! only (plain http only for hosts on `net.allowed_private_hosts`), at most 3 redirects, a 5 MiB
 //! cap per response, and every request and redirect hop must stay on the game's
 //! `allowed_download_hosts`. A hash published as SHA-1 only detects corruption; it does not
-//! protect against a malicious mirror.
+//! protect against a malicious mirror, and any hash that comes from the vendor's own host only
+//! shows that the file is the one the vendor offers.
+//!
+//! An address that is built from the selected version, and the file a hash is read from, are
+//! `https` in every case, redirects included.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,6 +27,7 @@ use utoipa::ToSchema;
 
 use super::files::{FileFormat, FileStore, HashAlgo, StoreError, clean_filename, clean_version};
 use super::selectors::{Body, Selector};
+use super::templates::{VERSION, Values, digest, is_value_name, published_digest};
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
 use crate::auth::{now, timestamp};
 use crate::catalog::source::{CheckFuture, SourceError, VersionInfo, VersionSource};
@@ -47,15 +53,32 @@ const INTERVAL: Duration = Duration::from_hours(1);
 pub const VERSION_TOKEN: &str = "{version}";
 /// Longest stored error text.
 const MAX_ERROR_LEN: usize = 500;
+/// Most named values besides the version.
+const MAX_VALUES: usize = 8;
 
 /// A second request to make after the first, such as Minecraft's version manifest pointing at
-/// one JSON document per version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
+/// one JSON document per version. Exactly one of the two fields is set.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Follow {
     /// Selector on the first response giving the URL of the second. `{version}` stands for
     /// the selected version, for example `$.versions[?@.id=='{version}'].url`.
-    pub url_selector: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_selector: Option<String>,
+    /// The https URL of the second response with `{version}` in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_template: Option<String>,
+}
+
+/// A file of the vendor that names the hash of the download: either nothing but the hash, or a
+/// list with a hash and a file name per line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HashFile {
+    /// Its https URL; `{version}` and the names in `values` stand for what was selected.
+    pub url_template: String,
 }
 
 /// What to fetch and which parts of the answer to use.
@@ -78,6 +101,141 @@ pub struct VersionCheckConfig {
     /// One further request whose response the download selectors read.
     #[serde(default)]
     pub follow: Option<Follow>,
+    /// Further values by name, each a selector on the response the download selectors read.
+    /// The templates name them like `{version}`. A name is a lower-case letter followed by
+    /// letters, digits and `_`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
+    /// The version to record, built from `{version}` and `values`, for vendors that publish
+    /// several builds of one version: `{version}-{build}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_template: Option<String>,
+    /// The https download URL built from `{version}` and `values`, instead of
+    /// `download_url_selector`. Its host is fixed and one of the allowed ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url_template: Option<String>,
+    /// Name of the downloaded file when the URL does not end with it. It says how the file is
+    /// unpacked and which line of a `hash_file` list belongs to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name_template: Option<String>,
+    /// A file with the hash of the download, instead of `hash_selector`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_file: Option<HashFile>,
+}
+
+impl VersionCheckConfig {
+    /// Whether the check uses what the first servers with version checks cannot read.
+    pub fn builds_addresses(&self) -> bool {
+        !self.values.is_empty()
+            || self.version_template.is_some()
+            || self.download_url_template.is_some()
+            || self.file_name_template.is_some()
+            || self.hash_file.is_some()
+            || self
+                .follow
+                .as_ref()
+                .is_some_and(|f| f.url_template.is_some())
+    }
+
+    /// Trim the optional texts; empty ones count as absent.
+    fn normalize(&mut self) {
+        let follow = self.follow.as_mut();
+        let (selector, template) = follow.map_or((None, None), |f| {
+            (Some(&mut f.url_selector), Some(&mut f.url_template))
+        });
+        for text in [
+            &mut self.version_template,
+            &mut self.download_url_template,
+            &mut self.file_name_template,
+        ]
+        .into_iter()
+        .chain(selector)
+        .chain(template)
+        {
+            *text = text
+                .take()
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty());
+        }
+        if let Some(file) = &mut self.hash_file {
+            file.url_template = file.url_template.trim().to_owned();
+        }
+    }
+
+    /// Check everything that is built from the selected values.
+    fn check_templates(&self, hosts: &CallerHosts) -> Result<(), String> {
+        if self.values.len() > MAX_VALUES {
+            return Err(format!("config.values: at most {MAX_VALUES}"));
+        }
+        if let Some(bad) = (self.values.keys()).find(|n| !is_value_name(n) || *n == VERSION) {
+            return Err(format!("config.values: {bad:?} is not a usable name"));
+        }
+        for (name, selector) in &self.values {
+            Selector::parse(&selector.replace(VERSION_TOKEN, "x"))
+                .map_err(|e| format!("config.values.{name}: {e}"))?;
+        }
+        let all = Values::sample(self.values.keys().map(String::as_str));
+        let first = Values::sample([]);
+        let url = |name: &str, text: &str, values: &Values| {
+            let url = values
+                .fill_url(text, false)
+                .map_err(|e| format!("config.{name}: {e}"))?;
+            if hosts.contains(url.host_str().unwrap_or_default()) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "config.{name}: its host is not in allowed_download_hosts"
+                ))
+            }
+        };
+        if let Some(follow) = &self.follow {
+            match (&follow.url_selector, &follow.url_template) {
+                (Some(_), None) => {}
+                (None, Some(text)) => url("follow.url_template", text, &first)?,
+                _ => return Err("config.follow: needs url_selector or url_template".into()),
+            }
+        }
+        if let Some(text) = &self.download_url_template {
+            if self.download_url_selector.is_some() {
+                return Err(
+                    "config.download_url_template: not together with download_url_selector".into(),
+                );
+            }
+            url("download_url_template", text, &all)?;
+        }
+        if let Some(file) = &self.hash_file {
+            if self.hash_selector.is_some() {
+                return Err("config.hash_file: not together with hash_selector".into());
+            }
+            if !self.names_download() {
+                return Err("config.hash_file: needs a download URL".into());
+            }
+            url("hash_file.url_template", &file.url_template, &all)?;
+        }
+        if let Some(text) = &self.version_template {
+            all.fill(text)
+                .and_then(|version| Values::default().set(VERSION, &version))
+                .map_err(|e| format!("config.version_template: {e}"))?;
+            if !text.contains(VERSION_TOKEN) {
+                return Err(format!(
+                    "config.version_template: must contain {VERSION_TOKEN}"
+                ));
+            }
+        }
+        if let Some(text) = &self.file_name_template {
+            all.fill_file_name(text)
+                .map_err(|e| format!("config.file_name_template: {e}"))?;
+        }
+        Ok(())
+    }
+
+    const fn names_download(&self) -> bool {
+        self.download_url_selector.is_some() || self.download_url_template.is_some()
+    }
+
+    const fn names_hash(&self) -> bool {
+        self.hash_selector.is_some() || self.hash_file.is_some()
+    }
 }
 
 const fn default_algo() -> HashAlgo {
@@ -90,7 +248,7 @@ const fn default_algo() -> HashAlgo {
 pub struct CheckSetup {
     /// The hourly job runs the check.
     pub enabled: bool,
-    /// A new version's file is downloaded and stored; needs both download selectors.
+    /// A new version's file is downloaded and stored; needs a download URL and its hash.
     #[serde(default)]
     pub auto_fetch: bool,
     /// Host names (or `*.suffix`) every request and redirect hop must stay within.
@@ -215,10 +373,12 @@ impl CheckSetup {
             return Err("config.url: needs an http(s) URL without credentials".into());
         }
         let host = parsed.host_str().unwrap_or_default();
-        if !CallerHosts::new(&self.allowed_download_hosts).contains(host) {
+        let hosts = CallerHosts::new(&self.allowed_download_hosts);
+        if !hosts.contains(host) {
             return Err("config.url: its host is not in allowed_download_hosts".into());
         }
         self.config.url = url;
+        self.config.normalize();
         let selector = |name: &str, text: &str| {
             Selector::parse(&text.replace(VERSION_TOKEN, "x"))
                 .map(|_| ())
@@ -233,14 +393,18 @@ impl CheckSetup {
                 selector(name, text)?;
             }
         }
-        if let Some(follow) = &self.config.follow {
-            selector("follow.url_selector", &follow.url_selector)?;
-        }
-        if self.auto_fetch
-            && (self.config.download_url_selector.is_none() || self.config.hash_selector.is_none())
+        if let Some(text) = self
+            .config
+            .follow
+            .as_ref()
+            .and_then(|f| f.url_selector.as_ref())
         {
+            selector("follow.url_selector", text)?;
+        }
+        self.config.check_templates(&hosts)?;
+        if self.auto_fetch && !(self.config.names_download() && self.config.names_hash()) {
             return Err(
-                "auto_fetch: needs download_url_selector and hash_selector so the file can be verified"
+                "auto_fetch: needs a download URL and a published hash so the file can be verified"
                     .into(),
             );
         }
@@ -304,16 +468,19 @@ pub enum CheckError {
 /// What a check found.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, ToSchema)]
 pub struct CheckReport {
-    /// The selected version.
+    /// The version to record.
     #[schema(required = true)]
     pub version: Option<String>,
     /// URL of the second request, when `follow` is set.
     #[schema(required = true)]
     pub follow_url: Option<String>,
-    /// The selected download URL.
+    /// The selected or built download URL.
     #[schema(required = true)]
     pub download_url: Option<String>,
-    /// The selected hash, lowercase hex.
+    /// Name the download gets.
+    #[schema(required = true)]
+    pub file_name: Option<String>,
+    /// The published hash, lowercase hex.
     #[schema(required = true)]
     pub hash: Option<String>,
     /// What went wrong, one entry per failed step or selector.
@@ -327,6 +494,8 @@ pub struct Found {
     pub version: String,
     /// Where to download it, when selected.
     pub download_url: Option<String>,
+    /// Name the download gets.
+    pub file_name: Option<String>,
     /// The published hash of the download, when selected.
     pub hash: Option<String>,
 }
@@ -344,9 +513,37 @@ impl CheckReport {
         Ok(Found {
             version,
             download_url: self.download_url,
+            file_name: self.file_name,
             hash: self.hash,
         })
     }
+}
+
+impl CheckReport {
+    /// The value of a step; its failure is added to the errors.
+    fn take<T>(&mut self, step: Result<Option<T>, String>) -> Option<T> {
+        step.unwrap_or_else(|error| {
+            self.errors.push(error);
+            None
+        })
+    }
+}
+
+/// What the selector `text` of the field `name` finds in `body`. `{version}` in it stands for
+/// `version`.
+fn pick(name: &str, text: &str, version: Option<&str>, body: &Body) -> Result<String, String> {
+    let text = version.map_or_else(|| text.to_owned(), |v| text.replace(VERSION_TOKEN, v));
+    Selector::parse(&text)
+        .and_then(|selector| selector.select(body))
+        .map_err(|e| format!("{name}: {e}"))
+}
+
+/// The plain file name at the end of `url`.
+fn file_name_of(url: &str) -> String {
+    let name = Url::parse(url)
+        .ok()
+        .and_then(|u| u.path_segments()?.next_back().map(str::to_owned));
+    clean_filename(&name.unwrap_or_default())
 }
 
 /// Runs checks and downloads through the guarded client.
@@ -354,6 +551,8 @@ impl CheckReport {
 pub struct Fetcher {
     builder: NetClientBuilder,
     allow: SharedAllowlist,
+    /// Built addresses may be plain http.
+    plain_http: bool,
 }
 
 impl Default for Fetcher {
@@ -362,6 +561,7 @@ impl Default for Fetcher {
         Self {
             builder: NetClientBuilder::new(allow.clone()),
             allow,
+            plain_http: false,
         }
     }
 }
@@ -375,7 +575,19 @@ impl Fetcher {
     /// A fetcher on `builder`, which must vet against `allow`; tests use it to resolve names
     /// through a stub.
     pub fn with_builder(builder: NetClientBuilder, allow: SharedAllowlist) -> Self {
-        Self { builder, allow }
+        Self {
+            builder,
+            allow,
+            plain_http: false,
+        }
+    }
+
+    /// Accept plain http in built addresses, for tests that serve them on this machine.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_plain_http(mut self) -> Self {
+        self.plain_http = true;
+        self
     }
 
     /// Bring the allowlist up to date from `net.allowed_private_hosts`.
@@ -389,9 +601,17 @@ impl Fetcher {
         }
     }
 
-    fn client(&self, hosts: &[String], timeout: Duration) -> Result<NetClient, NetError> {
+    /// A client for the hosts of a check. With `https_only` not even a host on
+    /// `net.allowed_private_hosts` is asked over plain http.
+    fn client(
+        &self,
+        hosts: &[String],
+        timeout: Duration,
+        https_only: bool,
+    ) -> Result<NetClient, NetError> {
         self.builder
             .clone()
+            .https_only(https_only && !self.plain_http)
             .caller_hosts(CallerHosts::new(hosts))
             .max_redirects(MAX_REDIRECTS)
             .timeout(timeout)
@@ -409,92 +629,135 @@ impl Fetcher {
     /// Run the check and report every selector's outcome; nothing is stored.
     pub async fn evaluate(&self, setup: &CheckSetup) -> CheckReport {
         let mut report = CheckReport::default();
-        let config = &setup.config;
-        let client = match self.client(&setup.allowed_download_hosts, CHECK_TIMEOUT) {
-            Ok(client) => client,
-            Err(error) => {
-                report.errors.push(error.to_string());
-                return report;
-            }
-        };
-        let first = match Self::get(&client, &config.url).await {
-            Ok(body) => body,
-            Err(error) => {
-                report.errors.push(format!("request: {error}"));
-                return report;
-            }
-        };
-        let pick =
-            |name: &str, text: &str, body: &Body, errors: &mut Vec<String>| match Selector::parse(
-                text,
-            )
-            .and_then(|s| s.select(body))
-            {
-                Ok(value) => Some(value),
-                Err(error) => {
-                    errors.push(format!("{name}: {error}"));
-                    None
-                }
-            };
-        report.version = pick(
-            "version_selector",
-            &config.version_selector,
-            &first,
-            &mut report.errors,
-        )
-        .and_then(|raw| match clean_version(&raw) {
-            Ok(version) => Some(version),
-            Err(error) => {
-                report.errors.push(format!("version_selector: {error}"));
-                None
-            }
-        });
-        let second = match (&config.follow, &report.version) {
-            (Some(follow), Some(version)) => {
-                let selector = follow.url_selector.replace(VERSION_TOKEN, version);
-                let Some(url) = pick("follow.url_selector", &selector, &first, &mut report.errors)
-                else {
-                    return report;
-                };
-                report.follow_url = Some(url.clone());
-                match Self::get(&client, &url).await {
-                    Ok(body) => body,
-                    Err(error) => {
-                        report.errors.push(format!("follow request: {error}"));
-                        return report;
-                    }
-                }
-            }
-            (Some(_), None) => return report,
-            (None, _) => first,
-        };
-        if let Some(text) = &config.download_url_selector {
-            report.download_url = pick("download_url_selector", text, &second, &mut report.errors);
-        }
-        if let Some(text) = &config.hash_selector {
-            let hash = pick("hash_selector", text, &second, &mut report.errors)
-                .map(|h| h.to_ascii_lowercase());
-            report.hash = match hash {
-                Some(h)
-                    if h.len() == config.hash_algo.hex_len()
-                        && h.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                {
-                    Some(h)
-                }
-                Some(_) => {
-                    report.errors.push(format!(
-                        "hash_selector: not a {} digest",
-                        match config.hash_algo {
-                            HashAlgo::Sha1 => "SHA-1",
-                            HashAlgo::Sha256 => "SHA-256",
-                        }
-                    ));
-                    None
-                }
-                None => None,
-            };
+        if let Err(error) = self.evaluate_into(setup, &mut report).await {
+            report.errors.push(error);
         }
         report
+    }
+
+    /// Fill `report`. An error ends the check; what a single selector does not find is only
+    /// added to the errors of the report.
+    async fn evaluate_into(
+        &self,
+        setup: &CheckSetup,
+        report: &mut CheckReport,
+    ) -> Result<(), String> {
+        let config = &setup.config;
+        let hosts = &setup.allowed_download_hosts;
+        let client = self
+            .client(hosts, CHECK_TIMEOUT, false)
+            .map_err(|e| e.to_string())?;
+        // For addresses that were built, and for hashes.
+        let strict = self
+            .client(hosts, CHECK_TIMEOUT, true)
+            .map_err(|e| e.to_string())?;
+        let first = Self::get(&client, &config.url)
+            .await
+            .map_err(|e| format!("request: {e}"))?;
+        let mut values = Values::default();
+        let selected =
+            pick("version_selector", &config.version_selector, None, &first).and_then(|text| {
+                values
+                    .set(VERSION, &text)
+                    .and_then(|()| values.fill(VERSION_TOKEN))
+                    .map(Some)
+                    .map_err(|e| format!("version_selector: {e}"))
+            });
+        report.version = report.take(selected);
+        if report.version.is_none() && (config.follow.is_some() || config.builds_addresses()) {
+            return Ok(());
+        }
+        let version = report.version.clone();
+        let version = version.as_deref();
+
+        let body = match &config.follow {
+            None => first,
+            Some(follow) => {
+                let (url, client) = match (&follow.url_selector, &follow.url_template) {
+                    (Some(selector), _) => {
+                        let name = "follow.url_selector";
+                        (pick(name, selector, version, &first)?, &client)
+                    }
+                    (None, Some(template)) => {
+                        let url = values
+                            .fill_url(template, self.plain_http)
+                            .map_err(|e| format!("follow.url_template: {e}"))?;
+                        (url.to_string(), &strict)
+                    }
+                    (None, None) => return Err("follow: has no URL".into()),
+                };
+                report.follow_url = Some(url.clone());
+                Self::get(client, &url)
+                    .await
+                    .map_err(|e| format!("follow request: {e}"))?
+            }
+        };
+        for (name, selector) in &config.values {
+            let value = pick(&format!("values.{name}"), selector, version, &body)?;
+            values
+                .set(name, &value)
+                .map_err(|e| format!("values.{name}: {e}"))?;
+        }
+        if let Some(template) = &config.version_template {
+            // Without it the check would record a version it was told to tell apart.
+            report.version = None;
+            let built = values
+                .fill(template)
+                .and_then(|text| clean_version(&text))
+                .map_err(|e| format!("version_template: {e}"))?;
+            report.version = Some(built);
+        }
+
+        let found = match (&config.download_url_selector, &config.download_url_template) {
+            (Some(text), _) => pick("download_url_selector", text, version, &body).map(Some),
+            (None, Some(template)) => values
+                .fill_url(template, self.plain_http)
+                .map(|url| Some(url.to_string()))
+                .map_err(|e| format!("download_url_template: {e}")),
+            (None, None) => Ok(None),
+        };
+        report.download_url = report.take(found);
+        let name = match (&config.file_name_template, &report.download_url) {
+            (Some(template), _) => values
+                .fill_file_name(template)
+                .map(Some)
+                .map_err(|e| format!("file_name_template: {e}")),
+            (None, url) => Ok(url.as_deref().map(file_name_of)),
+        };
+        report.file_name = report.take(name);
+
+        let algo = config.hash_algo;
+        let hash = match (&config.hash_selector, &config.hash_file, &report.file_name) {
+            (Some(text), ..) => pick("hash_selector", text, version, &body).and_then(|text| {
+                digest(&text, algo)
+                    .map(Some)
+                    .ok_or_else(|| format!("hash_selector: not a {} digest", algo.name()))
+            }),
+            (None, Some(file), Some(name)) => self
+                .published(&strict, file, &values, name, algo)
+                .await
+                .map(Some)
+                .map_err(|e| format!("hash_file: {e}")),
+            (None, ..) => Ok(None),
+        };
+        report.hash = report.take(hash);
+        Ok(())
+    }
+
+    /// The hash that the file of the vendor has for the download `name`.
+    async fn published(
+        &self,
+        client: &NetClient,
+        file: &HashFile,
+        values: &Values,
+        name: &str,
+        algo: HashAlgo,
+    ) -> Result<String, String> {
+        let url = values.fill_url(&file.url_template, self.plain_http)?;
+        let body = Self::get(client, url.as_str())
+            .await
+            .map_err(|e| e.to_string())?;
+        published_digest(body.text(), name, algo)
     }
 
     /// Download `found.download_url` into `store`, verify the published hash and return the
@@ -512,7 +775,8 @@ impl Fetcher {
                 "the check selected no download URL or hash".into(),
             ));
         };
-        let client = self.client(&setup.allowed_download_hosts, FETCH_TIMEOUT)?;
+        let built = setup.config.download_url_template.is_some();
+        let client = self.client(&setup.allowed_download_hosts, FETCH_TIMEOUT, built)?;
         let mut stream = client.get(url)?.stream().await?;
         if !stream.status.is_success() {
             return Err(CheckError::Status(stream.status.as_u16()));
@@ -602,6 +866,14 @@ impl VersionCheckJob {
         }
     }
 
+    /// The same job that asks through `fetcher`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_fetcher(mut self, fetcher: Fetcher) -> Self {
+        self.fetcher = fetcher;
+        self
+    }
+
     fn max_upload(&self) -> u64 {
         self.settings
             .as_ref()
@@ -622,16 +894,23 @@ impl VersionCheckJob {
         }
     }
 
-    async fn notify(&self, row: &VersionCheckRow, game: &GameRow, version: &str) {
+    async fn notify(&self, row: &VersionCheckRow, game: &GameRow, found: &Found) {
         let (Some(user), Some(events)) = (&row.configured_by, &self.events) else {
             return;
         };
-        let note = NewNotification::new(
+        let mut note = NewNotification::new(
             user.clone(),
             NotificationLevel::Info,
-            format!("{} {version} is available", game.name),
+            format!("{} {} is available", game.name, found.version),
         )
         .link(format!("/games/{}", game.id));
+        if !row.auto_fetch
+            && let Some(url) = &found.download_url
+        {
+            note = note.body(format!(
+                "Get it from {url} and upload it as a version file."
+            ));
+        }
         if let Err(error) = Notifier::new(self.db.clone(), Arc::clone(events))
             .notify(note)
             .await
@@ -667,16 +946,7 @@ impl VersionCheckJob {
                 (&game.id, &file_id),
             )
             .await?;
-        let name = found
-            .download_url
-            .as_deref()
-            .and_then(|u| Url::parse(u).ok())
-            .and_then(|u| {
-                u.path_segments()
-                    .and_then(|mut s| s.next_back().map(str::to_owned))
-            })
-            .unwrap_or_default();
-        let filename = clean_filename(&name);
+        let filename = clean_filename(found.file_name.as_deref().unwrap_or_default());
         let row = GameFileRow {
             id: file_id.clone(),
             game_id: game.id.clone(),
@@ -738,7 +1008,7 @@ impl VersionCheckJob {
                 .tx(move |tx| Box::pin(async move { games.record_version_in(tx, &version).await }))
                 .await
                 .map_err(|e| CheckError::Setup(e.to_string()))?;
-            self.notify(row, &game, &found.version).await;
+            self.notify(row, &game, &found).await;
         }
         if setup.auto_fetch {
             self.auto_fetch(&setup, &found, &game).await?;

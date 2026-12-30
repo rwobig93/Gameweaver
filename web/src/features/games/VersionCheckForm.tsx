@@ -16,6 +16,12 @@ interface FormValues {
 	hashSelector: string;
 	hashAlgo: "sha1" | "sha256";
 	followSelector: string;
+	followTemplate: string;
+	values: string;
+	versionTemplate: string;
+	downloadTemplate: string;
+	fileNameTemplate: string;
+	hashFile: string;
 	hosts: string;
 }
 
@@ -28,8 +34,30 @@ const BLANK: FormValues = {
 	hashSelector: "",
 	hashAlgo: "sha256",
 	followSelector: "",
+	followTemplate: "",
+	values: "",
+	versionTemplate: "",
+	downloadTemplate: "",
+	fileNameTemplate: "",
+	hashFile: "",
 	hosts: "",
 };
+
+const optional = (text: string) => text.trim() || null;
+
+/** The `name = selector` lines as an object. A line without `=` becomes a name the server refuses, so it is not lost silently. */
+function namedValues(text: string): Record<string, string> {
+	return Object.fromEntries(
+		text
+			.split("\n")
+			.map((line) => line.trim())
+			.filter(Boolean)
+			.map((line) => {
+				const at = line.indexOf("=");
+				return at < 0 ? [line, ""] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+			}),
+	);
+}
 
 function valuesOf(check: VersionCheck | null): FormValues {
 	if (!check) {
@@ -45,6 +73,14 @@ function valuesOf(check: VersionCheck | null): FormValues {
 		hashSelector: config.hash_selector ?? "",
 		hashAlgo: config.hash_algo ?? "sha256",
 		followSelector: config.follow?.url_selector ?? "",
+		followTemplate: config.follow?.url_template ?? "",
+		values: Object.entries(config.values ?? {})
+			.map(([name, selector]) => `${name} = ${selector}`)
+			.join("\n"),
+		versionTemplate: config.version_template ?? "",
+		downloadTemplate: config.download_url_template ?? "",
+		fileNameTemplate: config.file_name_template ?? "",
+		hashFile: config.hash_file?.url_template ?? "",
 		hosts: check.allowed_download_hosts.join("\n"),
 	};
 }
@@ -54,6 +90,8 @@ export function setupOf(values: FormValues): VersionCheckSetup | null {
 	if (values.url.trim() === "" || values.versionSelector.trim() === "") {
 		return null;
 	}
+	const follow = { url_selector: optional(values.followSelector), url_template: optional(values.followTemplate) };
+	const hashFile = optional(values.hashFile);
 	return {
 		enabled: values.enabled,
 		auto_fetch: values.autoFetch,
@@ -64,10 +102,15 @@ export function setupOf(values: FormValues): VersionCheckSetup | null {
 		config: {
 			url: values.url.trim(),
 			version_selector: values.versionSelector.trim(),
-			download_url_selector: values.downloadSelector.trim() || null,
-			hash_selector: values.hashSelector.trim() || null,
+			download_url_selector: optional(values.downloadSelector),
+			hash_selector: optional(values.hashSelector),
 			hash_algo: values.hashAlgo,
-			follow: values.followSelector.trim() ? { url_selector: values.followSelector.trim() } : null,
+			follow: follow.url_selector || follow.url_template ? follow : null,
+			values: namedValues(values.values),
+			version_template: optional(values.versionTemplate),
+			download_url_template: optional(values.downloadTemplate),
+			file_name_template: optional(values.fileNameTemplate),
+			hash_file: hashFile ? { url_template: hashFile } : null,
 		},
 	};
 }
@@ -146,6 +189,48 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 						onValueChange={(hashAlgo) => set({ hashAlgo: hashAlgo === "sha1" ? "sha1" : "sha256" })}
 					/>
 				</FormRow>
+				<FormRow>
+					<TextField
+						label="Download URL"
+						value={values.downloadTemplate}
+						onChange={(e) => set({ downloadTemplate: e.target.value })}
+						hint="Optional, instead of the selector: an https URL with {version} in it"
+					/>
+					<TextField
+						label="Hash file URL"
+						value={values.hashFile}
+						onChange={(e) => set({ hashFile: e.target.value })}
+						hint="Optional, instead of the hash selector: an https URL of a file that holds the hash, or a list of hashes and file names"
+					/>
+				</FormRow>
+				<FormRow>
+					<TextField
+						label="Second request URL"
+						value={values.followTemplate}
+						onChange={(e) => set({ followTemplate: e.target.value })}
+						hint="Optional, instead of its selector: an https URL with {version} in it"
+					/>
+					<TextField
+						label="File name"
+						value={values.fileNameTemplate}
+						onChange={(e) => set({ fileNameTemplate: e.target.value })}
+						hint="Optional, when the download URL does not end with it, such as game-{version}.zip"
+					/>
+					<TextField
+						label="Version to record"
+						value={values.versionTemplate}
+						onChange={(e) => set({ versionTemplate: e.target.value })}
+						hint="Optional, such as {version}-{build}"
+					/>
+				</FormRow>
+				<TextArea
+					label="More values"
+					hint="One per line as name = selector, read from the same response as the download URL. The URLs, the file name and the version can use them like {version}."
+					rows={2}
+					value={values.values}
+					spellCheck={false}
+					onChange={(e) => set({ values: e.target.value })}
+				/>
 				<TextArea
 					label="Allowed download hosts"
 					hint="One host per line; *.example.org allows subdomains. Every request and redirect must stay within these hosts."
