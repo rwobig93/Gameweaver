@@ -15,6 +15,7 @@ use anyhow::Context;
 use axum::http::StatusCode;
 use gw_db::repo::commands::{ACTIVE, CommandRepo, CommandRow};
 use gw_db::repo::favorites::{FavoriteRepo, SqlFavoriteRepo};
+use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::game_servers::{
     DESIRED_RUNNING, DESIRED_STOPPED, GameServerQuery, GameServerRepo, GameServerRow,
     STATE_NOT_INSTALLED, SecretColumn, SentProfile, SqlGameServerRepo,
@@ -47,6 +48,7 @@ use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
 use crate::catalog::games::{GameUsage, GameUsages, UsageFuture as GameUsageFuture};
+use crate::catalog::manual::files::current_for;
 use crate::catalog::manual::version_check::{Fetcher, ManualUrlSource};
 use crate::catalog::profiles::{
     DEFAULT_MAX_FILE_BYTES, EffectiveConfig, ProfileLayers, ProfileRules, ProfileUsage,
@@ -1156,6 +1158,23 @@ impl ServerService {
         };
         self.check_format(&row.host_id, &format).await?;
         Ok(Some(plan))
+    }
+
+    /// The version an update of `row` brings: that of the current file for the system of its
+    /// host, or the newest build of a Steam game. `None` while there is none.
+    pub async fn available_version(&self, row: &GameServerRow) -> Result<Option<String>, ApiError> {
+        let game = self.game(&row.game_id).await?;
+        if !install_plan::is_manual(&game) {
+            return Ok(Some(game.latest_version).filter(|version| !version.is_empty()));
+        }
+        let Some(os) = host_os(&self.host(&row.host_id).await?.os) else {
+            return Ok(None);
+        };
+        let files = SqlGameFileRepo::new(self.db.clone())
+            .list(&game.id)
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(current_for(&files, os).map(|file| file.version.clone()))
     }
 
     /// Refuse to bring the definition of `row` to a `host` whose Woven cannot run it.

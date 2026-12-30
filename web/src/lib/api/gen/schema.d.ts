@@ -6225,6 +6225,12 @@ export interface components {
 				actual_state: string;
 				/** @description Whether an admin password is set. */
 				admin_password_set: boolean;
+				/**
+				 * @description The build or version an update installs: of the current file for the system of the host,
+				 *     or the newest one of a Steam game. Null while there is none and in lists; filled in by the
+				 *     answers about one server.
+				 */
+				available_version: string | null;
 				/** @description Installed build or version. */
 				build_version: string;
 				/**
@@ -8126,6 +8132,12 @@ export interface components {
 			actual_state: string;
 			/** @description Whether an admin password is set. */
 			admin_password_set: boolean;
+			/**
+			 * @description The build or version an update installs: of the current file for the system of the host,
+			 *     or the newest one of a Steam game. Null while there is none and in lists; filled in by the
+			 *     answers about one server.
+			 */
+			available_version: string | null;
 			/** @description Installed build or version. */
 			build_version: string;
 			/**

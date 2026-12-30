@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+use gw_db::repo::game_files::GameFileRow;
+use gw_gamedef::Os;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use tokio::fs;
@@ -15,6 +17,7 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::auth::hex;
+use crate::catalog::discovery::os_name;
 
 /// Longest file name and version kept.
 pub const MAX_FILENAME_LEN: usize = 255;
@@ -196,6 +199,13 @@ pub struct Stored {
     pub sha256: String,
     /// Location relative to the data directory.
     pub storage_path: String,
+}
+
+/// The current one of `files` for a host that runs `os`: the one for that system, else the one
+/// for all.
+pub fn current_for(files: &[GameFileRow], os: Os) -> Option<&GameFileRow> {
+    let current = |system: &str| files.iter().find(|f| f.is_current && f.os == system);
+    current(os_name(os)).or_else(|| current(""))
 }
 
 /// The game file area of the data directory.

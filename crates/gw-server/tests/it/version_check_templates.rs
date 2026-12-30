@@ -8,7 +8,8 @@ use std::sync::Arc;
 use axum::http::{Method, StatusCode};
 use gw_common::net::{HostAllowlist, NetClientBuilder, SharedAllowlist};
 use gw_db::Db;
-use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
+use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
+use gw_db::repo::games::{GameRepo, GameVersionRow, SqlGameRepo};
 use gw_server::auth::{hex, now, timestamp};
 use gw_server::catalog::manual::files::HashAlgo;
 use gw_server::catalog::manual::version_check::{
@@ -514,6 +515,108 @@ async fn without_a_hash_a_new_version_is_only_announced() {
         let (_, notes) = send(&world, Who::Admin, Method::GET, path, None).await;
         let wanted = format!("Get it from http://127.0.0.1:{port}/game-1.5.zip");
         assert!(notes.to_string().contains(&wanted), "{notes}");
+    })
+    .await;
+}
+
+async fn stored(db: &Db, game: &str, version: &str, os: &str) {
+    let id = gw_db::new_id();
+    let row = GameFileRow {
+        id: id.clone(),
+        game_id: game.to_owned(),
+        version: version.to_owned(),
+        os: os.to_owned(),
+        filename: "game.zip".into(),
+        format: "zip".into(),
+        size: 1,
+        sha256: sha256(b"x"),
+        storage_path: format!("files/{game}/{id}"),
+        uploaded_by: None,
+        created_at: timestamp(now()),
+        is_current: false,
+        notes: String::new(),
+    };
+    let repo = SqlGameFileRepo::new(db.clone());
+    db.tx(move |tx| {
+        Box::pin(async move {
+            repo.create_in(tx, &row).await?;
+            repo.set_current_in(tx, &row.game_id, &row.id).await
+        })
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_for_one_system_does_not_stand_for_the_one_for_all() {
+    with_each_backend(|db, _| async move {
+        let (world, settings) = rig(db.clone()).await;
+        set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
+        let game = new_game(&world, "One for all").await;
+        stored(&db, &game, "1.5", "windows").await;
+        let hash = sha256(PACKAGE);
+        let port = serve(move |_, path| match path {
+            "/v" => reply(json!({ "v": "1.5", "hash": hash }).to_string()),
+            _ => reply(PACKAGE),
+        })
+        .await;
+        let mut config = config(port, "/v", "$.v");
+        config.download_url_template = Some(at(port, "/game-{version}.zip"));
+        config.hash_selector = Some("$.hash".to_owned());
+        let me = world.admin.0.id.clone();
+        store(&db, &game, &me, &setup(true, config)).await;
+        let job = job(&world, Arc::clone(&settings)).with_fetcher(Fetcher::new().with_plain_http());
+        for _ in 0..2 {
+            let message = run(&job).await;
+            assert!(message.contains("0 failed"), "{message}");
+            let listed = files(&world, &game).await;
+            let mut systems: Vec<_> = listed.iter().map(|f| f["os"].as_str().unwrap()).collect();
+            systems.sort_unstable();
+            assert_eq!(systems, ["", "windows"]);
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_that_every_system_has_is_not_announced_again() {
+    with_each_backend(|db, _| async move {
+        let (world, settings) = rig(db.clone()).await;
+        set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
+        // Only for Linux.
+        let game = new_game(&world, "Known").await;
+        stored(&db, &game, "1.5", "linux").await;
+        // The last file somebody uploaded was an older one for another system.
+        let (games, id) = (SqlGameRepo::new(db.clone()), game.clone());
+        db.tx(move |tx| {
+            Box::pin(async move {
+                let version = GameVersionRow {
+                    id: gw_db::new_id(),
+                    game_id: id,
+                    version: "1.4".into(),
+                    build_id: String::new(),
+                    detected_at: timestamp(now()),
+                    source: "manual_upload".into(),
+                    notes: String::new(),
+                    is_current: true,
+                };
+                games.record_version_in(tx, &version).await
+            })
+        })
+        .await
+        .unwrap();
+        let port = serve(|_, _| reply(json!({ "v": "1.5" }).to_string())).await;
+        let me = world.admin.0.id.clone();
+        store(&db, &game, &me, &setup(false, config(port, "/v", "$.v"))).await;
+        let job = job(&world, Arc::clone(&settings));
+        let message = run(&job).await;
+        assert!(message.contains("0 new versions, 0 failed"), "{message}");
+        let path = "/api/v1/notifications";
+        let (_, notes) = send(&world, Who::Admin, Method::GET, path, None).await;
+        assert!(!notes.to_string().contains("1.5 is available"), "{notes}");
+        // The game says the newest version all the same.
+        let latest = SqlGameRepo::new(db.clone()).get(&game).await.unwrap();
+        assert_eq!(latest.latest_version, "1.5");
     })
     .await;
 }

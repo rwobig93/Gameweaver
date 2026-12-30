@@ -26,6 +26,7 @@ use gw_protocol::limits::Validate;
 use uuid::Uuid;
 
 use crate::catalog::discovery::os_name;
+use crate::catalog::manual::files::current_for;
 use crate::catalog::profiles::EffectiveConfig;
 use crate::catalog::source::GameSource;
 use crate::error::ApiError;
@@ -92,21 +93,10 @@ pub fn binary_target(definition: &Definition, os: Os) -> Result<String, ApiError
     }
 }
 
-/// The current file of a game for a host that runs `os`: the one for that system, else the one
-/// for all.
-fn current_file(files: Vec<GameFileRow>, os: Os) -> Result<GameFileRow, ApiError> {
-    let (mut own, mut all, mut others) = (None, None, false);
-    for file in files.into_iter().filter(|f| f.is_current) {
-        if file.os == os_name(os) {
-            own = Some(file);
-        } else if file.os.is_empty() {
-            all = Some(file);
-        } else {
-            others = true;
-        }
-    }
-    own.or(all).ok_or_else(|| {
-        let missing = if others {
+/// [`current_for`], or why there is none.
+fn current_file(files: &[GameFileRow], os: Os) -> Result<&GameFileRow, ApiError> {
+    current_for(files, os).ok_or_else(|| {
+        let missing = if files.iter().any(|f| f.is_current) {
             format!("the game has no current file for {} hosts", os_name(os))
         } else {
             "the game has no current file".to_owned()
@@ -154,7 +144,7 @@ pub async fn manual_plan(
         .list(&game.id)
         .await
         .map_err(ApiError::internal)?;
-    let file = current_file(files, os)?;
+    let file = current_file(&files, os)?;
     let max_bytes = u64::try_from(file.size)
         .ok()
         .filter(|size| *size > 0)
@@ -197,7 +187,7 @@ pub async fn manual_plan(
             format!("the install plan cannot be sent: {e}"),
         )
     })?;
-    Ok(Some((plan, file.format)))
+    Ok(Some((plan, file.format.clone())))
 }
 
 #[cfg(test)]
@@ -225,7 +215,7 @@ mod tests {
             is_current,
             notes: String::new(),
         };
-        let pick = |files: &[GameFileRow], os| current_file(files.to_vec(), os).map(|f| f.version);
+        let pick = |files: &[GameFileRow], os| current_file(files, os).map(|f| f.version.clone());
         let mut files = vec![
             file("linux", "3", false),
             file("linux", "2", true),

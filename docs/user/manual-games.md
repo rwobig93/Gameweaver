@@ -28,7 +28,7 @@ In **Manage version files**:
 
 The current file of a game with servers cannot be deleted. Make another one current first
 
-A file for Windows or Linux hosts is current for that system only. Such a host installs it instead of the current file for all hosts. Making a file for all hosts current replaces the others
+A file for Windows or Linux hosts is current for that system only. Such a host installs it instead of the current file for all hosts. A server shows **Update available** only when the file for its host has another version. Making a file for all hosts current replaces the others
 
 ## Check a URL for new versions
 

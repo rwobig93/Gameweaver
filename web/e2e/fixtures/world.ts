@@ -138,6 +138,7 @@ export class World {
 			actual_state: state,
 			admin_password_set: false,
 			build_version: "1.0",
+			available_version: null,
 			config_revision: 1,
 			created_at: NOW,
 			generated_passwords: [],

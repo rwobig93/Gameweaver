@@ -150,9 +150,9 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 	const isOwnerOrAdmin = viewer.admin || server.owner_id === viewer.userId;
 	const updateAvailable =
 		server.actual_state !== "not_installed" &&
-		Boolean(gameData?.latest_version) &&
+		Boolean(server.available_version) &&
 		Boolean(server.build_version) &&
-		gameData?.latest_version !== server.build_version;
+		server.available_version !== server.build_version;
 	const canWriteFiles = access.can(VERBS.filesWrite);
 	const hostOffline = hostData !== undefined && hostData.status !== "online";
 

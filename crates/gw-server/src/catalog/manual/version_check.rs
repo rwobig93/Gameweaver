@@ -26,7 +26,9 @@ use gw_protocol::browser::NotificationLevel;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::files::{FileFormat, FileStore, HashAlgo, StoreError, clean_filename, clean_version};
+use super::files::{
+    FileFormat, FileStore, HashAlgo, StoreError, clean_filename, clean_version, current_for,
+};
 use super::selectors::{Body, Selector};
 use super::templates::{
     OS, VERSION, Values, check_pattern, digest, is_value_name, published_digest, version_in,
@@ -35,6 +37,7 @@ use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
 use crate::auth::{now, timestamp};
 use crate::catalog::discovery::os_name;
 use crate::catalog::source::{CheckFuture, SourceError, VersionInfo, VersionSource};
+use crate::catalog::systems::Systems;
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
@@ -1140,8 +1143,7 @@ impl VersionCheckJob {
             .await
             .map_err(|e| CheckError::Setup(e.to_string()))?;
         let covers = |file: &GameFileRow| {
-            file.version == version
-                && (file.os.is_empty() || download.os.is_empty() || file.os == download.os)
+            file.version == version && (file.os.is_empty() || file.os == download.os)
         };
         if existing.iter().any(covers) {
             return Ok(());
@@ -1191,7 +1193,20 @@ impl VersionCheckJob {
         Ok(())
     }
 
-    /// Check one game; returns whether a new version was recorded.
+    /// Whether the current file for each system of `game` has `version`.
+    async fn is_current(&self, game: &GameRow, version: &str) -> Result<bool, CheckError> {
+        let files = SqlGameFileRepo::new(self.db.clone())
+            .list(&game.id)
+            .await
+            .map_err(|e| CheckError::Setup(e.to_string()))?;
+        let has = |os| current_for(&files, os).is_some_and(|file| file.version == version);
+        let systems = Systems::of(game);
+        Ok(systems.any()
+            && (!systems.windows || has(Os::Windows))
+            && (!systems.linux || has(Os::Linux)))
+    }
+
+    /// Check one game; returns whether it found a version that somebody still has to get.
     async fn check_one(&self, row: &VersionCheckRow) -> Result<bool, CheckError> {
         let games = SqlGameRepo::new(self.db.clone());
         let game = games
@@ -1204,8 +1219,10 @@ impl VersionCheckJob {
         let setup = CheckSetup::from_row(row).map_err(CheckError::Setup)?;
         self.fetcher.sync(self.settings.as_deref());
         let found = self.fetcher.evaluate(&setup).await.into_found()?;
-        let is_new = found.version != game.latest_version;
+        let mut is_new = found.version != game.latest_version;
         if is_new {
+            // The last upload may have been an older file for one of several systems.
+            is_new = !self.is_current(&game, &found.version).await?;
             let version = GameVersionRow {
                 id: new_id(),
                 game_id: game.id.clone(),
@@ -1220,6 +1237,8 @@ impl VersionCheckJob {
                 .tx(move |tx| Box::pin(async move { games.record_version_in(tx, &version).await }))
                 .await
                 .map_err(|e| CheckError::Setup(e.to_string()))?;
+        }
+        if is_new {
             self.notify(row, &game, &found).await;
         }
         if setup.auto_fetch {

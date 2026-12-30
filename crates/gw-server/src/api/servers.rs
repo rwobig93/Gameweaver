@@ -204,6 +204,11 @@ pub struct ServerView {
     state_changed_at: Option<String>,
     /// Installed build or version.
     build_version: String,
+    /// The build or version an update installs: of the current file for the system of the host,
+    /// or the newest one of a Steam game. Null while there is none and in lists; filled in by the
+    /// answers about one server.
+    #[schema(required = true)]
+    available_version: Option<String>,
     /// Revision of the configuration the host should have.
     config_revision: i64,
     /// Ports.
@@ -321,6 +326,7 @@ impl ServerView {
             state_reason: row.state_reason,
             state_changed_at: row.state_changed_at,
             build_version: row.build_version,
+            available_version: None,
             config_revision: row.config_revision,
             is_private: row.is_private,
             eula_accepted_at: row.eula_accepted_at,
@@ -358,7 +364,9 @@ pub(super) async fn with_etag(
     let servers = state.servers()?;
     let needs = servers.value_needs(&row).await?;
     let generated = servers.generated_passwords(&row).await?;
+    let available = servers.available_version(&row).await?;
     let mut view = ServerView::new(row, favorite);
+    view.available_version = available;
     view.degraded_steps = degraded;
     view.missing_values = needs.missing.into_iter().map(field_of).collect();
     view.value_help = needs.told.into_iter().map(ValueHelp::new).collect();

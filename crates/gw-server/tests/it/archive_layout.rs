@@ -5,6 +5,7 @@
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
+use gw_db::repo::games::{GameRepo, GameVersionRow, SqlGameRepo};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::Outcome;
 use gw_server::catalog::repo_sync::apply::HeldReason;
@@ -159,6 +160,54 @@ async fn file(db: &Db, version: &str, os: &str, format: &str) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_compared_with_the_file_for_the_system_of_its_host() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let host = Host::connect(world, "0.3.0", true).await;
+        let server = insert_server(&db, &host.id, &plain(), None).await;
+        let available = async || {
+            let path = format!("/api/v1/servers/{server}");
+            let (status, body) = admin(world)(Method::GET, &path, None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["available_version"].clone()
+        };
+        // The file for all systems, then the one for the system of the host.
+        assert_eq!(available().await, "1.0.0");
+        file(&db, "1.5", "windows", "zip").await;
+        assert_eq!(available().await, "1.0.0");
+        file(&db, "1.4", "linux", "zip").await;
+        assert_eq!(available().await, "1.4");
+        // What a version check found is no file yet.
+        let games = SqlGameRepo::new(db.clone());
+        db.tx(move |tx| {
+            Box::pin(async move {
+                games
+                    .record_version_in(
+                        tx,
+                        &GameVersionRow {
+                            id: gw_db::new_id(),
+                            game_id: GAME.to_owned(),
+                            version: "2.0".into(),
+                            build_id: String::new(),
+                            detected_at: "2026-01-02T00:00:00.000Z".into(),
+                            source: "manual_url".into(),
+                            notes: String::new(),
+                            is_current: true,
+                        },
+                    )
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(available().await, "1.4");
+        host.close(world).await;
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

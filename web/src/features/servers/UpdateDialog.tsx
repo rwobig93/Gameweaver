@@ -59,7 +59,7 @@ export function UpdateDialog({ server, game, players, open, onOpenChange }: Upda
 			description={
 				installing
 					? "The game files are downloaded to the host. Progress shows in the Activity tab."
-					: `Installed ${server.build_version || "unknown"}, newest ${game?.latest_version || "unknown"}. Progress shows in the Activity tab.`
+					: `Installed ${server.build_version || "unknown"}, newest ${server.available_version || "unknown"}. Progress shows in the Activity tab.`
 			}
 			actionLabel={installing ? "Install" : "Update"}
 			actionPending={run.isPending}

@@ -66,6 +66,7 @@ function server(over: Partial<Server> = {}): Server {
 		state_reason: null,
 		state_changed_at: null,
 		build_version: "100",
+		available_version: "100",
 		config_revision: 1,
 		ports: { game: 25565, peer: null, query: null, rcon: null },
 		password_set: true,
@@ -249,6 +250,21 @@ describe("ServerDetailPage", () => {
 		expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
 		expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
 		expect(await axeViolations(container)).toEqual([]);
+	});
+
+	// The newest version of the game, 100, can be for another system than that of the host.
+	it("offers no update while the host has no newer version to get", async () => {
+		stub(server({ build_version: "90", available_version: "90" }));
+		await renderWithApp(page());
+		expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Update available" })).toBeNull();
+	});
+
+	it("offers the version that an update installs on the host", async () => {
+		stub(server({ build_version: "90", available_version: "95" }));
+		await renderWithApp(page());
+		await userEvent.click(await screen.findByRole("button", { name: "Update available" }));
+		expect(await screen.findByText(/Installed 90, newest 95/)).toBeInTheDocument();
 	});
 
 	it("confirms a kill and says it cannot be canceled", async () => {
