@@ -711,6 +711,7 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
         let step = StepDefinition {
             os: program.interpreter.and_then(Interpreter::only_os),
             executable: program.executable.clone(),
+            working_dir: program.working_dir.clone(),
             interpreter: program.interpreter,
             interpreter_args: program.interpreter_args.clone(),
             args: Vec::new(),
@@ -988,8 +989,21 @@ fn check_step_counts(c: &mut Collector, def: &Definition) {
     }
 }
 
+/// Whether `path` lies in the folder Woven keeps its own files of a server in.
+fn is_woven_folder(path: &str) -> bool {
+    let first = path.split('/').next().unwrap_or_default();
+    first.eq_ignore_ascii_case(".gameweaver")
+}
+
 fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
     c.key(&format!("{loc}.key"), &step.key);
+    if let Some(dir) = &step.working_dir {
+        let loc = format!("{loc}.working_dir");
+        let plain = c.path(&loc, dir);
+        if plain.is_some_and(|dir| is_woven_folder(&dir)) {
+            c.push(loc, IssueCode::InvalidPath, "that folder belongs to Woven");
+        }
+    }
     let Some(executable) = c.path(&format!("{loc}.executable"), &step.executable) else {
         return;
     };

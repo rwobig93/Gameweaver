@@ -750,6 +750,9 @@ impl Inner {
         let channel = step.index.map_or(server_id, |_| {
             gw_protocol::launch::step_channel(server_id, &step.key)
         });
+        let cwd = step
+            .working_dir(&set.plan.install_dir)
+            .map_err(|e| RuntimeError::Failed(e.to_string()))?;
         let secret = generate_secret()
             .map_err(|_| RuntimeError::Failed("cannot generate the launch secret".to_owned()))?;
         let spec = LaunchSpec {
@@ -758,7 +761,7 @@ impl Inner {
             launch_id,
             program: step.program.clone(),
             args: step.args.clone(),
-            cwd: set.plan.install_dir.clone(),
+            cwd,
             server_dir: set.plan.install_dir.clone(),
             env: step.env.clone(),
             inherit_env: step.inherit_env.clone(),

@@ -105,6 +105,15 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // A step that starts in a folder of its own.
+    Feature {
+        used: Used::Definition(|definition| {
+            let mut steps = definition.launch.iter();
+            steps.any(|step| step.working_dir.is_some())
+        }),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // Items and options left out while their value is empty.
     Feature {
         used: Used::Definition(Definition::omits_when_empty),

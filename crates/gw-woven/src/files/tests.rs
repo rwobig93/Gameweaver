@@ -83,20 +83,6 @@ fn symlink_file(target: &Path, link: &Path) -> bool {
     }
 }
 
-#[cfg(windows)]
-fn junction(target: &Path, link: &Path) {
-    let status = std::process::Command::new("cmd.exe")
-        .arg("/C")
-        .arg("mklink")
-        .arg("/J")
-        .arg(link)
-        .arg(target)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "mklink /J failed");
-}
-
 #[test]
 fn traversal_and_absolute_paths_are_refused_everywhere() {
     let fx = Fixture::new();
@@ -198,7 +184,7 @@ fn a_symlink_out_of_the_root_is_listed_but_not_readable() {
 #[test]
 fn a_junction_out_of_the_root_is_listed_but_never_entered() {
     let fx = Fixture::new();
-    junction(&fx.outside, &fx.root.join("j"));
+    crate::test_support::dir_link(&fx.outside, &fx.root.join("j"));
     let c = fx.confined();
     let entry = list(&c, "")
         .unwrap()

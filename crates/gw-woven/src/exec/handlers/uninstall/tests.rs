@@ -7,6 +7,7 @@ use crate::keystore::Principal;
 use crate::runtime::fake::{Call, FakeRuntime};
 use crate::runtime::isolation::IsolationMode;
 use crate::state::{ReconcileRecord, RuntimeKind, RuntimeRecord, ServerRecord, StepRef};
+use crate::test_support::dir_link;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -128,26 +129,6 @@ const fn kind() -> RuntimeKind {
         RuntimeKind::WindowsJob
     } else {
         RuntimeKind::Systemd
-    }
-}
-
-/// Creates a directory link (a symlink on Unix, a junction on Windows, which needs no
-/// privilege).
-fn dir_link(target: &Path, link: &Path) {
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
-    #[cfg(windows)]
-    {
-        let status = std::process::Command::new("cmd.exe")
-            .arg("/C")
-            .arg("mklink")
-            .arg("/J")
-            .arg(link)
-            .arg(target)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "mklink /J failed");
     }
 }
 

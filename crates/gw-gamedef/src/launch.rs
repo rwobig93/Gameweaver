@@ -2,7 +2,7 @@
 //!
 //! Each rendered template becomes exactly one argv element. Programs are either a file inside
 //! the install dir or an allowlisted [`Interpreter`] that Woven resolves to an absolute path;
-//! the process runs with the install dir as its working directory.
+//! the process runs in the install dir or the folder inside it that its step names.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -49,6 +49,9 @@ pub struct LaunchCommand {
     pub priority: u16,
     /// Program to run.
     pub program: Program,
+    /// Folder the process starts in: a normalized relative path inside the install dir, or
+    /// `None` for the install dir itself.
+    pub working_dir: Option<String>,
     /// Arguments after the program, one element each.
     pub args: Vec<String>,
     /// Environment variables to add to the minimal base environment.
@@ -63,6 +66,7 @@ impl fmt::Debug for LaunchCommand {
             .field("key", &self.key)
             .field("priority", &self.priority)
             .field("program", &self.program)
+            .field("working_dir", &self.working_dir)
             .field("args", &format_args!("<{} redacted>", self.args.len()))
             .field("env", &self.env.keys().collect::<Vec<_>>())
             .field("primary", &self.primary)
@@ -174,6 +178,21 @@ pub fn secondary_steps(def: &Definition, os: Os) -> Vec<(&LaunchStep, u8)> {
         .collect()
 }
 
+/// How an interpreter that starts in `dir` finds `executable`; both are normalized paths inside
+/// the install dir. Woven checks that no part of `dir` is a link, so `..` leads back.
+fn script_from(dir: Option<&str>, executable: &str) -> String {
+    let Some(dir) = dir else {
+        return format!("./{executable}");
+    };
+    match executable
+        .strip_prefix(dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+    {
+        Some(inside) => format!("./{inside}"),
+        None => format!("{}{executable}", "../".repeat(dir.split('/').count())),
+    }
+}
+
 fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCommand, LaunchError> {
     let render = |field: String, template: &Template, escape: Escape| {
         template
@@ -192,16 +211,21 @@ fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCom
     };
 
     // Validation already normalized this path; re-check so this function is safe on its own.
-    let executable = validate_relative_path(&step.executable).map_err(|e| {
-        LaunchError::Invalid(ValidationErrors {
-            issues: vec![crate::validate::Issue {
-                location: format!("launch.{}.executable", step.key),
-                code: crate::validate::IssueCode::InvalidPath,
-                message: e.to_string(),
-            }],
+    let relative = |field: &str, path: &str| {
+        validate_relative_path(path).map_err(|e| {
+            LaunchError::Invalid(ValidationErrors {
+                issues: vec![crate::validate::Issue {
+                    location: format!("launch.{}.{field}", step.key),
+                    code: crate::validate::IssueCode::InvalidPath,
+                    message: e.to_string(),
+                }],
+            })
         })
-    })?;
-    let script = format!("./{executable}");
+    };
+    let executable = relative("executable", &step.executable)?;
+    let dir = step.working_dir.as_deref();
+    let working_dir = dir.map(|dir| relative("working_dir", dir)).transpose()?;
+    let script = script_from(working_dir.as_deref(), &executable);
     let escape = arg_escape(step.interpreter);
 
     let mut args = Vec::new();
@@ -267,6 +291,7 @@ fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCom
         key: step.key.clone(),
         priority: step.priority,
         program,
+        working_dir,
         args,
         env,
         primary: step.primary == Some(true),

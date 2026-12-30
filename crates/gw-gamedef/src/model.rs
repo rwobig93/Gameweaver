@@ -442,6 +442,10 @@ pub struct LaunchStep {
     pub os: Option<Os>,
     /// Relative path inside the install dir: the program, or what its interpreter runs.
     pub executable: String,
+    /// Relative path inside the install dir of the folder the process starts in; the install dir
+    /// itself when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
     /// Allowlisted interpreter that runs `executable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<Interpreter>,
@@ -914,6 +918,10 @@ pub struct StepDefinition {
     pub os: Option<Os>,
     /// Relative path inside the install dir: the program, or what its interpreter runs.
     pub executable: String,
+    /// Relative path inside the install dir of the folder the process starts in; the install dir
+    /// itself when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
     /// Allowlisted interpreter that runs `executable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<Interpreter>,
@@ -941,6 +949,7 @@ impl StepDefinition {
             key: _,
             os,
             executable,
+            working_dir,
             interpreter,
             interpreter_args,
             args,
@@ -953,6 +962,7 @@ impl StepDefinition {
         Self {
             os,
             executable,
+            working_dir,
             interpreter,
             interpreter_args,
             args,
@@ -967,6 +977,7 @@ impl StepDefinition {
         let Self {
             os,
             executable,
+            working_dir,
             interpreter,
             interpreter_args,
             args,
@@ -978,6 +989,7 @@ impl StepDefinition {
             key: key.into(),
             os,
             executable,
+            working_dir,
             interpreter,
             interpreter_args,
             args,
@@ -996,6 +1008,10 @@ impl StepDefinition {
 pub struct ProgramPatch {
     /// Relative path inside the install dir: the program, or what its interpreter runs.
     pub executable: String,
+    /// Relative path inside the install dir of the folder the process starts in; the install dir
+    /// itself when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
     /// Allowlisted interpreter that runs `executable`; none when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<Interpreter>,

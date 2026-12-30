@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gw_shim::protocol::{ConsoleLine as ShimLine, ExitReason, ExitReport, Stream};
@@ -20,6 +21,7 @@ struct FakeHost {
     fail_launch: AtomicBool,
     service_stop: AtomicBool,
     argv: Mutex<Vec<Vec<String>>>,
+    folders: Mutex<Vec<PathBuf>>,
 }
 
 impl FakeHost {
@@ -52,6 +54,7 @@ impl ServerHost for FakeHost {
         Box::pin(async move {
             self.call("launch");
             self.argv.lock().unwrap().push(launch.spec.args.clone());
+            self.folders.lock().unwrap().push(launch.spec.cwd.clone());
             if self.fail_launch.load(Ordering::SeqCst) {
                 return Err(RuntimeError::Failed("launch refused".to_owned()));
             }
@@ -318,6 +321,47 @@ async fn a_failed_launch_leaves_the_server_stopped() {
         ActualState::Stopped
     );
     assert!(rig.record().await.is_none());
+}
+
+#[tokio::test]
+async fn a_step_starts_in_its_folder_and_never_through_a_link() {
+    let rig = Rig::new().await;
+    let launch = serde_json::json!({ "launch": [
+        { "key": "helper", "executable": "bin/helper", "priority": 0 },
+        { "key": "game", "executable": "bin/game", "working_dir": "bin/x64", "priority": 1 },
+    ] });
+    let server = rig.server(launch, "stopped").await;
+    let install = PathBuf::from(&server.install_dir);
+    let refused = async |what: &str| {
+        let error = rig.runtime.start(&server).await.unwrap_err().to_string();
+        assert!(
+            error.contains("`bin/x64`") && error.contains(what),
+            "{error}"
+        );
+        // The helper that was up already does not stay behind.
+        assert_eq!(rig.record().await.map(|r| r.server_id), None);
+    };
+    refused("`bin` does not exist").await;
+    std::fs::create_dir(install.join("bin")).unwrap();
+    std::fs::write(install.join("bin/x64"), "").unwrap();
+    refused("`bin/x64` is not a folder").await;
+    std::fs::remove_file(install.join("bin/x64")).unwrap();
+    let outside = rig.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    crate::test_support::dir_link(&outside, &install.join("bin").join("x64"));
+    refused("`bin/x64` is a link").await;
+    assert!(!rig.host.folders.lock().unwrap().contains(&outside));
+
+    std::fs::remove_dir(install.join("bin/x64"))
+        .or_else(|_| std::fs::remove_file(install.join("bin/x64")))
+        .unwrap();
+    std::fs::create_dir(install.join("bin/x64")).unwrap();
+    rig.host.folders.lock().unwrap().clear();
+    rig.runtime.start(&server).await.unwrap();
+    assert_eq!(
+        *rig.host.folders.lock().unwrap(),
+        [install.clone(), install.join("bin").join("x64")]
+    );
 }
 
 #[tokio::test]

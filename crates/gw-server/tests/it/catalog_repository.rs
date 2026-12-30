@@ -466,6 +466,14 @@ fn a_dotnet_step_is_checked_and_needs_a_newer_woven() {
 }
 
 #[test]
+fn a_working_folder_needs_a_newer_woven() {
+    let catalog =
+        |dir: &str| Catalog::with(|e| e["definition"]["launch"][0]["working_dir"] = json!(dir));
+    assert_eq!(lowest_woven(&catalog("bin64")), "0.3.0");
+    assert_finding(&catalog("../other").findings(), ENTRY, "working_dir");
+}
+
+#[test]
 fn another_stop_signal_needs_a_newer_woven() {
     let catalog = |signal: &str| {
         Catalog::with(|e| {

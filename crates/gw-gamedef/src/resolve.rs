@@ -160,6 +160,7 @@ impl ResolvedLaunchStep {
     fn patch(&mut self, patch: &LaunchPatch, layer: Layer) -> Vec<String> {
         if let Some(program) = &patch.program {
             self.step.executable.clone_from(&program.executable);
+            self.step.working_dir.clone_from(&program.working_dir);
             self.step.interpreter = program.interpreter;
             self.step
                 .interpreter_args

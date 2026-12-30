@@ -95,6 +95,10 @@ pub fn process_hash(game_default: &Definition, resolved: &Resolved) -> String {
                 step.step.interpreter,
                 step.step.interpreter_args
             ]));
+            // Only when there is one, so the hash of every other program stays what it was.
+            if let Some(dir) = &step.step.working_dir {
+                parts.push(json!(["working_dir", key, dir]));
+            }
         }
         if step.args_provenance != base {
             parts.push(json!(["args", key, step.step.args]));
@@ -845,6 +849,9 @@ mod tests {
         for overlay in [
             json!({ "resources": [{ "key": "cfg", "path_linux": "b.ini" }] }),
             json!({ "launch": [{ "step": "server", "program": { "executable": "bin/x" } }] }),
+            json!({ "launch": [{ "step": "server", "program": {
+                "executable": "bin/x", "working_dir": "bin"
+            } }] }),
             json!({ "launch": [{ "step": "server", "args": ["-b"] }] }),
             json!({ "launch": [{ "step": "server", "env": { "DROP": null } }] }),
             json!({ "launch": [{ "step": "server", "env": { "KEEP": "2" } }] }),

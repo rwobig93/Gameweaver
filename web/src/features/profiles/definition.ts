@@ -51,6 +51,7 @@ export interface LaunchStep {
 	key: string;
 	os?: OsName | null;
 	executable: string;
+	working_dir?: string | null;
 	interpreter?: string | null;
 	interpreter_args?: string[];
 	args: string[];

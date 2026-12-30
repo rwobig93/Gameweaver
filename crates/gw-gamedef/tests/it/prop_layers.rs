@@ -67,16 +67,21 @@ fn step(key: &'static str) -> impl Strategy<Value = Option<Value>> {
         0..2_u16,
         words(),
         proptest::option::of(word()),
+        proptest::option::of(word()),
     );
     proptest::option::weighted(
         0.8,
-        parts.prop_map(move |(exe, args, env, log, priority, extra, option)| {
+        parts.prop_map(move |(exe, args, env, log, priority, extra, option, dir)| {
             let mut options = vec![json!({ "key": "log", "args": ["-log"], "enabled": log })];
             options.extend(option.map(|key| json!({ "key": key, "args": ["-o"] })));
-            json!({
+            let mut step = json!({
                 "key": key, "executable": format!("bin/{exe}"), "args": args, "env": env,
                 "priority": priority, "options": options, "extra_args": extra,
-            })
+            });
+            if let Some(dir) = dir {
+                step["working_dir"] = json!(dir);
+            }
+            step
         }),
     )
 }
@@ -84,7 +89,7 @@ fn step(key: &'static str) -> impl Strategy<Value = Option<Value>> {
 fn definition() -> impl Strategy<Value = Definition> {
     let specs = (
         10..14_u32,
-        any::<bool>(),
+        0..3_u8,
         10..14_u32,
         any::<bool>(),
         proptest::option::of(any::<bool>()),
@@ -96,7 +101,7 @@ fn definition() -> impl Strategy<Value = Definition> {
         specs,
     )
         .prop_map(|(resources, steps, specs)| {
-            let (graceful, stdin, stall, port_check, query, backup) = specs;
+            let (graceful, stop, stall, port_check, query, backup) = specs;
             let list = |items: [Option<Value>; 3]| items.into_iter().flatten().collect::<Vec<_>>();
             let mut doc = json!({
                 "schema_version": 1,
@@ -108,9 +113,13 @@ fn definition() -> impl Strategy<Value = Definition> {
                     { "role": "game", "protocol": "udp" }, { "role": "query", "protocol": "udp" }
                 ] },
             });
-            if stdin {
-                doc["stop"]["method"] = json!("stdin");
-                doc["stop"]["command"] = json!("quit");
+            match stop {
+                0 => {}
+                1 => doc["stop"]["signal"] = json!("sigint"),
+                _ => {
+                    doc["stop"]["method"] = json!("stdin");
+                    doc["stop"]["command"] = json!("quit");
+                }
             }
             if port_check {
                 doc["readiness"]["checks"] = json!([{ "type": "port", "role": "game" }]);

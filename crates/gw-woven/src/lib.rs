@@ -25,4 +25,6 @@ pub mod runtime;
 pub mod service;
 pub mod state;
 pub mod steamcmd;
+#[cfg(test)]
+mod test_support;
 pub mod update;

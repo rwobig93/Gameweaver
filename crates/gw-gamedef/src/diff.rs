@@ -381,6 +381,7 @@ fn step_patch(old: &LaunchStep, new: &LaunchStep) -> Option<LaunchPatch> {
     );
     let program = |step: &LaunchStep| ProgramPatch {
         executable: step.executable.clone(),
+        working_dir: step.working_dir.clone(),
         interpreter: step.interpreter,
         interpreter_args: step.interpreter_args.clone(),
     };
@@ -563,6 +564,7 @@ fn merge_step(beneath: LaunchPatch, mut top: LaunchPatch) -> LaunchPatch {
     if let Some(define) = &mut merged.define {
         if let Some(program) = merged.program.take() {
             define.executable = program.executable;
+            define.working_dir = program.working_dir;
             define.interpreter = program.interpreter;
             define.interpreter_args = program.interpreter_args;
         }

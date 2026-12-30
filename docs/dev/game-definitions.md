@@ -207,7 +207,7 @@ Some games start or show up in the server list only with a token that the user g
 
 ## Launch rules
 
-A launch step has a `key`, an optional `os`, an `executable` (a relative path inside the install dir), an optional `interpreter`, `interpreter_args`, `args`, `priority`, `env`, `options` and `extra_args`. `build_launch(definition, os, values)` validates the definition, then returns `LaunchCommand`s in ascending priority (ties keep declaration order). Each has a `Program` and an argv list; nothing is ever passed to a shell.
+A launch step has a `key`, an optional `os`, an `executable` (a relative path inside the install dir), an optional `working_dir`, an optional `interpreter`, `interpreter_args`, `args`, `priority`, `env`, `options` and `extra_args`. `build_launch(definition, os, values)` validates the definition, then returns `LaunchCommand`s in ascending priority (ties keep declaration order). Each has a `Program` and an argv list; nothing is ever passed to a shell.
 
 | Interpreter | Program and argv | Files | OS |
 | --- | --- | --- | --- |
@@ -218,7 +218,7 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 | `bash` | `--noprofile --norc -- ./<executable>`, args | `.sh` | Linux |
 | `cmd` | the batch file itself as the program, args with the batch rules | `.bat`, `.cmd` | Windows |
 
-- Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and `%ProgramFiles%\dotnet\dotnet.exe` and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir.
+- Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and `%ProgramFiles%\dotnet\dotnet.exe` and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir, or the `working_dir` of the step.
 - Woven runs up to 4 launch steps per server and OS (`MAX_STEPS_PER_OS`), each as its own supervised process under its own shim, started in priority order (`launch_order`). Validation refuses more than 4 steps for one OS (`launch.too_many_steps`); a step without `os` counts for both.
 - One step per OS is the primary (`primary: true`, overridable by a profile's launch patch); without a marked step it is the last step in start order (`primary_position`, `primary_step`). More than one marked step for an OS is refused (`launch.multiple_primary`). The primary is the game: readiness, the definition's stop method, RCON and the server's state come from it. The other steps are helpers: they get the definition's graceful timeout with a signal stop, and a helper that is down marks the running server `degraded`. See [Woven: Native runtime](woven-runtime.md#native-runtime).
 - The game's environment is minimal: on Linux `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` (the install dir) and `LANG=C.UTF-8`; on Windows the system variables networking and runtimes need (`SystemRoot`, `SystemDrive`, `windir`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`, `PATH`). The step's `env` is added on top.
@@ -227,6 +227,16 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 - Arguments come from the definition: `args`, then each enabled option's args (the per-game allowlist profiles may toggle), then `extra_args`.
 - Free-form `extra_args` require an admin. Validation reports them in `Validated::requires_admin` (`extra_args`), as it does for overlay resources created with `define` (`new_resource`). The server checks the writer's rights against these reasons.
 - Environment names are letters, digits and `_`. `LD_PRELOAD`, `LD_AUDIT`, `DYLD_*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `PATH`, `PATHEXT`, `COMSPEC`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NODE_OPTIONS`, `PERL5OPT`, `PYTHONSTARTUP`, `PYTHONPATH`, `PSMODULEPATH`, `GW_*` and the .NET names in [.NET rules](#net-rules) are rejected.
+
+### Working folder of a step
+
+`working_dir` is the folder a step starts in, relative to the install dir, for games that look for their files from the folder of the program: `"executable": "bin64/dontstarve_dedicated_server_nullrenderer_x64", "working_dir": "bin64"`.
+
+- It follows the path rules, and `.gameweaver` is refused. `executable` stays relative to the install dir; an interpreter gets the path of the file as seen from the folder (`../server.jar`)
+- Before each launch Woven checks every part of the path. A missing folder, a file or a link fails the start with the reason. Woven does not create the folder
+- It belongs to the program: a layer that sets `program` replaces it too, which needs an admin
+- Relative paths in `args` and in the settings of the game start at this folder. Resources stay relative to the install dir. When a change moves saves, change the paths of the resources with it and raise `paths_revision`
+- It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
 
 ### .NET rules
 

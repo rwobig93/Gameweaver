@@ -42,7 +42,15 @@ function StepForm({ initial, isNew, taken, onSave }: StepFormProps) {
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!keyError && !executableError) {
-					onSave({ ...draft, key, executable: draft.executable.trim(), args: args.split("\n").filter((line) => line.trim() !== "") });
+					// An empty field takes the folder out again.
+					const workingDir = draft.working_dir?.trim() || null;
+					onSave({
+						...draft,
+						key,
+						executable: draft.executable.trim(),
+						working_dir: workingDir,
+						args: args.split("\n").filter((line) => line.trim() !== ""),
+					});
 				}
 			}}
 		>
@@ -65,6 +73,12 @@ function StepForm({ initial, isNew, taken, onSave }: StepFormProps) {
 					error={executableError}
 					hint="Relative to the install directory"
 					onChange={(e) => set({ executable: e.target.value })}
+				/>
+				<TextField
+					label="Working folder"
+					value={draft.working_dir ?? ""}
+					hint="Folder inside the install directory the program starts in. Leave empty for the install directory. Needs Woven 0.3.0"
+					onChange={(e) => set({ working_dir: e.target.value })}
 				/>
 				<Select
 					label="Interpreter"

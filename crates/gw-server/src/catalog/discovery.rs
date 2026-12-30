@@ -483,6 +483,7 @@ pub fn apply(
             key: choice.key.clone(),
             os: Some(scan.os),
             executable: choice.path.clone(),
+            working_dir: None,
             interpreter: found.interpreter,
             interpreter_args: Vec::new(),
             args,
@@ -588,6 +589,7 @@ pub fn as_overlay(
         }
         let program = ProgramPatch {
             executable: is.executable.clone(),
+            working_dir: is.working_dir.clone(),
             interpreter: is.interpreter,
             interpreter_args: is.interpreter_args.clone(),
         };
@@ -595,6 +597,7 @@ pub fn as_overlay(
             Some(patch) => match &mut patch.define {
                 Some(define) => {
                     define.executable = program.executable;
+                    define.working_dir = program.working_dir;
                     define.interpreter = program.interpreter;
                     define.interpreter_args = program.interpreter_args;
                 }

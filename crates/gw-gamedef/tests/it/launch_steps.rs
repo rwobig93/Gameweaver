@@ -187,3 +187,90 @@ fn a_launch_needs_the_required_values_that_are_used() {
     let unmarked = definition(serde_json::json!({}), &["-admin", "{{gw.admin_password}}"]);
     assert!(build(&unmarked, &empty).is_ok());
 }
+
+/// Program and arguments of a step with `parts`, and the folder it starts in.
+fn started(parts: Value) -> (gw_gamedef::Program, Vec<String>, Option<String>) {
+    let mut step = json!({ "key": "server" });
+    step.as_object_mut()
+        .unwrap()
+        .extend(parts.as_object().unwrap().clone());
+    let def = definition(json!([step]));
+    let mut commands = build_launch(&def, Os::Linux, &PlaceholderValues::default()).unwrap();
+    let command = commands.remove(0);
+    (command.program, command.args, command.working_dir)
+}
+
+#[test]
+fn a_step_starts_in_its_folder_and_an_interpreter_still_finds_the_file() {
+    use gw_gamedef::Program;
+
+    let (program, _, dir) = started(json!({ "executable": "bin64/server" }));
+    assert_eq!(program, Program::InstallDir("bin64/server".to_owned()));
+    assert_eq!(dir, None);
+    // The program itself is always named from the install dir.
+    let (program, _, dir) = started(json!({
+        "executable": "bin64/server", "working_dir": "bin64\\lib"
+    }));
+    assert_eq!(program, Program::InstallDir("bin64/server".to_owned()));
+    assert_eq!(dir.as_deref(), Some("bin64/lib"));
+
+    for (executable, working_dir, script) in [
+        ("bin/a/server.jar", "bin", "./a/server.jar"),
+        ("bin/server.jar", "bin", "./server.jar"),
+        ("server.jar", "bin/x64", "../../server.jar"),
+        // A name that only begins the same is another folder.
+        ("bin64/server.jar", "bin", "../bin64/server.jar"),
+        ("a/server.jar", "a/b", "../../a/server.jar"),
+    ] {
+        let (_, args, dir) = started(json!({
+            "executable": executable, "working_dir": working_dir, "interpreter": "java"
+        }));
+        assert_eq!(args, ["-jar", script]);
+        assert_eq!(dir.as_deref(), Some(working_dir));
+    }
+}
+
+#[test]
+fn a_working_folder_stays_inside_the_install_dir() {
+    for dir in [
+        "",
+        ".",
+        "..",
+        "bin/../..",
+        "/bin",
+        "C:/bin",
+        "//host/share",
+        "bin\n",
+        ".gameweaver",
+        ".GameWeaver/tmp",
+    ] {
+        let step = json!([{ "key": "s", "executable": "bin/s", "working_dir": dir }]);
+        assert_eq!(
+            codes(&definition(step)),
+            [IssueCode::InvalidPath],
+            "{dir:?}"
+        );
+    }
+}
+
+#[test]
+fn a_profile_changes_the_working_folder_with_the_program_only() {
+    let base = definition(json!([
+        { "key": "server", "executable": "bin/s", "working_dir": "bin" }
+    ]));
+    let folder = |program: Value| {
+        let overlay =
+            json!({ "schema_version": 2, "launch": [{ "step": "server", "program": program }] });
+        let overlay = ProfileOverlay::from_json(&overlay.to_string()).unwrap();
+        let checked = gw_gamedef::validate_overlay(&overlay).unwrap();
+        assert!(checked.requires_admin());
+        let resolved = resolve(&base, None, &overlay);
+        resolved.launch[0].step.working_dir.clone()
+    };
+    let moved = json!({ "executable": "bin/s", "working_dir": "data" });
+    assert_eq!(folder(moved).as_deref(), Some("data"));
+    assert_eq!(folder(json!({ "executable": "bin/s" })), None);
+    let alone =
+        json!({ "schema_version": 2, "launch": [{ "step": "server", "working_dir": "x" }] });
+    assert!(ProfileOverlay::from_json(&alone.to_string()).is_err());
+}

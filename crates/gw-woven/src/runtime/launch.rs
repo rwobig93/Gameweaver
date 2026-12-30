@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use gw_common::fs_meta::EntryKind;
+use gw_common::paths::Confined;
 use gw_gamedef::{
     Definition, Interpreter, Os, PlaceholderValues, PortRole, Program, QueryProtocol, QuerySpec,
     ReadinessCheck, StopMethod, StopSignal, build_launch, primary_index,
@@ -168,7 +170,7 @@ pub struct LaunchPlan {
     pub program: PathBuf,
     /// Arguments, one per entry.
     pub args: Vec<String>,
-    /// Install directory: working directory and server directory.
+    /// Install directory: the server directory.
     pub install_dir: PathBuf,
     /// Game environment on top of nothing (Linux) or of the inherited names (Windows).
     pub env: BTreeMap<String, String>,
@@ -223,6 +225,14 @@ pub enum LaunchPlanError {
     /// The install directory is not a plain absolute path.
     #[error("the install directory is not an absolute path")]
     InstallDir,
+    /// A launch step cannot start in the folder it names.
+    #[error("the game cannot start in the folder `{dir}`: {reason}")]
+    WorkingDir {
+        /// The folder, relative to the install directory.
+        dir: String,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// The launch values could not be supplied.
     #[error("launch values: {0}")]
     Values(String),
@@ -254,6 +264,9 @@ pub struct StepProcess {
     pub index: Option<u8>,
     /// Absolute program.
     pub program: PathBuf,
+    /// Folder inside the install directory the process starts in, as a relative path; the
+    /// install directory itself when `None`.
+    pub working_dir: Option<String>,
     /// Arguments, one per entry.
     pub args: Vec<String>,
     /// Game environment, as in [`LaunchPlan::env`].
@@ -263,6 +276,37 @@ pub struct StepProcess {
     /// The shim's stop spec: the profile's for the primary, a signal stop with the profile's
     /// graceful timeout for the others.
     pub stop: ShimStopSpec,
+}
+
+impl StepProcess {
+    /// The absolute folder the process starts in. A folder that is missing, or a link in its
+    /// path, is refused: the game could otherwise read and write settings outside its server.
+    pub fn working_dir(&self, install_dir: &Path) -> Result<PathBuf, LaunchPlanError> {
+        let Some(dir) = &self.working_dir else {
+            return Ok(install_dir.to_path_buf());
+        };
+        let refused = |reason: String| LaunchPlanError::WorkingDir {
+            dir: dir.clone(),
+            reason,
+        };
+        let root = Confined::open_root(install_dir).map_err(|e| refused(e.to_string()))?;
+        let mut path = install_dir.to_path_buf();
+        let mut below = String::new();
+        for part in dir.split('/') {
+            if !below.is_empty() {
+                below.push('/');
+            }
+            below.push_str(part);
+            path.push(part);
+            match root.kind(&below).map_err(|e| refused(e.to_string()))? {
+                Some(EntryKind::Dir) => {}
+                Some(EntryKind::Link) => return Err(refused(format!("`{below}` is a link"))),
+                Some(_) => return Err(refused(format!("`{below}` is not a folder"))),
+                None => return Err(refused(format!("`{below}` does not exist"))),
+            }
+        }
+        Ok(path)
+    }
 }
 
 impl fmt::Debug for StepProcess {
@@ -362,6 +406,7 @@ pub fn build_set(
             key: command.key,
             index,
             program,
+            working_dir: command.working_dir,
             args: command.args,
             env,
             inherit_env,

@@ -114,6 +114,26 @@ describe("ProfileDetail", () => {
 		]);
 	});
 
+	it("sets and clears the folder a launch step starts in", async () => {
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(profile({ version: 4 }));
+		await renderDetail("startup");
+		const change = async (folder: string) => {
+			await userEvent.click(await screen.findByRole("button", { name: "Edit game" }));
+			const field = screen.getByLabelText("Working folder");
+			await userEvent.clear(field);
+			if (folder) {
+				await userEvent.type(field, folder);
+			}
+			await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+			await userEvent.click(screen.getByRole("button", { name: "Save" }));
+			const document = save.mock.lastCall?.[1].document as Definition;
+			return document.launch.find((step) => step.key === "game")?.working_dir;
+		};
+		expect(await change(" bin64 ")).toBe("bin64");
+		expect(await change("")).toBeNull();
+	});
+
 	it("shows an error with a retry when the profile cannot be loaded", async () => {
 		vi.spyOn(profilesApi, "get").mockRejectedValue(new ApiError(404, "not_found", "no such profile", "r3"));
 		await renderDetail();

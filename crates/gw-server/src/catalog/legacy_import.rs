@@ -609,6 +609,7 @@ impl LegacyConverter {
                 key: make_key(&legacy.name, "server", keys),
                 os,
                 executable: path.clone(),
+                working_dir: None,
                 interpreter,
                 interpreter_args: Vec::new(),
                 args: templates.clone(),
