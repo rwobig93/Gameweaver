@@ -423,7 +423,7 @@ The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge req
 | Job | Image | Runs |
 | --- | --- | --- |
 | `test:install-scripts` | Ubuntu 24.04 (index digest) with `curl` and `openssl` installed | `scripts/ci/test-install-scripts.sh` with `GW_REQUIRE_TLS_CASES=1` |
-| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/check-spelling.sh`, `scripts/ci/tests/container-scan.sh`, `scripts/ci/tests/update-catalog.mjs` |
+| `test:ci-script-fixtures` | `$PIPELINE_IMAGE_DIGEST` | `scripts/ci/tests/check-environment-scope.sh`, `scripts/ci/tests/check-spelling.sh`, `scripts/ci/tests/container-scan.sh`, `scripts/ci/tests/fuzz.sh` (log handling of `fuzz.sh run`), `scripts/ci/tests/ci-cache.sh` (incremental pruning), `scripts/ci/tests/update-catalog.mjs` |
 | `test:nfpm-keys` | Fedora 44 (index digest) | `test-nfpm-packages.sh keys`: throwaway rpm signing keys, artifact `dist/nfpm-test/keys/` |
 | `test:nfpm-build` | `$PIPELINE_IMAGE_DIGEST` | `test-nfpm-packages.sh build`: the deb and rpm packages of three versions, artifact for the two install jobs |
 | `test:nfpm-deb` | Ubuntu 24.04 | `test-nfpm-packages.sh deb`: apt install, upgrade, downgrade, remove and purge as root |
