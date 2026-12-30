@@ -2,7 +2,7 @@
 //!
 //! A game has one when its catalog entry names it (`game_licenses`) or when its definition renders
 //! `{{gw.eula_accepted}}`, as those of Minecraft do for a file the game itself reads. Gameweaver
-//! never accepts it for anybody: [`ServerService::check_license`] refuses every install, update,
+//! never accepts it for anybody: `ServerService::check_license` refuses every install, update,
 //! start and restart until somebody who may change the server accepted it, for Steam games and
 //! others alike.
 //!

@@ -5,7 +5,7 @@
 //!
 //! The library comes with `SteamCMD`, which renews itself. The home of a login is private to the
 //! `SteamCMD` account, so the task that ran `SteamCMD` publishes both libraries next to the homes
-//! ([`publish`]), where Woven can read them. Before each start Woven brings the copy in the
+//! (`publish`), where Woven can read them. Before each start Woven brings the copy in the
 //! server's home folder up to date ([`place`]). It is a file of its own, never a link: the game
 //! account cannot reach the folder of `SteamCMD`, and a link would be removed by the next update.
 
