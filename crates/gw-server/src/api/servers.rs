@@ -1328,8 +1328,8 @@ async fn effective_config(
     let row = servers.authorized(&authz, &id, VIEW).await?;
     let state = servers.host_state(&row).await?;
     let behind = ServerService::has_files(&row) && state.update_needed();
-    let (update_needed, applies_at_start) =
-        (behind && !state.starts_whole, behind && state.starts_whole);
+    let at_start = state.applies_at_start();
+    let (update_needed, applies_at_start) = (behind && !at_start, behind && at_start);
     let effective = state.effective;
     Ok(Json(EffectiveConfigView {
         update_needed,

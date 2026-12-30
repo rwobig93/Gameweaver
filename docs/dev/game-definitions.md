@@ -260,6 +260,7 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 - A folder that is not there, or several where `*` stands, fails the install (`archive_folder_missing`) before a file of the server changes
 - Without it the top folder of an archive becomes a folder of the server, and the paths of launch steps and resources begin with it. Saves are safe either way, see [Manual install](woven-content.md#manual-install)
 - `save_data`, `save_path_root` and `backup_path` resources tell an update which shipped files may hold saves. Declare them for every game
+- Another folder moves every file of the server. An entry that changes it raises `paths_revision`, and the catalog update waits until somebody accepts it. The new definition then reaches a host only together with the files, see [another folder of the archive](#another-folder-of-the-archive). Avoid the change where you can
 - Woven unpacks the whole archive first, so its limits count everything in it
 
 ## Stop and readiness
@@ -407,6 +408,16 @@ Woven stores the new definition together with the new files, once an install or 
 
 Options, `extra_args`, `primary`, new resources and the stall timeout also reach an older Woven with the definition only, but are not part of the hash: no configuration file belongs to them, so nothing is held back and they wait for the next install or update.
 
+#### Another folder of the archive
+
+A definition that takes the files of a manual game from another folder (`archive_folder`) does not fit the files on the host, whatever its Woven can do. `game_servers` records the folder of the installed files, of the definition last sent and of the files kept for a rollback (`host_`, `sent_` and `previous_archive_folder`; empty is the whole archive).
+
+- `update_needed` is true, also for a Woven that announces `start_profile`. A start runs with the whole old profile until the update
+- An update of a running server is refused with 409 `stop_before_update`
+- A failed update changes nothing: Woven keeps the old files with the old definition
+- A rollback across the change is refused with 409 `rollback_layout_changed`, because it brings back files and not the definition
+- Woven refuses the update with `saves_in_old_folder` when a save or backup path of the installed definition holds files that did not come with the version, the new definition does not cover that path, and its path with the same resource key is empty. It checks before the server stops and again after, because a game may write its first save when it stops. Nothing is moved: Woven cannot know how the game merges saves. Saves that no resource declares and files that a user added elsewhere are not found; they stay in the old folder
+
 A profile without these patches has the empty `host_profile_hash`. The graceful timeout and the backup content are not part of it: the server sends them with each stop and backup.
 
 ## Catalog sync
@@ -525,7 +536,7 @@ An entry is the same document as a built-in game. Unknown fields are refused.
 | `eula` | Optional `url` and `placeholder` (`eula_accepted`) |
 | `version_check` | Optional, manual games only: `allowed_download_hosts`, `auto_fetch` (default false) and `config` |
 | `tested` | List of `{game_version, os, date}` (`os` is `windows` or `linux`, `date` is `YYYY-MM-DD`). Empty means untested |
-| `paths_revision` | Number, default 0; raised when save or backup paths change |
+| `paths_revision` | Number, default 0; raised when save or backup paths or `archive_folder` change |
 | `changes` | `renamed` and `removed` records, see [Changes to an entry](#changes-to-an-entry) |
 | `definition` | The [definition](#schema) of the default profile |
 
@@ -637,7 +648,7 @@ An item is named by `path`, `category` and `key`; absent parts are empty. `resou
 
 A finding is printed as `file: message` without control or format characters. The exit code is 0 without findings, 1 with findings or when a command fails, and 2 for wrong arguments. `--format json` prints `{"ok": false, "entries": 1, "problems": [{"file": "...", "message": "..."}]}`.
 
-`compare` fails when an entry is gone (matched by server app id, then slug), its server app id changes, an element is gone without a record, an earlier record is dropped, or the save or backup paths (`save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`) change without a higher `paths_revision`.
+`compare` fails when an entry is gone (matched by server app id, then slug), its server app id changes, an element is gone without a record, an earlier record is dropped, or the save or backup paths (`save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`) or `archive_folder` change without a higher `paths_revision`.
 
 The index lists every file except itself and its signature with size and SHA-256, ordered by path, and each entry's lowest versions. The sequence, time and commit come from the arguments, so the same input gives the same bytes. The command does not sign: the pipeline does.
 

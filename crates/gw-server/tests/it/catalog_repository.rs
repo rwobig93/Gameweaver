@@ -641,6 +641,18 @@ fn compare_keeps_what_servers_depend_on() {
         "raise paths_revision",
     );
     assert_eq!(compare(&Catalog::new(), &moved(1)), Vec::<String>::new());
+    let unpacked = |revision: u32| {
+        Catalog::with(|e| {
+            e["definition"]["archive_folder"] = json!({"linux": "server"});
+            e["paths_revision"] = json!(revision);
+        })
+    };
+    assert_finding(
+        &compare(&Catalog::new(), &unpacked(0)),
+        ENTRY,
+        "raise paths_revision",
+    );
+    assert_eq!(compare(&Catalog::new(), &unpacked(1)), Vec::<String>::new());
     assert_finding(&compare(&moved(2), &moved(1)), ENTRY, "must not go down");
 
     let empty = Catalog::new();

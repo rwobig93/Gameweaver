@@ -96,6 +96,7 @@ async fn sent(db: &Db, server: &str, command: &str, hash: &str) -> Result<(), Db
     let repo = SqlGameServerRepo::new(db.clone());
     let (server, command) = (server.to_owned(), command.to_owned());
     let sent = SentProfile {
+        archive_folder: String::new(),
         hash: hash.to_owned(),
         definition: format!("def-{hash}"),
         paths: world(hash),
@@ -403,6 +404,73 @@ async fn a_host_has_what_its_last_finished_command_carried() {
         assert!(row.shared_profile_id.is_some());
         assert_eq!(row.version, 2);
         assert!(sent(&db, "nope", "c", "h").await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_of_the_archive_changes_only_with_the_files() {
+    use Delivery::{Expired, Failed, Succeeded, Unsent};
+    with_each_backend(|db, _| async move {
+        let (_, server, _) = seed(&db, "folder").await;
+        let repo = SqlGameServerRepo::new(db.clone());
+        let send = async |command: &str, folder: &str| {
+            let (r, server, command) = (repo.clone(), server.clone(), command.to_owned());
+            let sent = SentProfile {
+                archive_folder: folder.to_owned(),
+                ..SentProfile::default()
+            };
+            tx(&db, move |tx| {
+                Box::pin(async move { r.profile_sent_in(tx, &server, &command, &sent).await })
+            })
+            .await
+            .expect("sent");
+        };
+        // The folder of the files, and of those a rollback brings back.
+        let folders = async || {
+            let host = repo.host_profile(&server).await.expect("read");
+            (
+                host.archive_folder().map(str::to_owned),
+                host.previous_archive_folder,
+            )
+        };
+        let are = |now: Option<&str>, before: &str| (now.map(str::to_owned), before.to_owned());
+        assert_eq!(folders().await, are(Some(""), ""));
+        send("f1", "a").await;
+        assert_eq!(folders().await, are(None, ""), "on its way");
+        for (delivery, now, before) in [
+            (Expired, None, ""),
+            (Succeeded, Some("a"), ""),
+            (Failed, Some("a"), ""),
+        ] {
+            repo.profile_settled("f1", delivery).await.expect("settled");
+            assert_eq!(folders().await, are(now, before), "{delivery:?}");
+        }
+        for (command, delivery) in [("f2", Failed), ("f3", Unsent)] {
+            send(command, "b").await;
+            repo.profile_settled(command, delivery)
+                .await
+                .expect("settled");
+            assert_eq!(folders().await, are(Some("a"), ""), "{delivery:?}");
+        }
+        send("f4", "a").await;
+        assert_eq!(folders().await, are(Some("a"), ""), "the same one");
+        repo.profile_settled("f4", Succeeded)
+            .await
+            .expect("settled");
+        assert_eq!(folders().await, are(Some("a"), "a"));
+
+        // The first of two is not looked at any more.
+        send("f5", "b").await;
+        send("f6", "a").await;
+        assert_eq!(folders().await, are(None, "a"));
+        repo.profile_settled("f6", Failed).await.expect("settled");
+        assert_eq!(folders().await, are(None, "a"));
+        send("f7", "a").await;
+        repo.profile_settled("f7", Succeeded)
+            .await
+            .expect("settled");
+        assert_eq!(folders().await.0.as_deref(), Some("a"));
     })
     .await;
 }

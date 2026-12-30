@@ -39,7 +39,7 @@ use super::create::{
 };
 use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
-use super::host_profile::{StartWith, definition_hash, paths_on};
+use super::host_profile::{StartWith, archive_folder_on, definition_hash, paths_on};
 use super::install_plan;
 use super::limits::{ServerLimits, host_memory_bytes};
 use super::required_values::needs;
@@ -646,7 +646,7 @@ impl ServerService {
             .map_err(db_error)
     }
 
-    async fn game(&self, id: &str) -> Result<GameRow, ApiError> {
+    pub(super) async fn game(&self, id: &str) -> Result<GameRow, ApiError> {
         SqlGameRepo::new(self.db.clone())
             .get(id)
             .await
@@ -884,8 +884,13 @@ impl ServerService {
                 SentProfile {
                     hash: layers.process_hash(&effective),
                     definition: definition_hash(&effective.resolved),
-                    paths: paths_on(&effective.resolved.to_definition(), os),
+                    paths: paths_on(&definition, os),
                     assumed: Vec::new(),
+                    archive_folder: archive_folder_on(
+                        &definition,
+                        install_plan::is_manual(&game),
+                        Some(os),
+                    ),
                 },
             )
         };
@@ -1179,6 +1184,21 @@ impl ServerService {
                 StatusCode::CONFLICT,
                 "server_not_installed",
                 "the server is not installed",
+            ));
+        }
+        // A rollback brings files back and leaves the definition as it is.
+        let host = self
+            .repo()
+            .host_profile(&row.id)
+            .await
+            .map_err(ApiError::internal)?;
+        if host.archive_folder() != Some(host.previous_archive_folder.as_str()) {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "rollback_layout_changed",
+                "the previous files lie in other folders than the server's profile says, because \
+                 the last update took them from another folder of the archive; restore a backup or \
+                 install an older version instead",
             ));
         }
         Ok(())

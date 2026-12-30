@@ -3,8 +3,8 @@
 //! Order of work, and what each step guarantees:
 //!
 //! 1. The plan is validated, the license acceptance, the Java requirement and the presence of
-//!    .NET are checked. A refusal here happens before the server is stopped or a byte is
-//!    downloaded.
+//!    .NET are checked, and that a version with another folder of the archive still finds the
+//!    saves. A refusal here happens before the server is stopped or a byte is downloaded.
 //! 2. A running server is stopped through the runtime (or the install is refused).
 //! 3. The artifact is downloaded into Woven's own staging directory, which the game account
 //!    cannot write, and its hash is verified there. A mismatch deletes the staging copy.
@@ -139,7 +139,10 @@ impl ManualInstaller {
         let id = plan.server_id.to_string();
         let existing = self.state.servers.get(&id).await?;
         if let Some(record) = &existing {
+            Self::check_saves(record, definition).await?;
             self.stop_for_install(record, plan.stop_first).await?;
+            // A game may write its first save when it stops.
+            Self::check_saves(record, definition).await?;
         }
         let install_dir = match &existing {
             Some(record) => PathBuf::from(&record.install_dir),
@@ -181,6 +184,24 @@ impl ManualInstaller {
             tracing::warn!(%error, server = %id, "cannot record the state after an install");
         }
         outcome
+    }
+
+    /// Refuse a `definition` with which the game would not find the saves of `record`.
+    async fn check_saves(
+        record: &ServerRecord,
+        definition: &Definition,
+    ) -> Result<(), InstallError> {
+        let Ok(installed) = Definition::from_json(&record.definition_json) else {
+            return Ok(());
+        };
+        if !record.is_installed() || installed.archive_folder == definition.archive_folder {
+            return Ok(());
+        }
+        let (dir, definition) = (PathBuf::from(&record.install_dir), definition.clone());
+        blocking(move || {
+            merge::check_saves_move(&Confined::open_root(&dir)?, &installed, &definition)
+        })
+        .await
     }
 
     /// Put the files an update replaced back. The server must be stopped.

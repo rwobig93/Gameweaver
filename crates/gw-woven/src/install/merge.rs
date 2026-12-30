@@ -124,22 +124,99 @@ struct InstalledList {
 #[derive(Debug, Default)]
 pub(super) struct SavePaths(Vec<String>);
 
+/// The save and backup paths of `definition` on this host, by the key of their resource.
+fn saves_of(definition: &Definition) -> impl Iterator<Item = (&str, String)> {
+    let kinds = [
+        ResourceType::SaveData,
+        ResourceType::SavePathRoot,
+        ResourceType::BackupPath,
+    ];
+    let resources = definition.resources.iter();
+    resources
+        .filter(move |r| kinds.contains(&r.kind))
+        .filter_map(|r| {
+            let path = r.path_for(Os::current())?;
+            let path = validate_relative(path.trim_end_matches('/')).ok()?;
+            Some((r.key.as_str(), path))
+        })
+}
+
+/// Refuses to go from `old` to `new` when they take the files from different folders of the
+/// archive and the game would no longer find its saves: a merge leaves them where they are. Saves
+/// that are already at the new path, or that only came with the installed version, are no reason.
+pub(super) fn check_saves_move(
+    install: &Confined,
+    old: &Definition,
+    new: &Definition,
+) -> Result<(), InstallError> {
+    let folder = |definition: &Definition| {
+        let folders = definition.archive_folder.as_ref();
+        folders
+            .and_then(|f| f.for_os(Os::current()))
+            .map(str::to_owned)
+    };
+    if folder(old) == folder(new) {
+        return Ok(());
+    }
+    let kept = SavePaths::of([new]);
+    let list = installed_list(install)?.unwrap_or_default();
+    for (key, path) in saves_of(old) {
+        if kept.contain(&path) || !holds_more(install, &path, &list)? {
+            continue;
+        }
+        let target = saves_of(new).find(|(other, _)| *other == key);
+        let target = target.map(|(_, path)| path);
+        if let Some(target) = &target
+            && holds_more(install, target, &InstalledList::default())?
+        {
+            continue;
+        }
+        return Err(InstallError::SavesInOldFolder {
+            path,
+            wanted: target.map_or_else(
+                || "has no place for them; move them out of that folder".to_owned(),
+                |target| {
+                    format!("looks for them in `{target}`; stop the server and move them there")
+                },
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Whether there is something at `path` that `list` did not place as it is.
+fn holds_more(install: &Confined, path: &str, list: &InstalledList) -> Result<bool, InstallError> {
+    let is_own = |path: &str| -> Result<bool, InstallError> {
+        Ok(match list.files.get(path) {
+            Some(Some(hash)) => sha256_of(install, path)? != *hash,
+            Some(None) | None => true,
+        })
+    };
+    match kind_at(install, path)? {
+        None => Ok(false),
+        Some(EntryKind::File) => is_own(path),
+        Some(EntryKind::Dir) => {
+            let mut more = false;
+            files_below(install, path, "", &mut |below, kind| {
+                more = more
+                    || match kind {
+                        EntryKind::Dir => false,
+                        EntryKind::File => is_own(&join(path, &below))?,
+                        _ => true,
+                    };
+                Ok(())
+            })?;
+            Ok(more)
+        }
+        Some(_) => Ok(true),
+    }
+}
+
 impl SavePaths {
     /// The paths of all `definitions`.
     pub fn of<'a>(definitions: impl IntoIterator<Item = &'a Definition>) -> Self {
-        let kinds = [
-            ResourceType::SaveData,
-            ResourceType::SavePathRoot,
-            ResourceType::BackupPath,
-        ];
-        let resources = definitions.into_iter().flat_map(|d| &d.resources);
-        let paths = resources
-            .filter(|r| kinds.contains(&r.kind))
-            .filter_map(|r| r.path_for(Os::current()))
-            .filter_map(|path| validate_relative(path.trim_end_matches('/')).ok())
-            .map(|path| path.to_lowercase())
-            .collect();
-        Self(paths)
+        let paths = definitions.into_iter().flat_map(saves_of);
+        Self(paths.map(|(_, path)| path.to_lowercase()).collect())
     }
 
     /// Whether `path` is one of the paths or below one. Case does not count on any system: a

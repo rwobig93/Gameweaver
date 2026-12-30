@@ -260,6 +260,21 @@ fn changed_paths(old: &Definition, next: &Definition) -> Vec<String> {
         .collect()
 }
 
+/// The systems for which `next` takes the files from another folder of the archive than `old`.
+fn changed_folders(old: &Definition, next: &Definition) -> impl Iterator<Item = String> {
+    let folder = |definition: &Definition, os: Os| {
+        let folders = definition.archive_folder.as_ref();
+        folders
+            .and_then(|f| f.for_os(os))
+            .map_or_else(|| "the whole archive".to_owned(), str::to_owned)
+    };
+    [("Windows", Os::Windows), ("Linux", Os::Linux)]
+        .into_iter()
+        .map(move |(name, os)| (name, folder(old, os), folder(next, os)))
+        .filter(|(_, was, is)| was != is)
+        .map(|(name, was, is)| format!("server files on {name}: {was} is now {is}"))
+}
+
 fn document(overlay: &ProfileOverlay) -> Result<String, ApiError> {
     serde_json::to_string(overlay).map_err(ApiError::internal)
 }
@@ -287,6 +302,9 @@ impl Plan {
         let names = Names::new(&target.entry.changes, &old, next);
         let known = before.followed.record.as_ref();
         outcome.paths_changed = changed_paths(&names.renamed(old.clone()), next);
+        if game.source_kind == GameSource::Manual.as_str() {
+            outcome.paths_changed.extend(changed_folders(&old, next));
+        }
         if outcome.paths_changed.is_empty()
             && i64::from(target.entry.paths_revision) > known.map_or(0, |r| r.paths_revision)
         {

@@ -157,6 +157,13 @@ pub struct HostProfile {
     pub host_definition_hash: String,
     /// The same hash of the definition last handed to the host.
     pub sent_definition_hash: String,
+    /// Folder of the archive that the installed files of a manual game come from: empty for the
+    /// whole archive, [`HOST_PROFILE_UNKNOWN`] when two updates left it open.
+    pub host_archive_folder: String,
+    /// The same of the definition last handed to the host.
+    pub sent_archive_folder: String,
+    /// The same of the files that the last update kept for a rollback.
+    pub previous_archive_folder: String,
 }
 
 /// A definition on its way to a host.
@@ -170,6 +177,8 @@ pub struct SentProfile {
     pub paths: Vec<HeldPath>,
     /// The paths to assume for what the host holds now, when they were never recorded.
     pub assumed: Vec<HeldPath>,
+    /// The folder of the archive it takes the files from; empty for the whole archive.
+    pub archive_folder: String,
 }
 
 fn paths_of(stored: Option<&String>) -> Option<Vec<HeldPath>> {
@@ -208,6 +217,15 @@ impl HostProfile {
         Some(paths)
     }
 
+    /// The folder of the archive that the files of the host come from; `None` while it is open,
+    /// because another is on its way or did not arrive for sure.
+    pub fn archive_folder(&self) -> Option<&str> {
+        let open = self.sent_profile_command_id.is_some()
+            && self.sent_archive_folder != self.host_archive_folder;
+        let known = &self.host_archive_folder;
+        (!open && known != HOST_PROFILE_UNKNOWN).then_some(known)
+    }
+
     /// Record the paths of the definition the host holds.
     pub fn set_held(&mut self, paths: &[HeldPath]) {
         self.host_profile_paths = paths_text(paths);
@@ -244,7 +262,11 @@ impl HostProfile {
             if unrecorded {
                 self.host_definition_hash.clear();
             }
+            if self.sent_archive_folder != self.host_archive_folder {
+                HOST_PROFILE_UNKNOWN.clone_into(&mut self.host_archive_folder);
+            }
         }
+        self.sent_archive_folder.clone_from(&sent.archive_folder);
         self.sent_profile_hash.clone_from(&sent.hash);
         self.sent_definition_hash.clone_from(&sent.definition);
         self.sent_profile_paths = paths_text(&sent.paths);
@@ -260,7 +282,14 @@ impl HostProfile {
                 self.host_definition_hash
                     .clone_from(&self.sent_definition_hash);
                 self.host_profile_paths.clone_from(&self.sent_profile_paths);
+                if delivery == Delivery::Succeeded {
+                    self.previous_archive_folder
+                        .clone_from(&self.host_archive_folder);
+                }
+                self.host_archive_folder
+                    .clone_from(&self.sent_archive_folder);
             }
+            // The files stay as they were: a host keeps the old ones when an update fails.
             Delivery::Failed | Delivery::Expired => self.blur(),
             Delivery::Unsent => {}
         }
@@ -693,10 +722,12 @@ mod sql {
         updated_at = $3, version = version + 1 WHERE id = $1 AND shared_profile_id IS NULL";
     pub const HOST_PROFILE: &str = "SELECT host_profile_hash, sent_profile_hash, \
         sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured, \
-        host_definition_hash, sent_definition_hash FROM game_servers WHERE id = $1";
+        host_definition_hash, sent_definition_hash, host_archive_folder, sent_archive_folder, \
+        previous_archive_folder FROM game_servers WHERE id = $1";
     pub const HOST_PROFILE_PG: &str = "SELECT host_profile_hash, sent_profile_hash, \
         sent_profile_command_id, host_profile_paths, sent_profile_paths, host_configured, \
-        host_definition_hash, sent_definition_hash FROM game_servers WHERE id = $1 FOR UPDATE";
+        host_definition_hash, sent_definition_hash, host_archive_folder, sent_archive_folder, \
+        previous_archive_folder FROM game_servers WHERE id = $1 FOR UPDATE";
     pub const CONFIGURED_BY: &str = "UPDATE game_servers SET host_configured = TRUE \
         WHERE NOT host_configured AND id = (SELECT server_id FROM commands WHERE id = $1 \
         AND state = 'succeeded' AND kind IN ('config_apply', 'launch_values_set'))";
@@ -707,7 +738,8 @@ mod sql {
     pub const SET_HOST_PROFILE: &str = "UPDATE game_servers SET host_profile_hash = $2, \
         sent_profile_hash = $3, sent_profile_command_id = $4, host_profile_paths = $5, \
         sent_profile_paths = $6, host_configured = $7, host_definition_hash = $8, \
-        sent_definition_hash = $9 WHERE id = $1";
+        sent_definition_hash = $9, host_archive_folder = $10, sent_archive_folder = $11, \
+        previous_archive_folder = $12 WHERE id = $1";
     pub const PROFILE_SENT_BY: &str =
         "SELECT id FROM game_servers WHERE sent_profile_command_id = $1";
     pub const PROFILES_IN_TRANSIT: &str = "SELECT sent_profile_command_id FROM game_servers \
@@ -1078,6 +1110,9 @@ impl GameServerRepo for SqlGameServerRepo {
             .bind(profile.host_configured)
             .bind(&profile.host_definition_hash)
             .bind(&profile.sent_definition_hash)
+            .bind(&profile.host_archive_folder)
+            .bind(&profile.sent_archive_folder)
+            .bind(&profile.previous_archive_folder)
             .execute(c)
             .await?
             .rows_affected()))

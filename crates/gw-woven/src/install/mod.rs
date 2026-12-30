@@ -220,6 +220,15 @@ pub enum InstallError {
         "{0} is in the way of a file or folder with the same name; move or rename it, then try again"
     )]
     PathConflict(String),
+    /// The new version takes its files from another folder of the archive, and the saves would
+    /// stay where it does not look.
+    #[error("`{path}` holds saves, and the new version {wanted}, then update again")]
+    SavesInOldFolder {
+        /// Where they are.
+        path: String,
+        /// What the new version does and what to do about it.
+        wanted: String,
+    },
     /// Files belong into a folder that is a link.
     #[error("{0} is a link; put a folder in its place, then try again")]
     LinkedFolder(String),
@@ -271,6 +280,7 @@ impl InstallError {
             Self::EmptyArchive => "archive_empty",
             Self::ArchiveFolder(_) => "archive_folder_missing",
             Self::PathConflict(_) => "install_path_conflict",
+            Self::SavesInOldFolder { .. } => "saves_in_old_folder",
             Self::LinkedFolder(_) => "install_linked_folder",
             Self::TooManyFiles => "install_too_many_files",
             Self::NoPrevious => "no_previous",

@@ -588,6 +588,13 @@ impl Comparison<'_> {
         for glob in spec.into_iter().flat_map(|s| &s.exclude_globs) {
             paths.insert(format!("exclude:{glob}"));
         }
+        // With another one the files that are there lie elsewhere, saves among them.
+        for os in [Os::Windows, Os::Linux] {
+            let folders = definition.archive_folder.as_ref();
+            if let Some(folder) = folders.and_then(|f| f.for_os(os)) {
+                paths.insert(format!("archive:{os:?}:{folder}"));
+            }
+        }
         paths
     }
 

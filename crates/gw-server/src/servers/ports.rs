@@ -1109,12 +1109,12 @@ impl ServerService {
             && let Ok(state) = self.host_state(row).await
             && state.update_needed()
             && state.host.host_configured
-            && !(state.starts_whole && is_stopped(row))
+            && !(state.applies_at_start() && is_stopped(row))
         {
             return Err(ApiError::Coded {
                 status: StatusCode::CONFLICT,
                 code: "profile_update_needed",
-                message: if state.starts_whole {
+                message: if state.applies_at_start() {
                     "the server's profile changed how it starts; stop or restart the server, then \
                      change its ports"
                 } else {

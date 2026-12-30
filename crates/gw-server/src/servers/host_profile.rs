@@ -23,6 +23,10 @@
 //! update makes. So the server also remembers a hash of how the whole definition starts, stops
 //! and checks the game ([`definition_hash`]). Once that is known, it and the paths decide.
 //!
+//! A definition that takes the files of a manual game from another folder of the archive fits the
+//! files on the host only after an update, on every Woven. Until then the host keeps its whole old
+//! profile. Woven keeps files and definition together, so a failed update leaves both old ones.
+//!
 //! An install or update that did not succeed leaves it open which definition the host has. An
 //! older Woven cannot start the server then until another one succeeds. The paths of the definitions are
 //! kept next to the hash, because a backup has to find the files where the host has them.
@@ -48,6 +52,7 @@ use sha2::{Digest, Sha256};
 
 use super::ServerService;
 use super::config::host_os;
+use super::install_plan;
 use super::service::coded;
 use crate::auth::hex;
 use crate::catalog::collection::satisfies;
@@ -253,6 +258,25 @@ fn is_start(kind: &str) -> bool {
     matches!(kind, "server_start" | "server_restart")
 }
 
+/// The folder of the archive that `definition` takes the files of a server on `os` from; empty for
+/// the whole archive, and for games without one.
+pub(super) fn archive_folder_on(definition: &Definition, manual: bool, os: Option<Os>) -> String {
+    let folders = definition.archive_folder.as_ref().filter(|_| manual);
+    let folder = folders.zip(os).and_then(|(f, os)| f.for_os(os));
+    folder.unwrap_or_default().to_owned()
+}
+
+/// How the files on the host lie next to what the definition expects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Files {
+    /// They fit, or there are none.
+    Fit,
+    /// They come from another folder of the archive.
+    Older,
+    /// They may come from either.
+    Unknown,
+}
+
 fn update_running() -> ApiError {
     coded(
         StatusCode::CONFLICT,
@@ -279,6 +303,10 @@ pub struct HostState {
     pub os: Option<Os>,
     /// The host takes the whole profile with a start, and its Woven can run the definition.
     pub starts_whole: bool,
+    /// The folder of the archive the definition takes the files from.
+    pub archive_folder: String,
+    /// The host has files of the server.
+    pub has_files: bool,
 }
 
 impl HostState {
@@ -288,7 +316,24 @@ impl HostState {
         self.differs() || (self.in_transit() && !self.sent_is_current())
     }
 
+    /// The next start brings all of the current profile.
+    pub fn applies_at_start(&self) -> bool {
+        self.starts_whole && self.files() == Files::Fit
+    }
+
+    fn files(&self) -> Files {
+        match self.host.archive_folder() {
+            _ if !self.has_files => Files::Fit,
+            Some(folder) if folder == self.archive_folder => Files::Fit,
+            Some(_) => Files::Older,
+            None => Files::Unknown,
+        }
+    }
+
     fn differs(&self) -> bool {
+        if self.files() != Files::Fit {
+            return true;
+        }
         if self.host.host_definition_hash.is_empty() {
             return self.hash != self.host.host_profile_hash;
         }
@@ -312,12 +357,15 @@ impl HostState {
         host.sent_profile_command_id.is_some()
             && (host.sent_profile_hash != host.host_profile_hash
                 || host.sent_definition_hash != host.host_definition_hash
-                || host.sent_profile_paths != host.host_profile_paths)
+                || host.sent_profile_paths != host.host_profile_paths
+                || host.sent_archive_folder != host.host_archive_folder)
     }
 
     fn sent_is_current(&self) -> bool {
         let sent = &self.host.sent_definition_hash;
-        if sent.is_empty() {
+        if self.host.sent_archive_folder != self.archive_folder {
+            false
+        } else if sent.is_empty() {
             self.host.sent_profile_hash == self.hash
         } else {
             *sent == self.definition
@@ -328,6 +376,7 @@ impl HostState {
     fn unknown(&self) -> bool {
         self.host.host_profile_hash == HOST_PROFILE_UNKNOWN
             || self.host.host_definition_hash == HOST_PROFILE_UNKNOWN
+            || self.files() == Files::Unknown
     }
 
     /// Every path the host may use for the files of the server on `os`.
@@ -350,6 +399,7 @@ impl HostState {
             } else {
                 Vec::new()
             },
+            archive_folder: self.archive_folder.clone(),
         }
     }
 }
@@ -369,6 +419,7 @@ impl ServerService {
         effective: EffectiveConfig,
     ) -> Result<HostState, ApiError> {
         let host = self.host(&row.host_id).await?;
+        let manual = install_plan::is_manual(&self.game(&row.game_id).await?);
         let takes_profiles = self
             .announces(&row.host_id, capability::START_PROFILE)
             .await?;
@@ -377,6 +428,8 @@ impl ServerService {
         Ok(HostState {
             os: host_os(&host.os),
             starts_whole: takes_profiles && wanted.is_none(),
+            archive_folder: archive_folder_on(&definition, manual, host_os(&host.os)),
+            has_files: Self::has_files(row),
             game_default: layers.game_default.clone(),
             hash: layers.process_hash(&effective),
             definition: definition_hash(&effective.resolved),
@@ -491,15 +544,32 @@ impl ServerService {
                 && let Some(command) = &state.host.sent_profile_command_id
             {
                 match self.settle_profile(command).await? {
-                    Some(open) if !is_start(&open.kind) && !state.sent_is_current() => {
+                    // The definition of a start that follows needs the files of the update.
+                    Some(open)
+                        if !is_start(&open.kind)
+                            && (!state.sent_is_current() || state.files() != Files::Fit) =>
+                    {
                         return Err(update_running());
                     }
                     Some(_) => {}
                     None => state = self.host_state(row).await?,
                 }
             }
-            if let Some(bundle) = self.start_profile(row, &state).await? {
-                return Ok(StartWith::Whole(bundle));
+            match state.files() {
+                Files::Fit => {
+                    if let Some(bundle) = self.start_profile(row, &state).await? {
+                        return Ok(StartWith::Whole(bundle));
+                    }
+                }
+                Files::Older if state.host.host_configured => {
+                    tracing::info!(
+                        server = %row.id,
+                        "the files of the server come from another folder of the archive than its \
+                         profile says; it runs with the previous profile until its next update"
+                    );
+                    return Ok(StartWith::Held);
+                }
+                Files::Older | Files::Unknown => {}
             }
         }
         Ok(match self.config_for_start(row).await? {
@@ -519,7 +589,9 @@ impl ServerService {
             return Ok(None);
         }
         match self.host_state(row).await {
-            Ok(state) if state.update_needed() => self.start_profile(row, &state).await,
+            Ok(state) if state.update_needed() && state.applies_at_start() => {
+                self.start_profile(row, &state).await
+            }
             // A Steam game needs no definition for its update.
             Ok(_) | Err(ApiError::Coded { .. }) => Ok(None),
             Err(error) => Err(error),

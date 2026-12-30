@@ -139,12 +139,14 @@ The first update after that cannot tell which files the last version brought, so
 | `java_missing`, `java_too_old` | Install the Java version the game needs and set it in `woven.toml` |
 | `woven_too_old` | The host needs a newer Woven for this game, its profile or a tar.xz archive. [Update Woven](updates.md#woven-updates-for-hosts), or upload the file as zip or tar.gz |
 | `archive_folder_missing` | The archive has another structure than the game definition expects. Correct `archive_folder` in the game's default profile |
+| `saves_in_old_folder` | The new version keeps its files in another folder, and your saves would stay behind. The message names both folders. Stop the server, move the saves with the [file manager](console-and-files.md), then update again. Nothing was changed |
 | `dotnet_missing` | Install the .NET runtime the game needs, or set `dotnet` in `woven.toml` |
 | `hash_mismatch` | The download was damaged or altered. Nothing was changed; try again |
 | `install_path_conflict` | A file or folder of yours has the name that the other version needs for a folder or file. The message names it. Move or rename it. Nothing was changed |
 | `install_linked_folder` | A folder the version writes to is a link. Put a real folder in its place. Links to save folders are fine and stay as they are |
 | `install_too_many_files` | The version has more files than Woven can keep a list of |
 | `server_running` | Stop the server first |
+| `rollback_layout_changed` | The last update moved the server files to other folders. Restore a [backup](backups.md) instead |
 | `rollback_unsupported`, `server_not_installed`, `no_previous` | There is nothing to roll back |
 
 ## API

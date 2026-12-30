@@ -705,6 +705,71 @@ async fn only_the_folder_of_this_system_is_installed_and_saves_beside_it_stay() 
     }
 }
 
+#[tokio::test]
+async fn saves_of_the_old_layout_are_not_left_behind() {
+    let definition = |folder: Option<&str>, worlds: &str| -> Definition {
+        let folder = folder.map(|f| serde_json::json!({ "windows": f, "linux": f }));
+        let mut document = serde_json::json!({
+            "schema_version": 1,
+            "resources": [{
+                "key": "worlds", "kind": "save_data", "content": "ignore",
+                "path_windows": worlds, "path_linux": worlds,
+            }],
+        });
+        if let Some(folder) = folder {
+            document["archive_folder"] = folder;
+        }
+        serde_json::from_value(document).unwrap()
+    };
+    let rig = Rig::new().await;
+    let run = |version: &str, definition: Definition| {
+        let data = zip_of(&[
+            ("pack/server", version.as_bytes()),
+            ("pack/worlds/demo.wld", b"demo"),
+        ]);
+        let mut plan = rig.plan(&data, archive_layout());
+        plan.version = version.to_owned();
+        let installer = rig.installer(&MemorySource::new(&data));
+        async move {
+            let id = Uuid::new_v4();
+            installer.install(id, &plan, &definition, &NoProgress).await
+        }
+    };
+    let whole = definition(None, "pack/worlds");
+    let inside = definition(Some("pack"), "worlds");
+    run("1", whole.clone()).await.unwrap();
+    let dir = rig.install_dir();
+
+    // The world of a player is where the new version does not look for it.
+    std::fs::write(dir.join("pack/worlds/mine.wld"), "mine").unwrap();
+    let refused = run("2", inside.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), "saves_in_old_folder");
+    let message = refused.to_string();
+    assert!(
+        message.contains("pack/worlds") && message.contains("`worlds`"),
+        "{message}"
+    );
+    assert_eq!(read_file(&dir, "pack/server"), "1");
+    assert!(!dir.join("server").exists());
+    let record = rig.record().await;
+    assert_eq!(record.build_version.as_deref(), Some("1"));
+    assert!(!record.definition_json.contains("archive_folder"));
+
+    // An update that keeps the layout goes on.
+    run("2", whole).await.unwrap();
+    // Somebody took the world along.
+    std::fs::create_dir(dir.join("worlds")).unwrap();
+    std::fs::rename(
+        dir.join("pack/worlds/mine.wld"),
+        dir.join("worlds/mine.wld"),
+    )
+    .unwrap();
+    run("3", inside).await.unwrap();
+    assert_eq!(read_file(&dir, "server"), "3");
+    assert_eq!(read_file(&dir, "worlds/mine.wld"), "mine");
+    assert!(!dir.join("pack/server").exists());
+}
+
 // ---------------------------------------------------------------------------------------------
 // Update, previous files and rollback
 
