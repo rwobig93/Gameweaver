@@ -29,6 +29,8 @@ pub const DEFAULT_GRACEFUL_SECS: u32 = 60;
 pub struct Interpreters {
     /// `java`.
     pub java: Option<PathBuf>,
+    /// `dotnet`.
+    pub dotnet: Option<PathBuf>,
     /// `powershell` on Windows, `pwsh` on Linux.
     pub powershell: Option<PathBuf>,
     /// `bash` (Linux only).
@@ -36,14 +38,17 @@ pub struct Interpreters {
 }
 
 impl Interpreters {
-    /// The defaults of this platform: the distribution paths on Linux, Windows PowerShell on
-    /// Windows. Java has no default on Windows.
+    /// The defaults of this platform: the distribution paths on Linux, Windows PowerShell and
+    /// the folder of the .NET installer on Windows. Java has no default on Windows.
     pub fn platform_default() -> Self {
         if cfg!(windows) {
             let root = std::env::var_os("SystemRoot")
                 .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+            let programs = std::env::var_os("ProgramFiles")
+                .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
             Self {
                 java: None,
+                dotnet: Some(programs.join("dotnet").join("dotnet.exe")),
                 powershell: Some(
                     root.join("System32")
                         .join("WindowsPowerShell")
@@ -55,6 +60,7 @@ impl Interpreters {
         } else {
             Self {
                 java: Some(PathBuf::from("/usr/bin/java")),
+                dotnet: Some(PathBuf::from("/usr/bin/dotnet")),
                 powershell: Some(PathBuf::from("/usr/bin/pwsh")),
                 bash: Some(PathBuf::from("/usr/bin/bash")),
             }
@@ -65,6 +71,7 @@ impl Interpreters {
     pub fn validate(&self) -> Result<(), String> {
         for (name, path) in [
             ("java", &self.java),
+            ("dotnet", &self.dotnet),
             ("powershell", &self.powershell),
             ("bash", &self.bash),
         ] {
@@ -84,6 +91,7 @@ impl Interpreters {
     pub fn path(&self, interpreter: Interpreter) -> Result<&Path, LaunchPlanError> {
         let (name, path) = match interpreter {
             Interpreter::Java => ("java", &self.java),
+            Interpreter::Dotnet => ("dotnet", &self.dotnet),
             Interpreter::Powershell => ("powershell", &self.powershell),
             Interpreter::Bash => ("bash", &self.bash),
             Interpreter::Cmd => ("cmd", &None),
@@ -543,10 +551,31 @@ mod tests {
                 } else {
                     "/opt/java/bin/java"
                 })),
+                dotnet: Some(PathBuf::from("/opt/dotnet/dotnet")),
                 ..Interpreters::default()
             },
             Os::Linux,
         )
+    }
+
+    #[test]
+    fn a_dotnet_step_runs_the_configured_dotnet() {
+        let def = definition(
+            serde_json::json!([{
+                "key": "server",
+                "executable": "tModLoader.dll",
+                "interpreter": "dotnet",
+                "interpreter_args": ["--roll-forward", "Major"],
+                "args": ["-server", "-config", "serverconfig.txt"],
+                "env": { "DOTNET_gcServer": "0" },
+            }]),
+            serde_json::json!({}),
+        );
+        let plan = planned(&def, &LaunchValues::for_install_dir(install_dir())).unwrap();
+        assert_eq!(plan.program, Path::new("/opt/dotnet/dotnet"));
+        let expected =
+            "exec --roll-forward Major ./tModLoader.dll -server -config serverconfig.txt";
+        assert_eq!(plan.args.join(" "), expected);
     }
 
     #[test]

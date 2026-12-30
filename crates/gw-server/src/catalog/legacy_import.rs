@@ -305,6 +305,7 @@ fn interpreter_for(path: &str) -> Option<Interpreter> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
     [
         Interpreter::Java,
+        Interpreter::Dotnet,
         Interpreter::Powershell,
         Interpreter::Bash,
         Interpreter::Cmd,

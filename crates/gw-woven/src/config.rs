@@ -139,6 +139,7 @@ struct FileRuntime {
 #[serde(deny_unknown_fields, default)]
 struct FileInterpreters {
     java: Option<PathBuf>,
+    dotnet: Option<PathBuf>,
     powershell: Option<PathBuf>,
     bash: Option<PathBuf>,
 }
@@ -250,6 +251,7 @@ impl WovenConfig {
         let defaults = crate::runtime::launch::Interpreters::platform_default();
         let interpreters = crate::runtime::launch::Interpreters {
             java: file.runtime.interpreters.java.or(defaults.java),
+            dotnet: file.runtime.interpreters.dotnet.or(defaults.dotnet),
             powershell: file.runtime.interpreters.powershell.or(defaults.powershell),
             bash: file.runtime.interpreters.bash.or(defaults.bash),
         };

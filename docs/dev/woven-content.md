@@ -25,7 +25,7 @@ Tests in `src/exec/handlers/config_apply/tests.rs` write into a temp root and co
 | --- | --- |
 | `install/mod.rs` | `ManualPlan` (the wire `ManualInstallPlan` parts from `gw_protocol::install` plus server and game ids), `InstallError` with stable codes, the `ProgressSink` and `InstallEnv` seams |
 | `install/download.rs` | `Downloader` (resume with `Range`, 3 attempts, size cap), `ServerSource` (mTLS `GET /woven/v1/files/{id}`), `VendorSource` (SSRF-guarded `gw_common::net` client restricted to the plan's hosts, https only) |
-| `install/requirements.rs` | acceptance check, Java major version check against `[runtime.interpreters] java` (`JavaProbe`, `java -version`) |
+| `install/requirements.rs` | acceptance check, Java major version check against `[runtime.interpreters] java` (`JavaProbe`, `java -version`), presence of `dotnet` when a launch step runs on it |
 | `install/manual.rs` | `ManualInstaller::install`, `rollback`, `discard_previous` |
 | `install/discovery.rs` | first-run discovery over the `Runtime` |
 | `exec/handlers/install_manual.rs` | handler for `server_install` and `server_update` with a `manual` plan and for `server_rollback`; `CommandPlans` is the `PlanSource` that reads the plan and definition from the command; commands without a plan go to the handler registered before it |

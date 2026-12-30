@@ -210,6 +210,18 @@ fn build_step(step: &LaunchStep, values: &PlaceholderValues) -> Result<LaunchCom
             args.push(script);
             Program::Interpreter(Interpreter::Java)
         }
+        Some(Interpreter::Dotnet) => {
+            // `exec` never falls back to a command of the SDK when the file is missing.
+            args.push("exec".to_owned());
+            render_list(
+                "interpreter_args",
+                &step.interpreter_args,
+                escape,
+                &mut args,
+            )?;
+            args.push(script);
+            Program::Interpreter(Interpreter::Dotnet)
+        }
         Some(Interpreter::Powershell) => {
             args.extend(POWERSHELL_PREFIX.iter().map(|s| (*s).to_owned()));
             args.push(script);

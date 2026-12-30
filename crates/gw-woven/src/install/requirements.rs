@@ -1,5 +1,5 @@
 //! What the host must provide before a game is installed: an accepted license and, for games
-//! that need it, a new enough Java.
+//! that need it, a new enough Java or .NET.
 //!
 //! The Java binary is the one the operator configured under `[runtime.interpreters]`; it is
 //! run with `-version` only, with no shell, a closed stdin and a timeout.
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use gw_gamedef::Definition;
+use gw_gamedef::{Definition, Interpreter, Os};
 
 use super::{InstallError, ManualPlan};
 
@@ -112,6 +112,19 @@ pub async fn check_java(
     let found = probe.major(java).await?;
     if found < required {
         return Err(InstallError::JavaTooOld { required, found });
+    }
+    Ok(())
+}
+
+/// Checks that the configured `dotnet` exists when a launch step of this host runs on it. Which
+/// runtime versions are installed is left to `dotnet`, which names a missing one at the start.
+pub fn check_dotnet(definition: &Definition, dotnet: Option<&Path>) -> Result<(), InstallError> {
+    let needed = definition.launch.iter().any(|step| {
+        step.interpreter == Some(Interpreter::Dotnet)
+            && step.os.is_none_or(|os| os == Os::current())
+    });
+    if needed && !dotnet.is_some_and(Path::is_file) {
+        return Err(InstallError::DotnetMissing);
     }
     Ok(())
 }

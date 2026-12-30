@@ -446,6 +446,28 @@ fn an_xml_selector_is_checked_and_needs_a_newer_woven() {
 }
 
 #[test]
+fn a_dotnet_step_is_checked_and_needs_a_newer_woven() {
+    let catalog = |args: Value| {
+        Catalog::with(|e| {
+            // The game keeps its environment and settings; only the program changes.
+            let step = &mut e["definition"]["launch"][0];
+            step["executable"] = json!("tModLoader.dll");
+            step["interpreter"] = json!("dotnet");
+            step["interpreter_args"] = args.clone();
+        })
+    };
+    assert_eq!(
+        lowest_versions(&catalog(json!(["--roll-forward", "Major"]))),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+    assert_finding(
+        &catalog(json!(["--additionalprobingpath", "mods"])).findings(),
+        ENTRY,
+        "dotnet takes only",
+    );
+}
+
+#[test]
 fn schemas_are_written_and_stay_valid_content() {
     let catalog = Catalog::new();
     let written = catalog.open().write_schemas().unwrap();

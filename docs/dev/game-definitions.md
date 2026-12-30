@@ -128,21 +128,41 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 
 | Interpreter | Program and argv | Files | OS |
 | --- | --- | --- | --- |
-| none | the install-dir file, then the args | anything except `.bat`, `.cmd`, `.ps1`, `.jar`, `.vbs`, `.js`, `.wsf`, `.py`, `.lua` | both |
+| none | the install-dir file, then the args | anything except `.bat`, `.cmd`, `.ps1`, `.jar`, `.dll`, `.vbs`, `.js`, `.wsf`, `.py`, `.lua` | both |
 | `java` | `java`, `interpreter_args`, `-jar ./<executable>`, args | `.jar` | both |
+| `dotnet` | `dotnet`, `exec`, `interpreter_args`, `./<executable>`, args | `.dll` | both |
 | `powershell` | `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./<executable>`, args | `.ps1` | both |
 | `bash` | `--noprofile --norc -- ./<executable>`, args | `.sh` | Linux |
 | `cmd` | the batch file itself as the program, args with the batch rules | `.bat`, `.cmd` | Windows |
 
-- Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir.
+- Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and `%ProgramFiles%\dotnet\dotnet.exe` and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir.
 - Woven runs up to 4 launch steps per server and OS (`MAX_STEPS_PER_OS`), each as its own supervised process under its own shim, started in priority order (`launch_order`). Validation refuses more than 4 steps for one OS (`launch.too_many_steps`); a step without `os` counts for both.
 - One step per OS is the primary (`primary: true`, overridable by a profile's launch patch); without a marked step it is the last step in start order (`primary_position`, `primary_step`). More than one marked step for an OS is refused (`launch.multiple_primary`). The primary is the game: readiness, the definition's stop method, RCON and the server's state come from it. The other steps are helpers: they get the definition's graceful timeout with a signal stop, and a helper that is down marks the running server `degraded`. See [Woven: Native runtime](woven-runtime.md#native-runtime).
 - The game's environment is minimal: on Linux `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` (the install dir) and `LANG=C.UTF-8`; on Windows the system variables networking and runtimes need (`SystemRoot`, `SystemDrive`, `windir`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`, `PATH`). The step's `env` is added on top.
 - For `cmd`, the spawner's own batch-file argument escaping applies; `cmd /c` is never built by hand.
-- `interpreter_args` are for `java` only and must be an allowed JVM option: `-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, the module options (`--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`), `-server`, `-ea`, `-da`, a list of GC selection switches (`-XX:+UseG1GC`, `-XX:+UseZGC` and similar), `-XX:` tuning options by name (`-XX:MaxRAMPercentage=`, `-XX:MaxGCPauseMillis=` and similar) and `-D` properties for encoding, locale and logging (`-Dfile.encoding=`, `-Dlog4j2.formatMsgNoLookups=` and similar). Every other option is rejected, among them `-XX:Flags=`, `-XX:VMOptionsFile=`, `-XX:+Unlock...`, `-XX:OnError=` and `-D` properties that load classes, libraries or policies.
+- `interpreter_args` are for `java` and `dotnet` only, see [.NET rules](#net-rules). For `java` each must be an allowed JVM option: `-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, the module options (`--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`), `-server`, `-ea`, `-da`, a list of GC selection switches (`-XX:+UseG1GC`, `-XX:+UseZGC` and similar), `-XX:` tuning options by name (`-XX:MaxRAMPercentage=`, `-XX:MaxGCPauseMillis=` and similar) and `-D` properties for encoding, locale and logging (`-Dfile.encoding=`, `-Dlog4j2.formatMsgNoLookups=` and similar). Every other option is rejected, among them `-XX:Flags=`, `-XX:VMOptionsFile=`, `-XX:+Unlock...`, `-XX:OnError=` and `-D` properties that load classes, libraries or policies.
 - Arguments come from the definition: `args`, then each enabled option's args (the per-game allowlist profiles may toggle), then `extra_args`.
 - Free-form `extra_args` require an admin. Validation reports them in `Validated::requires_admin` (`extra_args`), as it does for overlay resources created with `define` (`new_resource`). The server checks the writer's rights against these reasons.
-- Environment names are letters, digits and `_`. `LD_PRELOAD`, `LD_AUDIT`, `DYLD_*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `PATH`, `PATHEXT`, `COMSPEC`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NODE_OPTIONS`, `PERL5OPT`, `PYTHONSTARTUP`, `PYTHONPATH`, `PSMODULEPATH` and `GW_*` are rejected.
+- Environment names are letters, digits and `_`. `LD_PRELOAD`, `LD_AUDIT`, `DYLD_*`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `PATH`, `PATHEXT`, `COMSPEC`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `NODE_OPTIONS`, `PERL5OPT`, `PYTHONSTARTUP`, `PYTHONPATH`, `PSMODULEPATH`, `GW_*` and the .NET names in [.NET rules](#net-rules) are rejected.
+
+### .NET rules
+
+A `dotnet` step runs one `.dll` of the install dir. The definition chooses that file and which installed .NET version runs it, and nothing else that loads code:
+
+| Refused | Why |
+| --- | --- |
+| Every `interpreter_args` entry except `--roll-forward <setting>` and `--fx-version <version>`, both literal | `--additionalprobingpath`, `--additional-deps`, `--depsfile` and `--runtimeconfig` name places to load assemblies from |
+| In every step: `DOTNET_STARTUP_HOOKS`, `DOTNET_ADDITIONAL_DEPS`, `DOTNET_SHARED_STORE`, `DOTNET_SERVICING`, `DOTNET_ROOT*`, `DOTNET_GCName`, `DOTNET_GCPath` (also `COMPlus_`), `CORECLR_*`, `COR_*` | They load an assembly, a garbage collector or a profiler, or choose another .NET. A program that is built for .NET reads them without `dotnet` too |
+| In a `dotnet` step: every other `DOTNET_*`, `COMPlus_*` and `COREHOST_*` name that is not in `DOTNET_ALLOWED_ENV` (memory, compilation, culture, version choice) | Diagnostic ports, trace and dump files, and names nobody listed |
+| A written resource on `<program>.runtimeconfig.json`, `.runtimeconfig.dev.json` or `.deps.json` next to the program | They name frameworks, probing paths and hooks |
+
+What remains possible:
+
+- The program itself is arbitrary code, like every game. It may load assemblies from anywhere it can read, such as mods
+- Whoever may write files in the install dir (the file manager, mods, the game) can replace the program or the files next to it
+- Arguments after the program belong to the program; it may have options that load code. Free-form ones need an admin (`extra_args`), like a layer that changes the program, arguments or environment
+
+Woven checks before an install that the configured `dotnet` exists (`dotnet_missing`). It does not check the installed runtime versions: `dotnet` names a missing one in the console.
 
 ## Stop and readiness
 

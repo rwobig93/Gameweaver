@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use gw_gamedef::{ConfigItem, ContentType, Definition, ItemId, Os, formats};
+use gw_gamedef::{ConfigItem, ContentType, Definition, Interpreter, ItemId, Os, formats};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,6 +65,17 @@ const FEATURES: &[Feature] = &[
     // Server files in a tar.xz archive.
     Feature {
         used: |entry| entry.version_check.as_ref().is_some_and(fetches_tar_xz),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
+    // Programs that run on .NET.
+    Feature {
+        used: |entry| {
+            entry.parsed().is_some_and(|definition| {
+                let mut steps = definition.launch.iter();
+                steps.any(|step| step.interpreter == Some(Interpreter::Dotnet))
+            })
+        },
         server: "0.3.0",
         woven: "0.3.0",
     },

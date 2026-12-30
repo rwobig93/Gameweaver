@@ -84,7 +84,7 @@ Game servers never run as Woven's account. The installer and packages set this u
 | Folders | servers folder owned by Woven, group `gameweaver-game`, mode 2750 | servers, backups and `runtime` folders with their own permissions |
 | SteamCMD | system user `gameweaver-steam` (its unit adds the `gameweaver-game` group), `gw-steam.socket` and `gw-steam@.service`, and `/var/lib/gameweaver-steam` from `gameweaver-steam.conf` in `tmpfiles.d` | local user `gameweaver-steam` with a generated password and "Log on as a batch job"; its folders and an entry on the servers folder (`prepare_steam_layout`) |
 
-Woven runs a game's Java, PowerShell or bash launcher only from an absolute path, never by searching `PATH`. The defaults are `/usr/bin/java`, `/usr/bin/pwsh` and `/usr/bin/bash` on Linux and Windows PowerShell on Windows; set others in `woven.toml`:
+Woven runs a game's Java, .NET, PowerShell or bash launcher only from an absolute path, never by searching `PATH`. The defaults are `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh` and `/usr/bin/bash` on Linux and Windows PowerShell and `%ProgramFiles%\dotnet\dotnet.exe` on Windows; set others in `woven.toml`:
 
 ```toml
 [runtime.interpreters]

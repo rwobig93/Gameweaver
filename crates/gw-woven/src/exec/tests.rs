@@ -1529,6 +1529,7 @@ async fn a_command_with_a_manual_plan_reaches_the_manual_installer() {
         InstallerConfig {
             staging_root: dir.path().join("staging"),
             java: None,
+            dotnet: None,
         },
     )
     .with_downloader(Downloader::new().retry_delay(Duration::ZERO));

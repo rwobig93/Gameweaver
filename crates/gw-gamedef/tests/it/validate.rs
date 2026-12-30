@@ -172,6 +172,119 @@ fn jvm_options_are_allowlisted() {
     );
 }
 
+/// A `dotnet` step with further fields.
+fn dotnet(rest: &str) -> String {
+    step(&format!(
+        r#""executable": "tModLoader.dll", "interpreter": "dotnet"{rest}"#
+    ))
+}
+
+#[test]
+fn dotnet_takes_version_choices_and_nothing_that_loads_code() {
+    assert_valid(&dotnet(""));
+    assert_valid(&dotnet(
+        r#", "interpreter_args": ["--roll-forward", "LatestMinor", "--fx-version", "8.0.11"], "args": ["-server", "-config", "serverconfig.txt"]"#,
+    ));
+    for bad in [
+        &["--additionalprobingpath", "mods"][..],
+        &["--additional-deps", "x.deps.json"],
+        &["--depsfile", "x.deps.json"],
+        &["--runtimeconfig", "x.runtimeconfig.json"],
+        &["--roll-forward-on-no-candidate-fx", "2"],
+        &["--roll-forward"],
+        &["--roll-forward", "--depsfile"],
+        &["--roll-forward=Major"],
+        &["--roll-forward", "{{gw.server_name}}"],
+        &["--fx-version", "../8"],
+        &["--fx-version", "8.0.1", "other.dll"],
+        &["exec"],
+        &["@response"],
+        &["-Xmx2G"],
+    ] {
+        let args = serde_json::to_string(bad).expect("json");
+        let json = dotnet(&format!(r#", "interpreter_args": {args}"#));
+        assert!(
+            codes(&json).iter().any(|(_, c)| *c == IssueCode::Launch),
+            "{bad:?}"
+        );
+    }
+    for json in [
+        step(r#""executable": "server.exe", "interpreter": "dotnet""#),
+        step(r#""executable": "server.dll""#),
+        step(r#""executable": "../a.dll", "interpreter": "dotnet""#),
+    ] {
+        assert!(!codes(&json).is_empty(), "{json}");
+    }
+}
+
+#[test]
+fn dotnet_settings_that_load_code_are_refused() {
+    let env = |interpreter: &str, name: &str| {
+        let found = codes(&step(&format!(
+            r#""executable": "{interpreter}, "env": {{ "{name}": "1" }}"#
+        )));
+        found.iter().any(|(_, c)| *c == IssueCode::Env)
+    };
+    let with_dotnet = r#"app.dll", "interpreter": "dotnet""#;
+    // A program built for .NET reads the same settings when it runs by itself.
+    for name in [
+        "DOTNET_STARTUP_HOOKS",
+        "DOTNET_ADDITIONAL_DEPS",
+        "DOTNET_SHARED_STORE",
+        "DOTNET_ROOT",
+        "DOTNET_ROOT_X64",
+        "DOTNET_GCName",
+        "COMPlus_GCPath",
+        "CORECLR_ENABLE_PROFILING",
+        "CORECLR_PROFILER_PATH",
+        "COR_PROFILER",
+    ] {
+        assert!(env(with_dotnet, name), "{name}");
+        assert!(env(r#"server""#, name), "{name}");
+    }
+    for name in [
+        "DOTNET_DiagnosticPorts",
+        "DOTNET_BUNDLE_EXTRACT_BASE_DIR",
+        "DOTNET_HOST_TRACEFILE",
+        "COREHOST_TRACEFILE",
+        "COMPlus_DbgMiniDumpName",
+        "DOTNET_AnythingNew",
+    ] {
+        assert!(env(with_dotnet, name), "{name}");
+        assert!(!env(r#"server""#, name), "{name}");
+    }
+    for name in ["DOTNET_gcServer", "DOTNET_TieredPGO", "TMODLOADER_X"] {
+        assert!(!env(with_dotnet, name), "{name}");
+    }
+}
+
+#[test]
+fn a_resource_cannot_write_the_host_files_of_a_dotnet_program() {
+    let json = |path: &str| {
+        format!(
+            r#"{{ "schema_version": 1,
+                "resources": [{{ "key": "r", "kind": "config_file", "content": "json",
+                                 "path_linux": "{path}" }}],
+                "launch": [{{ "key": "s", "executable": "bin/App.Server.dll",
+                              "interpreter": "dotnet" }}] }}"#
+        )
+    };
+    for path in [
+        "bin/App.Server.dll",
+        "bin/App.Server.runtimeconfig.json",
+        "bin/App.Server.runtimeconfig.dev.json",
+        "bin/App.Server.deps.json",
+    ] {
+        assert_eq!(
+            codes(&json(path)),
+            [("resources[0]".to_owned(), IssueCode::Conflict)],
+            "{path}"
+        );
+    }
+    assert_valid(&json("bin/App.Server.json"));
+    assert_valid(&json("App.Server.runtimeconfig.json"));
+}
+
 #[test]
 fn environment_names_are_checked() {
     for name in [

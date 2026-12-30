@@ -88,6 +88,67 @@ const DENIED_ENV: &[&str] = &[
     "SYSTEMROOT",
     "WINDIR",
     "PROMPT",
+    "DOTNET_STARTUP_HOOKS",
+    "DOTNET_ADDITIONAL_DEPS",
+    "DOTNET_SHARED_STORE",
+    "DOTNET_SERVICING",
+    "DOTNET_GCNAME",
+    "DOTNET_GCPATH",
+    "COMPLUS_GCNAME",
+    "COMPLUS_GCPATH",
+];
+
+/// Prefixes of environment variables a definition may not set, for the same reason:
+/// `DOTNET_ROOT*` names the .NET installation, `CORECLR_*` and `COR_*` load a profiler.
+const DENIED_ENV_PREFIXES: &[&str] = &[
+    "GW_",
+    "DYLD_",
+    "BASH_FUNC_",
+    "_JAVA_",
+    "DOTNET_ROOT",
+    "CORECLR_",
+    "COR_",
+];
+
+/// Prefixes the .NET runtime and its host read settings from. Many are undocumented, so a
+/// `dotnet` step may only set those in [`DOTNET_ALLOWED_ENV`].
+const DOTNET_ENV_PREFIXES: &[&str] = &["DOTNET_", "COMPLUS_", "COREHOST_"];
+
+/// .NET settings a `dotnet` step may set: memory, compilation, culture and version choice.
+const DOTNET_ALLOWED_ENV: &[&str] = &[
+    "DOTNET_GCSERVER",
+    "DOTNET_GCCONCURRENT",
+    "DOTNET_GCHEAPCOUNT",
+    "DOTNET_GCHEAPHARDLIMIT",
+    "DOTNET_GCHEAPHARDLIMITPERCENT",
+    "DOTNET_GCCONSERVEMEMORY",
+    "DOTNET_TIEREDCOMPILATION",
+    "DOTNET_TIEREDPGO",
+    "DOTNET_TC_QUICKJITFORLOOPS",
+    "DOTNET_READYTORUN",
+    "DOTNET_ROLL_FORWARD",
+    "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT",
+    "DOTNET_SYSTEM_NET_DISABLEIPV6",
+    "DOTNET_ENABLEDIAGNOSTICS",
+    "DOTNET_NOLOGO",
+    "DOTNET_CLI_TELEMETRY_OPTOUT",
+];
+
+/// Values of `--roll-forward`, the choice between installed .NET versions.
+const DOTNET_ROLL_FORWARD: &[&str] = &[
+    "LatestPatch",
+    "Minor",
+    "LatestMinor",
+    "Major",
+    "LatestMajor",
+    "Disable",
+];
+
+/// Files next to `<name>.dll` that tell the .NET host what else to load.
+const DOTNET_HOST_FILES: &[&str] = &[
+    ".runtimeconfig.json",
+    ".runtimeconfig.dev.json",
+    ".deps.json",
 ];
 
 /// JVM options allowed in `interpreter_args` as a whole: GC selection and plain switches.
@@ -171,8 +232,9 @@ const JVM_ALLOWED_PREFIXES: &[&str] = &[
 ];
 
 /// Extensions that need an explicit interpreter so the right argument rules apply.
-const INTERPRETED_EXTENSIONS: &[&str] =
-    &["bat", "cmd", "ps1", "jar", "vbs", "js", "wsf", "py", "lua"];
+const INTERPRETED_EXTENSIONS: &[&str] = &[
+    "bat", "cmd", "ps1", "jar", "dll", "vbs", "js", "wsf", "py", "lua",
+];
 
 pub use gw_common::paths::PathError;
 
@@ -648,7 +710,8 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
     if c.count(&format!("{loc}.env"), env.len(), MAX_ENV) {
         for (name, value) in env {
             let eloc = format!("{loc}.env.{name}");
-            check_env_name(c, &eloc, name);
+            // The rules of the step's interpreter are checked on the resolved definition.
+            check_env_name(c, &eloc, name, None);
             if let Some(value) = value {
                 c.template(&eloc, value, Escape::Env);
             }
@@ -927,11 +990,15 @@ fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
     }
 
     let escape = arg_escape(step.interpreter);
-    if !step.interpreter_args.is_empty() && step.interpreter != Some(Interpreter::Java) {
+    let takes_options = matches!(
+        step.interpreter,
+        Some(Interpreter::Java | Interpreter::Dotnet)
+    );
+    if !step.interpreter_args.is_empty() && !takes_options {
         c.push(
             format!("{loc}.interpreter_args"),
             IssueCode::Launch,
-            "interpreter_args are only allowed for java",
+            "interpreter_args are only allowed for java and dotnet",
         );
     }
     if c.count(
@@ -942,7 +1009,12 @@ fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
         for (j, arg) in step.interpreter_args.iter().enumerate() {
             let aloc = format!("{loc}.interpreter_args[{j}]");
             c.template(&aloc, arg, escape);
-            check_jvm_option(c, &aloc, arg);
+            if step.interpreter != Some(Interpreter::Dotnet) {
+                check_jvm_option(c, &aloc, arg);
+            }
+        }
+        if step.interpreter == Some(Interpreter::Dotnet) {
+            check_dotnet_options(c, loc, &step.interpreter_args);
         }
     }
     check_args(c, &format!("{loc}.args"), &step.args, escape);
@@ -973,7 +1045,7 @@ fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
     if c.count(&format!("{loc}.env"), step.env.len(), MAX_ENV) {
         for (name, value) in &step.env {
             let eloc = format!("{loc}.env.{name}");
-            check_env_name(c, &eloc, name);
+            check_env_name(c, &eloc, name, step.interpreter);
             c.template(&eloc, value, Escape::Env);
         }
     }
@@ -1022,7 +1094,47 @@ fn check_jvm_option(c: &mut Collector, loc: &str, arg: &Template) {
     }
 }
 
-fn check_env_name(c: &mut Collector, loc: &str, name: &str) {
+/// `dotnet` takes `--roll-forward <setting>` and `--fx-version <version>`, each as two literal
+/// arguments. Everything else of the host names files to load code or dependencies from
+/// (`--additionalprobingpath`, `--additional-deps`, `--depsfile`, `--runtimeconfig`) or is a
+/// command of the SDK.
+fn check_dotnet_options(c: &mut Collector, loc: &str, args: &[Template]) {
+    let literal = |arg: &Template| {
+        let mut segments = arg.segments();
+        match (segments.next(), segments.next()) {
+            (Some(Segment::Literal(text)), None) => Some(text.to_owned()),
+            _ => None,
+        }
+    };
+    let is_version = |text: &str| {
+        text.len() <= 64
+            && text.starts_with(|ch: char| ch.is_ascii_digit())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    };
+    for (j, pair) in args.chunks(2).enumerate() {
+        let name = literal(&pair[0]).unwrap_or_default();
+        let value = pair.get(1).and_then(literal).unwrap_or_default();
+        let problem = match name.as_str() {
+            "--roll-forward" if DOTNET_ROLL_FORWARD.contains(&value.as_str()) => continue,
+            "--fx-version" if is_version(&value) => continue,
+            "--roll-forward" => format!(
+                "--roll-forward needs one of {} as the next argument",
+                DOTNET_ROLL_FORWARD.join(", ")
+            ),
+            "--fx-version" => "--fx-version needs a version as the next argument".to_owned(),
+            _ => "dotnet takes only --roll-forward and --fx-version".to_owned(),
+        };
+        c.push(
+            format!("{loc}.interpreter_args[{}]", j * 2),
+            IssueCode::Launch,
+            problem,
+        );
+    }
+}
+
+fn check_env_name(c: &mut Collector, loc: &str, name: &str, interpreter: Option<Interpreter>) {
     let well_formed = name.len() <= 128
         && name
             .bytes()
@@ -1038,11 +1150,14 @@ fn check_env_name(c: &mut Collector, loc: &str, name: &str) {
         return;
     }
     let upper = name.to_ascii_uppercase();
+    let starts_with_any =
+        |prefixes: &[&str]| prefixes.iter().any(|prefix| upper.starts_with(prefix));
+    let unknown_to_dotnet = interpreter == Some(Interpreter::Dotnet)
+        && starts_with_any(DOTNET_ENV_PREFIXES)
+        && !DOTNET_ALLOWED_ENV.contains(&upper.as_str());
     if DENIED_ENV.contains(&upper.as_str())
-        || upper.starts_with("GW_")
-        || upper.starts_with("DYLD_")
-        || upper.starts_with("BASH_FUNC_")
-        || upper.starts_with("_JAVA_")
+        || starts_with_any(DENIED_ENV_PREFIXES)
+        || unknown_to_dotnet
     {
         c.push(
             loc,
@@ -1050,6 +1165,20 @@ fn check_env_name(c: &mut Collector, loc: &str, name: &str) {
             format!("environment variable `{name}` is not allowed"),
         );
     }
+}
+
+/// What a launch step runs, and for `dotnet` the files that steer what is loaded with it.
+fn program_files(step: &LaunchStep) -> Vec<String> {
+    let Ok(program) = validate_relative_path(&step.executable) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    if step.interpreter == Some(Interpreter::Dotnet) {
+        let name = program.rsplit_once('.').map_or(&*program, |(name, _)| name);
+        files.extend(DOTNET_HOST_FILES.iter().map(|end| format!("{name}{end}")));
+    }
+    files.push(program);
+    files
 }
 
 /// Rejects writing resources (config, raw, deleted) that target a launch executable, which
@@ -1060,7 +1189,7 @@ fn check_no_overwrite_of_executables(c: &mut Collector, def: &Definition) {
             .launch
             .iter()
             .filter(|s| s.os.is_none_or(|o| o == os))
-            .filter_map(|s| validate_relative_path(&s.executable).ok())
+            .flat_map(program_files)
             .map(|p| fold_case(&p, os))
             .collect();
         for (i, res) in def.resources.iter().enumerate() {

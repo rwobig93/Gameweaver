@@ -278,7 +278,7 @@ To watch Woven in a terminal, stop the service, then run `gw-woven run --console
 
 Restart Woven after you change the settings file. Every key is optional, see [woven.example.toml](../../crates/gw-woven/config/woven.example.toml).
 
-A game that needs Java, PowerShell or bash uses a full path. The defaults are `/usr/bin/java`, `/usr/bin/pwsh`, `/usr/bin/bash` and Windows PowerShell. To change one:
+A game that needs Java, .NET, PowerShell or bash uses a full path. The defaults are `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh`, `/usr/bin/bash`, and on Windows its PowerShell and `C:\Program Files\dotnet\dotnet.exe`. To change one:
 
 ```toml
 [runtime.interpreters]

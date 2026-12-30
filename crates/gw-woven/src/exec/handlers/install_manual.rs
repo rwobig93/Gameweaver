@@ -187,6 +187,7 @@ pub fn register_for_host(
         InstallerConfig {
             staging_root: paths.state_dir.join(STAGING_DIR),
             java: config.runtime.interpreters.java.clone(),
+            dotnet: config.runtime.interpreters.dotnet.clone(),
         },
     );
     let plans: Arc<dyn PlanSource> = Arc::new(CommandPlans);

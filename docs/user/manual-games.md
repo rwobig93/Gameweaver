@@ -119,6 +119,7 @@ An update replaces only the files the new version contains. Worlds, saves and se
 | `install_target_unknown` | The game definition must name exactly one program for a single-file version |
 | `definition_invalid` | Fix the errors in the server's profiles |
 | `java_missing`, `java_too_old` | Install the Java version the game needs and set it in `woven.toml` |
+| `dotnet_missing` | Install the .NET runtime the game needs, or set `dotnet` in `woven.toml` |
 | `hash_mismatch` | The download was damaged or altered. Nothing was changed; try again |
 | `server_running` | Stop the server first |
 | `rollback_unsupported`, `server_not_installed`, `no_previous` | There is nothing to roll back |

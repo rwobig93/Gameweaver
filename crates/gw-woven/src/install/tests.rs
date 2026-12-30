@@ -268,6 +268,7 @@ impl Rig {
             InstallerConfig {
                 staging_root: self.dir.path().join("staging"),
                 java,
+                dotnet: Some(self.dir.path().join("dotnet")),
             },
         )
         .with_downloader(Downloader::new().retry_delay(Duration::ZERO))
@@ -845,6 +846,44 @@ async fn an_install_without_a_recorded_acceptance_is_refused_before_any_work() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn a_dotnet_game_needs_the_configured_dotnet() {
+    let step = |os: &str| {
+        serde_json::from_value::<Definition>(serde_json::json!({
+            "schema_version": 1,
+            "launch": [{ "key": "s", "os": os, "executable": "a.dll", "interpreter": "dotnet" }],
+        }))
+        .unwrap()
+    };
+    let (own, other) = if cfg!(windows) {
+        ("windows", "linux")
+    } else {
+        ("linux", "windows")
+    };
+    let rig = Rig::new().await;
+    let plan = rig.plan(
+        b"dll",
+        Layout::Binary {
+            path: "a.dll".into(),
+        },
+    );
+    let source = MemorySource::new(b"dll");
+    let installer = rig.installer(&source);
+    let run = |os| {
+        let definition = step(os);
+        let (installer, plan) = (&installer, &plan);
+        async move {
+            let id = Uuid::new_v4();
+            installer.install(id, plan, &definition, &NoProgress).await
+        }
+    };
+    assert_eq!(run(own).await.unwrap_err().code(), "dotnet_missing");
+    assert!(source.opens().is_empty(), "nothing was downloaded");
+    run(other).await.unwrap();
+    std::fs::write(rig.dir.path().join("dotnet"), "").unwrap();
+    run(own).await.unwrap();
+}
+
 fn java_definition(min: u16) -> Definition {
     let mut definition = Definition::empty();
     definition.requires = Some(gw_gamedef::Requirements {
@@ -1081,6 +1120,7 @@ async fn the_install_reports_the_files_discovery_found() {
         InstallerConfig {
             staging_root: rig.staging_dir(),
             java: None,
+            dotnet: None,
         },
     );
     let sink = Recording::default();

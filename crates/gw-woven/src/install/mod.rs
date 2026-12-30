@@ -3,7 +3,7 @@
 //! The pieces, in the order a manual install uses them:
 //!
 //! - [`requirements`] checks what the host must provide (an accepted license, a new enough
-//!   Java) before anything is downloaded
+//!   Java, .NET) before anything is downloaded
 //! - [`download`] streams the artifact into a staging directory only Woven can write, with
 //!   resume and a size cap, from the server's file store or an allowlisted vendor host
 //! - [`manual`] verifies the hash, places the artifact and keeps the previous files for a
@@ -172,6 +172,11 @@ pub enum InstallError {
         /// Major version found.
         found: u16,
     },
+    /// The game runs on .NET and the configured `dotnet` does not exist.
+    #[error(
+        "the game needs .NET; install its runtime or set `dotnet` under [runtime.interpreters] in woven.toml"
+    )]
+    DotnetMissing,
     /// The configured Java did not report a version.
     #[error("cannot read the configured Java version: {0}")]
     JavaUnreadable(String),
@@ -237,6 +242,7 @@ impl InstallError {
             Self::JavaMissing { .. } => "java_missing",
             Self::JavaTooOld { .. } => "java_too_old",
             Self::JavaUnreadable(_) => "java_unreadable",
+            Self::DotnetMissing => "dotnet_missing",
             Self::ServerRunning => "server_running",
             Self::HostNotAllowed(_) => "download_not_allowed",
             Self::Download(_) => "download_failed",

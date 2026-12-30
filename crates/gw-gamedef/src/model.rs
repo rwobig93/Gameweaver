@@ -354,6 +354,9 @@ impl ConfigItem {
 pub enum Interpreter {
     /// `java -jar <executable>`; JVM options come from `interpreter_args`.
     Java,
+    /// `dotnet exec <executable>`; the options that pick a runtime version come from
+    /// `interpreter_args`.
+    Dotnet,
     /// `powershell`/`pwsh -NoProfile -NonInteractive -File <executable>`.
     Powershell,
     /// `bash --noprofile --norc -- <executable>` (Linux only).
@@ -368,6 +371,7 @@ impl Interpreter {
     pub const fn script_extensions(self) -> &'static [&'static str] {
         match self {
             Self::Java => &["jar"],
+            Self::Dotnet => &["dll"],
             Self::Powershell => &["ps1"],
             Self::Bash => &["sh"],
             Self::Cmd => &["bat", "cmd"],
@@ -377,7 +381,7 @@ impl Interpreter {
     /// The only OS this interpreter runs on, if restricted.
     pub const fn only_os(self) -> Option<Os> {
         match self {
-            Self::Java | Self::Powershell => None,
+            Self::Java | Self::Dotnet | Self::Powershell => None,
             Self::Bash => Some(Os::Linux),
             Self::Cmd => Some(Os::Windows),
         }
@@ -393,12 +397,12 @@ pub struct LaunchStep {
     /// Restrict the step to one OS; `None` runs on both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    /// Relative path inside the install dir: the program, or the script or jar for an interpreter.
+    /// Relative path inside the install dir: the program, or what its interpreter runs.
     pub executable: String,
     /// Allowlisted interpreter that runs `executable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<Interpreter>,
-    /// Interpreter options before the script (JVM options for `java` only).
+    /// Interpreter options before the script (`java` and `dotnet` only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interpreter_args: Vec<Template>,
     /// Arguments; each renders to exactly one argv element.
@@ -830,12 +834,12 @@ pub struct StepDefinition {
     /// Restrict the step to one OS; `None` runs on both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os: Option<Os>,
-    /// Relative path inside the install dir: the program, or the script or jar for an interpreter.
+    /// Relative path inside the install dir: the program, or what its interpreter runs.
     pub executable: String,
     /// Allowlisted interpreter that runs `executable`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<Interpreter>,
-    /// Interpreter options before the script (JVM options for `java` only).
+    /// Interpreter options before the script (`java` and `dotnet` only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interpreter_args: Vec<Template>,
     /// Arguments; each renders to exactly one argv element.
@@ -912,12 +916,12 @@ impl StepDefinition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProgramPatch {
-    /// Relative path inside the install dir: the program, or the script or jar for an interpreter.
+    /// Relative path inside the install dir: the program, or what its interpreter runs.
     pub executable: String,
     /// Allowlisted interpreter that runs `executable`; none when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpreter: Option<Interpreter>,
-    /// Interpreter options before the script (JVM options for `java` only).
+    /// Interpreter options before the script (`java` and `dotnet` only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interpreter_args: Vec<Template>,
 }

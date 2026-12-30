@@ -2,8 +2,9 @@
 //!
 //! Order of work, and what each step guarantees:
 //!
-//! 1. The plan is validated, the license acceptance and the Java requirement are checked. A
-//!    refusal here happens before the server is stopped or a byte is downloaded.
+//! 1. The plan is validated, the license acceptance, the Java requirement and the presence of
+//!    .NET are checked. A refusal here happens before the server is stopped or a byte is
+//!    downloaded.
 //! 2. A running server is stopped through the runtime (or the install is refused).
 //! 3. The artifact is downloaded into Woven's own staging directory, which the game account
 //!    cannot write, and its hash is verified there. A mismatch deletes the staging copy.
@@ -64,13 +65,15 @@ pub struct ManualInstalled {
     pub discovered_files: Vec<String>,
 }
 
-/// Where Woven stages downloads and which Java it may use.
+/// Where Woven stages downloads and which Java and .NET it may use.
 #[derive(Debug, Clone)]
 pub struct InstallerConfig {
     /// Directory only Woven can write; each command gets a subdirectory.
     pub staging_root: PathBuf,
     /// `[runtime.interpreters]` java.
     pub java: Option<PathBuf>,
+    /// `[runtime.interpreters]` dotnet.
+    pub dotnet: Option<PathBuf>,
 }
 
 /// Installs and updates manual game servers.
@@ -149,6 +152,7 @@ impl ManualInstaller {
         plan.validate()?;
         requirements::check_acceptance(plan)?;
         requirements::check_java(definition, self.config.java.as_ref(), &*self.java).await?;
+        requirements::check_dotnet(definition, self.config.dotnet.as_deref())?;
         gw_gamedef::validate_definition(definition)
             .map_err(|e| InstallError::InvalidPlan(format!("the game definition: {e}")))?;
 

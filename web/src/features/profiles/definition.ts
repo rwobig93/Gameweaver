@@ -16,7 +16,7 @@ export const RESOURCE_KINDS = [
 	"backup_path",
 ] as const;
 export const CONTENT_TYPES = ["raw", "ini", "json", "xml", "ignore", "batch", "powershell", "shell", "binary", "deleted"] as const;
-export const INTERPRETERS = ["java", "powershell", "bash", "cmd"] as const;
+export const INTERPRETERS = ["java", "dotnet", "powershell", "bash", "cmd"] as const;
 
 export interface ConfigItem {
 	path?: string;
