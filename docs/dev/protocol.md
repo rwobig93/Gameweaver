@@ -206,7 +206,7 @@ A `config_apply` command lists `files`, each with a `path` relative to the serve
 
 Vendor URLs must be `https` without user info, at most 2048 bytes, and their host must match one of 1 to 16 `allowed_hosts` (lower-case names or `*.domain` wildcards, never bare addresses). Unknown `source` and `layout` types do not parse. The receiver still confines every path to the server directory.
 
-`server_rollback {server_id}` puts back the files the last manual install or update replaced; the server must be stopped, and Woven answers `failed` `no_previous` when nothing is kept.
+`server_rollback {server_id}` puts back the files the last manual install or update replaced; the server must be stopped, and Woven answers `failed` `no_previous` when nothing is kept or there was no version before. Woven 0.2.0 and older remove the game after a first install, so the server does not send it to them without a record of an earlier version.
 
 ### Woven update payload
 

@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use anyhow::Context;
 use axum::http::StatusCode;
-use gw_db::repo::commands::{ACTIVE, CommandRepo, CommandRow};
+use gw_db::repo::commands::{
+    self as states, ACTIVE, CommandFilter, CommandRepo, CommandRow, CommandSort, CommandVisibility,
+};
 use gw_db::repo::favorites::{FavoriteRepo, SqlFavoriteRepo};
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::game_servers::{
@@ -88,6 +90,8 @@ pub const MAX_TOKEN_BYTES: usize = gw_protocol::launch::MAX_LAUNCH_VALUE_BYTES;
 const GENERATED_PASSWORD_LEN: usize = 24;
 /// Seconds a stop waits for a clean exit when the game definition says nothing.
 pub const DEFAULT_STOP_SECS: u32 = 60;
+/// The first Woven that refuses a rollback without a version before.
+const ROLLBACK_WOVEN: semver::Version = semver::Version::new(0, 3, 0);
 
 /// An action on a server that becomes a command for its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1192,6 +1196,36 @@ impl ServerService {
         self.check_woven(&row.game_id, &definition, host).await
     }
 
+    /// Whether a rollback of `row` can bring a version back. A newer Woven answers that itself;
+    /// for an older one, which would take the files of a first install away, two installs or an
+    /// update have to be on record.
+    async fn has_previous_version(&self, row: &GameServerRow) -> Result<bool, ApiError> {
+        let host = self.host(&row.host_id).await?;
+        if !super::host_profile::is_older(&host, &ROLLBACK_WOVEN) {
+            return Ok(true);
+        }
+        let done = async |kind: &str| {
+            let filter = CommandFilter {
+                visibility: CommandVisibility {
+                    all_server_commands: true,
+                    ..CommandVisibility::default()
+                },
+                server_id: Some(row.id.clone()),
+                host_id: None,
+                state: Some(states::SUCCEEDED.to_owned()),
+                kind: Some(kind.to_owned()),
+                q: None,
+                sort: CommandSort::Created,
+                descending: true,
+                offset: 0,
+                limit: 1,
+            };
+            let listed = self.commands().repo().list(&filter).await;
+            listed.map(|(_, total)| total).map_err(ApiError::internal)
+        };
+        Ok(done("server_update").await? > 0 || done("server_install").await? > 1)
+    }
+
     /// Refuse a rollback of a server that cannot have files kept by a manual install.
     async fn check_rollback(&self, row: &GameServerRow) -> Result<(), ApiError> {
         let game = self.game(&row.game_id).await?;
@@ -1207,6 +1241,14 @@ impl ServerService {
                 StatusCode::CONFLICT,
                 "server_not_installed",
                 "the server is not installed",
+            ));
+        }
+        if !self.has_previous_version(row).await? {
+            return Err(coded(
+                StatusCode::CONFLICT,
+                "no_previous",
+                "no earlier version of the server is on record, and without one the Woven of its \
+                 host would delete the game; update the host first if there was one",
             ));
         }
         // A rollback brings files back and leaves the definition as it is.

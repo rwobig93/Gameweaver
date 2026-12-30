@@ -337,6 +337,12 @@ async fn manual_installs_carry_their_plan_and_need_the_license_accepted() {
         finish_installed(&mut woven, install.command_id, &file.version).await;
         holds(&world, &path, &file.version).await;
 
+        // This Woven would delete the game, because there is no version before the first install.
+        let rollback = format!("{path}/rollback");
+        let (status, refused) = send(&world, Method::POST, &rollback, None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "no_previous");
+
         // An update carries the plan as well.
         let (status, body) = send(&world, Method::POST, &format!("{path}/update"), None).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{body}");

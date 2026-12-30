@@ -209,7 +209,7 @@ async fn set_os(db: &Db, host: &str, os: &str) {
     let hello = HostHello {
         os,
         arch: "x86_64",
-        woven_version: "0.1.0",
+        woven_version: "0.3.0",
         failed_versions: "[]",
         capabilities: "[]",
     };
@@ -1175,6 +1175,8 @@ fn new_owner(ctx: &authz::Ctx) -> Value {
 async fn server_routes_allow_deny_and_hide() {
     with_each_backend(|db, _| async move {
         let world = setup(db).await;
+        // An older Woven gets no rollback without a record of an earlier version.
+        set_os(world.db(), &world.entities.host_own, "linux").await;
         let (ok, accepted, none, unauth, forbidden, hidden, stale) = (
             StatusCode::OK,
             StatusCode::ACCEPTED,
