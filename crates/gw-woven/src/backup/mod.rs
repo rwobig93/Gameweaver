@@ -561,7 +561,14 @@ fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
     let (mut p, mut t) = (0, 0);
     let (mut star, mut mark) = (None, 0);
     while t < text.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
+        if p < pattern.len() && pattern[p] == b'?' {
+            p += 1;
+            t += 1;
+            // The other bytes of the same character.
+            while t < text.len() && text[t] & 0xc0 == 0x80 {
+                t += 1;
+            }
+        } else if p < pattern.len() && pattern[p] == text[t] && text[t] != b'*' {
             p += 1;
             t += 1;
         } else if p < pattern.len() && pattern[p] == b'*' {
@@ -602,5 +609,11 @@ mod tests {
         assert!(glob_match("world/session.lock", "world/session.lock"));
         assert!(!glob_match("world/session.lock", "world/level.dat"));
         assert!(glob_match("level.da?", "world/level.dat"));
+        assert!(glob_match("w?rld", "w\u{f6}rld"));
+        assert!(glob_match("*?.zip", "\u{20ac}.zip"));
+        assert!(!glob_match("w??rld", "w\u{f6}rld"));
+        assert!(!glob_match("*??.zip", "\u{20ac}.zip"));
+        // A name may hold the letter of a pattern on Linux.
+        assert!(glob_match("*.log", "*a.log"));
     }
 }
