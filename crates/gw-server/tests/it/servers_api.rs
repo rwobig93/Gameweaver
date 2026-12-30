@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use auth_support::Call;
 use authz::Relation::{Other, Own, Unknown};
-use authz::{Case, Relation, Who, World, authz_cases, case};
+use authz::{Case, Relation, Who, World, authz_cases, case, mint_token};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use gw_db::Db;
 use gw_db::Tx;
@@ -457,6 +457,49 @@ async fn creating_queues_an_install_and_makes_the_creator_owner() {
         assert_eq!(headers[header::ETAG], "\"1\"");
         assert!(!read.to_string().contains(&join));
 
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+/// Whether the host may make a new world for the start or restart that `activity` queued.
+async fn may_make_a_world(world: &World, activity: &Value) -> bool {
+    let row = commands(world)
+        .get(activity["activity_id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    match gw_server::woven::commands::stored_kind(&row) {
+        Some(
+            CommandKind::ServerStart { first_start, .. }
+            | CommandKind::ServerRestart { first_start, .. },
+        ) => first_start,
+        other => panic!("not a start: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_signed_in_person_asks_for_a_new_world() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let path = server_path(&world.entities.server_own);
+        let (_, token) = mint_token(
+            world.db(),
+            &world.owner.0.id,
+            &["server.view", "server.start", "server.stop"],
+        )
+        .await;
+        for action in ["start", "restart"] {
+            let path = format!("{path}/{action}");
+            let (status, body) = send(&world, Who::Owner, Method::POST, &path, None).await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            assert!(may_make_a_world(&world, &body).await, "{action}");
+
+            let call = Call::new(Method::POST, &path).ip(82).bearer(&token);
+            let reply = world.app.send(call.build()).await;
+            assert_eq!(reply.status, StatusCode::ACCEPTED, "{reply:?}");
+            assert!(!may_make_a_world(&world, &reply.body).await, "{action}");
+        }
         world.app.state.shutdown.cancel();
     })
     .await;

@@ -622,6 +622,7 @@ async fn first_start(
     end: (ExitReason, Option<i32>),
 ) -> Result<(), RuntimeError> {
     let created = channel("create");
+    let cancel = CancellationToken::new();
     let before = rig.launched().len();
     let ending = async {
         rig.wait_until("the step to start", || async {
@@ -637,7 +638,7 @@ async fn first_start(
             .deliver(created, ShimEvent::Exited(report))
             .await;
     };
-    let (ran, ()) = tokio::join!(rig.runtime.first_start(server), ending);
+    let (ran, ()) = tokio::join!(rig.runtime.first_start(server, &cancel), ending);
     ran
 }
 
@@ -659,8 +660,18 @@ async fn the_step_before_the_first_start_runs_once_and_only_for_a_person() {
     let rig = Rig::new().await;
     let server = server_with_world(&rig).await;
     // What restarts a server by itself never makes a new world.
-    let refused = rig.runtime.start(&server).await.unwrap_err().to_string();
-    assert!(refused.contains("first_start_needed"), "{refused}");
+    let refused = rig.runtime.start(&server).await.unwrap_err();
+    assert!(
+        matches!(&refused, RuntimeError::FirstStartNeeded(why) if why.contains("is missing")),
+        "{refused}"
+    );
+    assert!(rig.runtime.check_first_start(&server, None).is_err());
+    // The definition a start brings counts, not the one the host holds.
+    let other: Definition = serde_json::from_value(serde_json::json!({
+        "schema_version": 1, "launch": [{"key": "game", "executable": "bin/game"}]
+    }))
+    .unwrap();
+    assert!(rig.runtime.check_first_start(&server, Some(&other)).is_ok());
     assert!(rig.launched().is_empty());
 
     let done = (ExitReason::Exited, Some(0));
@@ -676,12 +687,19 @@ async fn the_step_before_the_first_start_runs_once_and_only_for_a_person() {
         ActualState::Stopped
     );
 
+    rig.runtime.check_first_start(&server, None).unwrap();
     rig.runtime.start(&server).await.unwrap();
     // The game is the primary step although the other one comes last.
     assert_eq!(rig.launched(), ["create", "game"]);
-    rig.runtime.first_start(&server).await.unwrap();
+    rig.runtime
+        .first_start(&server, &CancellationToken::new())
+        .await
+        .unwrap();
     rig.runtime.kill(&server).await.unwrap();
-    rig.runtime.first_start(&server).await.unwrap();
+    rig.runtime
+        .first_start(&server, &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(rig.launched(), ["create", "game"]);
 }
 
@@ -717,11 +735,42 @@ async fn a_failed_step_before_the_first_start_stops_the_start_and_leaves_no_half
     // One that never ends is killed.
     let text = rig
         .runtime
-        .first_start(&server)
+        .first_start(&server, &CancellationToken::new())
         .await
         .unwrap_err()
         .to_string();
     assert!(text.contains("did not end within 1 s"), "{text}");
     assert!(rig.step_records().await.is_empty());
     assert!(rig.runtime.inner.parts.observed.steps(id()).is_empty());
+}
+
+#[tokio::test]
+async fn a_canceled_first_step_ends_and_leaves_no_half_world() {
+    let rig = Rig::new().await;
+    let server = server_with_world(&rig).await;
+    let created = channel("create");
+    let cancel = CancellationToken::new();
+    let canceling = async {
+        rig.wait_until("the step to start", || async {
+            rig.runtime.inner.parts.observed.get(created).is_some()
+        })
+        .await;
+        std::fs::write(world(&server), "half").unwrap();
+        cancel.cancel();
+    };
+    let (ran, ()) = tokio::join!(rig.runtime.first_start(&server, &cancel), canceling);
+    assert!(matches!(ran, Err(RuntimeError::Canceled)), "{ran:?}");
+    assert!(!world(&server).exists());
+    assert!(rig.step_records().await.is_empty());
+    assert!(!rig.runtime.inner.step_alive(created));
+
+    // One that was canceled before leaves the files alone.
+    let world = world(&server);
+    std::fs::write(&world, "mine").unwrap();
+    let marker = Path::new(&server.install_dir).join(".gameweaver/first-start");
+    std::fs::write(&marker, "saves/world.zip").unwrap();
+    let ran = rig.runtime.first_start(&server, &cancel).await;
+    assert!(matches!(ran, Err(RuntimeError::Canceled)), "{ran:?}");
+    assert_eq!(std::fs::read(&world).unwrap(), b"mine");
+    assert_eq!(rig.launched(), ["create"]);
 }

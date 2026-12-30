@@ -125,6 +125,7 @@ async fn insert_command(db: &Db, host: &str, server: &str, state: &str, updated_
     let kind = CommandKind::ServerStart {
         server_id: Uuid::nil(),
         profile: None,
+        first_start: false,
     };
     let row = CommandRow {
         id: gw_db::new_id(),

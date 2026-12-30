@@ -37,8 +37,9 @@ A stop sends the game its stop command and waits before it forces the game to cl
 
 Some games start only from a save that they make with a command of their own, for example Factorio. Gameweaver runs that command when you start the server and the save is missing. The first start takes longer then. To use a save you have, upload it to the place and name the game expects before the first start
 
-- When the command fails, the start fails with the reason. Its log is in the **Logs** tab
-- When the save is gone later, a restart after a crash stops with an error instead of making a new world. **Start** makes a new one, so restore a backup first when you want the old world back
+- When the command fails, the start fails with the reason. Its log is in the **Logs** tab. A file it left behind gets the ending `.unfinished`
+- Only **Start** and **Restart** in the web UI make a new world. To keep the old one when its save is gone, restore a backup first
+- Everything else stops with an error (`first_start_needed`) while the save is missing: scheduled restarts, updates, mod changes, a restart after a crash, and an API token. A running server keeps running then. To update a server without its save, stop it, update it, then choose **Start**
 
 ### Accept the license of a game
 

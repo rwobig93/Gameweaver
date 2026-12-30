@@ -179,6 +179,12 @@ async fn an_update_stops_the_running_server_first_and_validates_on_request() {
     let mut job = rig.job();
     job.validate = true;
     job.source.definition = None;
+    // It could not start again without a person.
+    rig.runtime.first_file_missing(rig.server);
+    let refused = installer.install(&job, &Events::default()).await;
+    assert_eq!(refused.unwrap_err().code(), "first_start_needed");
+    assert!(rig.runtime.state(rig.server).is_alive());
+    rig.runtime.first_file_there(rig.server);
     installer.install(&job, &Events::default()).await.unwrap();
     assert!(rig.runtime.calls().contains(&Call::Stop(rig.server)));
     let record = rig.record().await.unwrap();

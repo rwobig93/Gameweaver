@@ -75,6 +75,12 @@ impl StartProfiles {
         self
     }
 
+    /// The game definition of `profile`; `None` when it cannot be read, which [`Self::apply`]
+    /// refuses with the reason.
+    pub fn definition(profile: &StartProfile) -> Option<Definition> {
+        parse(profile).ok()
+    }
+
     /// Whether the host already holds all of `profile` for `server`: the definition, the files
     /// and the values.
     pub async fn holds(&self, server: &ServerRecord, profile: &StartProfile) -> bool {

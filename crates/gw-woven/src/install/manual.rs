@@ -37,7 +37,7 @@ use super::requirements::{self, CommandJavaProbe, JavaProbe};
 use super::{
     InstallEnv, InstallError, Layout, ManualPlan, ProgressSink, hash_algorithm, is_reserved,
 };
-use crate::runtime::{Runtime, launch};
+use crate::runtime::{Runtime, RuntimeError, launch};
 use crate::state::{InstalledRelease, NO_DEFINITION, ServerRecord, StateStore, unix_now};
 
 const STATE_INSTALLING: &str = "installing";
@@ -141,7 +141,8 @@ impl ManualInstaller {
         let existing = self.state.servers.get(&id).await?;
         if let Some(record) = &existing {
             Self::check_saves(record, definition).await?;
-            self.stop_for_install(record, plan.stop_first).await?;
+            self.stop_for_install(record, plan.stop_first, Some(definition))
+                .await?;
             // A game may write its first save when it stops.
             Self::check_saves(record, definition).await?;
         }
@@ -218,7 +219,7 @@ impl ManualInstaller {
             .get(&id)
             .await?
             .ok_or(InstallError::NoPrevious)?;
-        self.stop_for_install(&record, false).await?;
+        self.stop_for_install(&record, false, None).await?;
         let dir = PathBuf::from(&record.install_dir);
         let back = blocking(move || {
             let install = Confined::open_root(&dir)?;
@@ -254,6 +255,7 @@ impl ManualInstaller {
         &self,
         record: &ServerRecord,
         stop_first: bool,
+        next: Option<&Definition>,
     ) -> Result<(), InstallError> {
         let alive = self
             .runtime
@@ -267,6 +269,13 @@ impl ManualInstaller {
         if !stop_first {
             return Err(InstallError::ServerRunning);
         }
+        // It has to start again afterward, without a person who asks for it.
+        self.runtime
+            .check_first_start(record, next)
+            .map_err(|e| match e {
+                RuntimeError::FirstStartNeeded(_) => InstallError::FirstStartNeeded(e.to_string()),
+                other => InstallError::Runtime(other.to_string()),
+            })?;
         self.runtime
             .stop(record, launch::graceful_timeout(record))
             .await

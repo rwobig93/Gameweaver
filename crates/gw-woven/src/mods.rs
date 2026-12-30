@@ -47,7 +47,7 @@ use crate::exec::{CommandError, codes};
 use crate::install::{
     Downloader, InstallEnv, InstallError, ProgressSink, SourceFactory, hash_algorithm,
 };
-use crate::runtime::{Runtime, launch};
+use crate::runtime::{Runtime, RuntimeError, launch};
 use crate::state::{ServerRecord, StateError, StateStore};
 use crate::steamcmd::{Bootstrap, RunEvents, Runner, SteamError};
 
@@ -130,6 +130,9 @@ pub enum ModError {
     /// Woven's state failed.
     #[error(transparent)]
     State(#[from] StateError),
+    /// The server runs and could not start again on its own.
+    #[error("{0}")]
+    FirstStartNeeded(String),
     /// The server runtime refused.
     #[error("{0}")]
     Runtime(String),
@@ -163,6 +166,7 @@ impl ModError {
             Self::Archive(e) => e.code(),
             Self::Fs(e) => e.code(),
             Self::State(_) => codes::STATE_ERROR,
+            Self::FirstStartNeeded(_) => codes::FIRST_START_NEEDED,
             Self::Runtime(_) => codes::RUNTIME_FAILED,
             Self::Io(_) => "io",
             Self::Canceled => codes::CANCELED,
@@ -536,6 +540,13 @@ impl ModInstaller {
         if !stop_first {
             return Err(ModError::ServerRunning);
         }
+        // It has to start again afterward, without a person who asks for it.
+        self.runtime
+            .check_first_start(record, None)
+            .map_err(|e| match e {
+                RuntimeError::FirstStartNeeded(_) => ModError::FirstStartNeeded(e.to_string()),
+                other => runtime(&other),
+            })?;
         self.runtime
             .stop(record, launch::graceful_timeout(record))
             .await

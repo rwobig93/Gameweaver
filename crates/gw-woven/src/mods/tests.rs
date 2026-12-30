@@ -739,6 +739,16 @@ async fn a_running_server_is_stopped_only_when_asked() {
     assert_eq!(error.code(), "server_running");
     let mut plan = file_plan(Uuid::new_v4(), jar, None, "mods");
     plan.stop_first = true;
+    // It could not start again without a person.
+    rig.runtime.first_file_missing(rig.server);
+    let error = rig
+        .installer(jar)
+        .install(Uuid::new_v4(), rig.server, &plan, &Events::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "first_start_needed");
+    assert!(rig.runtime.state(rig.server).is_alive());
+    rig.runtime.first_file_there(rig.server);
     rig.installer(jar)
         .install(Uuid::new_v4(), rig.server, &plan, &Events::default())
         .await

@@ -66,6 +66,9 @@ pub enum SteamError {
     /// `SteamCMD` cannot run as its account on this host.
     #[error("SteamCMD cannot run as its account: {0}")]
     Unavailable(String),
+    /// The server runs and could not start again on its own.
+    #[error("{0}")]
+    FirstStartNeeded(String),
     /// The server could not be stopped first.
     #[error("{0}")]
     Runtime(String),
@@ -100,6 +103,7 @@ impl SteamError {
             Self::SourceUnavailable(_) => "steam_source_unavailable",
             Self::AccountForbidden => gw_protocol::steam::STEAM_ACCOUNT_FORBIDDEN,
             Self::Unavailable(_) => "steamcmd_unavailable",
+            Self::FirstStartNeeded(_) => codes::FIRST_START_NEEDED,
             Self::Runtime(_) => codes::RUNTIME_FAILED,
             Self::Io(_) => "io",
             Self::Canceled => codes::CANCELED,

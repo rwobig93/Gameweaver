@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::config::WovenConfig;
 use crate::conn::client::{Delivery, FrameSender, SendError, SessionEvent};
+use crate::runtime::RuntimeError;
 use crate::state::{StateError, StateStore};
 
 pub use executor::Executor;
@@ -59,6 +60,8 @@ pub mod codes {
     pub const CANCELED: &str = "canceled";
     /// The game server runtime could not start, stop or kill the server.
     pub const RUNTIME_FAILED: &str = "runtime_failed";
+    /// A file is missing that only the start of a person makes, so nothing was done.
+    pub const FIRST_START_NEEDED: &str = "first_start_needed";
 }
 
 /// Why a handler did not finish its work. Every error becomes a `failed` result with a stable
@@ -109,6 +112,19 @@ impl CommandError {
         Outcome::Failed {
             code,
             message: truncate(self.message, MAX_MESSAGE_BYTES),
+        }
+    }
+}
+
+impl From<RuntimeError> for CommandError {
+    fn from(error: RuntimeError) -> Self {
+        match error {
+            RuntimeError::State(error) => Self::state(&error),
+            RuntimeError::Failed(message) => Self::new(codes::RUNTIME_FAILED, message),
+            RuntimeError::FirstStartNeeded(_) => {
+                Self::new(codes::FIRST_START_NEEDED, error.to_string())
+            }
+            RuntimeError::Canceled => Self::canceled(),
         }
     }
 }

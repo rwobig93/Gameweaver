@@ -181,6 +181,8 @@ A `config_apply` command lists `files`, each with a `path` relative to the serve
 
 `server_start` and `server_restart` carry an optional `profile` (`StartProfile`): `definition` (the whole resolved definition), `files` (as in `config_apply`) and `values` (as in `launch_values_set`). Files and values are sealed like in those commands. Woven applies the three together before it starts the game and answers with `profile_held`, so the server knows what the host has.
 
+`first_start` (default false) in both says that a signed-in person asked for this start, so the [step before the first start](woven-runtime.md#step-before-the-first-start) may make a missing file. The server sets it only for a request with a browser session. Without it Woven refuses with `first_start_needed`, a restart before the server is stopped; `server_install`, `server_update` and the mod commands refuse a running server the same way. An older Woven ignores the field.
+
 | Woven | Server sends | Effect |
 | --- | --- | --- |
 | Announces `start_profile` | One start with the whole profile | The change arrives with the start |

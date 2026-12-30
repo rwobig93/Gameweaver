@@ -944,6 +944,14 @@ async fn an_update_of_a_running_server_names_the_start_that_follows_it() {
         };
         assert_eq!(desired.start_command, Some(start.command_id));
         assert!(profile_in(&start.kind).is_some());
+        // Somebody asked for the update, not for a new world.
+        assert!(matches!(
+            start.kind,
+            CommandKind::ServerStart {
+                first_start: false,
+                ..
+            }
+        ));
         host.close(world).await;
     })
     .await;

@@ -8,7 +8,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use gw_gamedef::Definition;
 use gw_protocol::event::ConsoleLine;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{ActualState, AttachOutcome, Condition, Orphan, Runtime, RuntimeError};
@@ -38,6 +40,8 @@ struct Inner {
     orphans: Vec<Orphan>,
     calls: Vec<Call>,
     first_starts: Vec<Uuid>,
+    first_files: HashSet<Uuid>,
+    slow_first_starts: HashSet<Uuid>,
     conditions: HashMap<Uuid, Condition>,
     degraded: HashMap<Uuid, Vec<String>>,
     tails: HashMap<Uuid, Vec<ConsoleLine>>,
@@ -160,6 +164,32 @@ impl FakeRuntime {
         self.inner.lock().unwrap().calls.clone()
     }
 
+    /// The file of the step before the first start of `server` is missing until `first_start`
+    /// makes it.
+    pub fn first_file_missing(&self, server: Uuid) {
+        self.inner.lock().unwrap().first_files.insert(server);
+    }
+
+    /// Somebody put the file of [`Self::first_file_missing`] there.
+    pub fn first_file_there(&self, server: Uuid) {
+        self.inner.lock().unwrap().first_files.remove(&server);
+    }
+
+    /// The step before the first start of `server` ends only when it is canceled, and takes a
+    /// moment then.
+    pub fn slow_first_start(&self, server: Uuid) {
+        self.inner.lock().unwrap().slow_first_starts.insert(server);
+    }
+
+    /// Whether the step of [`Self::slow_first_start`] has not ended yet.
+    pub fn is_slow(&self, server: Uuid) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .slow_first_starts
+            .contains(&server)
+    }
+
     /// How many times `first_start` was called for `server`.
     pub fn first_starts(&self, server: Uuid) -> usize {
         let inner = self.inner.lock().unwrap();
@@ -197,16 +227,51 @@ impl Runtime for FakeRuntime {
     fn first_start<'a>(
         &'a self,
         server: &'a ServerRecord,
+        cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), RuntimeError>> {
-        self.inner.lock().unwrap().first_starts.push(id_of(server));
+        let id = id_of(server);
+        let mut inner = self.inner.lock().unwrap();
+        inner.first_starts.push(id);
+        if inner.slow_first_starts.contains(&id) {
+            return Box::pin(async move {
+                cancel.cancelled().await;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                self.inner.lock().unwrap().slow_first_starts.remove(&id);
+                Err(RuntimeError::Canceled)
+            });
+        }
+        inner.first_files.remove(&id);
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn check_first_start(
+        &self,
+        server: &ServerRecord,
+        _definition: Option<&Definition>,
+    ) -> Result<(), RuntimeError> {
+        if self
+            .inner
+            .lock()
+            .unwrap()
+            .first_files
+            .contains(&id_of(server))
+        {
+            return Err(RuntimeError::FirstStartNeeded(
+                "the file is missing".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     fn start<'a>(&'a self, server: &'a ServerRecord) -> BoxFuture<'a, Result<(), RuntimeError>> {
         let id = id_of(server);
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(Call::Start(id));
-        let result = if inner.failing.contains(&id) {
+        let result = if inner.first_files.contains(&id) {
+            Err(RuntimeError::FirstStartNeeded(
+                "the file is missing".to_owned(),
+            ))
+        } else if inner.failing.contains(&id) {
             Err(RuntimeError::Failed("the launch failed".to_owned()))
         } else {
             let state = inner.states.entry(id).or_insert(ActualState::Stopped);

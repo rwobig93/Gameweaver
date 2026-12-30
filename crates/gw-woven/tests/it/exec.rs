@@ -220,6 +220,7 @@ fn start(server: Uuid) -> CommandKind {
     CommandKind::ServerStart {
         server_id: server,
         profile: None,
+        first_start: false,
     }
 }
 

@@ -116,6 +116,11 @@ pub enum CommandKind {
         /// that runs already keeps what it runs with.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<Box<StartProfile>>,
+        /// A person asked for this start, so the step before the first start may make the file
+        /// it is for when that is missing. Without it such a start is refused: the file may
+        /// have been there before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first_start: bool,
     },
     /// Stop a game server gracefully, then forcefully after the timeout.
     ServerStop {
@@ -134,6 +139,9 @@ pub enum CommandKind {
         /// start.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<Box<StartProfile>>,
+        /// As in `server_start`. A restart that is refused does not stop the server.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first_start: bool,
     },
     /// Kill a game server's processes immediately.
     ServerKill {

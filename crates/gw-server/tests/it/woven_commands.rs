@@ -126,6 +126,7 @@ fn start(server: Uuid) -> CommandKind {
     CommandKind::ServerStart {
         server_id: server,
         profile: None,
+        first_start: false,
     }
 }
 
@@ -273,6 +274,7 @@ async fn heartbeats_keep_a_lease_until_the_command_is_no_longer_listed() {
                     server_id: Uuid::new_v4(),
                     graceful_timeout_secs: 10,
                     profile: None,
+                    first_start: false,
                 },
             )
             .await;
@@ -324,6 +326,7 @@ async fn a_woven_restart_fails_unsafe_commands_and_requeues_retryable_ones() {
                 server_id: Uuid::new_v4(),
                 graceful_timeout_secs: 10,
                 profile: None,
+                first_start: false,
             },
             CommandKind::BackupRestore {
                 server_id: Uuid::new_v4(),
@@ -462,6 +465,7 @@ async fn late_and_duplicate_results() {
                     server_id: Uuid::new_v4(),
                     graceful_timeout_secs: 10,
                     profile: None,
+                    first_start: false,
                 },
             )
             .await;

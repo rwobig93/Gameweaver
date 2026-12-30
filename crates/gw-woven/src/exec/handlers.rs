@@ -176,6 +176,11 @@ impl CommandContext {
         self.cancel.is_cancelled()
     }
 
+    /// A token that fires when the command is asked to stop, for work in a task of its own.
+    pub fn cancel_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
     /// Woven's local state.
     pub fn state(&self) -> &StateStore {
         &self.shared.state

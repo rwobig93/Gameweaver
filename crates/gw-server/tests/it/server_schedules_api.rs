@@ -673,7 +673,14 @@ async fn the_warning_goes_out_before_the_action() {
             let ran = rig.tick("2027-01-10T04:00:10Z").await;
             assert_eq!(ran.started, 1);
             let restart = next(&mut woven).await;
-            assert!(matches!(restart.kind, CommandKind::ServerRestart { .. }));
+            // Nobody asked for it, so the host refuses it while the world is missing.
+            assert!(matches!(
+                restart.kind,
+                CommandKind::ServerRestart {
+                    first_start: false,
+                    ..
+                }
+            ));
             let sent = rig.command_kinds(&identity.host_id).await;
             let kinds: Vec<&str> = sent.iter().map(|(_, k)| k.name()).collect();
             assert_eq!(kinds, ["console_input", "server_restart"]);

@@ -328,19 +328,25 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
                 delete_data,
             }
         }),
-        (id.clone(), start_profile())
-            .prop_map(|(server_id, profile)| CommandKind::ServerStart { server_id, profile }),
+        (id.clone(), start_profile(), any::<bool>()).prop_map(
+            |(server_id, profile, first_start)| CommandKind::ServerStart {
+                server_id,
+                profile,
+                first_start,
+            }
+        ),
         (id.clone(), 0u32..3600).prop_map(|(server_id, graceful_timeout_secs)| {
             CommandKind::ServerStop {
                 server_id,
                 graceful_timeout_secs,
             }
         }),
-        (id.clone(), 0u32..3600, start_profile()).prop_map(
-            |(server_id, graceful_timeout_secs, profile)| CommandKind::ServerRestart {
+        (id.clone(), 0u32..3600, start_profile(), any::<bool>()).prop_map(
+            |(server_id, graceful_timeout_secs, profile, first_start)| CommandKind::ServerRestart {
                 server_id,
                 graceful_timeout_secs,
                 profile,
+                first_start,
             }
         ),
         id.clone()
@@ -1004,6 +1010,7 @@ fn cancel_names_its_target_and_no_server() {
     let start = CommandKind::ServerStart {
         server_id: target,
         profile: None,
+        first_start: false,
     };
     assert_eq!(start.server_id(), Some(target));
     assert_eq!(start.target_command(), None);
@@ -1015,6 +1022,7 @@ fn a_start_without_a_profile_reads_and_writes_as_before() {
     let start = CommandKind::ServerStart {
         server_id: Uuid::from_u128(7),
         profile: None,
+        first_start: false,
     };
     let text = format!(r#"{{"kind":"server_start","server_id":"{id}"}}"#);
     assert_eq!(serde_json::to_string(&start).unwrap(), text);
@@ -1040,6 +1048,7 @@ fn a_profile_in_a_start_is_checked_and_its_secrets_are_sealed_fields() {
     let start = |profile| CommandKind::ServerStart {
         server_id: Uuid::nil(),
         profile: Some(Box::new(profile)),
+        first_start: false,
     };
     let mut kind = start(profile(fine.clone(), "a.cfg"));
     assert!(kind.validate().is_ok());

@@ -28,6 +28,7 @@ use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION, SpecStep};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::attach::{self, ATTACH_WAIT, Identity};
@@ -658,9 +659,28 @@ impl Inner {
         Ok(())
     }
 
+    /// Whether the file of a step before the first start of `definition` is missing, with the
+    /// reason.
+    fn first_file_missing(
+        &self,
+        server: &ServerRecord,
+        definition: &Definition,
+    ) -> Result<Option<String>, RuntimeError> {
+        let Some((_, first)) = first_start_of(definition, self.parts.config.os) else {
+            return Ok(None);
+        };
+        created_file(server, first)?
+            .missing()
+            .map_err(RuntimeError::Failed)
+    }
+
     /// Runs the step that makes a file the game needs, when the file is missing, and waits until
-    /// it ends. A kill of the server ends it too.
-    async fn first_start(&self, server: &ServerRecord) -> Result<(), RuntimeError> {
+    /// it ends. A kill of the server ends it too, and so does `cancel`.
+    async fn first_start(
+        &self,
+        server: &ServerRecord,
+        cancel: &CancellationToken,
+    ) -> Result<(), RuntimeError> {
         let server_id = server_id(server)?;
         let config = &self.parts.config;
         let definition = launch::definition(server).map_err(failed)?;
@@ -692,6 +712,9 @@ impl Inner {
             .map_err(hint)?
             .ok_or_else(|| RuntimeError::Failed("the first step is gone".to_owned()))?;
         self.prepare_home(server_id, &definition, &set).await?;
+        if cancel.is_cancelled() {
+            return Err(RuntimeError::Canceled);
+        }
         file.begin(&config.hand_back)
             .map_err(RuntimeError::Failed)?;
 
@@ -700,7 +723,17 @@ impl Inner {
         let limit = Duration::from_secs(u64::from(first.timeout_secs));
         let ran = match self.launch_step(&set, &process, server_id, launch_id).await {
             Ok((channel, record)) => {
-                let ran = self.first_start_ended(channel, &record, limit).await;
+                let ended = self.first_start_ended(channel, &record, limit);
+                let ran = tokio::select! {
+                    ran = ended => ran,
+                    () = cancel.cancelled() => {
+                        self.begin_step_stop(channel, &record);
+                        if !self.kill_now(channel, &record).await {
+                            tracing::warn!(server = %server_id, step = %step.key, "a canceled first step runs on after a kill");
+                        }
+                        Err("it was canceled".to_owned())
+                    }
+                };
                 self.finish_one(channel, &record).await;
                 observed.forget(channel, launch_id);
                 ran
@@ -713,6 +746,9 @@ impl Inner {
         };
         if let Err(error) = file.set_aside() {
             tracing::warn!(%error, server = %server_id, "cannot set the file of a failed first step aside");
+        }
+        if cancel.is_cancelled() {
+            return Err(RuntimeError::Canceled);
         }
         Err(RuntimeError::Failed(format!(
             "first_start_failed: launch step `{}`: {reason}",
@@ -816,16 +852,8 @@ impl Inner {
             .await?;
         let config = &self.parts.config;
         let definition = launch::definition(server).map_err(failed)?;
-        if let Some((step, first)) = first_start_of(&definition, config.os)
-            && created_file(server, first)?
-                .missing()
-                .map_err(RuntimeError::Failed)?
-                .is_some()
-        {
-            return Err(RuntimeError::Failed(format!(
-                "first_start_needed: `{}` is missing; Woven runs launch step `{}`, which makes it, only when somebody starts the server",
-                first.creates, step.key
-            )));
+        if let Some(why) = self.first_file_missing(server, &definition)? {
+            return Err(RuntimeError::FirstStartNeeded(why));
         }
         let values = self
             .parts
@@ -1468,8 +1496,24 @@ impl Runtime for NativeRuntime {
     fn first_start<'a>(
         &'a self,
         server: &'a ServerRecord,
+        cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), RuntimeError>> {
-        Box::pin(self.inner.first_start(server))
+        Box::pin(self.inner.first_start(server, cancel))
+    }
+
+    fn check_first_start(
+        &self,
+        server: &ServerRecord,
+        definition: Option<&Definition>,
+    ) -> Result<(), RuntimeError> {
+        // One that cannot be read names no file; a start reports it.
+        let held = launch::definition(server).ok();
+        let Some(definition) = definition.or(held.as_ref()) else {
+            return Ok(());
+        };
+        self.inner
+            .first_file_missing(server, definition)?
+            .map_or(Ok(()), |why| Err(RuntimeError::FirstStartNeeded(why)))
     }
 
     fn attach_all(&self) -> BoxFuture<'_, Result<Vec<AttachOutcome>, RuntimeError>> {

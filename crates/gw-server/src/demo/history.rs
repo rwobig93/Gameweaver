@@ -427,6 +427,7 @@ impl<'a> History<'a> {
                 _ => CommandKind::ServerStart {
                     server_id,
                     profile: None,
+                    first_start: false,
                 },
             };
             let at = self.clock.ago(minutes);

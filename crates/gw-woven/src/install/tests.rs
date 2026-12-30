@@ -1025,6 +1025,12 @@ async fn a_running_server_is_stopped_through_the_runtime_or_the_install_is_refus
 
     let mut plan = plan;
     plan.stop_first = true;
+    // It could not start again without a person.
+    rig.runtime.first_file_missing(rig.server);
+    let refused = install(&rig, &data, &plan).await.unwrap_err();
+    assert_eq!(refused.code(), "first_start_needed");
+    assert!(rig.runtime.state(rig.server).is_alive());
+    rig.runtime.first_file_there(rig.server);
     install(&rig, &data, &plan).await.unwrap();
     assert!(rig.runtime.calls().contains(&Call::Stop(rig.server)));
     assert!(!rig.runtime.state(rig.server).is_alive());

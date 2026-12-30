@@ -375,6 +375,7 @@ fn start(server: Uuid) -> CommandKind {
     CommandKind::ServerStart {
         server_id: server,
         profile: None,
+        first_start: false,
     }
 }
 
@@ -1392,6 +1393,7 @@ mod start_profile {
         let start = |arg: &str| CommandKind::ServerStart {
             server_id: id,
             profile: Some(Box::new(profile(arg))),
+            first_start: true,
         };
         let held = Some(ResultData::ProfileHeld);
         let result = run(&rig, start("-one")).await;
@@ -1418,6 +1420,7 @@ mod start_profile {
             let kind = CommandKind::ServerStart {
                 server_id: id,
                 profile: Some(Box::new(other)),
+                first_start: false,
             };
             let result = run(&rig, kind).await;
             assert_eq!((result.outcome, result.data), (Outcome::Succeeded, None));
@@ -1428,6 +1431,7 @@ mod start_profile {
             server_id: id,
             graceful_timeout_secs: 1,
             profile: Some(Box::new(profile("-two"))),
+            first_start: true,
         };
         let result = run(&rig, restart).await;
         assert_eq!((result.outcome, result.data), (Outcome::Succeeded, held));
@@ -1446,6 +1450,57 @@ mod start_profile {
                 );
             }
         }
+        rig.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_a_person_gets_a_new_world_and_a_refused_restart_stops_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateStore::open(dir.path(), Principal::CurrentUser)
+            .await
+            .unwrap();
+        let fake = Arc::new(FakeRuntime::new());
+        let runtime = Arc::clone(&fake) as Arc<dyn Runtime>;
+        let mut registry = HandlerRegistry::new();
+        lifecycle::register(&mut registry, &state, &runtime, None);
+        let mut rig = Rig::on_state(dir, state, registry, fast()).await;
+        rig.connect(false).await;
+        let id = Uuid::new_v4();
+        rig.add_server(id).await;
+        let run = async |kind: CommandKind| {
+            let command = command(kind);
+            rig.send(&command).await;
+            rig.result(command.command_id).await.outcome
+        };
+        let start = |first_start| CommandKind::ServerStart {
+            server_id: id,
+            profile: None,
+            first_start,
+        };
+        let restart = |first_start| CommandKind::ServerRestart {
+            server_id: id,
+            graceful_timeout_secs: 1,
+            profile: None,
+            first_start,
+        };
+        let refused = |outcome: &Outcome| matches!(outcome, Outcome::Failed { code, .. } if code == codes::FIRST_START_NEEDED);
+
+        fake.first_file_missing(id);
+        let outcome = run(start(false)).await;
+        assert!(refused(&outcome), "{outcome:?}");
+        assert_eq!((fake.first_starts(id), fake.starts(id)), (0, 0));
+
+        fake.already_running(id);
+        let outcome = run(restart(false)).await;
+        assert!(refused(&outcome), "{outcome:?}");
+        assert!(fake.state(id).is_alive());
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+
+        assert_eq!(run(restart(true)).await, Outcome::Succeeded);
+        assert_eq!((fake.first_starts(id), fake.starts(id)), (1, 1));
+        // The file is there now, so anybody may restart the server.
+        assert_eq!(run(restart(false)).await, Outcome::Succeeded);
+        assert_eq!((fake.first_starts(id), fake.starts(id)), (1, 2));
         rig.stop().await;
     }
 }

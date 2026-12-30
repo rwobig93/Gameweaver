@@ -1320,6 +1320,9 @@ impl ServerService {
             CommandActor::of,
         );
         let audit_by = authz.map_or_else(|| actor.audit(), audit_actor);
+        // Only somebody who sits in front of the web UI may start a new world where the old one
+        // is missing. A token belongs to a program, which cannot tell.
+        let first_start = authz.is_some_and(|authz| authz.session.is_some());
         if row.delete_requested_at.is_some() {
             return Err(coded(
                 StatusCode::CONFLICT,
@@ -1395,6 +1398,7 @@ impl ServerService {
             ServerAction::Start => CommandKind::ServerStart {
                 server_id,
                 profile: brought,
+                first_start,
             },
             ServerAction::Stop => CommandKind::ServerStop {
                 server_id,
@@ -1404,6 +1408,7 @@ impl ServerService {
                 server_id,
                 graceful_timeout_secs: self.stop_timeout(row).await,
                 profile: brought,
+                first_start,
             },
             ServerAction::Kill => CommandKind::ServerKill { server_id },
         };
@@ -1423,6 +1428,8 @@ impl ServerService {
                 let kind = CommandKind::ServerStart {
                     server_id,
                     profile: Some(bundle.profile),
+                    // Asked for is the update, not a new world.
+                    first_start: false,
                 };
                 let host = row.host_id.clone();
                 Some(

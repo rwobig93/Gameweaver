@@ -56,8 +56,10 @@ use std::fmt;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use gw_gamedef::Definition;
 use gw_protocol::event::{ConsoleLine, ServerRunState};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::state::{ServerRecord, StateError};
@@ -182,6 +184,14 @@ pub enum RuntimeError {
     /// The operation failed; the message is safe to show and log.
     #[error("{0}")]
     Failed(String),
+    /// A file is missing that only a start of a person makes; see [`Runtime::first_start`].
+    #[error(
+        "{0}; the launch step that makes a new one runs only when a person starts the server. To keep what you had, restore a backup or put the file back first"
+    )]
+    FirstStartNeeded(String),
+    /// The call ended because its command was canceled.
+    #[error("canceled")]
+    Canceled,
 }
 
 /// Starts, stops and observes game servers.
@@ -190,14 +200,26 @@ pub trait Runtime: fmt::Debug + Send + Sync + 'static {
     /// outcome per record.
     fn attach_all(&self) -> BoxFuture<'_, Result<Vec<AttachOutcome>, RuntimeError>>;
 
-    /// Before a start that somebody asked for: runs the step that makes a file the game needs,
+    /// Before a start that a person asked for: runs the step that makes a file the game needs,
     /// while the file is missing. Everything else that starts a server only refuses then, so a
-    /// lost world is never replaced behind the back of its owner.
+    /// lost world is never replaced behind the back of its owner. `cancel` ends the step.
     fn first_start<'a>(
         &'a self,
         _server: &'a ServerRecord,
+        _cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), RuntimeError>> {
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    /// Refuses with [`RuntimeError::FirstStartNeeded`] when a start of `server` with
+    /// `definition` would need [`Runtime::first_start`]; without one its own definition counts.
+    /// Asked before anything stops a server that has to start again without a person.
+    fn check_first_start(
+        &self,
+        _server: &ServerRecord,
+        _definition: Option<&Definition>,
+    ) -> Result<(), RuntimeError> {
+        Ok(())
     }
 
     /// Launch `server`; a server that is already running is left alone.

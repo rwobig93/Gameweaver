@@ -30,6 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_common::paths::{Confined, PlantedLink};
+use gw_gamedef::Definition;
 use gw_protocol::steam::SteamSource;
 use uuid::Uuid;
 
@@ -38,7 +39,7 @@ pub use self::errors::SteamError;
 pub use self::layout::SteamLayout;
 pub use self::runner::{RunEvents, RunSpec, Runner};
 use crate::install::InstallEnv;
-use crate::runtime::{Runtime, launch};
+use crate::runtime::{Runtime, RuntimeError, launch};
 use crate::state::{InstalledRelease, NO_DEFINITION, ServerRecord, StateStore, unix_now};
 
 /// Default `[steamcmd] min_free_gb`.
@@ -178,7 +179,8 @@ impl SteamInstaller {
         let id = job.server_id.to_string();
         let existing = self.state.servers.get(&id).await.map_err(|e| io(&e))?;
         if let Some(record) = &existing {
-            self.stop_first(record).await?;
+            let next = Self::definition(job)?.and_then(|text| Definition::from_json(&text).ok());
+            self.stop_first(record, next.as_ref()).await?;
         }
         let install_dir = match &existing {
             Some(record) => PathBuf::from(&record.install_dir),
@@ -341,7 +343,11 @@ impl SteamInstaller {
         Ok(())
     }
 
-    async fn stop_first(&self, record: &ServerRecord) -> Result<(), SteamError> {
+    async fn stop_first(
+        &self,
+        record: &ServerRecord,
+        next: Option<&Definition>,
+    ) -> Result<(), SteamError> {
         let runtime = |e: &dyn std::fmt::Display| SteamError::Runtime(e.to_string());
         if !self
             .runtime
@@ -352,6 +358,13 @@ impl SteamInstaller {
         {
             return Ok(());
         }
+        // It has to start again afterward, without a person who asks for it.
+        self.runtime
+            .check_first_start(record, next)
+            .map_err(|e| match e {
+                RuntimeError::FirstStartNeeded(_) => SteamError::FirstStartNeeded(e.to_string()),
+                other => runtime(&other),
+            })?;
         self.runtime
             .stop(record, launch::graceful_timeout(record))
             .await

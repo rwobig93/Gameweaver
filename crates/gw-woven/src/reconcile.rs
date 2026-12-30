@@ -241,7 +241,7 @@ impl From<RuntimeError> for ReconcileError {
     fn from(error: RuntimeError) -> Self {
         match error {
             RuntimeError::State(error) => Self::State(error),
-            other @ RuntimeError::Failed(_) => Self::Runtime(other),
+            other => Self::Runtime(other),
         }
     }
 }
@@ -756,12 +756,12 @@ impl Reconciler {
                 Ok(())
             }
             Err(RuntimeError::State(error)) => Err(error.into()),
-            Err(RuntimeError::Failed(message)) => {
+            Err(error) => {
                 let allowed = self.inner.config.policy.count(&mut record, now, now);
                 state.reconcile.put(&record).await?;
                 self.log(
                     LogLevel::Warn,
-                    format!("cannot start server {id}: {message}"),
+                    format!("cannot start server {id}: {error}"),
                     Some(id),
                 )
                 .await;

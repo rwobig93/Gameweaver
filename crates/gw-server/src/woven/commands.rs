@@ -1553,6 +1553,7 @@ mod tests {
             CommandKind::ServerStart {
                 server_id: s,
                 profile: None,
+                first_start: false,
             },
             CommandKind::ServerStop {
                 server_id: s,
@@ -1581,6 +1582,7 @@ mod tests {
                 server_id: s,
                 graceful_timeout_secs: 5,
                 profile: None,
+                first_start: false,
             },
             CommandKind::ServerInstall {
                 server_id: s,
@@ -1674,6 +1676,7 @@ mod tests {
                 server_id: s,
                 graceful_timeout_secs: 1,
                 profile: None,
+                first_start: false,
             }),
             CancelRule::Server(Verb::ServerStop)
         );

@@ -238,6 +238,9 @@ pub enum InstallError {
     /// There are no previous files to restore.
     #[error("there are no previous files to restore")]
     NoPrevious,
+    /// The server runs and could not start again on its own.
+    #[error("{0}")]
+    FirstStartNeeded(String),
     /// The server runtime refused.
     #[error("{0}")]
     Runtime(String),
@@ -284,6 +287,7 @@ impl InstallError {
             Self::LinkedFolder(_) => "install_linked_folder",
             Self::TooManyFiles => "install_too_many_files",
             Self::NoPrevious => "no_previous",
+            Self::FirstStartNeeded(_) => crate::exec::codes::FIRST_START_NEEDED,
             Self::Runtime(_) => crate::exec::codes::RUNTIME_FAILED,
             Self::State(_) => crate::exec::codes::STATE_ERROR,
             Self::Isolation(_) => "isolation_failed",

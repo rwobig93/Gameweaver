@@ -48,6 +48,7 @@ Each row has an **Enabled** switch and the buttons **Runs** (history), **Run now
 - A run is skipped while an earlier one is still waiting
 - If a run is more than five minutes late, **If the run was missed** decides: skip it, or run it once
 - Do not put passwords in commands. They are stored and shown as typed
+- A restart or update never makes a new world. When the save of a [game that needs one](game-servers.md#first-start-of-a-game-that-needs-a-save) is missing, the run fails and the server keeps running
 
 To back up on a simple schedule with automatic cleanup, use the [backup schedule](backups.md#set-a-backup-schedule) instead
 

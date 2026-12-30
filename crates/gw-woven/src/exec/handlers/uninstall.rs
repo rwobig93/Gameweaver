@@ -30,7 +30,7 @@ use super::{Handler, HandlerRegistry, HandlerResult};
 use crate::exec::{CommandContext, CommandError, codes as exec_codes};
 use crate::reconcile::DESIRED_STOPPED;
 use crate::runtime::isolation::IsolationConfig;
-use crate::runtime::{Runtime, RuntimeError, launch};
+use crate::runtime::{Runtime, launch};
 use crate::state::{StateStore, unix_now};
 
 /// How often a long uninstall tells the watchdog it is alive.
@@ -141,8 +141,12 @@ impl Uninstaller {
                 self.runtime
                     .stop(record, launch::graceful_timeout(record))
                     .await
-                    .map_err(runtime_error)?;
-                let actual = self.runtime.status(record).await.map_err(runtime_error)?;
+                    .map_err(CommandError::from)?;
+                let actual = self
+                    .runtime
+                    .status(record)
+                    .await
+                    .map_err(CommandError::from)?;
                 if actual.is_alive() {
                     return Err(CommandError::new(
                         codes::SERVER_RUNNING,
@@ -206,13 +210,6 @@ impl Uninstaller {
         // Removes the sealed launch values and, through a trigger, the mod records too.
         self.state.servers.delete(id).await?;
         Ok(())
-    }
-}
-
-fn runtime_error(error: RuntimeError) -> CommandError {
-    match error {
-        RuntimeError::State(error) => CommandError::state(&error),
-        RuntimeError::Failed(message) => CommandError::new(exec_codes::RUNTIME_FAILED, message),
     }
 }
 
