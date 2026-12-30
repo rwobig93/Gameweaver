@@ -104,12 +104,14 @@ Measured on the same host with another build running: a cold cache with a `gw-se
 
 The times above were measured without incremental builds. Two different `gw-server` edits with a warm cache, with and without them:
 
-| Edit | `CARGO_INCREMENTAL` | Clippy | Test build | Total | Peak memory | Target volume size |
-| --- | --- | --- | --- | --- | --- | --- |
-| First | 0 | not measured | not measured | not measured | not measured | not measured |
-| First | 1 | not measured | not measured | not measured | not measured | not measured |
-| Second | 0 | not measured | not measured | not measured | not measured | not measured |
-| Second | 1 | not measured | not measured | not measured | not measured | not measured |
+| Edit | `CARGO_INCREMENTAL` | Clippy | Test build | Total | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| First (`servers/config.rs`) | 0 | 408 s | 816 s | 1601 s | 4604 MiB |
+| First (`servers/config.rs`) | 1 | 220 s | 417 s | 1023 s | 5940 MiB |
+| Second (`api/game_files.rs`) | 0 | 375 s | 815 s | 1566 s | 4618 MiB |
+| Second (`api/game_files.rs`) | 1 | 239 s | 535 s | 1176 s | 6104 MiB |
+
+Incremental builds save 25 to 36% of the total. They take about 9.5 GB of the 19.8 GB target volume. The tests themselves take about 210 s either way, so a `gw-server` change stays well over the 5 minute target.
 
 ### Full check (one-off)
 
