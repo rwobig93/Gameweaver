@@ -114,13 +114,15 @@ Values are untrusted. Each context escapes or rejects them:
 
 | Context | Rule |
 | --- | --- |
-| INI | No control characters except tab. If the template has `(` or `"` (Unreal tuples, quoted values), a value inside quotes cannot contain `"` and a value outside them cannot contain `"`, `(`, `)`, `,` or `=`. |
+| INI | No control characters except tab. If the template has `(` or `"` (Unreal tuples, quoted values), a value inside quotes cannot contain `"` or end with a backslash, and a value outside them cannot contain `"`, `(`, `)`, `,` or `=`. |
 | JSON | The rendered item value is a JSON fragment. Text, secret and path placeholders must sit inside a string literal and are string-escaped; number placeholders may stand alone. A placeholder after an unfinished `\` escape is rejected. |
 | XML | Entity-escaped (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, and `&#10;`, `&#13;`, `&#9;`); characters invalid in XML 1.0 are rejected. The format engine writes the result without escaping it again. |
-| Raw | No control characters except tab, so a value never adds a line. |
+| Raw | No control characters except tab, so a value never adds a line. A value inside quotes (`"` or `'`) cannot contain that quote or end with a backslash. |
 | Argument | One argv element, never split. No control characters except tab. A value that starts the element cannot begin with `-` or `@`; put a literal prefix such as `-name=` before it. |
 | Batch argument | As argument, plus none of `% ! ^ & \| < > " ( )`. |
 | Environment | No control characters except tab. |
+
+Games differ in how they read quotes: for some a backslash protects the next character, for some `'` is a quote. The text of an INI or raw template is read in each of these ways, and a value must be safe in all of them. A `'` after a letter or digit is an apostrophe and opens nothing. INI templates do not count `'` as a quote, because Unreal Engine writes it around asset paths: put INI values in `"`.
 
 `{{gw.var.<name>}}` stands for a [value the user chooses](#values-the-user-chooses). `Template::check(escape)` validates the template structure without values, which validation uses. Secrets are masked in `Debug` output of `PlaceholderValues`, `RenderedItem` and `LaunchCommand`. Effective-config previews show the placeholder text, never values.
 
@@ -339,7 +341,7 @@ Files such as `serverName My server` (The Forest, Holdfast), `Commands.dat` of U
 - A Woven before 0.3.0 writes only one line past the end of a file and refuses this one, so such an entry needs Woven 0.3.0
 - Each line is an item, so a profile can change one line by its number. The numbers must have no gap, and an entry that moves a line changes what those profile changes mean: add new lines at the end
 - The file belongs to Gameweaver. Lines that the game or a user adds are gone after the next config apply. Merging into such a file (`load_existing: true`) works by line number only, not by key
-- Put text in quotes where the game allows it: `hostname "{{gw.server_name}}"`. A value with a `"` is then refused, so a server name cannot end the quotes and add a console command. Without quotes, the `;` of a value starts a new command in Source games. Raw text escapes nothing else
+- Put text in quotes where the game allows it: `hostname "{{gw.server_name}}"`. A value with a `"` or with a backslash at its end is then refused, so a server name cannot end the quotes and add a console command. Without quotes, the `;` of a value starts a new command in Source games. Raw text escapes nothing else
 
 ### Items in each other's way
 
@@ -347,7 +349,7 @@ Files such as `serverName My server` (The Forest, Holdfast), `Commands.dat` of U
 
 ### Deleted and raw resources
 
-`ContentType::Deleted` resources are not edited: Woven removes the file. Raw values are one line because the `Raw` escape context rejects line breaks (and a `"` in a value that sits inside quotes), so `content` can only carry one line until a multi-line context is added.
+`ContentType::Deleted` resources are not edited: Woven removes the file. Raw values are one line because the `Raw` escape context rejects line breaks, so `content` can only carry one line until a multi-line context is added.
 
 ### Limits and use on Woven
 

@@ -115,6 +115,14 @@ fn ini_tuples_reject_delimiters_inside_values() {
             .render(&named("a\",Admin=True,X=\""), Escape::Ini)
             .is_err()
     );
+    // A backslash at the end would take the closing quote.
+    assert!(quoted.render(&named("a\\"), Escape::Ini).is_err());
+    let after_escape = t(r#"(Motd="a \"b {{gw.server_name}}",Admin=False)"#);
+    assert!(after_escape.render(&named("x"), Escape::Ini).is_ok());
+    for value in ["x\",Admin=True", "x\\"] {
+        let rendered = after_escape.render(&named(value), Escape::Ini);
+        assert!(rendered.is_err(), "{value}");
+    }
 }
 
 #[test]

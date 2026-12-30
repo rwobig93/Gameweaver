@@ -294,3 +294,24 @@ fn a_value_cannot_end_the_quotes_of_a_console_command() {
     let values = PlaceholderValues::new().with_server_name("The \"best\" one");
     assert!(render_resource(&resource, &values).is_ok());
 }
+
+#[test]
+fn quotes_are_followed_in_every_way_a_game_may_read_them() {
+    let render = |line: &str, name: &str| {
+        let values = PlaceholderValues::new().with_server_name(name);
+        render_resource(&written_lines(&[line]), &values)
+    };
+    // A backslash at the end would take the closing quote.
+    assert!(render(r#"hostname "{{gw.server_name}}""#, r"Bob\").is_err());
+    assert!(render(r#"hostname "{{gw.server_name}}""#, r"Bob\s").is_ok());
+    assert!(render("Name {{gw.server_name}}", r"Bob\").is_ok());
+    // A protected quote in the text of the line does not end the quotes.
+    let line = r#"say "the \"best\ {{gw.server_name}}""#;
+    assert!(render(line, r#"x"; quit"#).is_err());
+    assert!(render(line, "server").is_ok());
+    // Single quotes protect a value as well; an apostrophe does not open them.
+    assert!(render("hostname '{{gw.server_name}}'", "x'; quit").is_err());
+    assert!(render("hostname '{{gw.server_name}}'", r"Bob\").is_err());
+    assert!(render(r#"hostname "{{gw.server_name}}""#, "Bob's").is_ok());
+    assert!(render("say don't {{gw.server_name}}", "Bob's").is_ok());
+}

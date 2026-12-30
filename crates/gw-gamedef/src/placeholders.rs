@@ -574,14 +574,15 @@ impl fmt::Debug for PlaceholderValues {
 /// Rendering context. Each context escapes or rejects values for its target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Escape {
-    /// INI value: no line breaks; inside `(k=v,...)` tuples or quotes no delimiters.
+    /// INI value: no line breaks; inside `(k=v,...)` tuples or quotes no delimiters, and inside
+    /// quotes no backslash at the end.
     Ini,
     /// JSON fragment: values are string-escaped and must sit inside a string literal,
     /// except numbers.
     Json,
     /// XML text or attribute: entity-escaped.
     Xml,
-    /// Raw text line: no line breaks; inside quotes no quotes.
+    /// Raw text line: no line breaks; inside quotes no such quotes and no backslash at the end.
     Raw,
     /// One argv element: never split, no control characters, no leading `-` or `@` from a value.
     Arg,
@@ -673,7 +674,54 @@ struct Context {
     escape: Escape,
     json: JsonState,
     ini_structured: bool,
-    in_quotes: bool,
+    /// Every way a game may read the quotes of the text. A value has to be safe in all of them:
+    /// games differ in whether a backslash protects a quote and whether `'` is one.
+    quotes: Vec<QuoteReader>,
+}
+
+/// Follows the quotes of the literal text in one way of reading them.
+struct QuoteReader {
+    /// A backslash takes the meaning from the character after it.
+    escapes: bool,
+    /// `'` opens quotes too, unless it follows a letter or digit as in `don't`.
+    singles: bool,
+    open: Option<char>,
+    escaped: bool,
+    after_word: bool,
+}
+
+impl QuoteReader {
+    const fn new(escapes: bool, singles: bool) -> Self {
+        Self {
+            escapes,
+            singles,
+            open: None,
+            escaped: false,
+            after_word: false,
+        }
+    }
+
+    fn feed(&mut self, ch: char) {
+        let after_word = std::mem::replace(&mut self.after_word, ch.is_alphanumeric());
+        if std::mem::take(&mut self.escaped) {
+            return;
+        }
+        match (self.open, ch) {
+            (_, '\\') => self.escaped = self.escapes,
+            (Some(open), _) if ch == open => self.open = None,
+            (None, '"') => self.open = Some(ch),
+            (None, '\'') if self.singles && !after_word => self.open = Some(ch),
+            _ => {}
+        }
+    }
+
+    /// A value stands here in the text.
+    fn skip(&mut self, value: &str) {
+        if let Some(last) = value.chars().next_back() {
+            self.escaped = false;
+            self.after_word = last.is_alphanumeric();
+        }
+    }
 }
 
 /// Position inside JSON text.
@@ -694,7 +742,16 @@ impl Context {
             escape,
             json: JsonState::Outside,
             ini_structured,
-            in_quotes: false,
+            quotes: match escape {
+                // Unreal Engine writes `'` around the path of an asset, as plain text.
+                Escape::Ini if ini_structured => {
+                    [false, true].map(|e| QuoteReader::new(e, false)).into()
+                }
+                Escape::Raw => [(false, false), (true, false), (false, true), (true, true)]
+                    .map(|(escapes, singles)| QuoteReader::new(escapes, singles))
+                    .into(),
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -726,9 +783,7 @@ impl Context {
         for ch in text.chars() {
             match self.escape {
                 Escape::Json => self.feed_json(ch),
-                Escape::Ini if self.ini_structured => self.feed_quotes(ch),
-                Escape::Raw => self.feed_quotes(ch),
-                _ => {}
+                _ => self.quotes.iter_mut().for_each(|q| q.feed(ch)),
             }
         }
     }
@@ -742,10 +797,12 @@ impl Context {
         };
     }
 
-    fn feed_quotes(&mut self, ch: char) {
-        if ch == '"' {
-            self.in_quotes = !self.in_quotes;
-        }
+    /// The character of `value` that would end the quotes around it: the quote itself, or a
+    /// backslash at the end, which takes the meaning from the quote after the value.
+    fn ends_quotes(&self, value: &str) -> Option<char> {
+        let open = || self.quotes.iter().filter_map(|q| q.open);
+        let quote = value.chars().find(|ch| open().any(|quote| quote == *ch));
+        quote.or_else(|| (value.ends_with('\\') && open().next().is_some()).then_some('\\'))
     }
 
     fn check_position(&self, p: Placeholder) -> Result<(), RenderError> {
@@ -761,17 +818,18 @@ impl Context {
     }
 
     fn push_value(
-        &self,
+        &mut self,
         p: Placeholder,
         value: &str,
         at_start: bool,
         out: &mut String,
     ) -> Result<(), RenderError> {
+        let escape = self.escape;
         let reject = |ch: char| {
             Err(RenderError::ForbiddenValueChar {
                 placeholder: p,
                 ch,
-                escape: self.escape,
+                escape,
             })
         };
         match self.escape {
@@ -793,27 +851,16 @@ impl Context {
                 }
                 escape_xml_into(value, out);
             }
-            Escape::Ini => {
-                for ch in value.chars() {
-                    let structural = if !self.ini_structured {
-                        false
-                    } else if self.in_quotes {
-                        ch == '"'
-                    } else {
-                        matches!(ch, '"' | '(' | ')' | ',' | '=')
-                    };
-                    if is_forbidden_control(ch) || structural {
-                        return reject(ch);
-                    }
-                }
-                out.push_str(value);
-            }
-            Escape::Raw | Escape::Env => {
-                let ends_quote = |ch: char| self.in_quotes && ch == '"';
+            Escape::Ini | Escape::Raw | Escape::Env => {
+                // Between the quotes of a tuple a value must not add a part to it.
+                let unquoted = self.ini_structured && self.quotes.iter().any(|q| q.open.is_none());
+                let adds_part = |ch| unquoted && matches!(ch, '"' | '(' | ')' | ',' | '=');
                 let mut chars = value.chars();
-                if let Some(ch) = chars.find(|c| is_forbidden_control(*c) || ends_quote(*c)) {
+                let refused = chars.find(|c| is_forbidden_control(*c) || adds_part(*c));
+                if let Some(ch) = refused.or_else(|| self.ends_quotes(value)) {
                     return reject(ch);
                 }
+                self.quotes.iter_mut().for_each(|q| q.skip(value));
                 out.push_str(value);
             }
             Escape::Arg | Escape::BatchArg => {
