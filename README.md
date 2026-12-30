@@ -39,7 +39,7 @@ Put a [reverse proxy](docs/user/reverse-proxy.md) with HTTPS in front of the ser
 
 ## Game catalog
 
-The [game catalog](docs/user/catalog.md) is a public collection of ready-made game server settings, on [GitHub](https://github.com/rwobig93/Gameweaver-Catalog) and [GitLab](https://gitlab.wobig.tech/applications/gameweaver-catalog). It has not been published yet, and its entries have not been tested on real servers: [what Untested means and how to test one](docs/user/catalog.md#what-untested-means)
+The [game catalog](docs/user/catalog.md) is a public collection of ready-made game server settings, on [GitHub](https://github.com/rwobig93/Gameweaver-Catalog) and [GitLab](https://gitlab.wobig.tech/applications/gameweaver-catalog). Your server gets it once a day. Its entries have not been tested on real servers: [what Untested means and how to test one](docs/user/catalog.md#what-untested-means)
 
 ## Supported platforms
 

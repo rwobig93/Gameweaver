@@ -11,7 +11,7 @@ Audience: maintainers and developers. How a release goes from a merge into `main
 
 ## The flow
 
-Before the merge, refresh the list of Steam servers with `just update-steam-servers` and review its diff ([how](game-definitions.md#refresh-the-list-of-servers)).
+Before the merge, take the newest publish of the game catalog with `just update-catalog <commit>` and review its diff ([how](game-definitions.md#built-in-entries)).
 
 A merge of `develop` into `main` starts one pipeline that does all of this:
 
@@ -36,7 +36,7 @@ Steps 4 and 5 are separate jobs, so a GitHub outage does not hold the GitLab rel
 
 `release:prepare` (`.gitlab/ci/release.yml`, stage `.pre`, `main` pushes only) runs `scripts/ci/release-prepare.sh`, which calls `scripts/ci/next-version.sh` and then `scripts/ci/release-notes.sh`. Both use [git-cliff](https://git-cliff.org) with `cliff.toml`; the version is pinned in `ci/tool-versions.env` and checked by the preflight (`git-cliff`). Nothing is committed back to `main`: the version comes from tags and commits, and `Cargo.toml` keeps `0.0.0`
 
-The job refuses a release whose built-in game catalog was not taken from a published one: `SEQUENCE` in `crates/gw-server/src/catalog/builtin.rs` must be above 0. A server compares it with its last copy, so without it the entries of the new release would not be used
+The job refuses a release whose built-in game catalog was not taken from a published one: the `sequence` in `crates/gw-server/catalog/index.json` must be above 0. A server compares it with its last copy, so without it the entries of the new release would not be used
 
 ### Version rules
 

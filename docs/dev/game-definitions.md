@@ -304,9 +304,17 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 
 ### Built-in entries
 
-`crates/gw-server/catalog/builtin/*.json` are compiled in, together with the Steam list (`catalog/builtin.rs`). Each document is a catalog entry (see [Entry format](#entry-format)) and passes the same rules. Nothing is created at startup.
+`crates/gw-server/catalog/` is a copy of a published catalog that is compiled in (`catalog/builtin.rs`): the index with its signature, every `games/<slug>/game.json`, `steam/servers.json`, and `COMMIT` with the commit of the branch `stable` it was taken from. `build.rs` lists the entries, so a new one needs no change of the code. Nothing is created at startup.
 
-`minecraft-java.json` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the entry only.
+A server uses the newer of this copy and its last one, by the sequence in the index. Never edit the files by hand: a unit test checks the signature of the index and the hash of every file. To take a newer publish, run this and review the diff:
+
+```bash
+just update-catalog <full id of a commit of stable>
+```
+
+The script (`scripts/update-catalog.mjs`) needs git and minisign 2. It checks the commit, the signature against `keys/catalog-signing*.pub` and all files against the index, and refuses an older publish than the present one. Its tests: `just test-update-catalog`.
+
+The entry `minecraft-java` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the entry only.
 
 The routes are in `crates/gw-server/src/api/builtins.rs` and serve the catalog in use: `GET /api/v1/catalog/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the license URL; `POST /api/v1/catalog/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one, linked to its entry, and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/it/builtins_api.rs`.
 
@@ -314,7 +322,7 @@ Manual end-to-end check (needs the required Java on the host): add the built-in,
 
 ## Steam sync
 
-`catalog/steam/sync_job.rs` (job `steam.sync`) adds the entries of the list `steam/servers.json` in the catalog in use. Every release ships one as well: `crates/gw-server/catalog/steam/servers.json`, compiled in and checked by `catalog/steam/servers.rs`. Steam has no public list of its apps, and the keyed one leaves out dedicated servers.
+`catalog/steam/sync_job.rs` (job `steam.sync`) adds the entries of the list `steam/servers.json` in the catalog in use. Every release ships one as well, in the [built-in catalog](#built-in-entries), checked by `catalog/steam/servers.rs`. The script that refreshes the list and its hand-kept decisions are in the [catalog repository](https://gitlab.wobig.tech/applications/gameweaver-catalog). Steam has no public list of its apps, and the keyed one leaves out dedicated servers.
 
 An entry is one dedicated server app with its game, the systems it runs on and, when the game has several servers, a name of its own. The server app can be the game itself, as with Counter-Strike 2. The list decides all of this; what Steam answers later turns nothing down.
 
@@ -328,33 +336,6 @@ A new game with a catalog entry for its server app is linked to it, unless `cata
 - A run fails when a source limits the requests or fails 5 times in a row. It adds the games that passed until then, and the reason is the message of the job run. `POST /api/v1/catalog/steam/sync` starts a run of the same job, so its result shows there too
 - Failed games (`failures.rs`) are tried again by the next run, and after 7 days once they failed 3 times. `GET` and `DELETE /api/v1/catalog/steam/failures` list and reset them
 - Requests (`client.rs`): two per second, 60 to 300 s pause on "too many requests". Texts from Steam are stored as plain text
-
-### Refresh the list of servers
-
-```bash
-just update-steam-servers
-```
-
-The script (`scripts/update-steam-servers.mjs`, classes in `scripts/lib/steam-server-list.mjs`) takes about 20 minutes, needs no account and is the only thing that contacts the community copy of Steam's app list. It downloads [SteamAppIDList](https://github.com/NearlyTRex/SteamAppIDList) (MIT, notice in `packaging/licenses/`), picks the apps whose name says server, confirms names and types with Valve and finds each game through the server's parent, else through a unique exact name.
-
-The systems of an entry come from the server's app info, strongest evidence first:
-
-1. Files that Steam sends to one system only. Smaller ones than 1 MiB and Steam's own runtime do not count
-2. A system in the server's name
-3. The systems Steam lists
-4. The launch entries
-
-Servers of one game that run on different systems all stay and get the system in their name. Where nothing tells the systems, or two servers of a game share one, the script asks for a decision.
-
-1. Read the unresolved, removed and changed entries it prints, then review the diff of `servers.json`
-2. Settle doubtful ones in `overrides.json` beside it: `pairs` sets the game of a server and, where needed, its `name` and `systems`; `exclude` keeps a server out, each with a reason. A game that is its own server, or an app the community copy lacks, needs a pair
-3. Run it again with `--work-dir <dir>` to reuse the answers of an earlier run with the same folder
-
-The community copy lacks some apps. Now and then run the script with `--fill-gaps`, which also asks Valve about every id the copy does not name and takes about an hour more. A server once on the list stays a candidate in later runs.
-
-The mirror knows nothing about some apps that SteamCMD still installs. `app_info_print <id>` in SteamCMD shows their files.
-
-It stops without writing when more than 5 % of the entries would disappear; `--force` overrides that. Its tests: `just test-steam-servers`.
 
 ## Catalog repository
 

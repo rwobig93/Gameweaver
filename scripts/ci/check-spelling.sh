@@ -101,7 +101,7 @@ ALLOW="$(
 # The ARIA attribute aria-labelledby
 ^(web|docs)/ [lL]abelled[bB]y
 # Game names as their publishers write them
-^crates/gw-server/catalog/steam/servers\.json$ .*
+^crates/gw-server/catalog/(games/.*|steam/servers)\.json$ .*
 # Names and hashes of third-party packages
 (^|/)(Cargo\.lock|pnpm-lock\.yaml)$ .*
 # License texts

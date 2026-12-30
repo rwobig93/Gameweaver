@@ -1,9 +1,9 @@
 //! The list of dedicated servers on Steam that this release ships.
 //!
-//! Steam has no public list of its apps any more, so the list is part of the source tree
-//! (`catalog/steam/servers.json`) and compiled in. Maintainers refresh it with
-//! `scripts/update-steam-servers.mjs`; the server never fetches it. An entry is one server app: a
-//! game whose Linux and Windows servers are separate apps has two.
+//! Steam has no public list of its apps any more, so the list is part of the game catalog and the
+//! built-in copy of it (`catalog/steam/servers.json`) is compiled in. Its script is in the catalog
+//! repository; the server never asks Steam for it. An entry is one server app: a game whose Linux
+//! and Windows servers are separate apps has two.
 
 use std::collections::HashSet;
 use std::sync::Arc;

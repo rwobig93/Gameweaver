@@ -4,10 +4,7 @@ Audience: people who host game servers
 
 The game catalog is a public collection of ready-made settings for game servers: which files a server has, how it starts and stops, which ports it needs and which settings you can change. Gameweaver reads it, so you do not have to work these out yourself
 
-Two things to know first:
-
-- **The catalog has not been published yet.** Until it is, Gameweaver uses the game definitions that come with your release, and **Admin > Settings** shows **Nothing published yet**. That is normal
-- **Catalog entries are [untested](#what-untested-means).** Some settings may be wrong
+**Catalog entries are [untested](#what-untested-means).** Some settings may be wrong
 
 ## From a game to a running server
 
@@ -72,7 +69,7 @@ The **Game catalog** section of **Admin > Settings** shows the status, when it w
 | --- | --- |
 | **Up to date** | The newest catalog is in use |
 | **Not checked yet** | Wait for the daily check, or choose **Sync now** |
-| **Nothing published yet** | The games of your release are used |
+| **Nothing published yet** | The source has no catalog yet. The games of your release are used |
 | **Older copy at the source** | The source is behind. Your newer copy stays in use |
 | **Needs a newer Gameweaver** | [Update Gameweaver](updates.md) |
 | **Failed** | No source answered with a usable catalog. The last copy stays in use |

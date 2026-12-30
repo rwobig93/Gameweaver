@@ -74,13 +74,13 @@ test-ui *args:
 e2e-smoke *args:
     bash scripts/e2e-smoke.sh {{ args }}
 
-# Refresh the built-in list of Steam games with a dedicated server; review the diff (network, about 15 minutes)
-update-steam-servers *args:
-    node scripts/update-steam-servers.mjs {{ args }}
+# Replace the built-in game catalog by a published one: the full id of a commit of its stable branch; review the diff (network, needs minisign 2)
+update-catalog commit *args:
+    node scripts/update-catalog.mjs {{ commit }} {{ args }}
 
-# Test the script behind update-steam-servers (no network)
-test-steam-servers:
-    node --test scripts/ci/tests/steam-server-list.mjs
+# Test the script behind update-catalog (no network, needs minisign 2)
+test-update-catalog:
+    node --test scripts/ci/tests/update-catalog.mjs
 
 # Test the next-version and release-notes scripts on throwaway repositories (needs git-cliff)
 test-release-scripts:

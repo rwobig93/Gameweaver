@@ -22,30 +22,27 @@
     "url": "https://www.minecraft.net/en-us/eula",
     "placeholder": "eula_accepted"
   },
-  "tested": [],
   "version_check": {
-    "auto_fetch": true,
     "allowed_download_hosts": [
       "launchermeta.mojang.com",
       "piston-meta.mojang.com",
       "piston-data.mojang.com"
     ],
+    "auto_fetch": true,
     "config": {
       "url": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
       "version_selector": "$.latest.release",
-      "follow": {
-        "url_selector": "$.versions[?@.id=='{version}'].url"
-      },
       "download_url_selector": "$.downloads.server.url",
       "hash_selector": "$.downloads.server.sha1",
-      "hash_algo": "sha1"
+      "hash_algo": "sha1",
+      "follow": {
+        "url_selector": "$.versions[?@.id=='{version}'].url"
+      }
     }
   },
+  "tested": [],
   "definition": {
     "schema_version": 1,
-    "requires": {
-      "java_min_major": 25
-    },
     "resources": [
       {
         "key": "server-jar",
@@ -162,14 +159,6 @@
       "command": "stop",
       "graceful_timeout_secs": 60
     },
-    "backup": {
-      "exclude_globs": ["session.lock"],
-      "quiesce": {
-        "before": ["save-off", "save-all flush"],
-        "after": ["save-on"],
-        "wait_secs": 5
-      }
-    },
     "readiness": {
       "checks": [
         {
@@ -197,6 +186,24 @@
           "protocol": "tcp"
         }
       ]
+    },
+    "requires": {
+      "java_min_major": 25
+    },
+    "backup": {
+      "exclude_globs": [
+        "session.lock"
+      ],
+      "quiesce": {
+        "before": [
+          "save-off",
+          "save-all flush"
+        ],
+        "after": [
+          "save-on"
+        ],
+        "wait_secs": 5
+      }
     }
   }
 }

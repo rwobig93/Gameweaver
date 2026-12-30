@@ -688,7 +688,7 @@ test:ci-script-fixtures:
     - bash scripts/ci/tests/check-environment-scope.sh
     - bash scripts/ci/tests/check-spelling.sh
     - bash scripts/ci/tests/container-scan.sh
-    - node --test scripts/ci/tests/steam-server-list.mjs
+    - node --test scripts/ci/tests/update-catalog.mjs
 
 # The four jobs below form one chain: throwaway rpm signing keys (Fedora has gpg), the packages
 # (pipeline image, nfpm), then the deb install tests on Ubuntu and the rpm install tests on

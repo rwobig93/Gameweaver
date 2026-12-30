@@ -1924,21 +1924,31 @@ fn builtin_games_use_https_and_exact_download_hosts() {
     let catalog = Catalog::built_in().unwrap();
     assert!(!catalog.list().is_empty());
     for game in catalog.list() {
-        let check = game.version_check().unwrap();
-        assert!(
-            check.config.url.starts_with("https://"),
-            "{}: {}",
-            game.id(),
-            check.config.url
+        // Steam tells the version of its games and delivers the files itself.
+        assert_eq!(
+            game.version_check().is_none(),
+            game.entry().steam_server_app_id.is_some(),
+            "{}",
+            game.id()
         );
-        for host in &check.allowed_download_hosts {
+        if let Some(check) = game.version_check() {
             assert!(
-                !host.starts_with('*'),
-                "{}: wildcard host {host}",
-                game.id()
+                check.config.url.starts_with("https://"),
+                "{}: {}",
+                game.id(),
+                check.config.url
+            );
+            for host in &check.allowed_download_hosts {
+                assert!(
+                    !host.starts_with('*'),
+                    "{}: wildcard host {host}",
+                    game.id()
+                );
+            }
+            assert!(
+                check.auto_fetch.then_some(()).is_none() || check.config.hash_selector.is_some()
             );
         }
-        assert!(check.auto_fetch.then_some(()).is_none() || check.config.hash_selector.is_some());
         let definition = gw_gamedef::Definition::from_json(&game.definition().to_string()).unwrap();
         let validated = gw_gamedef::validate_definition(&definition).unwrap();
         assert!(

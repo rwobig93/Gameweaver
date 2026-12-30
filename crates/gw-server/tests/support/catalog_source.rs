@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use crate::authz::World;
 use crate::catalog_export_api::Signer;
 
-pub const MINECRAFT: &str = include_str!("../../catalog/builtin/minecraft-java.json");
+pub const MINECRAFT: &str = include_str!("../../catalog/games/minecraft-java/game.json");
 pub const VALHEIM: &str = include_str!("catalog-valheim.json");
 const SERVERS: &str = include_str!("../../catalog/steam/servers.json");
 pub const INDEX: &str = "index.json";

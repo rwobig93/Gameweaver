@@ -140,7 +140,7 @@ Steam games with a server are checked every 15 minutes, and owners are notified 
 
 ## The game catalog
 
-Gameweaver gets game definitions from the signed public [game catalog](catalog.md). The catalog has not been published yet, so the definitions of your release are used. See the catalog page for [updates](catalog.md#updates), [offline use](catalog.md#use-gameweaver-without-internet-access) and [your own catalog](catalog.md#use-your-own-catalog)
+Gameweaver gets game definitions from the signed public [game catalog](catalog.md) once a day. Until the first check, the definitions of your release are used. See the catalog page for [updates](catalog.md#updates), [offline use](catalog.md#use-gameweaver-without-internet-access) and [your own catalog](catalog.md#use-your-own-catalog)
 
 ## Sharing catalogs
 

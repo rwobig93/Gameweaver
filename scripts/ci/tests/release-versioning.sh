@@ -277,9 +277,9 @@ commit "$repo" "docs: nothing to release"
 git -C "$repo" tag v0.1.0
 if OUT="$(prepare "$repo")"; then pass; else fail "nothing to release needs no catalog: $OUT"; fi
 commit "$repo" "feat: first"
-builtin="$repo/crates/gw-server/src/catalog/builtin.rs"
+builtin="$repo/crates/gw-server/catalog/index.json"
 mkdir -p "$(dirname "$builtin")"
-for line in "" "const SEQUENCE: u64 = 0;" "const SEQUENCE: u64 = ;"; do
+for line in "" '  "sequence": 0,' '  "sequence": ,'; do
     printf '%s\n' "$line" >"$builtin"
     if OUT="$(prepare "$repo")"; then
         fail "a catalog with '$line' must be refused"
@@ -287,12 +287,15 @@ for line in "" "const SEQUENCE: u64 = 0;" "const SEQUENCE: u64 = ;"; do
         expect_in "the reason for '$line'" "$OUT" "the built-in game catalog has no sequence"
     fi
 done
-printf '%s\n' "const SEQUENCE: u64 = 12;" >"$builtin"
+printf '%s\n' '  "sequence": 12,' >"$builtin"
 if OUT="$(prepare "$repo")"; then pass; else fail "a published catalog is accepted: $OUT"; fi
 expect_eq "its version" "$(cat "$repo/.out/VERSION")" "0.2.0"
-# the constant the check reads is the one the server is built with
-expect_eq "the constant is found" "$(grep -c '^const SEQUENCE: u64 = [0-9_]*;$' \
-    "$GW_ROOT/crates/gw-server/src/catalog/builtin.rs")" "1"
+# the catalog of this repository passes the check
+if OUT="$(
+    # shellcheck source=../release-prepare.sh
+    source "$PREPARE"
+    check_builtin_catalog "$GW_ROOT" 2>&1
+)"; then pass; else fail "the built-in game catalog: $OUT"; fi
 
 # a shallow clone is refused
 repo="$(new_repo shallow-src)"

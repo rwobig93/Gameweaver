@@ -3,6 +3,9 @@
 *.psd1 text eol=crlf
 *.cmd text eol=crlf
 
+# Hashed by the signed index of the game catalog
+crates/gw-server/catalog/** -text
+
 *.png binary
 *.jpg binary
 *.jpeg binary

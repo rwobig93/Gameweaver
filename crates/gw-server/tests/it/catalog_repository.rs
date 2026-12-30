@@ -15,7 +15,7 @@ use tempfile::TempDir;
 
 use crate::harness::with_each_backend;
 
-const MINECRAFT: &str = include_str!("../../catalog/builtin/minecraft-java.json");
+const MINECRAFT: &str = include_str!("../../catalog/games/minecraft-java/game.json");
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const ENTRY: &str = "games/minecraft-java/game.json";
 

@@ -19,8 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/release-notes.sh"
 # Prints the publish the built-in game catalog of <repository> was taken from; 0 or nothing when
 # it is no copy of a published one.
 builtin_catalog_sequence() {
-    sed -n 's/^const SEQUENCE: u64 = \([0-9_]*\);$/\1/p' \
-        "$1/crates/gw-server/src/catalog/builtin.rs"
+    sed -n 's/^  "sequence": \([0-9]*\),$/\1/p' "$1/crates/gw-server/catalog/index.json"
 }
 
 # A server uses the newer of its built-in catalog and its last copy, so without a sequence the
@@ -28,8 +27,8 @@ builtin_catalog_sequence() {
 check_builtin_catalog() {
     local sequence
     sequence="$(builtin_catalog_sequence "$1")" || die "cannot read the built-in game catalog"
-    [[ "${sequence//_/}" =~ ^[1-9][0-9]*$ ]] ||
-        die "the built-in game catalog has no sequence: copy a published catalog and set SEQUENCE in crates/gw-server/src/catalog/builtin.rs"
+    [[ "$sequence" =~ ^[1-9][0-9]*$ ]] ||
+        die "the built-in game catalog has no sequence: take a published catalog with 'just update-catalog'"
     log_info "built-in game catalog $sequence"
 }
 
